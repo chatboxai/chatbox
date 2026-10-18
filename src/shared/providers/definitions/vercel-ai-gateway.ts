@@ -6,6 +6,7 @@ export const vercelAIGatewayProvider = defineProvider({
   id: ModelProviderEnum.VercelAIGateway,
   name: 'Vercel AI Gateway',
   type: ModelProviderType.OpenAI,
+  modelsDevProviderId: 'vercel',
   curatedModelIds: [
     'openai/gpt-6-astra',
     'openai/gpt-6.1-sol',

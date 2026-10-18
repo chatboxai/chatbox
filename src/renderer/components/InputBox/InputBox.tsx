@@ -14,7 +14,7 @@ import {
   isSupportedFile,
 } from '@shared/file-extensions'
 import { KNOWLEDGE_BASE_MAX_FILE_SIZE, KNOWLEDGE_BASE_MAX_FILE_SIZE_LABEL } from '@shared/knowledge-base'
-import { isDeepSeekWeakToolUse } from '@shared/models/utils/deepseek'
+import { supportsModelToolUse } from '@shared/models/capabilities'
 import { formatNumber } from '@shared/utils'
 import { resolveReasoningProviderOptions } from '@shared/utils/reasoning-control'
 import {
@@ -689,10 +689,9 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
     // When agent mode is on, block models that don't support agent tools in the model selector.
     const agentModeDisabledMessage = t('This model does not support Agent Mode')
     const modelDisabledCheck = useCallback(
-      (m: ProviderModelInfo) => {
+      (m: ProviderModelInfo, providerId?: string) => {
         if (agentModeEntry.value !== 'on') return undefined
-        if (!m.capabilities?.includes('tool_use')) return agentModeDisabledMessage
-        if (isDeepSeekWeakToolUse(m.modelId, 'agent')) return agentModeDisabledMessage
+        if (!supportsModelToolUse(m, 'agent', providerId)) return agentModeDisabledMessage
         return undefined
       },
       [agentModeDisabledMessage, agentModeEntry.value]

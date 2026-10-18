@@ -1,5 +1,6 @@
 import { Alert, Button, Flex, Group, Pill, Stack, Text } from '@mantine/core'
 import { SystemProviders } from '@shared/defaults'
+import { supportsModelVision } from '@shared/models/capabilities'
 import type { KnowledgeBase, ProviderModelInfo } from '@shared/types'
 import type { DocumentParserConfig, DocumentParserType } from '@shared/types/settings'
 import { parseKnowledgeBaseModelString } from '@shared/utils/knowledge-base-model-parser'
@@ -206,7 +207,7 @@ const KnowledgeBasePage: React.FC = () => {
   }, [getModelList])
 
   const visionModelList = useMemo(() => {
-    return getModelList((model) => !!model.capabilities?.includes('vision'))
+    return getModelList((model) => supportsModelVision(model))
   }, [getModelList])
 
   const knowledgeBaseController = useMemo(() => {

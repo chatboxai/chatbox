@@ -12,6 +12,7 @@ import { VibedropEmailRequiredError } from '@/packages/vibedrop-errors'
 import platform from '@/platform'
 import { authInfoStore } from '@/stores/authInfoStore'
 import { CHATBOX_BUILD_CHANNEL, USE_BETA_CHATBOX, USE_LOCAL_CHATBOX } from '@/variables'
+import { MODEL_CAPABILITIES } from '../../shared/models/capability-vocabulary'
 import { ApiError } from '../../shared/models/errors'
 import * as chatboxaiAPI from '../../shared/request/chatboxai_pool'
 import { createAfetch, createAuthenticatedAfetch, uploadFile } from '../../shared/request/request'
@@ -655,7 +656,7 @@ const RemoteModelInfoSchema = z.object({
   type: z.enum(['chat', 'embedding', 'rerank', 'image']).optional(),
   apiStyle: z.enum(['google', 'openai', 'openai-responses', 'anthropic']).optional(),
   contextWindow: z.number().optional(),
-  capabilities: z.array(z.enum(['vision', 'tool_use', 'reasoning'])).optional(),
+  capabilities: z.array(z.enum(MODEL_CAPABILITIES)).optional(),
 })
 
 export type RemoteModelInfo = z.infer<typeof RemoteModelInfoSchema>

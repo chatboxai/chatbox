@@ -1,4 +1,5 @@
 import { LOCAL_WORK_CAPABILITY_IDS } from '@shared/mobile-work/capabilities'
+import { MODEL_CAPABILITIES, normalizeModelCapabilities } from '@shared/models/capability-vocabulary'
 import { z } from 'zod'
 import { DEFAULT_INTERFACE_COLORS, getDefaultInterfaceColors } from '../../theme-colors'
 import { MEMORY_STATE_TOKEN_MAX_CHARS, SessionPromptContextSnapshotSchema } from '../../types/agent-persona'
@@ -52,10 +53,7 @@ export const ProviderModelInfoSchema = z.object({
   apiStyle: z.enum(['google', 'openai', 'openai-responses', 'anthropic']).optional().catch(undefined),
   nickname: z.string().optional().catch(undefined),
   labels: z.array(z.string()).optional().catch([]),
-  capabilities: z
-    .array(z.enum(['vision', 'reasoning', 'tool_use', 'web_search']))
-    .optional()
-    .catch([]),
+  capabilities: z.preprocess(normalizeModelCapabilities, z.array(z.enum(MODEL_CAPABILITIES)).optional()),
   contextWindow: z.number().optional().catch(undefined),
   maxOutput: z.number().optional().catch(undefined),
 })

@@ -4,6 +4,7 @@ import NiceModal from '@ebay/nice-modal-react'
 import { Anchor, Button, Flex, Stack, Text, Title } from '@mantine/core'
 import { TestId } from '@shared/automation/testids'
 import { SystemProviders } from '@shared/defaults'
+import { supportsModelVision } from '@shared/models/capabilities'
 import type { ProviderModelInfo } from '@shared/types'
 import { ModelProviderEnum } from '@shared/types'
 import type { DocumentParserType } from '@shared/types/settings'
@@ -780,7 +781,7 @@ function modelFilterForSlot(slotId: ModelRigSlotId) {
   return (model: ProviderModelInfo) => {
     if (slotId === 'embedding') return isEmbeddingModel(model)
     if (slotId === 'rerank') return isRerankModel(model)
-    if (slotId === 'ocr') return Boolean(model.capabilities?.includes('vision'))
+    if (slotId === 'ocr') return supportsModelVision(model)
     return isChatType(model)
   }
 }

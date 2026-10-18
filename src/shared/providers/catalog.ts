@@ -1,6 +1,7 @@
 import { isUsingOAuth } from '../oauth'
 import type { PlatformType } from '../platform'
 import { ModelProviderEnum, type ProviderModelInfo, type Settings } from '../types'
+import { resolveProviderModelInfo } from './model-config'
 import { getAllProviders, isProviderAvailableOnPlatform } from './registry'
 
 export interface ProviderCatalogProjection {
@@ -11,6 +12,7 @@ export interface ProviderCatalogProjection {
   configured: boolean
   runtimeSupported: boolean
   selectable: boolean
+  /** Resolved with resolveProviderModelInfo; write provider settings from the persisted list instead. */
   models: ProviderModelInfo[]
 }
 
@@ -37,9 +39,9 @@ export function projectProviderCatalog(settings: Settings, platform: PlatformTyp
   const builtins = getAllProviders().map((definition) => {
     const persisted = settings.providers?.[definition.id]
     const excluded = new Set(persisted?.excludedModels ?? [])
-    const models = (persisted?.models ?? definition.defaultSettings?.models ?? []).filter(
-      (model) => !excluded.has(model.modelId)
-    )
+    const models = (persisted?.models ?? definition.defaultSettings?.models ?? [])
+      .filter((model) => !excluded.has(model.modelId))
+      .map((model) => resolveProviderModelInfo(model, definition.id))
     const configured =
       (definition.id === ModelProviderEnum.ChatboxAI && Boolean(settings.licenseKey?.trim())) ||
       hasCredentials(persisted, platform) ||
@@ -60,9 +62,9 @@ export function projectProviderCatalog(settings: Settings, platform: PlatformTyp
   const custom = (settings.customProviders ?? []).map((provider) => {
     const persisted = settings.providers?.[provider.id]
     const excluded = new Set(persisted?.excludedModels ?? [])
-    const models = (persisted?.models ?? provider.defaultSettings?.models ?? []).filter(
-      (model) => !excluded.has(model.modelId)
-    )
+    const models = (persisted?.models ?? provider.defaultSettings?.models ?? [])
+      .filter((model) => !excluded.has(model.modelId))
+      .map((model) => resolveProviderModelInfo(model, provider.id))
     const configured = hasCredentials(persisted, platform) || models.length > 0
     return {
       id: provider.id,

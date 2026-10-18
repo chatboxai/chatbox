@@ -30,6 +30,7 @@ import type {
   MessageToolCallPart,
   ProviderModelInfo,
   StreamTextResult,
+  ToolUseScope,
 } from '../types'
 import type { ModelDependencies } from '../types/adapters'
 import { getReasoningControlCapabilities, stripReasoningProviderOptions } from '../utils/reasoning-control'
@@ -138,14 +139,14 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
     return this.options.model.apiStyle
   }
 
-  public isSupportToolUse() {
-    return this.options.model.capabilities?.includes('tool_use') || false
+  public isSupportToolUse(scope?: ToolUseScope) {
+    return supportsModelToolUse(this.options.model, scope)
   }
   public isSupportVision() {
-    return this.options.model.capabilities?.includes('vision') || false
+    return supportsModelVision(this.options.model)
   }
   public isSupportReasoning() {
-    return this.options.model.capabilities?.includes('reasoning') || false
+    return resolveModelCapabilities(this.options.model).includes('reasoning')
   }
 
   static isSupportTextEmbedding() {

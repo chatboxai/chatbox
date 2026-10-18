@@ -5,6 +5,7 @@ import { type ChatboxAILicenseDetail, type ProviderModelInfo, ProviderModelInfoS
 import type { ModelDependencies } from '@shared/types/adapters'
 import type { SentryScope } from '@shared/utils/sentry_adapter'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import '../../builtin-registration'
 import ChatboxAI from './chatboxai'
 
 const openAIMocks = vi.hoisted(() => {
@@ -218,10 +219,12 @@ describe('ChatboxAI openai-responses models', () => {
   })
 
   it('defaults chat models without capability metadata to tool-use capable', () => {
+    // getModel() stamps the resolving provider, whose definition supplies the default.
     const model = createModel({
       modelId: 'gpt-5.5',
       type: 'chat',
       apiStyle: 'openai-responses',
+      providerId: 'chatbox-ai',
     })
 
     expect(model.isSupportToolUse('agent')).toBe(true)

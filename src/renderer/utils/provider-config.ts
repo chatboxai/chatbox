@@ -1,3 +1,4 @@
+import { MODEL_CAPABILITIES } from '@shared/models/capability-vocabulary'
 import { isBuiltinProviderId } from '@shared/providers'
 import type { ProviderInfo, ProviderSettings } from '@shared/types'
 import { ModelProviderEnum, ModelProviderType } from '@shared/types'
@@ -9,7 +10,7 @@ const modelInfoSchema = z.object({
   modelId: z.string(),
   nickname: z.string().optional(),
   type: z.enum(['chat', 'embedding', 'rerank', 'image']).optional().default('chat'),
-  capabilities: z.array(z.enum(['vision', 'reasoning', 'tool_use'])).optional(),
+  capabilities: z.array(z.enum(MODEL_CAPABILITIES)).optional(),
   contextWindow: z.number().optional(),
   maxOutput: z.number().optional(),
 })

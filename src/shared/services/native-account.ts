@@ -1,3 +1,4 @@
+import { normalizeModelCapabilities } from '../models/capability-vocabulary'
 import type { ProviderModelGroup, ProviderModelInfo } from '../types'
 import type { AbortSignalLike } from '../types/adapters'
 import type { ChatboxAIPlanType } from '../types/settings'
@@ -267,12 +268,7 @@ function normalizeModel(candidate: unknown): ProviderModelInfo | null {
     value.apiStyle === 'anthropic'
       ? value.apiStyle
       : undefined
-  const capabilities = Array.isArray(value.capabilities)
-    ? value.capabilities.filter(
-        (item): item is 'vision' | 'reasoning' | 'tool_use' | 'web_search' =>
-          item === 'vision' || item === 'reasoning' || item === 'tool_use' || item === 'web_search'
-      )
-    : undefined
+  const capabilities = normalizeModelCapabilities(value.capabilities)
   const labels = Array.isArray(value.labels)
     ? value.labels.filter((item): item is string => typeof item === 'string')
     : undefined

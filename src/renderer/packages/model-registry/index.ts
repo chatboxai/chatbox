@@ -1,5 +1,8 @@
-import { findModelInRegistry } from '@shared/model-registry/enrich'
-import { extractContextWindows } from '@shared/model-registry/transform'
+import {
+  findModelAcrossRegistry,
+  findModelInRegistry,
+  pickUnambiguousContextWindow,
+} from '@shared/model-registry/enrich'
 import type { ModelRegistryData } from '@shared/model-registry/types'
 import { useSyncExternalStore } from 'react'
 import { enrichModelsFromRegistry, getDiscoveredModels, getProviderModelsFromRegistry } from './enrich'
@@ -34,34 +37,9 @@ export {
 
 const DEFAULT_CONTEXT_WINDOW = 96_000
 
-/**
- * Find context window by exact or prefix match in a flattened context window map.
- * Uses the same boundary-aware prefix matching as findModelInRegistry.
- */
-function findContextWindow(modelId: string, data: Record<string, number>): number | null {
-  const normalized = modelId.toLowerCase()
-
-  // Exact match (case-insensitive)
-  for (const key of Object.keys(data)) {
-    if (key.toLowerCase() === normalized) {
-      return data[key]
-    }
-  }
-
-  // Prefix match with boundary check
-  let bestKey = ''
-  let bestValue: number | null = null
-  for (const key of Object.keys(data)) {
-    const keyLower = key.toLowerCase()
-    if (normalized.startsWith(keyLower) && key.length > bestKey.length) {
-      const nextChar = normalized[keyLower.length]
-      if (nextChar === undefined || nextChar === '-' || nextChar === ':' || nextChar === '/' || nextChar === '@') {
-        bestKey = key
-        bestValue = data[key]
-      }
-    }
-  }
-  return bestValue
+/** Cross-provider context window under the shared rule: the most specific matches must agree. */
+function getAnyProviderContextWindow(modelId: string, registry: ModelRegistryData): number | null {
+  return pickUnambiguousContextWindow(findModelAcrossRegistry(modelId, registry)) ?? null
 }
 
 function getProviderContextWindow(modelId: string, providerId: string, registry: ModelRegistryData): number | null {
@@ -89,11 +67,11 @@ async function resolveAfterUnknownModelRefresh(
  */
 export function getModelContextWindowSync(modelId: string): number | null {
   if (!modelId) return null
-  const result = findContextWindow(modelId, extractContextWindows(getRegistrySync()))
-  if (result === null) {
+  const matches = findModelAcrossRegistry(modelId, getRegistrySync())
+  if (matches.length === 0) {
     void requestUnknownModelRegistryRefresh()
   }
-  return result
+  return pickUnambiguousContextWindow(matches) ?? null
 }
 
 export function getProviderModelContextWindowSync(providerId: string, modelId: string): number | null {
@@ -111,7 +89,7 @@ export function getProviderModelContextWindowSync(providerId: string, modelId: s
  */
 export async function getModelContextWindow(modelId: string): Promise<number | null> {
   if (!modelId) return null
-  const lookup = (registry: ModelRegistryData) => findContextWindow(modelId, extractContextWindows(registry))
+  const lookup = (registry: ModelRegistryData) => getAnyProviderContextWindow(modelId, registry)
   return resolveAfterUnknownModelRefresh(lookup(await getRegistry()), lookup)
 }
 

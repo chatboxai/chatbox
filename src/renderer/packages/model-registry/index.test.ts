@@ -9,6 +9,13 @@ const registry = {
       contextWindow: 400_000,
       maxOutput: 128_000,
     },
+    'gpt-4.1': {
+      modelId: 'gpt-4.1',
+      type: 'chat' as const,
+      capabilities: [],
+      contextWindow: 1_047_576,
+      maxOutput: 32_768,
+    },
   },
   'github-copilot': {
     'gpt-4o': {
@@ -65,8 +72,15 @@ describe('provider-aware model-registry lookups', () => {
     )
 
     expect(getProviderModelContextWindowSync('openai', 'gpt-4o')).toBe(400_000)
-    expect(getModelContextWindowSync('gpt-4o')).not.toBeNull()
-    await expect(getModelContextWindow('gpt-4o')).resolves.not.toBeNull()
+    expect(getModelContextWindowSync('gpt-4.1')).toBe(1_047_576)
+    await expect(getModelContextWindow('gpt-4.1')).resolves.toBe(1_047_576)
+    expect(requestUnknownModelRegistryRefresh).not.toHaveBeenCalled()
+  })
+
+  it('keeps a provider-agnostic window unknown when matching providers disagree, as core does', async () => {
+    const { getModelContextWindowSync } = await import('./index')
+
+    expect(getModelContextWindowSync('gpt-4o')).toBeNull()
     expect(requestUnknownModelRegistryRefresh).not.toHaveBeenCalled()
   })
 

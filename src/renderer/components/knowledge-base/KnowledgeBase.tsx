@@ -5,8 +5,6 @@ import type { KnowledgeBase, ProviderModelInfo } from '@shared/types'
 import type { DocumentParserConfig, DocumentParserType } from '@shared/types/settings'
 import { parseKnowledgeBaseModelString } from '@shared/utils/knowledge-base-model-parser'
 import { IconAlertTriangle, IconInfoCircle, IconLogin, IconPlus } from '@tabler/icons-react'
-import compact from 'lodash/compact'
-import flatten from 'lodash/flatten'
 import type React from 'react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -15,6 +13,7 @@ import { SettingsListItem, SettingsPage, SettingsSection } from '@/components/se
 import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
 import { useProviders } from '@/hooks/useProviders'
 import { navigateToSettings } from '@/modals/settings-navigation'
+import { getLocalService, getServiceLocation } from '@/packages/local-models/services'
 import * as remote from '@/packages/remote'
 import { toastError } from '@/packages/toast'
 import platform from '@/platform'
@@ -32,6 +31,7 @@ import {
   KnowledgeBaseNameInput,
   KnowledgeBaseProviderModeSelect,
 } from './KnowledgeBaseForm'
+import { ServiceModelNotice } from './ServiceModelNotice'
 
 interface ModelPillProps {
   modelValue: string | null | undefined
@@ -180,22 +180,26 @@ const KnowledgeBasePage: React.FC = () => {
 
   const { providers } = useProviders()
 
+  // One group per provider; Ollama and LM Studio groups also say whether the service runs on this device.
   const getModelList = useCallback(
     (filter: (model: ProviderModelInfo) => boolean) => {
-      return compact(
-        flatten(
-          providers.map((provider) => {
-            return provider.models?.filter(filter).map((model) => {
-              return {
-                label: `${provider.name} | ${model.nickname || model.modelId}`,
-                value: `${provider.id}:${model.modelId}`,
-              }
-            })
-          })
-        )
-      )
+      return providers
+        .map((provider) => {
+          const service = getLocalService(provider.id)
+          const location = service ? getServiceLocation(provider.apiHost || service.defaultApiHost) : undefined
+          const locationLabel =
+            location === 'local' ? t('This device') : location === 'remote' ? t('Remote server') : undefined
+          return {
+            group: locationLabel ? `${provider.name} · ${locationLabel}` : provider.name,
+            items: (provider.models ?? []).filter(filter).map((model) => ({
+              label: `${provider.name} | ${model.nickname || model.modelId}`,
+              value: `${provider.id}:${model.modelId}`,
+            })),
+          }
+        })
+        .filter((group) => group.items.length > 0)
     },
-    [providers]
+    [providers, t]
   )
 
   const embeddingModelList = useMemo(() => {
@@ -504,6 +508,7 @@ const KnowledgeBasePage: React.FC = () => {
                 onVisionModelChange={setEditVisionModel}
                 isEmbeddingDisabled
               />
+              <ServiceModelNotice embeddingModel={editKb?.embeddingModel} />
             </>
           )}
           <KnowledgeBaseFormActions

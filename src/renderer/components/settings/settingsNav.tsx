@@ -7,6 +7,7 @@ import {
   IconBrain,
   IconCategory,
   IconCircleDottedLetterM,
+  IconCpu,
   IconDatabase,
   IconFileText,
   IconInfoCircle,
@@ -34,6 +35,7 @@ export type SettingsPageKey =
   | 'chatbox-ai'
   | 'provider'
   | 'default-models'
+  | 'local-models'
   | 'web-search'
   | 'mcp'
   | 'knowledge-base'
@@ -95,6 +97,10 @@ export function getSettingsNavGroups(): SettingsNavGroup[] {
           icon: IconListDetails,
           testId: TestId.settings.navDefaultModels,
         },
+        // Ollama and LM Studio run beside the desktop app; other platforms don't reach them yet.
+        ...(platform.type === 'desktop'
+          ? [{ key: 'local-models' as const, label: 'Local Models', icon: IconCpu }]
+          : []),
       ],
     },
     { title: 'Capabilities', items: capabilities },

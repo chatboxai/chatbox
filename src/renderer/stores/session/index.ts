@@ -26,7 +26,7 @@ export {
   useSessionAgentMode,
 } from './agent-mode'
 export { createAttachmentResolver } from './attachment-resolver'
-// CRUD operations (8 functions)
+// CRUD operations (9 functions)
 export {
   clear,
   clearConversationList,

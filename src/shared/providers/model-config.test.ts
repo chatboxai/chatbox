@@ -3,10 +3,13 @@ import { setRuntimeRegistry } from '../model-registry/enrich'
 import './builtin-registration'
 import type { ProviderModelInfo } from '../types'
 import {
+  applyModelEdit,
   applyReportedModelFacts,
   mergeProviderModelCapabilities,
   mergeReportedModels,
+  NEW_MODEL_EDIT_VALUES,
   resolveProviderModelInfo,
+  withConfirmedCapabilities,
 } from './model-config'
 
 describe('mergeProviderModelCapabilities', () => {
@@ -148,5 +151,124 @@ describe('unknown capabilities', () => {
       const once = resolveProviderModelInfo(model, providerId)
       expect(resolveProviderModelInfo(once, providerId)).toEqual(once)
     }
+  })
+})
+
+describe('user overrides', () => {
+  afterEach(() => setRuntimeRegistry(null))
+  const catalog = {
+    'test-provider': {
+      'test-model': {
+        modelId: 'test-model',
+        type: 'chat' as const,
+        capabilities: [],
+        contextWindow: 32000,
+        maxOutput: 0,
+      },
+    },
+  }
+
+  it('take precedence over catalog facts and saved facts', () => {
+    setRuntimeRegistry(catalog)
+    const result = resolveProviderModelInfo(
+      {
+        modelId: 'test-model',
+        capabilities: ['reasoning'],
+        contextWindow: 4096,
+        overrides: { capabilities: ['vision'], contextWindow: 64000 },
+      },
+      'test-provider'
+    )
+    expect(result).toMatchObject({ capabilities: ['vision'], contextWindow: 64000 })
+    expect(resolveProviderModelInfo(result, 'test-provider')).toEqual(result)
+  })
+
+  it('keep an explicitly empty capability list', () => {
+    setRuntimeRegistry({})
+    expect(
+      resolveProviderModelInfo({ modelId: 'gateway-model', overrides: { capabilities: [] } }, 'chatbox-ai').capabilities
+    ).toEqual([])
+  })
+
+  it('stay subject to provider contracts', () => {
+    setRuntimeRegistry({})
+    expect(
+      resolveProviderModelInfo({ modelId: 'local', overrides: { capabilities: ['vision', 'tool_use'] } }, 'local')
+        .capabilities
+    ).toEqual(
+      resolveProviderModelInfo({ modelId: 'local', capabilities: ['vision', 'tool_use'] }, 'local').capabilities
+    )
+    expect(
+      resolveProviderModelInfo({ modelId: 'deepseek-reasoner', overrides: { capabilities: [] } }, 'deepseek')
+        .capabilities
+    ).toContain('reasoning')
+  })
+
+  it('survive a model list refresh', () => {
+    const saved: ProviderModelInfo = {
+      modelId: 'model',
+      capabilities: ['tool_use'],
+      overrides: { capabilities: ['vision'], maxOutput: 1000 },
+    }
+    expect(mergeReportedModels([saved], [{ modelId: 'model', capabilities: [], contextWindow: 8192 }])).toEqual([
+      { ...saved, capabilities: [], contextWindow: 8192 },
+    ])
+  })
+})
+
+describe('applyModelEdit', () => {
+  const saved: ProviderModelInfo = { modelId: 'model', type: 'chat', capabilities: ['tool_use'], contextWindow: 8192 }
+  const shown = { modelId: 'model', type: 'chat' as const, capabilities: ['tool_use' as const], contextWindow: 32000 }
+
+  it('saves nothing new when nothing changed', () => {
+    expect(applyModelEdit(saved, shown, { ...shown, capabilities: ['tool_use'] })).toEqual(saved)
+  })
+
+  it('records only the changed fields as overrides', () => {
+    expect(applyModelEdit(saved, shown, { ...shown, capabilities: ['tool_use', 'vision'], maxOutput: 4096 })).toEqual({
+      ...saved,
+      overrides: { capabilities: ['tool_use', 'vision'], maxOutput: 4096 },
+    })
+  })
+
+  it('removes a cleared limit override and keeps the others', () => {
+    const withOverrides: ProviderModelInfo = { ...saved, overrides: { contextWindow: 64000, maxOutput: 4096 } }
+    expect(
+      applyModelEdit(withOverrides, { ...shown, contextWindow: 64000 }, { ...shown, contextWindow: undefined })
+    ).toEqual({ ...saved, overrides: { maxOutput: 4096 } })
+  })
+
+  it('writes nickname and type only when they changed', () => {
+    expect(applyModelEdit({ modelId: 'model' }, { modelId: 'model' }, { modelId: 'model', type: 'chat' })).toEqual({
+      modelId: 'model',
+    })
+    expect(
+      applyModelEdit(
+        { modelId: 'model' },
+        { modelId: 'model' },
+        { modelId: 'model', nickname: ' Mine ', type: 'embedding' }
+      )
+    ).toEqual({ modelId: 'model', nickname: 'Mine', type: 'embedding' })
+  })
+
+  it('records the capabilities of a new model as user-set', () => {
+    expect(
+      applyModelEdit(undefined, NEW_MODEL_EDIT_VALUES, { modelId: 'new', type: 'chat', capabilities: ['vision'] })
+    ).toEqual({ modelId: 'new', overrides: { capabilities: ['vision'] } })
+  })
+})
+
+describe('withConfirmedCapabilities', () => {
+  const saved: ProviderModelInfo = { modelId: 'model', capabilities: ['tool_use'] }
+
+  it('returns the saved entry when the test confirmed nothing new', () => {
+    expect(withConfirmedCapabilities(saved, ['tool_use'], ['tool_use'])).toBe(saved)
+  })
+
+  it('records confirmed capabilities on top of the resolved ones', () => {
+    expect(withConfirmedCapabilities(saved, ['tool_use', 'reasoning'], ['vision'])).toEqual({
+      ...saved,
+      overrides: { capabilities: ['tool_use', 'reasoning', 'vision'] },
+    })
   })
 })

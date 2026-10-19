@@ -1,6 +1,7 @@
 import NiceModal, { useModal } from '@ebay/nice-modal-react'
 import { Button, Checkbox, Flex, Loader, NumberInput, Stack, Text, TextInput, UnstyledButton } from '@mantine/core'
 import { TestId } from '@shared/automation/testids'
+import type { ModelEditValues } from '@shared/providers/model-config'
 import type { ProviderModelInfo } from '@shared/types'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -76,14 +77,15 @@ const ModelEdit = NiceModal.create((props: { model?: ProviderModelInfo; provider
   }
 
   const handleSave = () => {
-    modal.resolve({
+    const edited: ModelEditValues = {
       modelId,
       type,
       nickname: nickname || undefined,
       capabilities,
       contextWindow,
       maxOutput,
-    })
+    }
+    modal.resolve(edited)
     modal.hide()
   }
 

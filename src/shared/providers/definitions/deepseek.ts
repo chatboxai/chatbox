@@ -14,7 +14,7 @@ export const deepseekProvider = defineProvider({
   },
   // The official API always returns reasoning for its reasoning model IDs.
   modelCapabilities: {
-    resolve: (model, capabilities) =>
+    enforce: (model, capabilities) =>
       isDeepSeekReasoningModel(model.modelId) && !capabilities.includes('reasoning')
         ? [...capabilities, 'reasoning']
         : capabilities,

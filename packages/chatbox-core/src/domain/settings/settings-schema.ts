@@ -43,6 +43,21 @@ export const AgentModeEntrySchema = z.object({
   lockReason: z.enum(['file_upload', 'load_skill', 'message_sent']).nullable(),
 })
 
+const ModelCapabilityListSchema = z.preprocess(
+  normalizeModelCapabilities,
+  z.array(z.enum(MODEL_CAPABILITIES)).optional()
+)
+
+/**
+ * Values the user set for a model. They take precedence over saved provider facts, built-in defaults
+ * and models.dev, and model list refreshes never write them. A field is present only when the user set it.
+ */
+export const ProviderModelOverridesSchema = z.object({
+  capabilities: ModelCapabilityListSchema,
+  contextWindow: z.number().optional().catch(undefined),
+  maxOutput: z.number().optional().catch(undefined),
+})
+
 export const ProviderModelInfoSchema = z.object({
   modelId: z.string(),
   // The provider id this model was resolved under (e.g. 'chatbox-ai', 'qwen').
@@ -53,9 +68,11 @@ export const ProviderModelInfoSchema = z.object({
   apiStyle: z.enum(['google', 'openai', 'openai-responses', 'anthropic']).optional().catch(undefined),
   nickname: z.string().optional().catch(undefined),
   labels: z.array(z.string()).optional().catch([]),
-  capabilities: z.preprocess(normalizeModelCapabilities, z.array(z.enum(MODEL_CAPABILITIES)).optional()),
+  // Facts reported by a model list (provider API, local service, Chatbox manifest) or built-in defaults.
+  capabilities: ModelCapabilityListSchema,
   contextWindow: z.number().optional().catch(undefined),
   maxOutput: z.number().optional().catch(undefined),
+  overrides: ProviderModelOverridesSchema.optional().catch(undefined),
 })
 
 export const OAuthCredentialsSchema = z.object({
@@ -650,6 +667,7 @@ export type ProviderInfo = (ProviderBaseInfo | CustomProviderBaseInfo) & Provide
 export type SessionSettings = z.infer<typeof SessionSettingsSchema>
 export type Settings = z.infer<typeof SettingsSchema>
 export type ProviderModelInfo = z.infer<typeof ProviderModelInfoSchema>
+export type ProviderModelOverrides = z.infer<typeof ProviderModelOverridesSchema>
 
 export type ProviderModelGroup = z.infer<typeof ProviderModelGroupSchema>
 export type ProviderBaseInfo = z.infer<typeof ProviderBaseInfoSchema>

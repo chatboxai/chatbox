@@ -33,10 +33,16 @@ export interface CreateModelConfig {
 /** Capability rules that belong to one provider, such as a service that never accepts tools or images. */
 export interface ProviderModelCapabilityRules {
   /**
-   * Adjusts the capabilities merged from saved, built-in and catalog facts. `model.capabilities` is still
-   * `undefined` when no source reported any; the result must be stable when applied to its own output.
+   * Adjusts the capabilities merged from saved, built-in and catalog facts. Capabilities the user set
+   * replace this result. `model.capabilities` is still `undefined` when no source reported any; the
+   * result must be stable when applied to its own output.
    */
-  resolve: (model: ProviderModelInfo, capabilities: ModelCapability[]) => ModelCapability[]
+  resolve?: (model: ProviderModelInfo, capabilities: ModelCapability[]) => ModelCapability[]
+  /**
+   * A contract of the provider's service that holds whatever the user set, applied last. The result
+   * must be stable when applied to its own output.
+   */
+  enforce?: (model: ProviderModelInfo, capabilities: ModelCapability[]) => ModelCapability[]
 }
 
 /**

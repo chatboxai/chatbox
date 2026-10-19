@@ -17,7 +17,14 @@ export {
   isProviderAvailableOnPlatform,
   projectProviderCatalog,
 } from '@shared/providers'
-export { mergeReportedModels, resolveProviderModelInfo } from '@shared/providers/model-config'
+export {
+  applyModelEdit,
+  mergeReportedModels,
+  NEW_MODEL_EDIT_VALUES,
+  resolveProviderModelInfo,
+  withConfirmedCapabilities,
+} from '@shared/providers/model-config'
+export type { ModelEditValues } from '@shared/providers/model-config'
 export type { ProviderCatalogProjection, ProviderDefinition } from '@shared/providers'
 export type { Config, ProviderModelInfo, ProviderSettings, SessionSettings, Settings } from '@shared/types'
 export type { ModelDependencies, OAuthAdapter, RequestAdapter, StorageAdapter } from '@shared/types/adapters'

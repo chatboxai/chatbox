@@ -1,7 +1,8 @@
 import { getRegistryModelMeta, mergeRegistryModelMetadata } from '../model-registry/enrich'
 import type { ModelMetadata } from '../model-registry/types'
 import { resolveModelCapabilities } from '../models/capabilities'
-import type { ProviderModelInfo } from '../types'
+import type { ModelCapability } from '../models/capability-vocabulary'
+import type { ProviderModelInfo, ProviderModelOverrides } from '../types'
 import { getProviderDefinition } from './registry'
 
 /** Fill capabilities added to a built-in model after its settings were persisted. */
@@ -52,9 +53,10 @@ export function mergeReportedModels(
 }
 
 /**
- * The resolved model every consumer reads: built-in defaults fill missing saved metadata,
- * provider-scoped catalog facts replace saved facts, then provider capability contracts apply.
- * Capabilities stay `undefined` only when no source knows them and no contract adds any.
+ * The resolved model every consumer reads. Order, highest first: user overrides, provider capability
+ * rules, provider-scoped catalog facts, saved reported facts, built-in defaults. A provider's `enforce`
+ * rule still applies over user overrides. Capabilities stay `undefined` only when no source knows them
+ * and no rule adds any.
  */
 export function resolveProviderModelInfo(
   model: ProviderModelInfo,
@@ -64,9 +66,82 @@ export function resolveProviderModelInfo(
   const defaults = getProviderDefinition(providerId)?.defaultSettings?.models?.find((m) => m.modelId === model.modelId)
   const withDefaults = { ...defaults, ...(mergeProviderModelCapabilities(model, defaults) ?? model) }
   const enriched = mergeRegistryModelMetadata(withDefaults, registryMetadata)
-  const capabilities = resolveModelCapabilities(enriched, providerId)
-  return {
+  const overrides = model.overrides
+  const withOverrides: ProviderModelInfo = {
     ...enriched,
-    capabilities: enriched.capabilities === undefined && capabilities.length === 0 ? undefined : capabilities,
+    ...(overrides?.contextWindow ? { contextWindow: overrides.contextWindow } : {}),
+    ...(overrides?.maxOutput ? { maxOutput: overrides.maxOutput } : {}),
   }
+  const capabilities = resolveModelCapabilities(withOverrides, providerId)
+  const unknown = overrides?.capabilities === undefined && enriched.capabilities === undefined
+  return {
+    ...withOverrides,
+    capabilities: unknown && capabilities.length === 0 ? undefined : capabilities,
+  }
+}
+
+/** Fields a model editor shows and lets the user change. */
+export interface ModelEditValues {
+  modelId: string
+  nickname?: string
+  type?: ProviderModelInfo['type']
+  capabilities?: ProviderModelInfo['capabilities']
+  contextWindow?: number
+  maxOutput?: number
+}
+
+/** What both model editors show for a model that does not exist yet. */
+export const NEW_MODEL_EDIT_VALUES: ModelEditValues = { modelId: '', type: 'chat', capabilities: [] }
+
+function sameCapabilities(a: ProviderModelInfo['capabilities'], b: ProviderModelInfo['capabilities']): boolean {
+  const left = new Set(a ?? [])
+  const right = new Set(b ?? [])
+  return left.size === right.size && [...left].every((capability) => right.has(capability))
+}
+
+function withOverrides(model: ProviderModelInfo, overrides: ProviderModelOverrides): ProviderModelInfo {
+  const { overrides: _previous, ...rest } = model
+  const entries = Object.entries(overrides).filter(([, value]) => value !== undefined)
+  return entries.length ? { ...rest, overrides: Object.fromEntries(entries) as ProviderModelOverrides } : rest
+}
+
+/**
+ * The saved entry after a model edit. Only fields that differ from what the editor showed are written:
+ * nickname and type on the entry, capabilities and limits as user overrides. Clearing a limit removes
+ * its override; everything else on the saved entry stays.
+ */
+export function applyModelEdit(
+  saved: ProviderModelInfo | undefined,
+  shown: ModelEditValues,
+  edited: ModelEditValues
+): ProviderModelInfo {
+  const nickname = edited.nickname?.trim() || undefined
+  const shownNickname = shown.nickname?.trim() || undefined
+  const base: ProviderModelInfo = { ...saved, modelId: edited.modelId }
+  if (nickname !== shownNickname) base.nickname = nickname
+  // Editors show an unset type as chat.
+  if ((edited.type ?? 'chat') !== (shown.type ?? 'chat')) base.type = edited.type
+  const overrides: ProviderModelOverrides = { ...saved?.overrides }
+  if (!sameCapabilities(edited.capabilities, shown.capabilities)) overrides.capabilities = edited.capabilities ?? []
+  if (edited.contextWindow !== shown.contextWindow) overrides.contextWindow = edited.contextWindow || undefined
+  if (edited.maxOutput !== shown.maxOutput) overrides.maxOutput = edited.maxOutput || undefined
+  const result = withOverrides(base, overrides)
+  if (result.nickname === undefined) delete result.nickname
+  if (result.type === undefined) delete result.type
+  return result
+}
+
+/**
+ * The saved entry with capabilities a model test confirmed, recorded as user overrides on top of the
+ * capabilities currently resolved. Returns the entry unchanged when nothing new was confirmed.
+ */
+export function withConfirmedCapabilities(
+  saved: ProviderModelInfo,
+  resolvedCapabilities: ProviderModelInfo['capabilities'],
+  confirmed: readonly ModelCapability[]
+): ProviderModelInfo {
+  const current = resolvedCapabilities ?? []
+  const added = confirmed.filter((capability) => !current.includes(capability))
+  if (!added.length) return saved
+  return withOverrides(saved, { ...saved.overrides, capabilities: [...current, ...added] })
 }

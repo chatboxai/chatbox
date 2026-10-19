@@ -45,6 +45,20 @@ describe('serviceModelsChanged', () => {
     )
   })
 
+  it('ignores load state and running context, which change without the model changing', () => {
+    const saved = [{ modelId: 'qwen3:8b', type: 'chat' as const, contextWindow: 40960 }]
+    expect(
+      serviceModelsChanged(saved, [
+        { modelId: 'qwen3:8b', kind: 'chat', contextWindow: 40960, loaded: true, runtimeContextWindow: 4096 },
+      ])
+    ).toBe(false)
+    expect(
+      mergeServiceModels(saved, [
+        { modelId: 'qwen3:8b', kind: 'chat', contextWindow: 40960, loaded: true, runtimeContextWindow: 4096 },
+      ])
+    ).toEqual(saved)
+  })
+
   it('is true for new models or newly detected embedding models', () => {
     expect(serviceModelsChanged([], [{ modelId: 'qwen3:8b', kind: 'chat' }])).toBe(true)
     expect(serviceModelsChanged([{ modelId: 'bge-m3' }], [{ modelId: 'bge-m3', kind: 'embedding' }])).toBe(true)

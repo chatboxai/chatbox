@@ -51,10 +51,27 @@ const tagsSchema = z.object({
 const showSchema = z.object({
   capabilities: capabilitiesSchema,
   model_info: z.record(z.string(), z.unknown()).optional(),
+  parameters: z.string().optional(),
 })
+
+const psSchema = z.object({ models: z.array(z.object({ name: z.string(), context_length: contextSchema })) })
 
 export function looksLikeEmbeddingModel(modelId: string, families: readonly string[] = []): boolean {
   return /embed/i.test(modelId) || families.some((family) => /bert/i.test(family))
+}
+
+export interface OllamaModelInfo extends ProviderModelInfo {
+  sizeBytes?: number
+  /** Whether the model is in memory; undefined when the service doesn't report running models. */
+  loaded?: boolean
+  /** Context the loaded instance was started with. It changes with whoever loaded the model, so it is not a model fact. */
+  runtimeContextWindow?: number
+}
+
+/** Context set by the model's `num_ctx` parameter, which applies to OpenAI-compatible requests. */
+function configuredContextWindow(parameters: string | undefined): number | undefined {
+  const value = parameters?.match(/^num_ctx\s+(\d+)\s*$/m)?.[1]
+  return contextSchema.parse(value === undefined ? undefined : Number(value))
 }
 
 /** Native metadata describes the installed model, including renamed and quantized variants. */
@@ -62,23 +79,32 @@ export async function fetchOllamaModels(
   baseUrl: string,
   transport: JsonTransport,
   signal: AbortSignal
-): Promise<(ProviderModelInfo & { sizeBytes?: number })[]> {
-  const tags = tagsSchema.parse(await transport.getJson(`${baseUrl}/api/tags`, signal))
+): Promise<OllamaModelInfo[]> {
+  const [tags, running] = await Promise.all([
+    transport.getJson(`${baseUrl}/api/tags`, signal).then((value) => tagsSchema.parse(value)),
+    transport
+      .getJson(`${baseUrl}/api/ps`, signal)
+      .then((value) => psSchema.parse(value).models)
+      .catch(() => undefined),
+  ])
   return Promise.all(
-    tags.models.map(async (model) => {
-      const details =
-        model.capabilities !== undefined && model.details?.context_length !== undefined
-          ? undefined
-          : await transport
-              .postJson(`${baseUrl}/api/show`, { model: model.name }, signal)
-              .then((value) => showSchema.parse(value))
-              .catch(() => undefined)
+    tags.models.map(async (model): Promise<OllamaModelInfo> => {
+      const details = await transport
+        .postJson(`${baseUrl}/api/show`, { model: model.name }, signal)
+        .then((value) => showSchema.parse(value))
+        .catch(() => undefined)
       const reported = model.capabilities ?? details?.capabilities
       const info = details?.model_info
       const architecture = info?.['general.architecture']
-      const contextWindow =
+      const architectureWindow =
         model.details?.context_length ??
         (typeof architecture === 'string' ? contextSchema.parse(info?.[`${architecture}.context_length`]) : undefined)
+      const configuredWindow = configuredContextWindow(details?.parameters)
+      const contextWindow =
+        configuredWindow === undefined || architectureWindow === undefined
+          ? (configuredWindow ?? architectureWindow)
+          : Math.min(configuredWindow, architectureWindow)
+      const runningEntry = running?.find((entry) => entry.name === model.name)
       const families = [model.details?.family, ...(model.details?.families ?? [])].filter(
         (value): value is string => !!value
       )
@@ -93,6 +119,8 @@ export async function fetchOllamaModels(
         capabilities,
         contextWindow,
         sizeBytes: model.size,
+        loaded: running === undefined ? undefined : runningEntry !== undefined,
+        runtimeContextWindow: runningEntry?.context_length,
       }
     })
   )

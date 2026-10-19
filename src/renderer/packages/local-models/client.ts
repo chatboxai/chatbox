@@ -17,6 +17,8 @@ export interface LocalServiceModel {
   sizeBytes?: number
   /** Absent when the service doesn't report it. */
   loaded?: boolean
+  /** Context of the currently loaded instance; observed state, never saved as a model fact. */
+  runtimeContextWindow?: number
 }
 
 export type LocalServiceSnapshot = { status: 'connected'; models: LocalServiceModel[] } | { status: 'unreachable' }
@@ -25,7 +27,6 @@ export type LocalServiceTransport = JsonTransport
 
 const DEFAULT_TIMEOUT_MS = 4000
 
-const OllamaPsSchema = z.object({ models: z.array(z.object({ name: z.string() })) })
 const LMStudioModelsSchema = z.object({
   data: z.array(z.object({ id: z.string(), type: z.string().optional(), state: z.string().optional() })),
 })
@@ -33,10 +34,6 @@ const OpenAIModelsSchema = z.object({ data: z.array(z.object({ id: z.string() })
 
 async function readOllama(baseUrl: string, transport: LocalServiceTransport, signal: AbortSignal) {
   const models = await fetchOllamaModels(baseUrl, transport, signal)
-  const loadedNames = await transport
-    .getJson(`${baseUrl}/api/ps`, signal)
-    .then((value) => new Set(OllamaPsSchema.parse(value).models.map((model) => model.name)))
-    .catch(() => undefined)
   return models.map(
     (model): LocalServiceModel => ({
       modelId: model.modelId,
@@ -44,7 +41,8 @@ async function readOllama(baseUrl: string, transport: LocalServiceTransport, sig
       capabilities: model.capabilities,
       contextWindow: model.contextWindow,
       sizeBytes: model.sizeBytes,
-      loaded: loadedNames?.has(model.modelId),
+      loaded: model.loaded,
+      runtimeContextWindow: model.runtimeContextWindow,
     })
   )
 }

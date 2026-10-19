@@ -44,6 +44,8 @@ export default class Ollama extends OpenAICompatible {
       createJsonTransport(this.dependencies.request, this.options.useProxy),
       AbortSignal.timeout(10_000)
     )
-    return models.map(({ sizeBytes: _sizeBytes, ...model }) => model)
+    return models.map(
+      ({ sizeBytes: _sizeBytes, loaded: _loaded, runtimeContextWindow: _runtimeContextWindow, ...model }) => model
+    )
   }
 }

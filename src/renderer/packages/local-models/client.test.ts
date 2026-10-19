@@ -87,6 +87,24 @@ describe('fetchLocalServiceSnapshot · Ollama', () => {
     )
     expect(snapshot).toEqual({ status: 'unreachable' })
   })
+
+  it('reads running models once and keeps the running context apart from the model context window', async () => {
+    const t = transport({
+      [`GET ${base}/api/tags`]: { models: [{ name: 'qwen3:8b' }] },
+      [`GET ${base}/api/ps`]: { models: [{ name: 'qwen3:8b', context_length: 4096 }] },
+      [`POST ${base}/api/show {"model":"qwen3:8b"}`]: {
+        model_info: { 'general.architecture': 'qwen3', 'qwen3.context_length': 40960 },
+      },
+    })
+
+    const snapshot = await fetchLocalServiceSnapshot(ModelProviderEnum.Ollama, base, t)
+
+    expect(snapshot).toEqual({
+      status: 'connected',
+      models: [{ modelId: 'qwen3:8b', kind: 'chat', contextWindow: 40960, loaded: true, runtimeContextWindow: 4096 }],
+    })
+    expect(t.calls.filter((call) => call === `GET ${base}/api/ps`)).toHaveLength(1)
+  })
 })
 
 describe('fetchLocalServiceSnapshot · LM Studio', () => {

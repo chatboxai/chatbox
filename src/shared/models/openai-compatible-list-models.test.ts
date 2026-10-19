@@ -41,4 +41,23 @@ describe('fetchRemoteModels', () => {
       { modelId: 'plain-model', type: 'chat' },
     ])
   })
+
+  it('marks embedding models by id', async () => {
+    const customFetch = vi
+      .fn()
+      .mockResolvedValue(
+        new Response(
+          JSON.stringify({ data: [{ id: 'text-embedding-3-small' }, { id: 'nomic-embed-text' }, { id: 'gpt-4.1' }] })
+        )
+      )
+    const models = await fetchRemoteModels(
+      { apiHost: 'https://example.test/v1', apiKey: 'key', customFetch },
+      {} as ModelDependencies
+    )
+    expect(models).toEqual([
+      { modelId: 'text-embedding-3-small', type: 'embedding' },
+      { modelId: 'nomic-embed-text', type: 'embedding' },
+      { modelId: 'gpt-4.1', type: 'chat' },
+    ])
+  })
 })

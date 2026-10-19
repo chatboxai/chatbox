@@ -1,7 +1,8 @@
-import { fetchOllamaModels, type JsonTransport, looksLikeEmbeddingModel } from '@shared/models/ollama-models'
+import { looksLikeEmbeddingModel } from '@shared/models/model-type'
+import { fetchOllamaModels, type JsonTransport } from '@shared/models/ollama-models'
 import { ModelProviderEnum, type ProviderModelInfo } from '@shared/types'
 
-export { looksLikeEmbeddingModel } from '@shared/models/ollama-models'
+export { looksLikeEmbeddingModel } from '@shared/models/model-type'
 
 import { z } from 'zod'
 import { getServiceBaseUrl, type LocalServiceProviderId } from './services'

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { ProviderModelInfo } from '../types'
 import type { RequestAdapter } from '../types/adapters'
+import { looksLikeEmbeddingModel } from './model-type'
 
 export interface JsonTransport {
   getJson(url: string, signal: AbortSignal): Promise<unknown>
@@ -55,10 +56,6 @@ const showSchema = z.object({
 })
 
 const psSchema = z.object({ models: z.array(z.object({ name: z.string(), context_length: contextSchema })) })
-
-export function looksLikeEmbeddingModel(modelId: string, families: readonly string[] = []): boolean {
-  return /embed/i.test(modelId) || families.some((family) => /bert/i.test(family))
-}
 
 export interface OllamaModelInfo extends ProviderModelInfo {
   sizeBytes?: number

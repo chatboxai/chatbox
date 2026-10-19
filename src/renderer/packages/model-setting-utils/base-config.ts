@@ -11,6 +11,16 @@ import { getDiscoveredModels, getProviderModelsFromRegistry, getRegistry } from 
 import * as remote from '../../packages/remote'
 import type { ModelSettingUtil } from './interface'
 
+/** The manifest names the display name `modelName`; saved models call it `nickname`. */
+function toProviderModelInfo({
+  modelName,
+  description: _description,
+  contextWindow,
+  ...model
+}: remote.RemoteModelInfo): ProviderModelInfo {
+  return { ...model, nickname: modelName, ...(contextWindow ? { contextWindow } : {}) }
+}
+
 export default abstract class BaseConfig implements ModelSettingUtil {
   public abstract provider: ModelProvider
   public abstract getCurrentModelDisplayName(
@@ -28,7 +38,7 @@ export default abstract class BaseConfig implements ModelSettingUtil {
         aiProvider: this.provider,
       })
       .then((res) => {
-        return Array.isArray(res.models) ? res.models : []
+        return Array.isArray(res.models) ? res.models.map(toProviderModelInfo) : []
       })
       .catch(() => {
         return []

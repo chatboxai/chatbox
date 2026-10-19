@@ -4,6 +4,7 @@ import type { ProviderModelInfo } from '../types'
 import type { ModelDependencies } from '../types/adapters'
 import AbstractAISDKModel from './abstract-ai-sdk'
 import { ApiError } from './errors'
+import { looksLikeEmbeddingModel } from './model-type'
 import type { CallChatCompletionOptions, ModelInterface } from './types'
 import { createFetchWithProxy } from './utils/fetch-proxy'
 import { createOpenAIChatCompletionSseFetch } from './utils/openai-chat-sse-termination'
@@ -158,7 +159,7 @@ export async function fetchRemoteModels(
   return json.data.map((item) => {
     const modelInfo: ProviderModelInfo = {
       modelId: item.id,
-      type: 'chat',
+      type: looksLikeEmbeddingModel(item.id) ? 'embedding' : 'chat',
     }
 
     // Add nickname from OpenRouter name field

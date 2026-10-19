@@ -32,3 +32,16 @@ export async function resolveTokenEstimationPolicy(settings: SessionSettings, wo
     sandboxMode: await resolveTokenSandboxMode(workMode, model.isSupportToolUse('agent'), settings),
   }
 }
+
+const RUNTIME_CONTEXT_TIMEOUT_MS = 3_000
+
+/** Context the model's service currently runs it with, for models whose service reports one. */
+export async function readRuntimeContextWindow(settings: SessionSettings): Promise<number | undefined> {
+  const model = getModel(
+    settings,
+    settingsService.getSettings(),
+    await platform.getConfig(),
+    await createModelDependencies()
+  )
+  return model.getRuntimeContextWindow?.(AbortSignal.timeout(RUNTIME_CONTEXT_TIMEOUT_MS))
+}

@@ -122,3 +122,14 @@ export async function fetchOllamaModels(
     })
   )
 }
+
+/** Context of the model's running instance from `/api/ps`; undefined while the model is not loaded. */
+export async function fetchOllamaRuntimeContextWindow(
+  baseUrl: string,
+  transport: JsonTransport,
+  modelId: string,
+  signal: AbortSignal
+): Promise<number | undefined> {
+  const { models } = psSchema.parse(await transport.getJson(`${baseUrl}/api/ps`, signal))
+  return models.find((entry) => entry.name === modelId)?.context_length
+}

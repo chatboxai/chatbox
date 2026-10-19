@@ -23,6 +23,11 @@ export interface ModelInterface {
   isSupportVision(): boolean
   isSupportToolUse(scope?: ToolUseScope): boolean
   isSupportSystemMessage(): boolean
+  /**
+   * Context the service actually loaded the model with, when it reports one. It can be smaller than the
+   * configured window and changes with whoever loaded the model, so callers use it per request and never save it.
+   */
+  getRuntimeContextWindow?(signal: AbortSignal): Promise<number | undefined>
   chat: (messages: ModelMessage[], options: CallChatCompletionOptions) => Promise<StreamTextResult>
   chatStream: (messages: ModelMessage[], options: ChatStreamOptions) => AsyncGenerator<ModelStreamPart>
   /** Apply model-specific normalization after a streamed response has completed. */

@@ -1,5 +1,6 @@
 vi.mock('../token-estimation/policy', () => ({
   resolveTokenEstimationPolicy: (...args: unknown[]) => resolveTokenEstimationPolicyMock(...args),
+  readRuntimeContextWindow: async () => undefined,
 }))
 vi.mock('@/stores/session/agent-mode', () => ({ getSessionAgentModeEntry: () => ({ value: 'off' }) }))
 

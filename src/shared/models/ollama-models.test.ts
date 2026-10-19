@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fetchOllamaModels } from './ollama-models'
+import { fetchOllamaModels, fetchOllamaRuntimeContextWindow } from './ollama-models'
 
 const base = 'http://localhost:11434'
 const signal = new AbortController().signal
@@ -109,5 +109,28 @@ describe('Ollama metadata', () => {
     expect(model.loaded).toBeUndefined()
     expect(model.runtimeContextWindow).toBeUndefined()
     expect(model.contextWindow).toBe(16384)
+  })
+})
+
+describe('fetchOllamaRuntimeContextWindow', () => {
+  const postJson = vi.fn()
+  it('reads the context of the running instance', async () => {
+    const getJson = vi.fn().mockResolvedValue({
+      models: [
+        { name: 'other', context_length: 8192 },
+        { name: 'qwen3:8b', context_length: 4096 },
+      ],
+    })
+    expect(await fetchOllamaRuntimeContextWindow(base, { getJson, postJson }, 'qwen3:8b', signal)).toBe(4096)
+    expect(getJson).toHaveBeenCalledWith(`${base}/api/ps`, signal)
+  })
+  it('is unknown while the model is not loaded or reports no context', async () => {
+    const getJson = vi.fn().mockResolvedValue({ models: [{ name: 'qwen3:8b' }] })
+    expect(await fetchOllamaRuntimeContextWindow(base, { getJson, postJson }, 'qwen3:8b', signal)).toBeUndefined()
+    expect(await fetchOllamaRuntimeContextWindow(base, { getJson, postJson }, 'idle', signal)).toBeUndefined()
+  })
+  it('rejects an unexpected response', async () => {
+    const getJson = vi.fn().mockResolvedValue({ running: [] })
+    await expect(fetchOllamaRuntimeContextWindow(base, { getJson, postJson }, 'm', signal)).rejects.toThrow()
   })
 })

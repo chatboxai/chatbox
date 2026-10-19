@@ -1,4 +1,4 @@
-import { createJsonTransport, fetchOllamaModels } from '../../../models/ollama-models'
+import { createJsonTransport, fetchOllamaModels, fetchOllamaRuntimeContextWindow } from '../../../models/ollama-models'
 import OpenAICompatible, { type OpenAICompatibleSettings } from '../../../models/openai-compatible'
 import { createFetchWithProxy } from '../../../models/utils/fetch-proxy'
 import { createOllamaReasoningFetch } from '../../../models/utils/ollama-reasoning-fetch'
@@ -38,14 +38,28 @@ export default class Ollama extends OpenAICompatible {
     }
   }
 
+  private get serviceBaseUrl() {
+    return this.options.apiHost.replace(/\/v1\/?$/, '')
+  }
+
   public async listModels() {
     const models = await fetchOllamaModels(
-      this.options.apiHost.replace(/\/v1\/?$/, ''),
+      this.serviceBaseUrl,
       createJsonTransport(this.dependencies.request, this.options.useProxy),
       AbortSignal.timeout(10_000)
     )
     return models.map(
       ({ sizeBytes: _sizeBytes, loaded: _loaded, runtimeContextWindow: _runtimeContextWindow, ...model }) => model
+    )
+  }
+
+  /** OpenAI-compatible requests cannot set `num_ctx`, so a model loaded with a smaller context truncates input. */
+  public getRuntimeContextWindow(signal: AbortSignal) {
+    return fetchOllamaRuntimeContextWindow(
+      this.serviceBaseUrl,
+      createJsonTransport(this.dependencies.request, this.options.useProxy),
+      this.options.model.modelId,
+      signal
     )
   }
 }

@@ -19,8 +19,8 @@ import { getSessionLockStateNow } from '@/stores/session/action-guard'
 import { getSessionAgentModeEntry } from '@/stores/session/agent-mode'
 import { readConversationAnchorId, enqueueCompactionRequest, hasQueuedWork } from '@/stores/session/message-queue'
 import { getSessionSettings } from '@/stores/session/session-settings'
+import { readRuntimeContextWindow, resolveTokenEstimationPolicy } from '../token-estimation/policy'
 import { rendererTokenEstimation } from '../token-estimation/row-history-service'
-import { resolveTokenEstimationPolicy } from '../token-estimation/policy'
 import { getCompactionContext } from './compaction-context'
 import { resolveCompactionBudget } from './compaction-detector'
 import { getConfiguredContextWindow, getEffectiveMaxOutputTokens } from './context-pressure'
@@ -43,6 +43,11 @@ const compactionService = new CompactionService({
       if (!modelId) return null
 
       try {
+        if (providerId) {
+          await refreshRuntimeContextWindow(providerId, modelId, () =>
+            readRuntimeContextWindow({ ...sessionSettings, provider: providerId, modelId })
+          )
+        }
         const model = providerId ? { provider: providerId, modelId } : undefined
         const policy = await resolveTokenEstimationPolicy(
           { ...sessionSettings, provider: providerId, modelId },

@@ -1,3 +1,4 @@
+import '../providers/builtin-registration'
 import { describe, expect, it } from 'vitest'
 import { FALLBACK_CONTEXT_WINDOW_TOKENS, findModelContextWindow, resolveContextWindow } from './context-window'
 import type { ModelMetadata, ModelRegistryData } from './types'

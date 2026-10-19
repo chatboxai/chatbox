@@ -8,9 +8,8 @@ export {
 
 export {
   getChatboxProviderIds,
+  getModelsDevProviderGroups,
   getModelsDevProviderId,
-  PROVIDER_ID_MAP,
-  REVERSE_PROVIDER_MAP,
 } from './provider-mapping'
 
 export {

@@ -1,3 +1,4 @@
+import '@shared/providers/builtin-registration'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const registry = {

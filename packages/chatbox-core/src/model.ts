@@ -18,6 +18,12 @@ export {
   projectProviderCatalog,
 } from '@shared/providers'
 export {
+  createModelRegistryLoader,
+  MODEL_REGISTRY_CACHE_KEY,
+  type ModelRegistryCacheStore,
+  type ModelRegistryLoader,
+} from '@shared/model-registry/live'
+export {
   applyModelEdit,
   mergeReportedModels,
   NEW_MODEL_EDIT_VALUES,

@@ -3,7 +3,6 @@ export {
   findModelInRegistry,
   getAnyRegistryModelMeta,
   getRegistryModelMeta,
-  getUnambiguousRegistryModelContextWindow,
   setRuntimeRegistry,
 } from './enrich'
 

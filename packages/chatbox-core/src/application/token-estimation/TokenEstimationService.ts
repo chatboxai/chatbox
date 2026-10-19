@@ -6,7 +6,7 @@ import {
 } from '../../ports/session-token-cache'
 import { getContextProjectionText, injectAttachments, selectContextMessages } from '@shared/context'
 import { estimateMessageToolCallTokens } from '@shared/context/tool-tokens'
-import { getRegistryModelMeta, getUnambiguousRegistryModelContextWindow } from '@shared/model-registry'
+import { findModelContextWindow, resolveContextWindow } from '@shared/model-registry/context-window'
 import { analyzeAttachmentTokens, estimateImageTokens } from '@shared/token-estimation/attachments'
 import {
   estimateTokensForTokenizerType,
@@ -42,6 +42,8 @@ export {
   OUTPUT_RESERVE_TOKENS,
   shouldCompactAtTokens,
 } from './math'
+
+export { FALLBACK_CONTEXT_WINDOW_TOKENS } from '@shared/model-registry/context-window'
 
 export interface TokenEstimationModel {
   provider: string
@@ -197,10 +199,13 @@ export function selectTokenEstimationContext(
 
 export function resolveModelContextWindow(model: TokenEstimationModel | undefined): number | null {
   if (!model?.modelId) return null
-  if (model.contextWindow && model.contextWindow > 0) return model.contextWindow
-  const providerMatch = getRegistryModelMeta(model.provider, model.modelId)
-  if (providerMatch?.contextWindow && providerMatch.contextWindow > 0) return providerMatch.contextWindow
-  return getUnambiguousRegistryModelContextWindow(model.modelId) ?? null
+  return (
+    findModelContextWindow({
+      providerId: model.provider,
+      modelId: model.modelId,
+      contextWindow: model.contextWindow,
+    }) ?? null
+  )
 }
 
 export function getCompactionBudgetForModel(options: {

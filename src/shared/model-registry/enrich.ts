@@ -24,7 +24,7 @@ export function setRuntimeRegistry(registry: ModelRegistryData | null): void {
  * The renderer layer calls setRuntimeRegistry() on startup after loading
  * from platform-specific blob storage (file on desktop, IndexedDB on web/mobile).
  */
-function getRegistry(): ModelRegistryData {
+export function getRegistry(): ModelRegistryData {
   return applyRegistryOverlays(runtimeRegistry ?? MODELS_DEV_SNAPSHOT)
 }
 
@@ -111,11 +111,6 @@ export function pickUnambiguousContextWindow(matches: readonly ModelMetadata[]):
       .map((match) => match.contextWindow)
   )
   return contextWindows.size === 1 ? contextWindows.values().next().value : undefined
-}
-
-/** Resolve a cross-provider context window only when the most specific matches agree. */
-export function getUnambiguousRegistryModelContextWindow(modelId: string): number | undefined {
-  return pickUnambiguousContextWindow(findModelAcrossRegistry(modelId, getRegistry()))
 }
 
 export function enrichModelFromRegistry<T extends { modelId: string; [key: string]: unknown }>(

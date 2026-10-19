@@ -1,5 +1,6 @@
 import type { Settings } from '@shared/types'
-import { getModelContextWindowSync } from '../model-registry'
+import { FALLBACK_CONTEXT_WINDOW_TOKENS } from '@shared/model-registry/context-window'
+import { resolveModelContextWindowSync } from '../model-registry'
 
 import {
   type CompactionBudget,
@@ -11,6 +12,7 @@ import {
 
 export interface OverflowCheckOptions {
   tokens: number
+  providerId?: string
   modelId: string
   settings?: Partial<Pick<Settings, 'compactionThreshold'>>
   /**
@@ -36,7 +38,7 @@ export interface OverflowCheckResult {
  * Unknown models use the fallback context window.
  */
 export function checkOverflow(options: OverflowCheckOptions): OverflowCheckResult {
-  const { tokens, modelId, settings, contextWindow: providedContextWindow } = options
+  const { tokens, providerId, modelId, settings, contextWindow: providedContextWindow } = options
 
   if (tokens <= 0) {
     return { isOverflow: false, contextWindow: null, thresholdTokens: null, currentTokens: tokens }

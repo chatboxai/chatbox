@@ -26,7 +26,7 @@ function usableWindow(contextWindow: number): number {
 import type { SessionSettings, Settings } from '../../../src/shared/types/settings'
 
 vi.mock('../../../src/renderer/packages/model-registry', () => ({
-  getModelContextWindowSync: vi.fn((modelId: string) => {
+  resolveModelContextWindowSync: vi.fn((query: { modelId: string; contextWindow?: number }) => {
     const contextWindows: Record<string, number> = {
       'gpt-4o': 128_000,
       'gpt-4o-mini': 128_000,
@@ -35,7 +35,7 @@ vi.mock('../../../src/renderer/packages/model-registry', () => ({
       'deepseek-chat': 64_000,
       'small-context-model': 48_000,
     }
-    return contextWindows[modelId] ?? null
+    return query.contextWindow ?? contextWindows[query.modelId] ?? 128_000
   }),
 }))
 

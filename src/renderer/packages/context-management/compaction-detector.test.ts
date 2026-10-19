@@ -14,7 +14,7 @@ function usableWindow(contextWindow: number): number {
 }
 
 vi.mock('../model-registry', () => ({
-  getModelContextWindowSync: vi.fn((modelId: string) => {
+  resolveModelContextWindowSync: vi.fn((query: { modelId: string; contextWindow?: number }) => {
     const contextWindows: Record<string, number> = {
       'gpt-4o': 128_000,
       'gpt-4o-mini': 128_000,
@@ -24,7 +24,7 @@ vi.mock('../model-registry', () => ({
       'deepseek-chat': 64_000,
       'small-model': 40_000,
     }
-    return contextWindows[modelId] ?? null
+    return query.contextWindow ?? contextWindows[query.modelId] ?? 128_000
   }),
 }))
 
@@ -287,7 +287,7 @@ describe('compaction-detector', () => {
       const availableWindow = usableWindow(contextWindow)
       const expectedThreshold = Math.floor(availableWindow * DEFAULT_COMPACTION_THRESHOLD)
 
-      const result = getCompactionThresholdTokens('gpt-4o')
+      const result = getCompactionThresholdTokens('openai', 'gpt-4o')
       expect(result).toBe(expectedThreshold)
     })
 
@@ -303,7 +303,7 @@ describe('compaction-detector', () => {
       const customThreshold = 0.5
       const expectedThreshold = Math.floor(availableWindow * customThreshold)
 
-      const result = getCompactionThresholdTokens('gpt-4o', { compactionThreshold: customThreshold })
+      const result = getCompactionThresholdTokens('openai', 'gpt-4o', { compactionThreshold: customThreshold })
       expect(result).toBe(expectedThreshold)
     })
 
@@ -320,7 +320,7 @@ describe('compaction-detector', () => {
       const contextWindow = 40_000
       const availableWindow = usableWindow(contextWindow)
 
-      const result = getCompactionThresholdTokens('small-model')
+      const result = getCompactionThresholdTokens('openai', 'small-model')
 
       expect(result).toBe(Math.floor(availableWindow * DEFAULT_COMPACTION_THRESHOLD))
     })
@@ -330,7 +330,7 @@ describe('compaction-detector', () => {
       const availableWindow = usableWindow(providedContextWindow)
       const expectedThreshold = Math.floor(availableWindow * DEFAULT_COMPACTION_THRESHOLD)
 
-      const result = getCompactionThresholdTokens('gpt-4o', undefined, providedContextWindow)
+      const result = getCompactionThresholdTokens('openai', 'gpt-4o', undefined, providedContextWindow)
       expect(result).toBe(expectedThreshold)
     })
 
@@ -339,7 +339,7 @@ describe('compaction-detector', () => {
       const availableWindow = usableWindow(providedContextWindow)
       const expectedThreshold = Math.floor(availableWindow * DEFAULT_COMPACTION_THRESHOLD)
 
-      const result = getCompactionThresholdTokens('unknown-model', undefined, providedContextWindow)
+      const result = getCompactionThresholdTokens('openai', 'unknown-model', undefined, providedContextWindow)
       expect(result).toBe(expectedThreshold)
     })
   })

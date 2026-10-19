@@ -1,3 +1,4 @@
+import { fetchLMStudioModels } from '@shared/models/lmstudio-models'
 import { looksLikeEmbeddingModel } from '@shared/models/model-type'
 import { fetchOllamaModels, type JsonTransport } from '@shared/models/ollama-models'
 import { ModelProviderEnum, type ProviderModelInfo } from '@shared/types'
@@ -28,9 +29,6 @@ export type LocalServiceTransport = JsonTransport
 
 const DEFAULT_TIMEOUT_MS = 4000
 
-const LMStudioModelsSchema = z.object({
-  data: z.array(z.object({ id: z.string(), type: z.string().optional(), state: z.string().optional() })),
-})
 const OpenAIModelsSchema = z.object({ data: z.array(z.object({ id: z.string() })) })
 
 async function readOllama(baseUrl: string, transport: LocalServiceTransport, signal: AbortSignal) {
@@ -49,16 +47,15 @@ async function readOllama(baseUrl: string, transport: LocalServiceTransport, sig
 }
 
 async function readLMStudio(baseUrl: string, transport: LocalServiceTransport, signal: AbortSignal) {
-  const detailed = await transport
-    .getJson(`${baseUrl}/api/v0/models`, signal)
-    .then((value) => LMStudioModelsSchema.parse(value))
-    .catch(() => undefined)
+  const detailed = await fetchLMStudioModels(baseUrl, transport, signal).catch(() => undefined)
   if (detailed) {
-    return detailed.data.map(
+    return detailed.map(
       (model): LocalServiceModel => ({
-        modelId: model.id,
-        kind: model.type === 'embeddings' ? 'embedding' : 'chat',
-        loaded: model.state ? model.state === 'loaded' : undefined,
+        modelId: model.modelId,
+        kind: model.type === 'embedding' ? 'embedding' : 'chat',
+        capabilities: model.capabilities,
+        contextWindow: model.contextWindow,
+        loaded: model.loaded,
       })
     )
   }

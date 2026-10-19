@@ -114,7 +114,14 @@ describe('fetchLocalServiceSnapshot · LM Studio', () => {
     const t = transport({
       [`GET ${base}/api/v0/models`]: {
         data: [
-          { id: 'qwen3-32b', type: 'llm', state: 'loaded' },
+          {
+            id: 'qwen3-32b',
+            type: 'llm',
+            state: 'loaded',
+            max_context_length: 40960,
+            capabilities: ['tool_use'],
+          },
+          { id: 'gemma-3-12b', type: 'vlm', state: 'not-loaded', max_context_length: 131072 },
           { id: 'text-embedding-nomic-embed-text-v1.5', type: 'embeddings', state: 'not-loaded' },
         ],
       },
@@ -125,7 +132,8 @@ describe('fetchLocalServiceSnapshot · LM Studio', () => {
     expect(snapshot).toEqual({
       status: 'connected',
       models: [
-        { modelId: 'qwen3-32b', kind: 'chat', loaded: true },
+        { modelId: 'qwen3-32b', kind: 'chat', capabilities: ['tool_use'], contextWindow: 40960, loaded: true },
+        { modelId: 'gemma-3-12b', kind: 'chat', capabilities: ['vision'], contextWindow: 131072, loaded: false },
         { modelId: 'text-embedding-nomic-embed-text-v1.5', kind: 'embedding', loaded: false },
       ],
     })

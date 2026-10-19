@@ -55,7 +55,11 @@ export const Route = createFileRoute('/session/$sessionId')({
 function SessionRouteWithErrorBoundary() {
   const { sessionId } = Route.useParams()
   return (
-    <ErrorBoundary key={sessionId} name="session-route" onError={() => sessionStartupRecovery.fail(sessionId)}>
+    <ErrorBoundary
+      key={sessionId}
+      name="session-route"
+      onError={(error) => sessionStartupRecovery.fail(sessionId, error, 'render')}
+    >
       <RouteComponent />
     </ErrorBoundary>
   )

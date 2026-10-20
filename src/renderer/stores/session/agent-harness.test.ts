@@ -1077,6 +1077,54 @@ describe('prepareAgentGenerationHarness', () => {
     }
   )
 
+  test.each([
+    [ModelProviderEnum.Ollama, ['I need to read the file']],
+    [ModelProviderEnum.LMStudio, []],
+  ])('replays stored plain-text reasoning with a resumed %s tool exchange: %j', async (provider, replayed) => {
+    const messages: Message[] = [
+      { id: 'user-1', role: MessageRoleEnum.User, contentParts: [{ type: 'text', text: 'Read the attachment' }] },
+      {
+        id: 'assistant-1',
+        role: MessageRoleEnum.Assistant,
+        contentParts: [
+          { type: 'reasoning', text: 'I need to read the file' },
+          {
+            type: 'tool-call',
+            state: 'result',
+            toolCallId: 'call-1',
+            toolName: 'web_search',
+            args: { query: 'input' },
+            result: 'File contents',
+          },
+        ],
+      },
+    ]
+
+    const prepared = await prepareAgentGenerationHarness({
+      session: createSession(),
+      settings: { provider, modelId: 'qwen3.5:9b', webBrowsing: true } as SessionSettings,
+      globalSettings: {} as Settings,
+      configs: { uuid: 'config-1' } as Config,
+      messages,
+      targetMsgIx: messages.length,
+      model: createMockModel({ modelId: 'qwen3.5:9b', apiStyle: 'openai' }),
+      dependencies: createModelDependencies(),
+      webBrowsing: true,
+      agentModeValue: 'off',
+      agentModeLocked: false,
+      agentModeSupported: true,
+      signal: new AbortController().signal,
+      preserveLastPromptMessageToolCalls: true,
+    })
+
+    const reasoning = prepared.coreMessages.flatMap((message) =>
+      message.role === 'assistant' && Array.isArray(message.content)
+        ? message.content.filter((part) => part.type === 'reasoning').map((part) => part.text)
+        : []
+    )
+    expect(reasoning).toEqual(replayed)
+  })
+
   test('replays signed Anthropic thinking on every assistant turn', async () => {
     const signedParts = (signature: string): Message['contentParts'] => [
       {

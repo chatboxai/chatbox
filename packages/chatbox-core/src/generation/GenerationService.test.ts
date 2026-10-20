@@ -20,6 +20,7 @@ import { SessionRowConflictError } from '../ports/session-row-store'
 import { generationStreamFixture } from '../testing/generation-stream'
 import { InMemorySessionRecordStore } from '../testing/InMemorySessionRecordStore'
 import { InMemorySessionRowStore } from '../testing/InMemorySessionRowStore'
+import { BasicGenerationPreparation } from './BasicGenerationPreparation'
 import {
   type GenerationCompactionPort,
   type GenerationCoordinationPort,
@@ -3384,6 +3385,51 @@ describe('GenerationService', () => {
             stats: { approximate: true },
           },
         },
+      ],
+    })
+  })
+
+  it('resumes a retried tool call with its signed thinking through the portable preparation', async () => {
+    harness.setTools({ user_exec: { execute: async () => ({ stdout: '/workspace' }) } } as unknown as ToolSet)
+    harness.session.messages[1] = {
+      ...targetMessage(),
+      generating: false,
+      error: 'provider disconnected',
+      contentParts: [
+        {
+          type: 'reasoning',
+          text: 'Check the directory first',
+          providerMetadata: { anthropic: { signature: 'signature' } },
+        },
+        { type: 'tool-call', state: 'call', toolCallId: 'tool-1', toolName: 'user_exec', args: { command: 'pwd' } },
+      ],
+    }
+
+    await harness.service.retryFromLastToolCallAfterApiError('session-1', 'assistant-1', 'tool-1')
+
+    const request = harness.preparedRequests.at(-1)
+    if (!request) throw new Error('The resumed request was not prepared')
+    const prepared = await new BasicGenerationPreparation<ModelContext>({
+      prepareTools: async () => ({ tools: { user_exec: tool({ inputSchema: jsonSchema({}) }) } }),
+    }).prepare({
+      ...request,
+      model: { ...request.model, modelId: 'claude-haiku-4-5', apiStyle: 'anthropic' },
+      settings: { ...request.settings, provider: 'claude' },
+      providerOptions: { claude: { thinking: { type: 'enabled', budgetTokens: 4096 } } },
+    })
+    expect(prepared.promptMessages.at(-1)).toEqual(expect.objectContaining({ id: 'assistant-1', role: 'assistant' }))
+    expect(prepared.chatOptions.providerOptions).toEqual({
+      claude: { thinking: { type: 'enabled', budgetTokens: 4096 } },
+    })
+    expect(prepared.coreMessages).toContainEqual({
+      role: 'assistant',
+      content: [
+        {
+          type: 'reasoning',
+          text: 'Check the directory first',
+          providerOptions: { anthropic: { signature: 'signature' } },
+        },
+        expect.objectContaining({ type: 'tool-call', toolCallId: 'tool-1' }),
       ],
     })
   })

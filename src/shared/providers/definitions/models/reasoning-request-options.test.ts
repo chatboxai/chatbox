@@ -26,6 +26,10 @@ class TestDeepSeek extends DeepSeek {
   public exposeCallSettings(options: CallChatCompletionOptions) {
     return this.getCallSettings(options)
   }
+
+  public exposeChatModel() {
+    return this.getChatModel({})
+  }
 }
 
 class TestClaude extends Claude {
@@ -213,6 +217,66 @@ describe('reasoning request options', () => {
     expect(requests[0]?.messages).toContainEqual(
       expect.objectContaining({ role: 'assistant', reasoning: 'I need to read the file' })
     )
+  })
+
+  it('sends stored DeepSeek reasoning back as reasoning_content when a tool exchange resumes', async () => {
+    const requests: Array<{ messages?: unknown[] }> = []
+    vi.stubGlobal('fetch', (_input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push(JSON.parse(String(init?.body)))
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            id: 'test',
+            object: 'chat.completion',
+            created: 1,
+            model: 'deepseek-v4-pro',
+            choices: [{ index: 0, message: { role: 'assistant', content: 'Done' }, finish_reason: 'stop' }],
+            usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+          }),
+          { headers: { 'content-type': 'application/json' } }
+        )
+      )
+    })
+    try {
+      const deepseek = new TestDeepSeek(
+        { apiKey: 'test-key', model: reasoningModel('deepseek-v4-pro') },
+        createDependencies()
+      )
+      const storedMessages: Message[] = [
+        { id: 'user-1', role: 'user', contentParts: [{ type: 'text', text: 'Read the attachment' }] },
+        {
+          id: 'assistant-1',
+          role: 'assistant',
+          contentParts: [
+            { type: 'reasoning', text: 'I need to read the file' },
+            {
+              type: 'tool-call',
+              state: 'result',
+              toolCallId: 'call-1',
+              toolName: 'read_file',
+              args: { path: 'input.txt' },
+              result: 'File contents',
+            },
+          ],
+        },
+      ]
+      const messages = await convertToModelMessages(storedMessages, async () => null, {
+        modelSupportVision: false,
+        ...resolveReasoningReplayPolicy(ModelProviderEnum.DeepSeek, { modelId: 'deepseek-v4-pro', apiStyle: 'openai' }),
+      })
+
+      await generateText({ model: deepseek.exposeChatModel(), messages })
+
+      expect(requests[0]?.messages).toContainEqual(
+        expect.objectContaining({
+          role: 'assistant',
+          reasoning_content: 'I need to read the file',
+          tool_calls: [expect.objectContaining({ id: 'call-1' })],
+        })
+      )
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('adds summarized display to Claude thinking requests before fetch', async () => {

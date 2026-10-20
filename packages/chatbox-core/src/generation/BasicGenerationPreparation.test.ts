@@ -1,7 +1,7 @@
 import type { ModelInterface } from '@shared/models/types'
 import '@shared/providers/definitions/ollama'
 import { type Message, ModelProviderEnum, type Session } from '@shared/types'
-import { jsonSchema, tool } from 'ai'
+import { jsonSchema, type ModelMessage, tool } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 import { createDefaultSettings } from '../domain/settings'
 import { BasicGenerationPreparation, type BasicGenerationToolPreparation } from './BasicGenerationPreparation'
@@ -300,4 +300,203 @@ describe('BasicGenerationPreparation', () => {
     )
     expect(reasoning).toEqual(replayed ? [{ type: 'reasoning', text: 'I need to read the file' }] : [])
   })
+
+  it.each([
+    ['custom-openai', 'deepseek-v4-pro', true],
+    [ModelProviderEnum.ChatboxAI, 'deepseek-v4-flash', true],
+    ['opencode-go', 'deepseek-v4-pro', true],
+    ['custom-openai', 'grok-4', false],
+    ['custom-openai', 'mistral-large-latest', false],
+    [ModelProviderEnum.LMStudio, 'qwen3-8b', false],
+  ] as const)(
+    'replays plain-text reasoning through %s %s only for DeepSeek routes: %s',
+    async (provider, modelId, replayed) => {
+      const request = createRequest(createModel({ modelId }))
+      request.settings = { ...request.settings, provider, modelId }
+      insertAssistant(request, [
+        { type: 'reasoning', text: 'Prior private reasoning' },
+        { type: 'text', text: 'Prior answer' },
+      ])
+
+      const prepared = await new BasicGenerationPreparation<TestContext>().prepare(request)
+
+      expect(wireReasoning(prepared.coreMessages)).toEqual(
+        replayed ? [{ type: 'reasoning', text: 'Prior private reasoning' }] : []
+      )
+    }
+  )
+
+  it.each([
+    [
+      'the minting source',
+      'source-a',
+      [
+        {
+          type: 'reasoning',
+          text: '',
+          providerOptions: { openai: { itemId: 'rs_0', reasoningEncryptedContent: 'encrypted' } },
+        },
+      ],
+    ],
+    ['another source', 'source-b', []],
+  ] as const)('replays Responses encrypted reasoning only to %s', async (_label, replaySource, expected) => {
+    const request = createRequest(createModel({ apiStyle: 'openai-responses', replaySource }))
+    insertAssistant(request, [
+      {
+        type: 'reasoning',
+        text: '',
+        protocolOnly: true,
+        providerMetadata: {
+          openai: { itemId: 'rs_0', reasoningEncryptedContent: 'encrypted', chatboxReplaySource: 'source-a' },
+        },
+      },
+      { type: 'reasoning', text: '', protocolOnly: true, providerMetadata: { openai: { itemId: 'rs_1' } } },
+      { type: 'text', text: 'Prior answer' },
+    ])
+
+    const prepared = await new BasicGenerationPreparation<TestContext>().prepare(request)
+
+    expect(wireReasoning(prepared.coreMessages)).toEqual(expected)
+  })
+
+  it('replays Gemini thought signatures on parallel calls and text, and bypasses validation for unsigned calls', async () => {
+    const request = createRequest(createModel({ modelId: 'gemini-3-pro-preview', apiStyle: 'google' }))
+    request.settings = { ...request.settings, provider: ModelProviderEnum.Gemini }
+    insertAssistant(request, [
+      {
+        type: 'tool-call',
+        state: 'result',
+        toolCallId: 'call-1',
+        toolName: 'read_file',
+        args: { path: 'a.txt' },
+        providerMetadata: { google: { thoughtSignature: 'signature-1' } },
+        stepIndex: 0,
+        result: 'A',
+      },
+      {
+        type: 'tool-call',
+        state: 'result',
+        toolCallId: 'call-2',
+        toolName: 'read_file',
+        args: { path: 'b.txt' },
+        stepIndex: 0,
+        result: 'B',
+      },
+      {
+        type: 'tool-call',
+        state: 'result',
+        toolCallId: 'call-3',
+        toolName: 'read_file',
+        args: { path: 'c.txt' },
+        stepIndex: 1,
+        result: 'C',
+      },
+      {
+        type: 'text',
+        text: 'Done',
+        providerMetadata: { google: { thoughtSignature: 'signature-text' } },
+        stepIndex: 2,
+      },
+    ])
+
+    const prepared = await new BasicGenerationPreparation<TestContext>({ prepareTools: readFileTools }).prepare(request)
+
+    const turns = prepared.coreMessages.filter((message) => message.role === 'assistant' || message.role === 'tool')
+    expect(turns.map((message) => message.role)).toEqual(['assistant', 'tool', 'assistant', 'tool', 'assistant'])
+    expect(partOptions(turns[0])).toEqual([{ google: { thoughtSignature: 'signature-1' } }, undefined])
+    expect(partOptions(turns[2])).toEqual([{ google: { thoughtSignature: 'skip_thought_signature_validator' } }])
+    expect(partOptions(turns[4])).toEqual([{ google: { thoughtSignature: 'signature-text' } }])
+  })
+
+  it.each([
+    ['another provider namespace', ModelProviderEnum.Claude, { google: { thoughtSignature: 'gemini-signature' } }],
+    ['the Bedrock Converse route', ModelProviderEnum.Bedrock, { anthropic: { signature: 'signature' } }],
+  ] as const)(
+    'keeps Anthropic-style requests free of reasoning metadata from %s',
+    async (_label, provider, metadata) => {
+      const request = createRequest(createModel({ modelId: 'claude-haiku-4-5', apiStyle: 'anthropic' }))
+      request.settings = { ...request.settings, provider }
+      insertAssistant(request, [
+        { type: 'reasoning', text: 'Foreign thought', providerMetadata: metadata },
+        { type: 'text', text: 'Prior answer' },
+      ])
+
+      const prepared = await new BasicGenerationPreparation<TestContext>().prepare(request)
+
+      expect(wireReasoning(prepared.coreMessages)).toEqual([])
+    }
+  )
+
+  it('keeps thinking on when a resumed multi-step turn opens with signed thinking', async () => {
+    const request = claudeResumeRequest('claude-haiku-4-5', [
+      { type: 'reasoning', text: 'Signed thought', providerMetadata: { anthropic: { signature: 'signature-a' } } },
+      { type: 'tool-call', state: 'result', toolCallId: 'call-1', toolName: 'read_file', args: {}, result: 'A' },
+      { type: 'tool-call', state: 'result', toolCallId: 'call-2', toolName: 'read_file', args: {}, result: 'B' },
+    ])
+
+    const prepared = await new BasicGenerationPreparation<TestContext>({ prepareTools: readFileTools }).prepare(request)
+
+    expect(prepared.chatOptions.providerOptions).toEqual(request.providerOptions)
+    expect(wireReasoning(prepared.coreMessages)).toEqual([
+      { type: 'reasoning', text: 'Signed thought', providerOptions: { anthropic: { signature: 'signature-a' } } },
+    ])
+  })
+
+  it('leaves effort-style Claude thinking untouched on an unsigned resume', async () => {
+    const request = claudeResumeRequest('claude-opus-5', [
+      { type: 'reasoning', text: 'Legacy unsigned thought' },
+      { type: 'tool-call', state: 'result', toolCallId: 'call-1', toolName: 'read_file', args: {}, result: 'A' },
+    ])
+    request.providerOptions = { claude: { effort: 'high' } }
+
+    const prepared = await new BasicGenerationPreparation<TestContext>({ prepareTools: readFileTools }).prepare(request)
+
+    expect(prepared.chatOptions.providerOptions).toEqual({ claude: { effort: 'high' } })
+    expect(wireReasoning(prepared.coreMessages)).toEqual([])
+  })
+
+  it('leaves thinking untouched on a fresh user turn after an unsigned tool history', async () => {
+    const request = claudeResumeRequest('claude-haiku-4-5', [
+      { type: 'reasoning', text: 'Legacy unsigned thought' },
+      { type: 'tool-call', state: 'result', toolCallId: 'call-1', toolName: 'read_file', args: {}, result: 'A' },
+    ])
+    request.messages.splice(3, 0, { id: 'follow-up', role: 'user', contentParts: [{ type: 'text', text: 'Next' }] })
+    request.targetMessageIndex = 4
+
+    const prepared = await new BasicGenerationPreparation<TestContext>({ prepareTools: readFileTools }).prepare(request)
+
+    expect(prepared.chatOptions.providerOptions).toEqual(request.providerOptions)
+    expect(prepared.coreMessages.at(-1)?.role).toBe('user')
+  })
 })
+
+function insertAssistant(request: GenerationPreparationRequest<TestContext>, contentParts: Message['contentParts']) {
+  request.messages.splice(2, 0, { id: 'prior-assistant', role: 'assistant', contentParts })
+  request.targetMessageIndex = 3
+}
+
+function claudeResumeRequest(modelId: string, contentParts: Message['contentParts']) {
+  const request = createRequest(createModel({ modelId, apiStyle: 'anthropic' }))
+  request.settings = { ...request.settings, provider: ModelProviderEnum.Claude, modelId }
+  request.providerOptions = { claude: { thinking: { type: 'enabled', budgetTokens: 4096 } } }
+  insertAssistant(request, contentParts)
+  return request
+}
+
+function readFileTools(): Promise<BasicGenerationToolPreparation> {
+  return Promise.resolve({ tools: { read_file: tool({ inputSchema: jsonSchema({ type: 'object' }) }) } })
+}
+
+function wireReasoning(messages: ModelMessage[]) {
+  return messages.flatMap((message) =>
+    message.role === 'assistant' && Array.isArray(message.content)
+      ? message.content.filter((part) => part.type === 'reasoning')
+      : []
+  )
+}
+
+function partOptions(message: ModelMessage) {
+  return Array.isArray(message.content)
+    ? message.content.map((part) => ('providerOptions' in part ? part.providerOptions : undefined))
+    : []
+}

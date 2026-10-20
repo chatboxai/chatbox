@@ -10,10 +10,16 @@ import type { GenerationPreparationRequest } from './GenerationService'
 type TestContext = { host: 'native' }
 
 function createModel(
-  options: { system?: boolean; vision?: boolean; apiStyle?: ModelInterface['apiStyle']; replaySource?: string } = {}
+  options: {
+    modelId?: string
+    system?: boolean
+    vision?: boolean
+    apiStyle?: ModelInterface['apiStyle']
+    replaySource?: string
+  } = {}
 ): ModelInterface {
   return {
-    modelId: 'test',
+    modelId: options.modelId ?? 'test',
     apiStyle: options.apiStyle ?? 'openai',
     reasoningReplaySource: options.replaySource,
     isSupportSystemMessage: () => options.system !== false,
@@ -145,9 +151,9 @@ describe('BasicGenerationPreparation', () => {
     expect(JSON.stringify(prepared.coreMessages).includes('"type":"tool-call"')).toBe(hasTools)
   })
   it.each([
-    ['openai-responses', true],
-    ['anthropic', false],
-  ] as const)('replays %s reasoning metadata on the portable path: %s', async (apiStyle, replayed) => {
+    ['openai-responses', { openai: { itemId: 'rs_0', reasoningEncryptedContent: 'encrypted' } }],
+    ['anthropic', { anthropic: { signature: 'signature' } }],
+  ] as const)('replays %s signed reasoning metadata on the portable path', async (apiStyle, providerOptions) => {
     const request = createRequest(createModel({ apiStyle, replaySource: 'source-a' }))
     request.messages.splice(2, 0, {
       id: 'prior-answer',
@@ -172,16 +178,52 @@ describe('BasicGenerationPreparation', () => {
     const reasoning = prepared.coreMessages.flatMap((message) =>
       Array.isArray(message.content) ? message.content.filter((part) => part.type === 'reasoning') : []
     )
+    expect(reasoning).toEqual([{ type: 'reasoning', text: '', providerOptions }])
+  })
+  it.each([
+    ['unsigned', { type: 'reasoning', text: 'Legacy unsigned thought' }, { type: 'disabled' }],
+    [
+      'signed',
+      { type: 'reasoning', text: 'Signed thought', providerMetadata: { anthropic: { signature: 'signature-a' } } },
+      { type: 'enabled', budgetTokens: 4096 },
+    ],
+  ] as const)('resumes an Anthropic tool exchange opened by %s thinking', async (_label, reasoningPart, thinking) => {
+    const request = createRequest(createModel({ modelId: 'claude-haiku-4-5', apiStyle: 'anthropic' }))
+    request.settings = { ...request.settings, provider: ModelProviderEnum.Claude, modelId: 'claude-haiku-4-5' }
+    request.providerOptions = { claude: { thinking: { type: 'enabled', budgetTokens: 4096 } } }
+    request.messages.splice(2, 0, {
+      id: 'resumed-tool-call',
+      role: 'assistant',
+      contentParts: [
+        reasoningPart,
+        {
+          type: 'tool-call',
+          state: 'result',
+          toolCallId: 'call-1',
+          toolName: 'read_file',
+          args: { path: 'input.txt' },
+          result: 'File contents',
+        },
+      ],
+    })
+    request.targetMessageIndex = 3
+    const preparation = new BasicGenerationPreparation<TestContext>({
+      prepareTools: async (): Promise<BasicGenerationToolPreparation> => ({
+        tools: { read_file: tool({ inputSchema: jsonSchema({ type: 'object' }) }) },
+      }),
+    })
+
+    const prepared = await preparation.prepare(request)
+
+    expect(prepared.chatOptions.providerOptions?.claude?.thinking).toEqual(thinking)
+    const assistant = prepared.coreMessages.find((message) => message.role === 'assistant')
+    const reasoning = Array.isArray(assistant?.content)
+      ? assistant.content.filter((part) => part.type === 'reasoning')
+      : []
     expect(reasoning).toEqual(
-      replayed
-        ? [
-            {
-              type: 'reasoning',
-              text: '',
-              providerOptions: { openai: { itemId: 'rs_0', reasoningEncryptedContent: 'encrypted' } },
-            },
-          ]
-        : []
+      thinking.type === 'disabled'
+        ? []
+        : [{ type: 'reasoning', text: 'Signed thought', providerOptions: { anthropic: { signature: 'signature-a' } } }]
     )
   })
   it.each([true, false])(

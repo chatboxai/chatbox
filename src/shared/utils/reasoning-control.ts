@@ -556,6 +556,54 @@ export function shouldDisableClaudeThinkingForUnsignedResume(
   return !turnStartsWithSignedThinking(parts)
 }
 
+export interface RequestReasoningReplay {
+  /** Replay options for `convertToModelMessages`. */
+  conversion: ReasoningReplayPolicy
+  /** The request's provider options with any replay-driven override applied. */
+  providerOptions: ProviderOptions | undefined
+}
+
+/**
+ * Request-level reasoning replay for every multi-turn generation path. Combines
+ * the route's replay policy with the Anthropic unsigned-resume rule: when the
+ * resumed turn cannot open with signed thinking, the request turns thinking off
+ * and carries no reasoning history at all.
+ */
+export function resolveRequestReasoningReplay(input: {
+  provider: ModelProvider | undefined
+  model: Pick<ProviderModelInfo, 'modelId' | 'apiStyle'> & { reasoningReplaySource?: string }
+  /**
+   * Last surface prompt message, before synthetic trailing additions such as
+   * time reminders: only a request that resumes an assistant tool exchange is
+   * subject to the Anthropic turn-start rule.
+   */
+  lastPromptMessage: { role: string; contentParts?: MessageContentParts } | undefined
+  providerOptions?: ProviderOptions
+}): RequestReasoningReplay {
+  const { model, providerOptions } = input
+  const policy = resolveReasoningReplayPolicy(
+    input.provider,
+    { modelId: model.modelId, apiStyle: model.apiStyle },
+    model.reasoningReplaySource
+  )
+  const disableClaudeThinking = shouldDisableClaudeThinkingForUnsignedResume(
+    input.lastPromptMessage,
+    // Keyed on the route, not on "signed replay is on": OpenAI Responses also
+    // replays signed metadata but has no turn-start rule, and degrading it here
+    // would drop the encrypted reasoning items this request exists to replay.
+    policy.replayNamespaces.includes('anthropic'),
+    model.modelId
+  )
+  if (!disableClaudeThinking) return { conversion: policy, providerOptions }
+  return {
+    conversion: { ...policy, preserveReasoning: false },
+    providerOptions: {
+      ...providerOptions,
+      claude: { ...providerOptions?.claude, thinking: { type: 'disabled' } },
+    },
+  }
+}
+
 function isWireVisibleToolCall(part: MessageContentParts[number]): boolean {
   return part.type === 'tool-call' && part.state !== 'call' && part.state !== 'paused'
 }

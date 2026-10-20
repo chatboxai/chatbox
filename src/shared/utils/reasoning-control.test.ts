@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { isDeepSeekReasoningModel } from '../models/utils/deepseek'
+import '../providers/definitions/ollama'
 import { ModelProviderEnum, type ProviderModelInfo } from '../types'
 import {
   getLegacyOpenAICompatibleThinkingType,
@@ -14,6 +15,7 @@ import {
   normalizeOpenAIReasoningOptions,
   resolveReasoningProviderOptions,
   resolveReasoningReplayPolicy,
+  resolveRequestReasoningReplay,
   setReasoningProviderOptionsForModel,
   shouldDisableClaudeThinkingForUnsignedResume,
   shouldPreserveDeepSeekReasoning,
@@ -1283,6 +1285,70 @@ describe('reasoning-control', () => {
           'claude-haiku-4-5'
         )
       ).toBe(false)
+    })
+  })
+
+  describe('resolveRequestReasoningReplay', () => {
+    const unsignedResume = {
+      role: 'assistant',
+      contentParts: [
+        { type: 'reasoning' as const, text: 'unsigned plan' },
+        { type: 'tool-call' as const, toolCallId: 't1', toolName: 'run_code', args: {}, state: 'result' as const },
+      ],
+    }
+    const freshTurn = { role: 'user', contentParts: [{ type: 'text' as const, text: 'new question' }] }
+
+    it('turns Claude thinking off and drops replay for an unsigned Anthropic resume', () => {
+      const providerOptions = { claude: { thinking: { type: 'enabled' as const, budgetTokens: 4096 } } }
+      expect(
+        resolveRequestReasoningReplay({
+          provider: ModelProviderEnum.Claude,
+          model: { ...model('claude-haiku-4-5', 'anthropic'), reasoningReplaySource: 'source-a' },
+          lastPromptMessage: unsignedResume,
+          providerOptions,
+        })
+      ).toEqual({
+        conversion: {
+          preserveReasoning: false,
+          signedReasoningOnly: true,
+          replayNamespaces: ['anthropic'],
+          reasoningReplaySource: 'source-a',
+        },
+        providerOptions: { claude: { thinking: { type: 'disabled' } } },
+      })
+      expect(providerOptions.claude.thinking).toEqual({ type: 'enabled', budgetTokens: 4096 })
+    })
+
+    it('keeps the route policy and provider options on a fresh Anthropic turn', () => {
+      const providerOptions = { claude: { thinking: { type: 'enabled' as const, budgetTokens: 4096 } } }
+      const replay = resolveRequestReasoningReplay({
+        provider: ModelProviderEnum.Claude,
+        model: model('claude-haiku-4-5', 'anthropic'),
+        lastPromptMessage: freshTurn,
+        providerOptions,
+      })
+      expect(replay.conversion).toEqual(
+        resolveReasoningReplayPolicy(ModelProviderEnum.Claude, model('claude-haiku-4-5', 'anthropic'))
+      )
+      expect(replay.providerOptions).toBe(providerOptions)
+    })
+
+    it.each([
+      [ModelProviderEnum.OpenAIResponses, model('gpt-5.1', 'openai-responses')],
+      [ModelProviderEnum.DeepSeek, model('deepseek-reasoner', 'openai')],
+      [ModelProviderEnum.Ollama, model('qwen3.5:9b', 'openai')],
+    ] as const)('applies the %s route policy unchanged when resuming a tool exchange', (provider, routeModel) => {
+      const replay = resolveRequestReasoningReplay({
+        provider,
+        model: routeModel,
+        lastPromptMessage: unsignedResume,
+        providerOptions: undefined,
+      })
+      expect(replay).toEqual({
+        conversion: resolveReasoningReplayPolicy(provider, routeModel),
+        providerOptions: undefined,
+      })
+      expect(replay.conversion.preserveReasoning).toBe('all-turns')
     })
   })
 })

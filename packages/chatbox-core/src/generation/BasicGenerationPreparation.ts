@@ -63,16 +63,16 @@ export class BasicGenerationPreparation<TContext> implements GenerationPreparati
   constructor(private readonly options: BasicGenerationPreparationOptions<TContext> = {}) {}
 
   async prepare(request: GenerationPreparationRequest<TContext>) {
-    const attachmentPolicy: AttachmentPolicy = {
-      ...this.options.attachmentPolicy,
-      modelSupportToolUseForFile: false,
-      sandboxMode: false,
-    }
     const contextMessages = selectMessagesBeforeTarget(
       request.messages,
       request.targetMessageIndex,
       request.preserveLastPromptMessageToolCalls
     )
+    const attachmentPolicy: AttachmentPolicy = {
+      ...this.options.attachmentPolicy,
+      modelSupportToolUseForFile: false,
+      sandboxMode: false,
+    }
     let promptMessages = await buildContext(contextMessages, {
       attachmentResolver: request.attachments,
       compactionPoints: request.compactionPoints,

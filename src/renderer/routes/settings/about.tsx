@@ -42,35 +42,10 @@ export function RouteComponent() {
 
   return (
     <SettingsPage title={t('About & Updates')} description={t('Version, updates and startup behavior.')}>
-      <SettingsSection>
-        <SettingRow
-          settingId="version"
-          label={
-            <Flex align="center" gap="sm">
-              <Image src={iconPNG} w={32} h={32} radius="md" />
-              <span>Chatbox{hasVersion ? ` ${version.version}` : ''}</span>
-            </Flex>
-          }
-          control={<UpdateSection language={language} needCheckUpdate={version.needCheckUpdate} />}
-        />
-        <SettingRow
-          settingId="about-chatbox"
-          label={t('About Chatbox')}
-          control={
-            <Button
-              // The app router, not the settings one: settings can be open as an overlay whose
-              // own router has no About page.
-              onClick={() => void router.navigate({ to: '/about' })}
-              variant="subtle"
-              color="chatbox-gray"
-              size="compact-sm"
-              rightSection={<ScalableIcon icon={IconChevronRight} size={16} />}
-            >
-              {t('View')}
-            </Button>
-          }
-        />
-      </SettingsSection>
+      <div className="flex flex-col gap-md">
+        <AppVersionHeader version={version.version} />
+        <UpdateStatusCard language={language} needCheckUpdate={version.needCheckUpdate} />
+      </div>
       {platform.type === 'desktop' && (
         <SettingsSection title={t('Startup & updates')}>
           {/* biome-ignore lint/nursery/useUniqueElementIds: Setting ids are stable settings-search anchors. */}
@@ -148,7 +123,7 @@ export function RouteComponent() {
           )}
         </SettingsSection>
       ) : (
-        <SettingsSection title={t('Community')}>
+        <SettingsSection title={t('Community')} bare>
           <SimpleGrid cols={{ base: 1, xs: 3 }} spacing="xs">
             <CommunityCard
               icon={<BrandGithub className="h-4 w-4" />}
@@ -284,7 +259,7 @@ const CommunityCard = forwardRef<HTMLButtonElement, CommunityCardProps>(
       ref={ref}
       {...props}
       onClick={onClick}
-      className="flex min-w-0 flex-col gap-0.5 rounded-lg border border-solid border-chatbox-border-primary bg-chatbox-background-primary px-sm py-xs text-left transition-colors hover:bg-chatbox-background-secondary"
+      className="flex min-w-0 flex-col gap-0.5 rounded-lg border border-solid border-chatbox-border-primary bg-chatbox-background-raised px-sm py-xs text-left transition-colors hover:bg-chatbox-background-secondary"
     >
       <Flex align="center" gap={6}>
         {icon}

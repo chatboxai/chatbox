@@ -317,7 +317,9 @@ function Root() {
     let pageName: string | undefined
 
     // 桌面端 settings 以 modal 方式打开，pathname 不变，通过 search.settings 控制
-    if (settingsSearch) {
+    if (settingsSearch?.startsWith('/settings/about') || pathname.startsWith('/settings/about')) {
+      pageName = JK_PAGE_NAMES.ABOUT_PAGE
+    } else if (settingsSearch) {
       pageName = JK_PAGE_NAMES.SETTING_PAGE
     } else if (pathname === '/' || pathname.startsWith('/session/')) {
       pageName = JK_PAGE_NAMES.CHAT_PAGE
@@ -329,8 +331,6 @@ function Root() {
       pageName = JK_PAGE_NAMES.SETTING_PAGE
     } else if (pathname.startsWith('/guide')) {
       pageName = JK_PAGE_NAMES.HELP_PAGE
-    } else if (pathname === '/about') {
-      pageName = JK_PAGE_NAMES.ABOUT_PAGE
     }
 
     if (!pageName || !shouldTrackPageView) return

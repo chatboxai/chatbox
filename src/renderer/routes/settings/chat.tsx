@@ -14,6 +14,7 @@ import {
   useSettingsDensity,
 } from '@/components/settings/SettingsLayout'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { useUIStore } from '@/stores/uiStore'
 import { getMessageMetaUpdate, getSelectedMessageMeta, MESSAGE_META_OPTIONS } from './-messageMeta'
 
 export const Route = createFileRoute('/settings/chat')({
@@ -28,6 +29,8 @@ export function RouteComponent() {
   const { t } = useTranslation()
   const { setSettings, ...settings } = useSettingsStore((state) => state)
   const density = useSettingsDensity()
+  const showCopilotsInNewSession = useUIStore((s) => s.showCopilotsInNewSession)
+  const setShowCopilotsInNewSession = useUIStore((s) => s.setShowCopilotsInNewSession)
   const temperatureControl = (fieldId?: string) => (
     <SamplingParamControl
       inputId={fieldId}
@@ -150,6 +153,12 @@ export function RouteComponent() {
           description={t('Show replies as they are written')}
           checked={settings.stream ?? true}
           onChange={(checked) => setSettings({ stream: checked })}
+        />
+        <SettingSwitchRow
+          settingId="show-copilots"
+          label={t('Show My Copilots in New Conversations')}
+          checked={showCopilotsInNewSession}
+          onChange={setShowCopilotsInNewSession}
         />
       </SettingsSection>
 

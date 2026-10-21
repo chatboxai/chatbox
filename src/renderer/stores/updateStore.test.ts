@@ -113,46 +113,6 @@ describe('updateStore', () => {
     })
   })
 
-  describe('up-to-date auto-reset to idle', () => {
-    beforeEach(() => {
-      vi.useFakeTimers()
-    })
-
-    afterEach(() => {
-      vi.useRealTimers()
-    })
-
-    it('resets to idle after 3 seconds when status is still up-to-date', () => {
-      useUpdateStore.setState({ status: 'up-to-date' })
-
-      // Simulate the timeout logic from initUpdateListeners
-      setTimeout(() => {
-        if (useUpdateStore.getState().status === 'up-to-date') {
-          useUpdateStore.setState({ status: 'idle' })
-        }
-      }, 3_000)
-
-      expect(useUpdateStore.getState().status).toBe('up-to-date')
-      vi.advanceTimersByTime(3_000)
-      expect(useUpdateStore.getState().status).toBe('idle')
-    })
-
-    it('does not reset if status changed before timeout', () => {
-      useUpdateStore.setState({ status: 'up-to-date' })
-
-      setTimeout(() => {
-        if (useUpdateStore.getState().status === 'up-to-date') {
-          useUpdateStore.setState({ status: 'idle' })
-        }
-      }, 3_000)
-
-      // User triggers a new check before timeout
-      useUpdateStore.setState({ status: 'checking' })
-      vi.advanceTimersByTime(3_000)
-      expect(useUpdateStore.getState().status).toBe('checking')
-    })
-  })
-
   describe('progress dedup', () => {
     it('skips update when progress unchanged and already downloading', () => {
       useUpdateStore.setState({ status: 'downloading', progress: 42 })

@@ -2,7 +2,7 @@ import { AbortController as ReactNativeAbortController, AbortSignal as ReactNati
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BlobStoragePort, ImageGenerationStoragePort } from '../../ports'
 import type { ImageGeneration } from '../../types'
-import { ImageGenerationService } from './ImageGenerationService'
+import { canResumeImageGeneration, ImageGenerationService } from './ImageGenerationService'
 import type { GenerateImageParams, ImageGenerationServiceOptions, ImageGenerationTaskResponse } from './types'
 
 function deferred<T>() {

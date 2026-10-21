@@ -156,6 +156,7 @@ export const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
   { page: 'chat', id: 'temperature', label: 'Temperature' },
   { page: 'chat', id: 'top-p', label: 'Top P' },
   { page: 'chat', id: 'stream', label: 'Stream output' },
+  { page: 'chat', id: 'show-copilots', label: 'Show My Copilots in New Conversations' },
   { page: 'chat', id: 'message-layout', label: 'Message layout' },
   { page: 'chat', id: 'message-meta', label: 'Message info' },
   { page: 'chat', id: 'message-meta', label: 'Model name' },

@@ -1,6 +1,6 @@
 export const MAX_REFERENCE_IMAGES = 14
 
-export const HISTORY_PANEL_WIDTH = 170
+export const HISTORY_PANEL_WIDTH = 200
 
 export { getRatioOptionsForModel } from '@shared/providers/definitions/image-models'
 

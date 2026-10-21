@@ -169,13 +169,15 @@ export function useReferenceImageDraft() {
         }
         await removeBlobs(unowned)
       },
+      /**
+       * Reports whether the composer still shows what was submitted. The references stay with the
+       * prompt, now owned by the record, so changing a few words and sending again keeps them.
+       */
       complete() {
-        if (!committed || !draft.current.mounted || draft.current.revision !== revision) return false
-        void clear()
-        return true
+        return committed && draft.current.mounted && draft.current.revision === revision
       },
     }
-  }, [clear, removeBlobs])
+  }, [removeBlobs])
 
   return { images, upload, addReference, removeReference, replace, clear, beginSubmission }
 }

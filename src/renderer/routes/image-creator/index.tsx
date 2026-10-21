@@ -1,3 +1,4 @@
+import { canResumeImageGeneration } from '@chatbox/core/application/image-generation'
 import NiceModal from '@ebay/nice-modal-react'
 import {
   ActionIcon,
@@ -18,28 +19,34 @@ import { ModelProviderEnum } from '@shared/types'
 import {
   IconArrowUp,
   IconAspectRatio,
-  IconChevronRight,
+  IconChevronDown,
   IconHistory,
-  IconPhoto,
+  IconLayoutSidebarRight,
+  IconPhotoPlus,
   IconPlus,
   IconSparkles,
 } from '@tabler/icons-react'
 import { createFileRoute } from '@tanstack/react-router'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { JK_PAGE_NAMES } from '@/analytics/jk-events'
 import { ChatboxWelcomeCard } from '@/components/common/ChatboxWelcomeCard'
-import errorNoticeClasses from '@/components/common/ErrorNotice.module.css'
+import { ICON_SIZE, ICON_STROKE_WIDTH, IconButton } from '@/components/common/IconButton'
+import { ScalableIcon } from '@/components/common/ScalableIcon'
 import { ImageModelSelect } from '@/components/ImageModelSelect'
-import { SEND_BUTTON_BLOCKED_CLASS } from '@/components/InputBox/inputSurface'
+import {
+  INPUT_SURFACE_CLASS_NAME,
+  INPUT_SURFACE_STYLE,
+  SEND_BUTTON_BLOCKED_CLASS,
+} from '@/components/InputBox/inputSurface'
 import Page from '@/components/layout/Page'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { type ImageModelGroup, useImageModelGroups } from '@/hooks/useImageModelGroups'
 import { useProviders } from '@/hooks/useProviders'
 import { useIsSmallScreen } from '@/hooks/useScreenChange'
 import useVersion from '@/hooks/useVersion'
 import { getLogger } from '@/lib/utils'
 import { resumeImageGenerationWithFollowUp } from '@/packages/chatbox-cli/image-task-follow-up'
-import imageFailurePlaceholder from '@/static/images/errors/img-fail-placeholder.png'
 import { useAuthInfoStore } from '@/stores/authInfoStore'
 import { cancelGeneration, createAndGenerate, retryGeneration } from '@/stores/imageGenerationActions'
 import {
@@ -74,6 +81,7 @@ import {
 import { PromptDisplay } from './-components/PromptDisplay'
 import { ReferenceImagesPreview } from './-components/ReferenceImagesPreview'
 import { LoadingShimmer } from './-components/Shimmer'
+import { restoreRecordDraft } from './-hooks/recordDraft'
 import { useReferenceImageDraft } from './-hooks/useReferenceImageDraft'
 
 const log = getLogger('image-creator')
@@ -97,7 +105,8 @@ interface InputToolbarProps {
   onRatioSelect: (ratio: string) => void
   onModelSelect: (provider: string, model: string) => void
   onAddReference: () => void
-  onNewCreation: () => void
+  /** The send button, at the end of the row as in the chat composer. */
+  trailing: ReactNode
 }
 
 const ACTION_LABELS_MIN_TOOLBAR_REM = 26
@@ -113,7 +122,7 @@ function InputToolbar({
   onRatioSelect,
   onModelSelect,
   onAddReference,
-  onNewCreation,
+  trailing,
 }: InputToolbarProps) {
   const { t } = useTranslation()
   const { ref: toolbarRef, width: toolbarWidth } = useElementSize()
@@ -219,7 +228,9 @@ function InputToolbar({
             {t('New Creation')}
           </Button>
         )}
-      </Flex>
+      </UnstyledButton>
+
+      <div className="ml-auto flex-none">{trailing}</div>
     </Flex>
   )
 }
@@ -260,7 +271,7 @@ function ImageCreatorPage() {
     beginSubmission,
   } = useReferenceImageDraft()
   const picture = useLastUsedModelStore((state) => state.picture)
-  const [showHistory, setShowHistory] = useState(true)
+  const [showHistory, setShowHistory] = useState(false)
   const [showMobileHistory, setShowMobileHistory] = useState(false)
   const selection = resolveImageModelSelection(
     imageModelGroups,
@@ -301,6 +312,12 @@ function ImageCreatorPage() {
     return historyData?.pages.flatMap((page) => page.items) ?? []
   }, [historyData])
 
+  const hadHistory = useRef(false)
+  useEffect(() => {
+    if (historyCache.length > 0 && !hadHistory.current) setShowHistory(true)
+    hadHistory.current = historyCache.length > 0
+  }, [historyCache.length])
+
   const isCurrentlyGenerating = currentGeneratingId !== null
 
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -323,17 +340,25 @@ function ImageCreatorPage() {
     [imageModelGroups]
   )
 
+  /** Checks shared by every way of starting a generation; shows why when it cannot start. */
+  const canGenerate = useCallback(
+    (provider: string, modelId: string | undefined) => {
+      if (!modelId) {
+        toastActions.add(t('Please select a model'))
+        return false
+      }
+      if (provider === ModelProviderEnum.ChatboxAI && !settingsStore.getState().licenseKey) {
+        toastActions.add(t('Please log in to Chatbox AI first'))
+        return false
+      }
+      return true
+    },
+    [t]
+  )
+
   const handleSubmit = useCallback(async () => {
     if (!prompt.trim() || isCurrentlyGenerating) return
-    if (!selectedModel) {
-      toastActions.add(t('Please select a model'))
-      return
-    }
-
-    if (selectedProvider === ModelProviderEnum.ChatboxAI && !settingsStore.getState().licenseKey) {
-      toastActions.add(t('Please log in to Chatbox AI first'))
-      return
-    }
+    if (!canGenerate(selectedProvider, selectedModel)) return
 
     try {
       const submission = beginSubmission()
@@ -353,42 +378,36 @@ function ImageCreatorPage() {
         await submission.rollback()
         throw error
       }
-      if (submission.complete()) setPrompt('')
+      if (submission.complete()) textareaRef.current?.select()
     } catch (error) {
       log.error('Failed to generate image:', error)
     }
-  }, [prompt, beginSubmission, selectedProvider, selectedModel, selectedRatio, isCurrentlyGenerating, t])
+  }, [prompt, beginSubmission, selectedProvider, selectedModel, selectedRatio, isCurrentlyGenerating, canGenerate])
 
-  const handleQuickPromptSubmit = useCallback(
-    async (quickPrompt: string) => {
+  /** Runs the record's request again as a new record, with its original model, ratio and references. */
+  const handleRegenerate = useCallback(
+    async (record: ImageGeneration) => {
       if (isCurrentlyGenerating) return
-      if (!selectedModel) {
-        toastActions.add(t('Please select a model'))
-        return
-      }
-
-      if (selectedProvider === ModelProviderEnum.ChatboxAI && !settingsStore.getState().licenseKey) {
-        toastActions.add(t('Please log in to Chatbox AI first'))
-        return
-      }
-
+      if (!canGenerate(record.model.provider, record.model.modelId)) return
       try {
         await createAndGenerate({
-          prompt: quickPrompt,
-          referenceImages: [],
-          model: {
-            provider: selectedProvider,
-            modelId: selectedModel,
-          },
-          imageGenerateNum: 1,
-          aspectRatio: 'auto',
+          prompt: record.prompt,
+          referenceImages: record.referenceImages,
+          model: record.model,
+          imageGenerateNum: record.imageGenerateNum,
+          aspectRatio: record.aspectRatio,
         })
       } catch (error) {
-        log.error('Failed to generate image:', error)
+        log.error('Failed to regenerate image:', error)
       }
     },
-    [selectedProvider, selectedModel, isCurrentlyGenerating, t]
+    [isCurrentlyGenerating, canGenerate]
   )
+
+  const handleQuickPromptSubmit = useCallback((quickPrompt: string) => {
+    setPrompt(quickPrompt)
+    textareaRef.current?.focus()
+  }, [])
 
   const handleReportGeneratedImage = useCallback(async (record: ImageGeneration) => {
     const contentId = [
@@ -407,9 +426,15 @@ function ImageCreatorPage() {
   const handleHistoryClick = useCallback(
     async (record: ImageGeneration) => {
       imageGenerationStore.getState().setCurrentRecordId(record.id)
-      setPrompt(record.prompt)
+      await restoreRecordDraft(record, { setPrompt, replaceReferenceImages })
+    },
+    [replaceReferenceImages]
+  )
 
-      await replaceReferenceImages(record.referenceImages.map((key) => ({ storageKey: key })))
+  const handleEditPrompt = useCallback(
+    async (record: ImageGeneration) => {
+      textareaRef.current?.focus()
+      await restoreRecordDraft(record, { setPrompt, replaceReferenceImages })
     },
     [replaceReferenceImages]
   )
@@ -455,26 +480,47 @@ function ImageCreatorPage() {
   )
 
   const headerRight = isSmallScreen ? (
-    <ActionIcon
-      variant="subtle"
-      color="gray"
-      size="md"
-      radius="lg"
-      onClick={() => setShowMobileHistory(true)}
-      className="controls"
-    >
-      <IconHistory size={20} />
-    </ActionIcon>
+    <Flex align="center" className="controls">
+      <IconButton
+        icon={IconHistory}
+        size="lg"
+        iconSize={ICON_SIZE.touch}
+        aria-label={t('History')}
+        onClick={() => setShowMobileHistory(true)}
+      />
+      <IconButton
+        icon={IconPlus}
+        size="lg"
+        iconSize={ICON_SIZE.touch}
+        aria-label={t('New')}
+        onClick={handleNewCreation}
+      />
+    </Flex>
   ) : (
-    <UnstyledButton
-      onClick={() => setShowHistory(!showHistory)}
-      className={`controls flex items-center gap-1.5 px-3 py-1.5 rounded-lg ${showHistory ? 'bg-[var(--chatbox-background-tertiary)]' : 'bg-[var(--chatbox-background-secondary)]'}`}
-    >
-      <IconHistory size={18} className="text-[var(--chatbox-tint-secondary)]" />
-      <Text size="sm" className="text-[var(--chatbox-tint-secondary)]">
-        {t('History')}
-      </Text>
-    </UnstyledButton>
+    <Flex align="center" gap="xxs" className="controls">
+      <Button
+        variant="subtle"
+        color="chatbox-secondary"
+        size="xs"
+        fw={400}
+        leftSection={<ScalableIcon icon={IconPlus} size={ICON_SIZE.inline} strokeWidth={ICON_STROKE_WIDTH} />}
+        onClick={handleNewCreation}
+      >
+        {t('New')}
+      </Button>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <IconButton
+            icon={IconLayoutSidebarRight}
+            aria-label={t('History')}
+            aria-pressed={showHistory}
+            variant={showHistory ? 'light' : 'subtle'}
+            onClick={() => setShowHistory(!showHistory)}
+          />
+        </TooltipTrigger>
+        <TooltipContent>{t('History')}</TooltipContent>
+      </Tooltip>
+    </Flex>
   )
 
   return (
@@ -484,7 +530,7 @@ function ImageCreatorPage() {
         <Flex direction="column" flex={1} h="100%" className="overflow-hidden relative">
           {/* Results Area */}
           <ScrollArea flex={1} type="auto" offsetScrollbars={!isSmallScreen}>
-            <Box maw={900} mx="auto" py="xl" px="md" className="min-h-full">
+            <Box maw={800} mx="auto" py="xl" px="md" className="min-h-full">
               {!currentRecord && <EmptyState onPromptSelect={handleQuickPromptSubmit} />}
 
               {currentRecord && (
@@ -493,10 +539,18 @@ function ImageCreatorPage() {
                     <LoadingShimmer />
                   )}
 
-                  {currentRecord.status === 'error' && currentRecord.generatedImages.length === 0 && (
-                    <div className={errorNoticeClasses.placeholder}>
-                      <img src={imageFailurePlaceholder} alt="" />
-                    </div>
+                  {currentRecord.status === 'error' && (
+                    <ImageGenerationErrorTips
+                      record={currentRecord}
+                      onRetry={() => void retryGeneration(currentRecord.id)}
+                      onEdit={() => void handleEditPrompt(currentRecord)}
+                      onResume={
+                        canResumeImageGeneration(currentRecord)
+                          ? () => void resumeImageGenerationWithFollowUp(currentRecord.id)
+                          : undefined
+                      }
+                      isRetrying={isCurrentlyGenerating}
+                    />
                   )}
 
                   {currentRecord.generatedImages.length > 0 && (
@@ -514,23 +568,25 @@ function ImageCreatorPage() {
                     prompt={currentRecord.prompt}
                     modelDisplayName={getImageModelDisplayName(currentRecord.model)}
                     referenceImageCount={currentRecord.referenceImages.length}
+                    aspectRatio={currentRecord.aspectRatio}
+                    onRegenerate={
+                      currentRecord.status === 'done' ? () => void handleRegenerate(currentRecord) : undefined
+                    }
+                    disabled={isCurrentlyGenerating}
                   />
 
-                  {currentRecord.status !== 'done' && currentRecord.taskId && !isCurrentlyGenerating && (
-                    <Flex justify="center" w="100%">
-                      <Button variant="light" onClick={() => void resumeImageGenerationWithFollowUp(currentRecord.id)}>
-                        {t('Resume Generation')}
-                      </Button>
-                    </Flex>
-                  )}
-
-                  {currentRecord.status === 'error' && (
-                    <ImageGenerationErrorTips
-                      record={currentRecord}
-                      onRetry={() => void retryGeneration(currentRecord.id)}
-                      isRetrying={isCurrentlyGenerating}
-                    />
-                  )}
+                  {(currentRecord.status === 'pending' || currentRecord.status === 'generating') &&
+                    currentRecord.taskId &&
+                    !isCurrentlyGenerating && (
+                      <Flex justify="center" w="100%">
+                        <Button
+                          variant="light"
+                          onClick={() => void resumeImageGenerationWithFollowUp(currentRecord.id)}
+                        >
+                          {t('Resume Generation')}
+                        </Button>
+                      </Flex>
+                    )}
                 </Stack>
               )}
             </Box>
@@ -558,69 +614,49 @@ function ImageCreatorPage() {
                 onChange={(e) => handleImageUpload(e.target.files)}
               />
 
-              <Box
-                className="rounded-lg bg-[var(--chatbox-background-secondary)] px-3 py-2"
-                style={{ border: '1px solid var(--chatbox-border-primary)' }}
-              >
+              <Box className={INPUT_SURFACE_CLASS_NAME} style={INPUT_SURFACE_STYLE}>
                 <Stack gap="xs">
-                  {/* Input Row */}
-                  <Flex align="flex-end" gap={4}>
-                    <Textarea
-                      ref={textareaRef}
-                      placeholder={t('Describe the image you want to create...') || ''}
-                      value={prompt}
-                      onChange={(e) => setPrompt(e.target.value)}
-                      onPaste={(e) => {
-                        const items = Array.from(e.clipboardData.items)
-                        const images = items
-                          .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
-                          .map((item) => item.getAsFile())
-                          .filter((file): file is File => file !== null)
-                        if (images.length === 0) return
+                  <Textarea
+                    ref={textareaRef}
+                    placeholder={t('Describe the image you want to create...') || ''}
+                    value={prompt}
+                    onChange={(e) => setPrompt(e.target.value)}
+                    onPaste={(e) => {
+                      const items = Array.from(e.clipboardData.items)
+                      const images = items
+                        .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+                        .map((item) => item.getAsFile())
+                        .filter((file): file is File => file !== null)
+                      if (images.length === 0) return
 
-                        if (!items.some((item) => item.kind === 'string' && item.type === 'text/plain')) {
-                          e.preventDefault()
-                        }
-                        handleImageUpload(images)
-                      }}
-                      minRows={2}
-                      maxRows={6}
-                      autosize
-                      size="sm"
-                      className="flex-1"
-                      styles={{
-                        root: { flex: 1 },
-                        wrapper: { flex: 1 },
-                        input: {
-                          border: 'none',
-                          backgroundColor: 'transparent',
-                          paddingLeft: 8,
-                          paddingRight: 8,
-                          '&:focus': { border: 'none', boxShadow: 'none' },
-                        },
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !e.shiftKey) {
-                          e.preventDefault()
-                          void handleSubmit()
-                        }
-                      }}
-                    />
-
-                    {/* Send / Stop Button */}
-                    <ActionIcon
-                      size={32}
-                      variant="filled"
-                      color={isCurrentlyGenerating ? 'dark' : 'chatbox-brand'}
-                      radius="xl"
-                      onClick={isCurrentlyGenerating ? cancelGeneration : handleSubmit}
-                      disabled={(!prompt.trim() || !selectedModel) && !isCurrentlyGenerating}
-                      className={`shrink-0 mb-1 ${(!prompt.trim() || !selectedModel) && !isCurrentlyGenerating ? SEND_BUTTON_BLOCKED_CLASS : ''}`}
-                      style={{ cursor: isCurrentlyGenerating ? 'pointer' : undefined }}
-                    >
-                      {isCurrentlyGenerating ? <Loader size={16} color="white" /> : <IconArrowUp size={16} />}
-                    </ActionIcon>
-                  </Flex>
+                      if (!items.some((item) => item.kind === 'string' && item.type === 'text/plain')) {
+                        e.preventDefault()
+                      }
+                      handleImageUpload(images)
+                    }}
+                    minRows={2}
+                    maxRows={6}
+                    autosize
+                    size="sm"
+                    className="flex-1"
+                    styles={{
+                      root: { flex: 1 },
+                      wrapper: { flex: 1 },
+                      input: {
+                        border: 'none',
+                        backgroundColor: 'transparent',
+                        paddingLeft: 8,
+                        paddingRight: 8,
+                        '&:focus': { border: 'none', boxShadow: 'none' },
+                      },
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault()
+                        void handleSubmit()
+                      }
+                    }}
+                  />
 
                   {/* Toolbar Row */}
                   <InputToolbar
@@ -634,7 +670,20 @@ function ImageCreatorPage() {
                     onRatioSelect={setSelectedRatio}
                     onModelSelect={handleModelSelect}
                     onAddReference={() => fileInputRef.current?.click()}
-                    onNewCreation={handleNewCreation}
+                    trailing={
+                      <ActionIcon
+                        size={32}
+                        variant="filled"
+                        color={isCurrentlyGenerating ? 'dark' : 'chatbox-brand'}
+                        radius="xl"
+                        onClick={isCurrentlyGenerating ? cancelGeneration : handleSubmit}
+                        disabled={(!prompt.trim() || !selectedModel) && !isCurrentlyGenerating}
+                        className={`shrink-0 ${(!prompt.trim() || !selectedModel) && !isCurrentlyGenerating ? SEND_BUTTON_BLOCKED_CLASS : ''}`}
+                        style={{ cursor: isCurrentlyGenerating ? 'pointer' : undefined }}
+                      >
+                        {isCurrentlyGenerating ? <Loader size={16} color="white" /> : <IconArrowUp size={16} />}
+                      </ActionIcon>
+                    }
                   />
                 </Stack>
               </Box>
@@ -659,8 +708,6 @@ function ImageCreatorPage() {
             isFetchingNextPage={isFetchingNextPage}
             onItemClick={handleHistoryClick}
             onLoadMore={handleLoadMoreHistory}
-            onNewCreation={handleNewCreation}
-            onClose={() => setShowHistory(false)}
             onDelete={handleDelete}
           />
         )}
@@ -679,7 +726,6 @@ function ImageCreatorPage() {
               isFetchingNextPage={isFetchingNextPage}
               onItemClick={handleHistoryClick}
               onLoadMore={handleLoadMoreHistory}
-              onNewCreation={handleNewCreation}
               onDelete={handleDelete}
             />
 

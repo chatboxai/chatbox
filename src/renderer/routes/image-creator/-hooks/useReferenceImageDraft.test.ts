@@ -106,7 +106,7 @@ describe('reference image draft ownership', () => {
     await waitFor(() => expect(mocks.remove).toHaveBeenCalledWith(mocks.set.mock.calls[0][0]))
   })
 
-  it('preserves record-owned references and passes their unique parent IDs to submissions', () => {
+  it('keeps submitted references in the composer and passes their unique parent IDs', () => {
     const { result } = renderHook(() => useReferenceImageDraft())
     act(() => {
       result.current.addReference('output-a', 'parent')
@@ -117,7 +117,7 @@ describe('reference image draft ownership', () => {
     expect(submission.parentIds).toEqual(['parent'])
     submission.commit()
     act(() => expect(submission.complete()).toBe(true))
-    expect(result.current.images).toEqual([])
+    expect(result.current.images.map((image) => image.storageKey)).toEqual(['output-a', 'output-b'])
     expect(mocks.remove).not.toHaveBeenCalled()
   })
 })

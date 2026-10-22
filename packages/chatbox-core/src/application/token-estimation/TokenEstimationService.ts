@@ -107,17 +107,6 @@ function estimateMessageImmediately(message: Message, tokenizerType: TokenizerTy
   }
 }
 
-function mergeBreakdowns(messages: Message[], tokenizerType: TokenizerType): TokenBreakdown {
-  const result = emptyBreakdown()
-  for (const message of messages) {
-    const next = estimateMessageImmediately(message, tokenizerType)
-    result.text += next.text
-    result.attachments += next.attachments
-    result.toolCalls += next.toolCalls
-  }
-  return result
-}
-
 function mergeExactBreakdowns(breakdowns: readonly TokenBreakdown[]): TokenBreakdown {
   const result = emptyBreakdown()
   for (const breakdown of breakdowns) {
@@ -470,10 +459,6 @@ export class TokenEstimationService {
         this.historyAggregates.delete(this.historyAggregates.keys().next().value!)
     }
     return result(false)
-  }
-
-  estimateMessagesTokens(messages: Message[], model?: TokenEstimationModel): number {
-    return totalBreakdown(mergeBreakdowns(messages, getTokenizerType(model)))
   }
 
   private async estimateDraftMessages(

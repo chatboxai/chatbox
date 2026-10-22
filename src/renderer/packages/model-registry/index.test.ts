@@ -54,11 +54,10 @@ describe('provider-aware model-registry lookups', () => {
   })
 
   it('prefers the selected provider registry when model ids overlap', async () => {
-    const { getModelContextWindow, getModelContextWindowSync } = await import('./index')
+    const { getModelContextWindowSync } = await import('./index')
 
     expect(getModelContextWindowSync(openai('gpt-4o'))).toBe(400_000)
     expect(getModelContextWindowSync(copilot('gpt-4o'))).toBe(128_000)
-    await expect(getModelContextWindow(copilot('gpt-4o'))).resolves.toBe(128_000)
     expect(requestUnknownModelRegistryRefresh).not.toHaveBeenCalled()
   })
 
@@ -94,24 +93,5 @@ describe('provider-aware model-registry lookups', () => {
 
     expect(getModelContextWindowSync(openai('brand-new-model'))).toBeNull()
     expect(requestUnknownModelRegistryRefresh).toHaveBeenCalledTimes(1)
-  })
-
-  it('awaits the unknown-model refresh before resolving an async miss', async () => {
-    let released = false
-    requestUnknownModelRegistryRefresh.mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          queueMicrotask(() => {
-            released = true
-            resolve(registry)
-          })
-        })
-    )
-
-    const { getModelContextWindow } = await import('./index')
-    const pending = getModelContextWindow(openai('brand-new-model'))
-    expect(released).toBe(false)
-    await expect(pending).resolves.toBeNull()
-    expect(released).toBe(true)
   })
 })

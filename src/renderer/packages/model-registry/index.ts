@@ -55,28 +55,9 @@ export function getModelContextWindowSync(query: ContextWindowQuery): number | n
   return result ?? null
 }
 
-/** The known context window for a model, waiting for a models.dev refresh on a catalog miss. */
-export async function getModelContextWindow(query: ContextWindowQuery): Promise<number | null> {
-  const current = findModelContextWindow(query, await getRegistry())
-  if (current !== undefined) return current
-  const refreshed = catalogCanResolve(query) ? requestUnknownModelRegistryRefresh() : null
-  if (!refreshed) return null
-  return findModelContextWindow(query, await refreshed) ?? null
-}
-
 /** The context window to budget a request against, using the shared fallback when none is known. */
 export function resolveModelContextWindowSync(query: ContextWindowQuery): number {
   return getModelContextWindowSync(query) ?? FALLBACK_CONTEXT_WINDOW_TOKENS
-}
-
-/**
- * Prefetch model context data in the background.
- * Backward-compatible with the old model-context module.
- */
-export function prefetchModelContextData(): void {
-  prefetchModelRegistry().catch((error: unknown) => {
-    console.error('[model-registry] Prefetch failed:', error)
-  })
 }
 
 export function useModelRegistryVersion(): number {

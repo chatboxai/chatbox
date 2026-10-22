@@ -111,10 +111,6 @@ export function isCompactionInProgress(sessionId: string): boolean {
   return compactionService.isInProgress(sessionId)
 }
 
-export function needsCompaction(sessionId: string): Promise<boolean> {
-  return compactionService.needsCompaction(sessionId)
-}
-
 export function recordRequestOverhead(sessionId: string, overhead: RequestOverheadTokens): void {
   compactionService.recordRequestOverhead(sessionId, overhead)
 }

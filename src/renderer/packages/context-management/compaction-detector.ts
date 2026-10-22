@@ -1,5 +1,4 @@
 import type { Settings } from '@shared/types'
-import { FALLBACK_CONTEXT_WINDOW_TOKENS } from '@shared/model-registry/context-window'
 import { resolveModelContextWindowSync } from '../model-registry'
 
 import {

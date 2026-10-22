@@ -1,4 +1,4 @@
-import { isRetryableToolCallStep } from '@chatbox/core/generation'
+import { findLastRetryableToolCallPart } from '@chatbox/core/generation'
 import {
   getSessionActionGate,
   IDLE_SESSION_LOCK_STATE,
@@ -377,18 +377,7 @@ const _Message: FC<Props> = (props) => {
     }
   }, [trackAgentModeSuggestionActionAsync, msg, sessionId])
 
-  const lastStepForRetry = useMemo(() => {
-    for (let index = msg.contentParts.length - 1; index >= 0; index -= 1) {
-      const part = msg.contentParts[index]
-      if (part.type === 'tool-call') {
-        const toolCallPart = part as MessageToolCallPart
-        if (isRetryableToolCallStep(toolCallPart)) {
-          return toolCallPart
-        }
-      }
-    }
-    return undefined
-  }, [msg.contentParts])
+  const lastStepForRetry = useMemo(() => findLastRetryableToolCallPart(msg), [msg])
 
   const handleRetryWholeMessage = useCallback(async () => {
     setRetryChoiceOpened(false)

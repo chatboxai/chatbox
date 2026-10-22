@@ -123,6 +123,7 @@ function createHarness(
     settings: { getSettings: () => globalSettings },
     policy: {
       measure,
+      getBudget: () => budget,
       getCompactionContext,
     },
     summaries: { generate },
@@ -258,6 +259,15 @@ describe('CompactionService', () => {
     })
     expect(harness.session.compactionPoints).toBeUndefined()
     expect(harness.session.threads[0].compactionPoints?.at(-1)?.boundaryMessageId).toBe('recent-user')
+  })
+
+  test('caps the summary at the summary allowance of the session budget', async () => {
+    const harness = createHarness()
+    await harness.service.run('session-1', { kind: 'manual' })
+    expect(budget.summaryAllowanceTokens).toBeLessThan(4096)
+    expect(harness.generate).toHaveBeenCalledWith(
+      expect.objectContaining({ summaryAllowanceTokens: budget.summaryAllowanceTokens })
+    )
   })
 
   test('uses the saved prompt for automatic compaction', async () => {

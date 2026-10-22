@@ -1821,6 +1821,7 @@ describe('GenerationService', () => {
         settings: { getSettings: () => harness.globalSettings },
         policy: {
           measure: async () => ({ tokens: 1, budget: { ...thresholdBudget(0), thresholdTokens: 0 } }),
+          getBudget: () => null,
           getCompactionContext: (session, settings, pending) =>
             selectTokenEstimationContext(
               { messages: session.candidateMessages, compactionPoints: session.compactionPoints },
@@ -1919,6 +1920,7 @@ describe('GenerationService', () => {
       settings: { getSettings: () => harness.globalSettings },
       policy: {
         measure: async () => ({ tokens: 1, budget: { ...thresholdBudget(0), thresholdTokens: 0 } }),
+        getBudget: () => null,
         getCompactionContext: (session, settings, pending) =>
           selectTokenEstimationContext(
             { messages: session.candidateMessages, compactionPoints: session.compactionPoints },
@@ -1996,6 +1998,7 @@ describe('GenerationService', () => {
       settings: { getSettings: () => harness.globalSettings },
       policy: {
         measure: async () => ({ tokens: 1, budget: { ...thresholdBudget(0), thresholdTokens: 0 } }),
+        getBudget: () => null,
         getCompactionContext: (session, settings, pending) =>
           selectTokenEstimationContext(
             { messages: session.candidateMessages, compactionPoints: session.compactionPoints },
@@ -2117,6 +2120,7 @@ describe('GenerationService', () => {
       settings: { getSettings: () => harness.globalSettings },
       policy: {
         measure: async () => ({ tokens: 1, budget: { ...thresholdBudget(0), thresholdTokens: 0 } }),
+        getBudget: () => null,
         getCompactionContext: (session, settings, pending) =>
           selectTokenEstimationContext(
             { messages: session.candidateMessages, compactionPoints: session.compactionPoints },

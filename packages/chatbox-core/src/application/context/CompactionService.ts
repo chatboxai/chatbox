@@ -67,6 +67,12 @@ export interface CompactionPolicyPort {
     /** Request tokens outside the conversation (tool definitions, extra instructions) seen on the last request. */
     requestOverhead: RequestOverheadTokens
   }): Promise<CompactionPressure | null>
+  /** The session model's budget, without measuring the request. Null when the model window is unknown. */
+  getBudget(input: {
+    header: SessionHeader
+    sessionSettings: SessionSettings
+    globalSettings: Settings
+  }): CompactionBudget | null
   /**
    * The host's send-context selection, including its message-count limit.
    * The summary covers this window through its latest eligible message;
@@ -86,6 +92,8 @@ export interface CompactionSummaryPort {
     sessionSettings?: SessionSettings
     language: Settings['language']
     prompt?: string
+    /** Summary size the compaction planned for; the summary reply is capped at it. */
+    summaryAllowanceTokens?: number
     onStreamUpdate?: (text: string) => void
     abortSignal?: AbortSignal
   }): Promise<{ success: boolean; summary?: string; error?: Error }>
@@ -280,6 +288,8 @@ export class CompactionService {
         sessionSettings: session.settings,
         language: globalSettings.language,
         prompt: options.prompt?.trim() || globalSettings.compactionPrompt,
+        summaryAllowanceTokens: this.options.policy.getBudget({ header: session, sessionSettings, globalSettings })
+          ?.summaryAllowanceTokens,
         onStreamUpdate: options.onStreamUpdate,
         abortSignal: options.abortSignal,
       })

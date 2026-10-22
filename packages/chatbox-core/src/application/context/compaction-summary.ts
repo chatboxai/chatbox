@@ -24,20 +24,18 @@ function getSummaryReasoningOffOptions(
 
 /**
  * Creates the summary model. When the request turns reasoning off, the reply is only the
- * summary, so it is capped at the summary allowance; otherwise thinking would count toward
- * the cap and the model keeps the caller's limit.
+ * summary, so it is capped at the summary allowance the compaction planned for; otherwise
+ * thinking would count toward the cap and the model keeps the caller's limit.
  */
 export async function createSummaryModel<T extends SessionSettings>(
   settings: T,
-  createModel: (settings: T) => Promise<ModelInterface>
+  createModel: (settings: T) => Promise<ModelInterface>,
+  allowanceTokens = COMPACTION_SUMMARY_ALLOWANCE_MAX_TOKENS
 ): Promise<{ model: ModelInterface; providerOptions?: ProviderOptions }> {
   const model = await createModel(settings)
   const providerOptions = getSummaryReasoningOffOptions(settings.provider, model)
   if (!providerOptions) return { model }
-  const maxTokens = Math.min(
-    settings.maxTokens ?? COMPACTION_SUMMARY_ALLOWANCE_MAX_TOKENS,
-    COMPACTION_SUMMARY_ALLOWANCE_MAX_TOKENS
-  )
+  const maxTokens = Math.min(settings.maxTokens ?? allowanceTokens, allowanceTokens)
   return { model: await createModel({ ...settings, maxTokens }), providerOptions }
 }
 

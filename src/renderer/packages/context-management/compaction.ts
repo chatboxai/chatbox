@@ -7,6 +7,7 @@ import {
   isAutoCompactionEnabled,
   type RequestOverheadTokens,
 } from '@chatbox/core/application/context'
+import type { CompactionBudget } from '@chatbox/core/application/token-estimation/math'
 import { hasPendingSessionGeneration, withSessionGenerationLock } from '@chatbox/core/generation'
 import type { SessionLockState } from '@chatbox/core/session/action-gates'
 import { t } from 'i18next'
@@ -26,6 +27,23 @@ import { resolveCompactionBudget } from './compaction-detector'
 import { getConfiguredContextWindow, getEffectiveMaxOutputTokens } from './context-pressure'
 import { generateSummaryWithStream } from './summary-generator'
 const log = getLogger('compaction')
+
+function resolveSessionCompactionBudget(
+  session: SessionHeader,
+  sessionSettings: SessionSettings,
+  globalSettings: Settings
+): CompactionBudget | null {
+  const providerId = session.settings?.provider ?? globalSettings.defaultChatModel?.provider
+  const modelId = session.settings?.modelId ?? globalSettings.defaultChatModel?.model
+  if (!modelId) return null
+  return resolveCompactionBudget(
+    providerId,
+    modelId,
+    { compactionThreshold: globalSettings.compactionThreshold },
+    getEffectiveContextWindow(globalSettings, providerId, modelId),
+    getEffectiveMaxOutputTokens(globalSettings, providerId, modelId, sessionSettings.maxTokens)
+  )
+}
 
 const compactionService = new CompactionService({
   sessions: {
@@ -75,6 +93,8 @@ const compactionService = new CompactionService({
         return null
       }
     },
+    getBudget: ({ header, sessionSettings, globalSettings }) =>
+      resolveSessionCompactionBudget(header, sessionSettings, globalSettings),
     getCompactionContext(session, sessionSettings, pendingMessage) {
       return getCompactionContext(session, sessionSettings, pendingMessage)
     },

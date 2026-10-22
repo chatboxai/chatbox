@@ -75,4 +75,17 @@ describe('generateSummaryWithStream', () => {
       expect.objectContaining({ providerOptions: { openai: { reasoningEffort: 'minimal', forceReasoning: true } } })
     )
   })
+  it('caps the summary reply at the given summary allowance', async () => {
+    const messages: Message[] = [{ id: 'user-1', role: 'user', contentParts: [{ type: 'text', text: 'Conversation' }] }]
+
+    await generateSummaryWithStream({
+      sessionId: 'session-1',
+      messages,
+      language: 'en',
+      sessionSettings: { provider: 'openai', modelId: 'gpt-5' },
+      summaryAllowanceTokens: 1_500,
+    })
+
+    expect(createModelMock).toHaveBeenLastCalledWith(expect.objectContaining({ maxTokens: 1_500 }))
+  })
 })

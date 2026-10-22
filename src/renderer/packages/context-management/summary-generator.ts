@@ -59,6 +59,7 @@ function buildModelSettings(globalSettings: Settings, sessionSettings?: SessionS
 
 export interface StreamingSummaryOptions extends SummaryGeneratorOptions {
   sessionId: string
+  summaryAllowanceTokens?: number
   onStreamUpdate?: (text: string) => void
   abortSignal?: AbortSignal
 }
@@ -77,7 +78,7 @@ export async function generateSummaryWithStream(options: StreamingSummaryOptions
   const settings = buildModelSettings(globalSettings, sessionSettings)
 
   try {
-    const { model, providerOptions } = await createSummaryModel(settings, createModel)
+    const { model, providerOptions } = await createSummaryModel(settings, createModel, options.summaryAllowanceTokens)
 
     const promptMessages = promptFormat.summarizeConversation(messages, languageName, options.prompt)
     const coreMessages = await convertToModelMessages(promptMessages, { modelSupportVision: model.isSupportVision() })

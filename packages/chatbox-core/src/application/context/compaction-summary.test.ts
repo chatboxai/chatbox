@@ -151,13 +151,23 @@ describe('generateCompactionSummaryWithModel', () => {
 })
 
 describe('createSummaryModel', () => {
-  function create(provider: string, modelId: string, extra: Partial<SessionSettings> = {}, apiStyle?: string) {
+  function create(
+    provider: string,
+    modelId: string,
+    extra: Partial<SessionSettings> = {},
+    apiStyle?: string,
+    allowanceTokens?: number
+  ) {
     const createModel = vi.fn(
       async (settings: SessionSettings) => ({ modelId, apiStyle, settings }) as unknown as ModelInterface
     )
     return {
       createModel,
-      result: createSummaryModel({ provider: provider as ModelProvider, modelId, ...extra }, createModel),
+      result: createSummaryModel(
+        { provider: provider as ModelProvider, modelId, ...extra },
+        createModel,
+        allowanceTokens
+      ),
     }
   }
 
@@ -174,6 +184,12 @@ describe('createSummaryModel', () => {
     expect(providerOptions).toEqual(off)
     expect(createModel).toHaveBeenLastCalledWith(expect.objectContaining({ maxTokens: 4096 }))
     expect(model).toBe(await createModel.mock.results.at(-1)?.value)
+  })
+
+  it('caps the reply at the summary allowance of the run', async () => {
+    const { createModel, result } = create('openai', 'gpt-5', {}, undefined, 1500)
+    await result
+    expect(createModel).toHaveBeenLastCalledWith(expect.objectContaining({ maxTokens: 1500 }))
   })
 
   it('keeps a smaller user output limit', async () => {

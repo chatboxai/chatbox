@@ -26,6 +26,7 @@ const {
   getSessionLockStateMock,
   enqueueCompactionRequestMock,
   hasQueuedWorkMock,
+  getEffectiveContextWindowMock,
 } = vi.hoisted(() => ({
   resolveTokenEstimationPolicyMock: vi.fn(),
   generateSummaryWithStreamMock: vi.fn(),
@@ -38,6 +39,7 @@ const {
   getSessionLockStateMock: vi.fn(),
   enqueueCompactionRequestMock: vi.fn(),
   hasQueuedWorkMock: vi.fn(),
+  getEffectiveContextWindowMock: vi.fn(),
 }))
 
 vi.mock('@/app/renderer-application', () => {
@@ -61,6 +63,10 @@ vi.mock('../token-estimation/row-history-service', () => ({
   rendererTokenEstimation: { estimate: estimateMock },
 }))
 vi.mock('./summary-generator', () => ({ generateSummaryWithStream: generateSummaryWithStreamMock }))
+vi.mock('./context-pressure', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./context-pressure')>()),
+  getEffectiveContextWindow: getEffectiveContextWindowMock,
+}))
 vi.mock('@/stores/session/action-guard', () => ({ getSessionLockStateNow: getSessionLockStateMock }))
 vi.mock('@/stores/session/message-queue', () => ({
   readConversationAnchorId: readConversationAnchorIdMock,
@@ -119,6 +125,7 @@ beforeEach(async () => {
     awaitingPauseDecision: false,
   })
   hasQueuedWorkMock.mockReturnValue(false)
+  getEffectiveContextWindowMock.mockReturnValue(undefined)
   enqueueCompactionRequestMock.mockReturnValue('queued')
 })
 
@@ -199,6 +206,17 @@ describe('runCompactionWithUIState', () => {
     generateSummaryWithStreamMock.mockResolvedValue({ success: true, summary: 'Summary' })
     await runCompactionWithUIState('session-1', { kind: 'manual' }, { prompt: 'Keep exact paths.' })
     expect(generateSummaryWithStreamMock).toHaveBeenCalledWith(expect.objectContaining({ prompt: 'Keep exact paths.' }))
+  })
+
+  it('caps the summary at the summary allowance of the session model budget', async () => {
+    getEffectiveContextWindowMock.mockReturnValue(16_384)
+    getSessionSettingsMock.mockResolvedValue({ maxTokens: 1_024 })
+    await runCompactionWithUIState('session-1', { kind: 'manual' })
+    const budget = resolveCompactionBudget(undefined, 'test-model', {}, 16_384, 1_024)
+    expect(budget?.summaryAllowanceTokens).toBeLessThan(4096)
+    expect(generateSummaryWithStreamMock).toHaveBeenCalledWith(
+      expect.objectContaining({ summaryAllowanceTokens: budget?.summaryAllowanceTokens })
+    )
   })
 
   it('keeps the custom prompt of a failed compaction for its retry', async () => {

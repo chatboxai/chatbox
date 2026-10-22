@@ -623,10 +623,11 @@ const _Message: FC<Props> = (props) => {
   )
   const showWorkSummary =
     msg.role === 'assistant' && !msg.generating && !awaitingDecision && hasFoldableProcess && workStepCount > 1
+  const workStepLabel = t('{{count}} steps', { count: workStepCount })
   const workSummaryLabel =
     workDurationMs >= 1000
-      ? t('Worked for {{time}}', { time: formatElapsedTime(workDurationMs) })
-      : t('{{count}} steps', { count: workStepCount })
+      ? `${t('Worked for {{time}}', { time: formatElapsedTime(workDurationMs) })} · ${workStepLabel}`
+      : workStepLabel
   const [processCollapsed, setProcessCollapsed] = useProcessTimelineCollapse(props.sessionMode, msg.generating)
 
   // When collapsed, hide the process and show the final answer. The answer can span

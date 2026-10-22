@@ -117,7 +117,7 @@ beforeEach(async () => {
   )
   estimateMock.mockResolvedValue({ totalTokens: 0 })
   generateSummaryWithStreamMock.mockResolvedValue({ success: true, summary: 'Summary' })
-  getSessionSettingsMock.mockResolvedValue({})
+  getSessionSettingsMock.mockResolvedValue({ provider: 'chatbox-ai', modelId: 'test-model' })
   getSessionLockStateMock.mockResolvedValue({
     generatingReplyCount: 0,
     anyReplyGenerating: false,
@@ -137,7 +137,11 @@ afterEach(async () => {
 describe('runCompactionWithUIState', () => {
   it('decides with one estimate, plans from a separate row context, then measures the compacted size', async () => {
     const estimate = estimateMock.mockResolvedValueOnce({ totalTokens: 1_000_000 })
-    getSessionSettingsMock.mockResolvedValue({ maxContextMessageCount: 20 })
+    getSessionSettingsMock.mockResolvedValue({
+      provider: 'chatbox-ai',
+      modelId: 'test-model',
+      maxContextMessageCount: 20,
+    })
     generateSummaryWithStreamMock.mockResolvedValueOnce({ success: true, summary: 'Summary' })
     const states: string[] = []
     const unsubscribe = getDefaultStore().sub(compactionUIStateMapAtom, () =>
@@ -165,11 +169,16 @@ describe('runCompactionWithUIState', () => {
 
   it('adds the recorded tools and extra instructions to the history estimate', async () => {
     // Unknown model: 128K fallback window, 96K usable, compaction above 72K.
+    // The header leaves the model unset; the estimate counts against the merged request model.
+    getSessionSettingsMock.mockResolvedValue({ provider: 'openai', modelId: 'request-model' })
     estimateMock.mockResolvedValueOnce({ totalTokens: 70_000 })
     await expect(runCompactionWithUIState('session-1', { kind: 'automatic' })).resolves.toEqual({
       status: 'skipped',
       reason: 'not_needed',
     })
+    expect(estimateMock).toHaveBeenCalledWith(
+      expect.objectContaining({ model: { provider: 'openai', modelId: 'request-model' } })
+    )
 
     recordRequestOverhead('session-1', { toolTokens: 2_000, extraSystemTokens: 3_000 })
     estimateMock.mockResolvedValueOnce({ totalTokens: 70_000 })
@@ -208,11 +217,13 @@ describe('runCompactionWithUIState', () => {
     expect(generateSummaryWithStreamMock).toHaveBeenCalledWith(expect.objectContaining({ prompt: 'Keep exact paths.' }))
   })
 
-  it('caps the summary at the summary allowance of the session model budget', async () => {
+  it('caps the summary at the summary allowance of the model the session requests use', async () => {
     getEffectiveContextWindowMock.mockReturnValue(16_384)
-    getSessionSettingsMock.mockResolvedValue({ maxTokens: 1_024 })
+    // The header leaves the model unset; the merged session settings name the request model.
+    getSessionSettingsMock.mockResolvedValue({ provider: 'openai', modelId: 'request-model', maxTokens: 1_024 })
     await runCompactionWithUIState('session-1', { kind: 'manual' })
-    const budget = resolveCompactionBudget(undefined, 'test-model', {}, 16_384, 1_024)
+    expect(getEffectiveContextWindowMock).toHaveBeenCalledWith(expect.anything(), 'openai', 'request-model')
+    const budget = resolveCompactionBudget('openai', 'request-model', {}, 16_384, 1_024)
     expect(budget?.summaryAllowanceTokens).toBeLessThan(4096)
     expect(generateSummaryWithStreamMock).toHaveBeenCalledWith(
       expect.objectContaining({ summaryAllowanceTokens: budget?.summaryAllowanceTokens })

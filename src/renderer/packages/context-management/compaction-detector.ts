@@ -1,4 +1,4 @@
-import type { Settings } from '@shared/types'
+import type { SessionSettings, Settings } from '@shared/types'
 import { resolveModelContextWindowSync } from '../model-registry'
 
 import {

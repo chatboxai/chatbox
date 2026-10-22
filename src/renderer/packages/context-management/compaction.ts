@@ -7,7 +7,6 @@ import {
   isAutoCompactionEnabled,
   type RequestOverheadTokens,
 } from '@chatbox/core/application/context'
-import type { CompactionBudget } from '@chatbox/core/application/token-estimation/math'
 import { hasPendingSessionGeneration, withSessionGenerationLock } from '@chatbox/core/generation'
 import type { SessionLockState } from '@chatbox/core/session/action-gates'
 import { t } from 'i18next'
@@ -28,23 +27,6 @@ import { getConfiguredContextWindow, getEffectiveMaxOutputTokens } from './conte
 import { generateSummaryWithStream } from './summary-generator'
 const log = getLogger('compaction')
 
-function resolveSessionCompactionBudget(
-  session: SessionHeader,
-  sessionSettings: SessionSettings,
-  globalSettings: Settings
-): CompactionBudget | null {
-  const providerId = session.settings?.provider ?? globalSettings.defaultChatModel?.provider
-  const modelId = session.settings?.modelId ?? globalSettings.defaultChatModel?.model
-  if (!modelId) return null
-  return resolveCompactionBudget(
-    providerId,
-    modelId,
-    { compactionThreshold: globalSettings.compactionThreshold },
-    getEffectiveContextWindow(globalSettings, providerId, modelId),
-    getEffectiveMaxOutputTokens(globalSettings, providerId, modelId, sessionSettings.maxTokens)
-  )
-}
-
 const compactionService = new CompactionService({
   sessions: {
     getSessionHeader: (sessionId) => rendererApplication.sessions.getSessionHeader(sessionId),
@@ -56,25 +38,19 @@ const compactionService = new CompactionService({
   settings: settingsService,
   policy: {
     async measure({ sessionId, header: session, sessionSettings, globalSettings, pendingMessage, requestOverhead }) {
-      const providerId = session.settings?.provider ?? globalSettings.defaultChatModel?.provider
-      const modelId = session.settings?.modelId ?? globalSettings.defaultChatModel?.model
-      if (!modelId) return null
+      const { provider, modelId } = sessionSettings
+      if (!provider || !modelId) return null
 
       try {
-        if (providerId) {
-          await refreshRuntimeContextWindow(providerId, modelId, () =>
-            readRuntimeContextWindow({ ...sessionSettings, provider: providerId, modelId })
-          )
-        }
-        const model = providerId ? { provider: providerId, modelId } : undefined
+        await refreshRuntimeContextWindow(provider, modelId, () => readRuntimeContextWindow(sessionSettings))
         const policy = await resolveTokenEstimationPolicy(
-          { ...sessionSettings, provider: providerId, modelId },
+          sessionSettings,
           getSessionAgentModeEntry(sessionId, session).value === 'on'
         )
         const estimate = await rendererTokenEstimation.estimate({
           sessionId,
           constructedMessage: pendingMessage,
-          model,
+          model: { provider, modelId },
           maxContextMessageCount: sessionSettings.maxContextMessageCount,
           modelSupportToolUseForFile: policy.modelSupportToolUseForFile ?? false,
           sandboxMode: policy.sandboxMode,
@@ -93,8 +69,7 @@ const compactionService = new CompactionService({
         return null
       }
     },
-    getBudget: ({ header, sessionSettings, globalSettings }) =>
-      resolveSessionCompactionBudget(header, sessionSettings, globalSettings),
+    getBudget: ({ sessionSettings, globalSettings }) => resolveSessionCompactionBudget(sessionSettings, globalSettings),
     getCompactionContext(session, sessionSettings, pendingMessage) {
       return getCompactionContext(session, sessionSettings, pendingMessage)
     },

@@ -4,6 +4,17 @@ import { getBuiltinServerConfig } from './builtin'
 import type { MCPController } from './controller'
 import type { MCPServerConfig } from './types'
 
+/** Whether a generation offers MCP tools; when it does not, no server is started for it. */
+export function usesMCPTools({
+  enabled,
+  model,
+}: {
+  enabled: boolean
+  model: { isSupportToolUse(mode: 'agent'): boolean }
+}): boolean {
+  return enabled && model.isSupportToolUse('agent')
+}
+
 export async function prepareRemoteMCPTools({
   controller,
   enabled,
@@ -39,7 +50,7 @@ export async function prepareRemoteMCPTools({
       .map((config) => config.id)
   )
   return {
-    tools: controller.getAvailableTools(ready),
+    ...(await exposeMCPTools(controller.getAvailableToolGroups(ready))),
     unavailable: configs.filter((config) => !ready.has(config.id)).map((config) => config.name),
   }
 }

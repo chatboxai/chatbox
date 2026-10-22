@@ -1,4 +1,5 @@
 import { type AttachmentPolicy, withRequestAttachmentState } from '@shared/context/attachments'
+import { resolveToolCall } from '@shared/models/tool-call-routing'
 import type { ChatStreamOptions, ModelInterface, ModelStreamPart } from '@shared/models/types'
 import { getTokenizerType } from '@shared/token-estimation/tokenizer'
 import type {
@@ -71,6 +72,7 @@ import {
   keepContentPartsThroughToolCall,
   markToolCallPaused,
   shouldPersistStreamingChunk,
+  toolCallExecutionHistory,
   updateToolCallPart,
   updateToolCallParts,
   withToolCallLimitPause,
@@ -126,6 +128,7 @@ type ExecutableTool = {
       approvalFileVersion?: string
       approvalDetails?: AppActionApprovalDetails
       abortSignal?: AbortSignal
+      messages?: ModelMessage[]
     }
   ) => unknown
 }
@@ -1439,20 +1442,29 @@ export class GenerationService<TContext> {
         message,
         controller.signal
       )
+      // A frozen batch shares one step, so its calls answer to the same history.
+      const history = await toolCallExecutionHistory(source.candidateMessages, message, batch[0].toolCallId)
       for (const batchPart of batch) {
         if (controller.signal.aborted) break
 
-        const toolValue = (tools as Record<string, unknown>)[batchPart.toolName]
+        const call = resolveToolCall(tools, { toolName: batchPart.toolName, args: batchPart.args })
+        const toolValue = call ? (tools as Record<string, unknown>)[call.toolName] : undefined
         const executableTool = toolValue && typeof toolValue === 'object' ? (toolValue as ExecutableTool) : undefined
-        if (typeof executableTool?.execute !== 'function') {
+        if (!call || typeof executableTool?.execute !== 'function') {
           throw new Error(`Tool "${batchPart.toolName}" is not available`)
         }
+        // The stored call names the tool it runs as, so later requests see the call the current tools offer.
+        message = updateToolCallPart(message, batchPart.toolCallId, (toolPart) => ({
+          ...toolPart,
+          toolName: call.toolName,
+          args: call.args,
+        }))
 
         try {
-          const result = await executableTool.execute(
-            batchPart.args,
-            createPausedToolCallExecutionContext(batchPart, approvedToolCallId, controller.signal)
-          )
+          const result = await executableTool.execute(call.args, {
+            ...createPausedToolCallExecutionContext(batchPart, approvedToolCallId, controller.signal),
+            messages: history,
+          })
           message = updateToolCallPart(message, batchPart.toolCallId, (toolPart) => ({
             ...toolPart,
             state: 'result',
@@ -1602,16 +1614,23 @@ export class GenerationService<TContext> {
           retryMessage,
           retryRuntime.abortController.signal
         )
-        const toolValue = (tools as Record<string, unknown>)[part.toolName]
+        const call = resolveToolCall(tools, { toolName: part.toolName, args: part.args })
+        const toolValue = call ? (tools as Record<string, unknown>)[call.toolName] : undefined
         const executableTool = toolValue && typeof toolValue === 'object' ? (toolValue as ExecutableTool) : undefined
-        if (typeof executableTool?.execute !== 'function') {
+        if (!call || typeof executableTool?.execute !== 'function') {
           throw new Error(`Tool "${part.toolName}" is not available`)
         }
+        retryMessage = updateToolCallPart(retryMessage, toolCallId, (toolPart) => ({
+          ...toolPart,
+          toolName: call.toolName,
+          args: call.args,
+        }))
 
         throwIfAborted(retryRuntime.abortController.signal)
         const result = await executableTool.execute(part.args, {
           abortSignal: retryRuntime.abortController.signal,
           toolCallId,
+          messages: await toolCallExecutionHistory(source.candidateMessages, retryMessage, toolCallId),
           approved: true,
           ...(part.pauseReason?.type === 'file_mutation_approval' && part.pauseReason.editPreview
             ? { approvalFileVersion: part.pauseReason.editPreview.version }
@@ -1790,7 +1809,7 @@ export class GenerationService<TContext> {
       if (
         part.type === 'tool-call' &&
         part.startTime &&
-        !part.duration &&
+        part.duration === undefined &&
         (part.state === 'result' || part.state === 'error')
       ) {
         part.duration = now - part.startTime

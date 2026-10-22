@@ -720,13 +720,13 @@ export function createMCPController(dependencies: MCPPlatformDependencies) {
       }
     },
 
-    getAvailableTools(serverIds?: ReadonlySet<string>): ToolSet {
+    /** Running servers' tools keyed by their MCP names, guarded against stale connections. */
+    getAvailableToolGroups(serverIds?: ReadonlySet<string>): MCPToolGroup[] {
       const groups: MCPToolGroup[] = []
       for (const { instance, config } of this.servers.values()) {
         if (serverIds && !serverIds.has(config.id)) continue
-        const mcpTools = instance.getAvailableTools()
         const tools: ToolSet = {}
-        for (const [toolName, tool] of Object.entries(mcpTools)) {
+        for (const [toolName, tool] of Object.entries(instance.getAvailableTools())) {
           const rawExecute = tool.execute?.bind(tool)
           tools[toolName] = {
             ...tool,
@@ -750,7 +750,11 @@ export function createMCPController(dependencies: MCPPlatformDependencies) {
         }
         groups.push({ serverId: config.id, server: config.name, tools })
       }
-      return flattenMCPToolGroups(groups)
+      return groups
+    },
+
+    getAvailableTools(serverIds?: ReadonlySet<string>): ToolSet {
+      return flattenMCPToolGroups(this.getAvailableToolGroups(serverIds))
     },
   }
 }
@@ -802,7 +806,7 @@ function shortHash(value: string): string {
   return (hash >>> 0).toString(36).padStart(7, '0').slice(-6)
 }
 
-function normalizeToolName(serverName: string, toolName: string) {
+export function normalizeToolName(serverName: string, toolName: string) {
   serverName = serverName.replace(/\s+/g, '_')
   if (SERVER_NAME_REGEX.test(serverName)) {
     return `mcp__${serverName.toLowerCase()}__${toolName}`

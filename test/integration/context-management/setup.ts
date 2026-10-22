@@ -46,7 +46,7 @@ vi.mock('@/stores/uiStore', () => ({
 
 vi.mock('@/packages/mcp/controller', () => ({
   mcpController: {
-    getAvailableTools: () => ({}),
+    getAvailableToolGroups: () => [],
   },
 }))
 

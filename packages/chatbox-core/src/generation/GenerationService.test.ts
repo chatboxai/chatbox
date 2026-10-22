@@ -1,5 +1,6 @@
 import { decodeSessionTree } from '../session/session-tree/decode'
 import type { AttachmentPolicy } from '@shared/context/attachments'
+import { withCallRouting } from '@shared/models/tool-call-routing'
 import type { ChatStreamOptions, ModelInterface, ModelStreamPart } from '@shared/models/types'
 import { sandboxAttachmentIdentity, sandboxAttachmentRelPath } from '@shared/sandbox/attachment-path'
 import type { Config, Message, MessageFile, Session, SessionSettings, Settings } from '@shared/types'
@@ -974,6 +975,23 @@ describe('GenerationService', () => {
     expect(harness.persisted.filter(({ refreshCounting }) => refreshCounting)).toHaveLength(1)
     expect(harness.runtime.get('session-1')).toBeUndefined()
     expect(harness.afterMessageGenerated).toHaveBeenCalledWith('session-1', finalMessage)
+  })
+
+  it('keeps the zero duration of a tool call that returns within the same millisecond', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(1_000)
+    harness.setNow(5_000)
+    harness.setStreamFactory(() => stream(generationStreamFixture.chunks))
+    try {
+      await harness.service.orchestrate('session-1', targetMessage(), { operationType: 'send_message' })
+    } finally {
+      vi.useRealTimers()
+    }
+
+    expect(lastPersisted(harness).contentParts.find((part) => part.type === 'tool-call')).toMatchObject({
+      state: 'result',
+      duration: 0,
+    })
   })
 
   it('anchors steering at the continued assistant message when it already has output', async () => {
@@ -3211,6 +3229,97 @@ describe('GenerationService', () => {
     ])
   })
 
+  it.each(['continue', 'retry'] as const)(
+    'passes the history before the step to a resumed tool call on %s',
+    async (operation) => {
+      const execute = vi.fn(() => Promise.resolve({ stdout: '/workspace' }))
+      harness.setTools({ user_exec: { execute } } as unknown as ToolSet)
+      harness.session.messages[1] = {
+        ...targetMessage(),
+        generating: false,
+        ...(operation === 'continue' ? { finishReason: 'tool-call-paused' as const } : { error: 'disconnected' }),
+        contentParts: [
+          {
+            type: 'tool-call',
+            state: 'result',
+            toolCallId: 'earlier-1',
+            toolName: 'tool_inspect',
+            args: { name: 'search_law' },
+            result: 'schema',
+            stepIndex: 0,
+          },
+          { type: 'text', text: 'Running it now.', stepIndex: 1 },
+          {
+            type: 'tool-call',
+            state: operation === 'continue' ? 'paused' : 'call',
+            toolCallId: 'tool-1',
+            toolName: 'user_exec',
+            args: { command: 'pwd' },
+            stepIndex: 1,
+            pauseReason: { type: 'user_exec_approval', command: 'pwd', workdir: '/workspace' },
+          },
+        ],
+      }
+      if (operation === 'continue') {
+        harness.runtime.start('session-1', 'assistant-1')
+        harness.runtime.setPhase('session-1', 'assistant-1', 'paused')
+        await harness.service.continuePausedToolCall('session-1', 'assistant-1', 'tool-1')
+      } else {
+        await harness.service.retryFromLastToolCallAfterApiError('session-1', 'assistant-1', 'tool-1')
+      }
+
+      const { messages } = (execute.mock.calls[0] as unknown[])[1] as { messages: unknown[] }
+      expect(messages[0]).toMatchObject({ role: 'user' })
+      expect(JSON.stringify(messages)).toContain('earlier-1')
+      expect(JSON.stringify(messages)).not.toContain('Running it now.')
+      expect(JSON.stringify(messages)).not.toContain('"tool-1"')
+    }
+  )
+
+  it.each(['continue', 'retry'] as const)(
+    'runs a stored call through the tool that routes it on %s',
+    async (operation) => {
+      const execute = vi.fn(() => Promise.resolve('found'))
+      const tool_invoke = withCallRouting({ execute }, ({ toolName, args }) =>
+        toolName.startsWith('mcp__') ? { toolName: 'tool_invoke', args: { name: toolName, params: args } } : undefined
+      )
+      harness.setTools({ tool_invoke } as unknown as ToolSet)
+      harness.session.messages[1] = {
+        ...targetMessage(),
+        generating: false,
+        ...(operation === 'continue' ? { finishReason: 'tool-call-paused' as const } : { error: 'disconnected' }),
+        contentParts: [
+          {
+            type: 'tool-call',
+            state: operation === 'continue' ? 'paused' : 'call',
+            toolCallId: 'tool-1',
+            toolName: 'mcp__arxiv__search_papers',
+            args: { query: 'attention' },
+            stepIndex: 0,
+            ...(operation === 'continue'
+              ? { pauseReason: { type: 'tool_call_limit' as const, maxToolCalls: 25 } }
+              : {}),
+          },
+        ],
+      }
+      if (operation === 'continue') {
+        harness.runtime.start('session-1', 'assistant-1')
+        harness.runtime.setPhase('session-1', 'assistant-1', 'paused')
+        await harness.service.continuePausedToolCall('session-1', 'assistant-1', 'tool-1')
+      } else {
+        await harness.service.retryFromLastToolCallAfterApiError('session-1', 'assistant-1', 'tool-1')
+      }
+
+      expect(execute).toHaveBeenCalledWith(
+        { name: 'mcp__arxiv__search_papers', params: { query: 'attention' } },
+        expect.objectContaining({ toolCallId: 'tool-1' })
+      )
+      expect(harness.persisted.flatMap((entry) => entry.message.contentParts)).toContainEqual(
+        expect.objectContaining({ toolCallId: 'tool-1', toolName: 'tool_invoke', state: 'result', result: 'found' })
+      )
+    }
+  )
+
   it('continues an approved tool call, persists its result, and resumes generation', async () => {
     const execute = vi.fn(() => Promise.resolve({ stdout: '/workspace' }))
     harness.setTools({
@@ -3617,7 +3726,13 @@ describe('GenerationService', () => {
 
     expect(execute).toHaveBeenCalledWith(
       { query: 'Chatbox' },
-      { toolCallId: 'tool-1', approved: true, approvalDetails: undefined, abortSignal: expect.any(AbortSignal) }
+      {
+        toolCallId: 'tool-1',
+        approved: true,
+        approvalDetails: undefined,
+        abortSignal: expect.any(AbortSignal),
+        messages: expect.any(Array),
+      }
     )
     expect(lastPersisted(harness)).toMatchObject({
       generating: false,

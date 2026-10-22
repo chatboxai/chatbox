@@ -76,7 +76,7 @@ vi.mock('@/sandbox', () => ({
 
 vi.mock('@/packages/mcp/controller', () => ({
   mcpController: {
-    getAvailableTools: mcpToolsMock,
+    getAvailableToolGroups: mcpToolsMock,
   },
 }))
 
@@ -200,7 +200,7 @@ beforeEach(() => {
   sandboxProviderMock.init.mockResolvedValue({ success: true })
   sandboxProviderMock.exec.mockResolvedValue({ exitCode: 0, stdout: '', stderr: '' })
   sandboxProviderMock.copyBlobIn.mockResolvedValue({ success: true })
-  mcpToolsMock.mockReturnValue({})
+  mcpToolsMock.mockReturnValue([])
   discoverSkillsMock.mockResolvedValue([{ name: 'analysis', description: 'Analyze files' }])
   getSettingsMock.mockReturnValue({
     skills: { enabledSkillNames: ['analysis'] },

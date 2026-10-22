@@ -59,7 +59,7 @@ vi.mock('@/stores/uiStore', () => ({
 // Mock mcp controller（避免 MCP 服务器初始化）
 vi.mock('@/packages/mcp/controller', () => ({
   mcpController: {
-    getAvailableTools: () => ({}),
+    getAvailableToolGroups: () => [],
   },
 }))
 

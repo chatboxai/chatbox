@@ -99,7 +99,7 @@ export function createInitialState(initialParts?: MessageContentParts): StreamPr
 }
 
 export function finalizeToolCallDuration(part: MessageToolCallPart | undefined): void {
-  if (part?.startTime && !part.duration) {
+  if (part?.startTime && part.duration === undefined) {
     part.duration = Date.now() - part.startTime
   }
 }

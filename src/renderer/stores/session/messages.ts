@@ -298,7 +298,9 @@ export async function submitNewUserMessage(
     if (!(await guardSessionAction(sessionId, 'submit-message'))) {
       return
     }
-    return submitNewUserMessageUnlocked(sessionId, params)
+    const notSent = await submitNewUserMessageUnlocked(sessionId, params)
+    if (notSent === 'backup_busy') await guardBackupWrite()
+    if (notSent === 'busy') await notifySessionLockBlocked('compaction', t)
   }).catch((error: unknown) => {
     if (error instanceof SessionNotFoundError) return
     throw error
@@ -351,6 +353,13 @@ export async function submitNewUserMessageUnlocked(
     })
     if (compactionResult.status === 'failed') {
       throw compactionFailureError(compactionResult.failure)
+    }
+    // Busy work skipped the measurement, so the request may not fit. The message is not sent.
+    if (
+      compactionResult.status === 'skipped' &&
+      (compactionResult.reason === 'backup_busy' || compactionResult.reason === 'busy')
+    ) {
+      return compactionResult.reason
     }
   }
 

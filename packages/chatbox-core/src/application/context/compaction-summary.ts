@@ -1,11 +1,49 @@
 import type { ModelInterface } from '@shared/models/types'
 import { summarizeConversation } from '@shared/prompts'
 import type { ModelImageResolver } from '@shared/services/model-message-converter'
+import { getReasoningProviderOptions } from '@shared/utils/reasoning-control'
 import { prepareModelMessages } from '../../generation/model-message-preparation'
-import type { Message } from '../../types'
+import type { Message, ProviderOptions, SessionSettings } from '../../types'
+import { ModelProviderEnum } from '../../types/provider'
+import { COMPACTION_SUMMARY_ALLOWANCE_MAX_TOKENS } from '../token-estimation/math'
+
+/**
+ * Parameters that turn reasoning off for a summary request: the ones the input box sends
+ * for its "off" level. Ollama maps `reasoning_effort: none` to `think: false`; gpt-oss
+ * cannot turn thinking off.
+ */
+function getSummaryReasoningOffOptions(
+  provider: string | undefined,
+  model: Pick<ModelInterface, 'modelId' | 'apiStyle'>
+): ProviderOptions | undefined {
+  if (provider === ModelProviderEnum.Ollama) {
+    return /(?:^|\/)gpt-oss/i.test(model.modelId) ? undefined : { openaiCompatible: { reasoningEffort: 'none' } }
+  }
+  return getReasoningProviderOptions(provider, { modelId: model.modelId, apiStyle: model.apiStyle }, 'off')
+}
+
+/**
+ * Creates the summary model. When the request turns reasoning off, the reply is only the
+ * summary, so it is capped at the summary allowance; otherwise thinking would count toward
+ * the cap and the model keeps the caller's limit.
+ */
+export async function createSummaryModel<T extends SessionSettings>(
+  settings: T,
+  createModel: (settings: T) => Promise<ModelInterface>
+): Promise<{ model: ModelInterface; providerOptions?: ProviderOptions }> {
+  const model = await createModel(settings)
+  const providerOptions = getSummaryReasoningOffOptions(settings.provider, model)
+  if (!providerOptions) return { model }
+  const maxTokens = Math.min(
+    settings.maxTokens ?? COMPACTION_SUMMARY_ALLOWANCE_MAX_TOKENS,
+    COMPACTION_SUMMARY_ALLOWANCE_MAX_TOKENS
+  )
+  return { model: await createModel({ ...settings, maxTokens }), providerOptions }
+}
 
 export async function generateCompactionSummaryWithModel(options: {
   model: ModelInterface
+  providerOptions?: ProviderOptions
   messages: Message[]
   languageName: string
   prompt?: string
@@ -23,6 +61,7 @@ export async function generateCompactionSummaryWithModel(options: {
     })
     const result = await options.model.chat(coreMessages, {
       signal: options.abortSignal,
+      providerOptions: options.providerOptions,
       onResultChange(data) {
         if (!data.contentParts || !options.onStreamUpdate) return
         options.onStreamUpdate(

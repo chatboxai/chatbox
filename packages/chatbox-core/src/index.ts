@@ -140,6 +140,7 @@ export {
   compactionFailureError,
   findLastCompactionBoundaryMessage,
   type GenerationCompactionRequest,
+  createSummaryModel,
   generateCompactionSummaryWithModel,
   getRequestOverheadBeyond,
   isAutoCompactionEnabled,

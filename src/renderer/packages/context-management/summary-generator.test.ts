@@ -36,10 +36,11 @@ describe('generateSummaryWithStream', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     chatMock.mockResolvedValue({ contentParts: [{ type: 'text', text: 'Summary' }] })
-    createModelMock.mockResolvedValue({
+    createModelMock.mockImplementation(async (settings: { modelId?: string }) => ({
+      modelId: settings.modelId,
       isSupportVision: () => false,
       chat: chatMock,
-    })
+    }))
   })
 
   it('passes the custom prompt to the conversation formatter', async () => {
@@ -56,5 +57,22 @@ describe('generateSummaryWithStream', () => {
     ).resolves.toMatchObject({ success: true, summary: 'Summary' })
 
     expect(chatMock).toHaveBeenCalledWith(expect.any(Array), expect.objectContaining({ sessionId: 'session-1' }))
+  })
+
+  it('turns reasoning off and caps the summary reply', async () => {
+    const messages: Message[] = [{ id: 'user-1', role: 'user', contentParts: [{ type: 'text', text: 'Conversation' }] }]
+
+    await generateSummaryWithStream({
+      sessionId: 'session-1',
+      messages,
+      language: 'en',
+      sessionSettings: { provider: 'openai', modelId: 'gpt-5', maxTokens: 32_000 },
+    })
+
+    expect(createModelMock).toHaveBeenLastCalledWith(expect.objectContaining({ modelId: 'gpt-5', maxTokens: 4096 }))
+    expect(chatMock).toHaveBeenCalledWith(
+      expect.any(Array),
+      expect.objectContaining({ providerOptions: { openai: { reasoningEffort: 'minimal', forceReasoning: true } } })
+    )
   })
 })

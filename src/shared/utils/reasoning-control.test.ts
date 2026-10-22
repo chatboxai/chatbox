@@ -668,7 +668,12 @@ describe('reasoning-control', () => {
       include: ['reasoning.encrypted_content'],
       forceReasoning: true,
     })
-    expect(getReasoningControlCapabilities(ModelProviderEnum.XAI, model('grok-4')).supported).toBe(true)
+    expect(getReasoningControlCapabilities(ModelProviderEnum.XAI, model('grok-4')).supported).toBe(false)
+    expect(getReasoningControlCapabilities(ModelProviderEnum.XAI, model('grok-4-0709')).supported).toBe(false)
+    expect(getReasoningControlCapabilities(ModelProviderEnum.OpenRouter, model('x-ai/grok-4'))).toEqual({
+      supported: true,
+      kind: 'openrouter-reasoning',
+    })
     expect(getReasoningControlCapabilities(ModelProviderEnum.XAI, model('grok-4-fast')).supported).toBe(true)
     expect(getReasoningControlCapabilities(ModelProviderEnum.XAI, model('grok-4-1-fast')).supported).toBe(true)
     expect(getReasoningControlCapabilities(ModelProviderEnum.XAI, model('grok-4-1-fast-non-reasoning')).supported).toBe(

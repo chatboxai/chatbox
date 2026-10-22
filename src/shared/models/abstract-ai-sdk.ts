@@ -23,14 +23,15 @@ import {
   type TypedToolResult,
   wrapLanguageModel,
 } from 'ai'
-import type {
-  MessageContentParts,
-  MessageReasoningPart,
-  MessageTextPart,
-  MessageToolCallPart,
-  ProviderModelInfo,
-  StreamTextResult,
-  ToolUseScope,
+import {
+  type MessageContentParts,
+  type MessageReasoningPart,
+  type MessageTextPart,
+  type MessageToolCallPart,
+  ModelProviderEnum,
+  type ProviderModelInfo,
+  type StreamTextResult,
+  type ToolUseScope,
 } from '../types'
 import type { ModelDependencies } from '../types/adapters'
 import { getReasoningControlCapabilities, stripReasoningProviderOptions } from '../utils/reasoning-control'
@@ -262,6 +263,7 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
   // (the generic `reasoning` capability flag is unreliable — some reasoning models, e.g.
   // qwen3.x, ship without it in their registry metadata). When the provider is unknown we
   // leave options untouched to avoid stripping anything we cannot positively classify.
+  // Ollama has no reasoning control, but a summary request turns its thinking off.
   //
   // Kimi K2/K3 families pin temperature and top_p. Moonshot rejects any other
   // value, so those fields are dropped here after subclass getCallSettings so
@@ -271,6 +273,7 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
     const providerId = this.options.model.providerId
     const shouldStrip =
       !!providerId &&
+      providerId !== ModelProviderEnum.Ollama &&
       !!options.providerOptions &&
       !getReasoningControlCapabilities(providerId, this.options.model).supported
     const sanitizedOptions = shouldStrip

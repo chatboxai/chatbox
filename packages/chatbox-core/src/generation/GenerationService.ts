@@ -882,7 +882,8 @@ export class GenerationService<TContext> {
             attachmentPolicy: prepared.attachmentPolicy,
             signal: controller.signal,
             getContentParts: () => [...infoParts, ...processorState.contentParts],
-            splitPrefix: (prefix, tail) => splitGeneratingSegment(targetMessage.id, 'compacted', prefix, tail),
+            splitPrefix: (prefix, tail) =>
+              splitGeneratingSegment(lastUnsplitSteerMessageId ?? targetMessage.id, 'compacted', prefix, tail),
             getTargetMessageId: () => targetMessage.id,
             compact: async (request) => {
               // Planning reads persisted ancestry, so publish the retained round before resolving it.

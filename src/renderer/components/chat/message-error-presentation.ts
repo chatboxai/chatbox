@@ -82,6 +82,8 @@ function isContextLengthError(errorText: string | null | undefined): boolean {
   const text = errorText.toLowerCase()
   return (
     text.includes('context_length_exceeded') ||
+    // Ollama's Qwen renderer, after truncating an overflowing request down to no user message.
+    text.includes('no user query found') ||
     text.includes('prompt is too long') ||
     text.includes('maximum context length') ||
     text.includes('input token limit') ||

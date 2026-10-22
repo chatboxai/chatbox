@@ -1,3 +1,4 @@
+import { createSummaryModel } from '@chatbox/core/application/context'
 import { isExpectedGenerationError } from '@shared/models/error-classification'
 import type { Language, Message, ModelProvider, SessionSettings, Settings } from '@shared/types'
 import { createModel } from '@/adapters'
@@ -76,7 +77,7 @@ export async function generateSummaryWithStream(options: StreamingSummaryOptions
   const settings = buildModelSettings(globalSettings, sessionSettings)
 
   try {
-    const model = await createModel(settings)
+    const { model, providerOptions } = await createSummaryModel(settings, createModel)
 
     const promptMessages = promptFormat.summarizeConversation(messages, languageName, options.prompt)
     const coreMessages = await convertToModelMessages(promptMessages, { modelSupportVision: model.isSupportVision() })
@@ -84,6 +85,7 @@ export async function generateSummaryWithStream(options: StreamingSummaryOptions
     const result = await model.chat(coreMessages, {
       sessionId,
       signal: options.abortSignal,
+      providerOptions,
       onResultChange: (data) => {
         if (data.contentParts && onStreamUpdate) {
           const newText = data.contentParts

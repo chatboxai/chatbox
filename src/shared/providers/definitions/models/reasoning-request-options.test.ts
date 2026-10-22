@@ -115,12 +115,12 @@ const supportedQwenModel = (modelId: string): ProviderModelInfo => ({
   providerId: 'qwen',
 })
 
-function createRecordingOllama() {
+function createRecordingOllama(modelInfo = reasoningModel('qwen3.5:9b')) {
   const requests: Array<{ messages?: unknown[] }> = []
   const model = new TestOllama(
     {
       ollamaHost: 'http://127.0.0.1:11434',
-      model: reasoningModel('qwen3.5:9b'),
+      model: modelInfo,
       customFetch: async (_input, init) => {
         requests.push(JSON.parse(String(init?.body)))
         return new Response(
@@ -187,6 +187,21 @@ describe('reasoning request options', () => {
     ])
     expect(result.content).toContainEqual(expect.objectContaining({ type: 'text', text: 'The answer' }))
     expect(result.content).toContainEqual(expect.objectContaining({ type: 'reasoning', text: 'Checked the file' }))
+  })
+
+  it('sends reasoning_effort none to Ollama to turn thinking off', async () => {
+    const { model, requests } = createRecordingOllama({
+      ...reasoningModel('qwen3.5:9b'),
+      providerId: ModelProviderEnum.Ollama,
+    })
+    const settings = (model as unknown as ResolveCallSettingsHarness).resolveCallSettings({
+      providerOptions: { openaiCompatible: { reasoningEffort: 'none' } },
+    })
+    await model.exposeChatModel().doGenerate({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Summarize' }] }],
+      providerOptions: settings.providerOptions as LanguageModelV4CallOptions['providerOptions'],
+    })
+    expect(requests[0]).toMatchObject({ reasoning_effort: 'none' })
   })
 
   it('replays stored assistant reasoning when an Ollama tool exchange resumes from saved messages', async () => {

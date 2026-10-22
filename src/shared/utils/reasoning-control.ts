@@ -169,6 +169,8 @@ const GROK_REASONING_EFFORT_MODELS = [
   /(?:^|\/)grok-4-fast(?:-reasoning)?(?:-latest)?$/i,
   /(?:^|\/)grok-4-1-fast(?:-reasoning)?(?:-latest)?$/i,
 ]
+// The xAI API rejects reasoning_effort for the original grok-4; OpenRouter maps its own reasoning options.
+const XAI_NO_EFFORT_PARAM_MODELS = [/(?:^|\/)grok-4(?:-latest|-0709)?$/i]
 
 function matchesAny(modelId: string, patterns: RegExp[]): boolean {
   return patterns.some((pattern) => pattern.test(modelId))
@@ -690,7 +692,11 @@ export function getReasoningControlCapabilities(
   ) {
     return { supported: true, kind: 'budget' }
   }
-  if (effectiveProvider === ModelProviderEnum.XAI && matchesAny(modelId, GROK_REASONING_EFFORT_MODELS)) {
+  if (
+    effectiveProvider === ModelProviderEnum.XAI &&
+    matchesAny(modelId, GROK_REASONING_EFFORT_MODELS) &&
+    !matchesAny(modelId, XAI_NO_EFFORT_PARAM_MODELS)
+  ) {
     return { supported: true, kind: 'xai-effort' }
   }
   if (effectiveProvider === ModelProviderEnum.OpenRouter && isOpenRouterReasoningModel(model)) {

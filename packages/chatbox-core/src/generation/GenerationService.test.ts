@@ -4,6 +4,7 @@ import type { ChatStreamOptions, ModelInterface, ModelStreamPart } from '@shared
 import { sandboxAttachmentIdentity, sandboxAttachmentRelPath } from '@shared/sandbox/attachment-path'
 import type { Config, Message, MessageFile, Session, SessionSettings, Settings } from '@shared/types'
 import { uploadedFilePath } from '@shared/uploaded-file-tools'
+import { MAX_TOOL_CALLS_BEFORE_CONFIRMATION } from '@shared/utils/tool-call-limit-pause'
 import { jsonSchema, type ModelMessage, type ToolSet, tool } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { InMemorySessionRepository } from '../testing/InMemorySessionRepository'
@@ -12,7 +13,7 @@ import { CompactionService } from '../application/context/CompactionService'
 import { createGenerationSegmentSplitWriter } from '../application/session/generation-segment-split'
 import { RowBackedSessionRepository } from '../application/session/RowBackedSessionRepository'
 import { StreamingWriteCoordinator } from '../application/session/streaming-write-coordinator'
-import type { CompactionBudget } from '../application/token-estimation/math'
+import { type CompactionBudget, getCompactionBudget } from '../application/token-estimation/math'
 import { selectTokenEstimationContext } from '../application/token-estimation/TokenEstimationService'
 import { contextPathFacts } from '../session/context-path-facts'
 import { contextSession, contextSnapshot } from '../persistence/session-context-read.test-support'
@@ -893,8 +894,8 @@ const probeExecute = () => Promise.resolve('ok')
 
 /**
  * Route one executable tool through preparation and report the `execute` the model
- * actually received: `probeExecute` itself when the step-limit pause left the tool
- * alone, a wrapper when the pause was installed.
+ * actually received. Every executable tool carries the output-budget wrapper; the
+ * step-limit pause adds its own.
  */
 function captureToolsOnStream(harness: Harness): () => unknown {
   harness.setPreparedTools({
@@ -909,6 +910,16 @@ function captureToolsOnStream(harness: Harness): () => unknown {
     })()
   )
   return () => receivedExecute
+}
+
+async function expectStepLimitPause(received: unknown) {
+  const execute = received as (input: unknown, options: { toolCallId: string }) => Promise<unknown>
+  for (let call = 0; call < MAX_TOOL_CALLS_BEFORE_CONFIRMATION; call++) {
+    await expect(execute({}, { toolCallId: `call-${call}` })).resolves.toBe('ok')
+  }
+  await expect((async () => execute({}, { toolCallId: 'call-over-limit' }))()).rejects.toBeInstanceOf(
+    ToolCallLimitPausedError
+  )
 }
 
 describe('GenerationService', () => {
@@ -2014,6 +2025,14 @@ describe('GenerationService', () => {
     const steps: unknown[] = []
     harness.setChatStreamFactory((_messages, options) =>
       (async function* () {
+        // A result large enough to be offloaded in this run.
+        yield { type: 'tool-call', toolCallId: 'big-tool', toolName: 'search', input: {} } as ModelStreamPart<ToolSet>
+        yield {
+          type: 'tool-result',
+          toolCallId: 'big-tool',
+          toolName: 'search',
+          output: 'x'.repeat(31_000),
+        } as ModelStreamPart<ToolSet>
         yield { type: 'tool-call', toolCallId: 'r-tool', toolName: 'search', input: {} } as ModelStreamPart<ToolSet>
         yield {
           type: 'tool-result',
@@ -2053,6 +2072,8 @@ describe('GenerationService', () => {
       expect(handoff).toContain('report.csv')
       expect(handoff).not.toContain('REPORT ROWS')
       if (!policy) expect(handoff).not.toContain(uploadedFilePath('parsed-report'))
+      // This run's tools were set up before the result was offloaded, so the running request does not point at it.
+      expect(handoff).not.toContain('search-result.txt')
     }
     // The persisted summary carries them to the next request.
     const summary = [
@@ -2063,7 +2084,10 @@ describe('GenerationService', () => {
     ]
       .flat()
       .find((message) => message.id === 'run-summary')
-    expect(summary).toMatchObject({ isSummary: true, compactedFiles: [report] })
+    expect(summary).toMatchObject({
+      isSummary: true,
+      compactedFiles: [report, { name: 'search-result.txt', storageKey: 'tool-result:session-1:big-tool' }],
+    })
   })
 
   it('compacts through the steered user when the continuation keeps all its tool calls', async () => {
@@ -3063,8 +3087,7 @@ describe('GenerationService', () => {
 
     await harness.service.orchestrate('session-1', targetMessage(), { operationType: 'send_message' })
 
-    expect(typeof capturedTools()).toBe('function')
-    expect(capturedTools()).not.toBe(probeExecute)
+    await expectStepLimitPause(capturedTools())
   })
 
   it('leaves tools unwrapped for a full access chat so an unattended run is never stalled', async () => {
@@ -3073,7 +3096,10 @@ describe('GenerationService', () => {
 
     await harness.service.orchestrate('session-1', targetMessage(), { operationType: 'send_message' })
 
-    expect(capturedTools()).toBe(probeExecute)
+    const execute = capturedTools() as (input: unknown, options: { toolCallId: string }) => Promise<unknown>
+    for (let call = 0; call <= MAX_TOOL_CALLS_BEFORE_CONFIRMATION; call++) {
+      await expect(execute({}, { toolCallId: `call-${call}` })).resolves.toBe('ok')
+    }
   })
 
   it('keeps the step-limit pause for a full access chat that opted back in', async () => {
@@ -3083,8 +3109,55 @@ describe('GenerationService', () => {
 
     await harness.service.orchestrate('session-1', targetMessage(), { operationType: 'send_message' })
 
-    expect(typeof capturedTools()).toBe('function')
-    expect(capturedTools()).not.toBe(probeExecute)
+    await expectStepLimitPause(capturedTools())
+  })
+
+  it.each([
+    ['a 16K window', 16_384, true],
+    ['an unknown window', 0, false],
+  ])('gives each parallel tool call a share of the step window for %s', async (_label, contextWindow, bounded) => {
+    const windowBudget = getCompactionBudget(contextWindow)
+    harness.setCompaction({ getBudget: () => windowBudget, compact: vi.fn() })
+    const received: ToolOutputBudget[] = []
+    const read = {
+      description: 'read',
+      inputSchema: jsonSchema({ type: 'object' }),
+      execute: (_input: unknown, options: unknown) => {
+        received.push(getToolOutputBudget(options))
+        return Promise.resolve('ok')
+      },
+    }
+    harness.setPreparedTools({ read } as unknown as ToolSet)
+    const stepMessages: ModelMessage[] = [
+      { role: 'system', content: 'system '.repeat(400) },
+      { role: 'user', content: 'Summarize the four reports.' },
+    ]
+    harness.setChatStreamFactory((_messages, options) =>
+      (async function* parallelReads() {
+        const execute = options.tools?.read?.execute as (input: unknown, options: unknown) => Promise<unknown>
+        await Promise.all(
+          [1, 2, 3, 4].map((id) =>
+            execute({ file_path: `report-${id}.txt` }, { toolCallId: `r${id}`, messages: stepMessages })
+          )
+        )
+        yield { type: 'finish', finishReason: 'stop' } as ModelStreamPart<ToolSet>
+      })()
+    )
+
+    await harness.service.orchestrate('session-1', targetMessage(), { operationType: 'send_message' })
+
+    expect(received).toHaveLength(4)
+    if (!bounded || !windowBudget) {
+      expect(received.every((entry) => entry.maxTokens === Number.POSITIVE_INFINITY)).toBe(true)
+      return
+    }
+    const countText = textTokenCounter('default')
+    const requestTokens =
+      estimateModelMessagesTokens(stepMessages, createModelMessageTokenCounter(countText)) +
+      (await estimateToolDefinitionTokens({ read } as unknown as ToolSet, countText))
+    const perCall = perCallToolOutputTokens(windowBudget.usableTokens - requestTokens, 4)
+    expect(received.map((entry) => entry.maxTokens)).toEqual([perCall, perCall, perCall, perCall])
+    expect(requestTokens + 4 * perCall).toBeLessThan(windowBudget.usableTokens)
   })
 
   it('still resumes the paused batch when persisting the opt-out fails', async () => {

@@ -1,3 +1,8 @@
+import {
+  fitOutputStreams,
+  getToolOutputBudget,
+  type ToolOutputBudget,
+} from '@chatbox/core/generation/tool-output-budget'
 import type { SandboxProvider } from '@shared/sandbox-provider'
 import type { CommandApprovalMode, RunCommandShell } from '@shared/types/command-execution'
 import type { UserExecApprovalSource } from '@shared/types/user-exec'
@@ -95,30 +100,30 @@ function normalizedTimeout(timeout: number | undefined): number {
   return Math.min(Math.floor(timeout), MAX_TIMEOUT_MS)
 }
 
-function truncateToBudget(output: string, budget: number): string {
+function truncateToBudget(output: string, budget: number, marker: string): string {
   if (output.length <= budget) return output
-  const marker = '\n... [truncated; see full output file when available] ...\n'
   if (budget <= marker.length) return marker.slice(0, budget)
   const contentBudget = budget - marker.length
   const head = Math.ceil(contentBudget / 2)
   const tail = Math.floor(contentBudget / 2)
-  return `${output.slice(0, head)}${marker}${output.slice(-tail)}`
+  return `${output.slice(0, head)}${marker}${tail > 0 ? output.slice(-tail) : ''}`
 }
 
 function compactCommandOutput(
   stdout: string,
   stderr: string,
-  existingOutputFile?: string
+  existingOutputFile: string | undefined,
+  budget: ToolOutputBudget
 ): { stdout: string; stderr: string; outputFile?: string } {
-  if (stdout.length + stderr.length <= MAX_INLINE_OUTPUT_LENGTH) {
-    return { stdout, stderr, ...(existingOutputFile ? { outputFile: existingOutputFile } : {}) }
-  }
-
-  const stdoutBudget = stderr ? Math.floor(MAX_INLINE_OUTPUT_LENGTH / 2) : MAX_INLINE_OUTPUT_LENGTH
-  const stderrBudget = stdout ? MAX_INLINE_OUTPUT_LENGTH - stdoutBudget : MAX_INLINE_OUTPUT_LENGTH
+  const marker = existingOutputFile
+    ? '\n... [truncated; see full output file] ...\n'
+    : '\n... [truncated; no output file was kept, so re-run a narrower command to see the omitted part] ...\n'
   return {
-    stdout: truncateToBudget(stdout, stdoutBudget),
-    stderr: truncateToBudget(stderr, stderrBudget),
+    ...fitOutputStreams(
+      { stdout, stderr },
+      { ...budget, maxChars: Math.min(budget.maxChars, MAX_INLINE_OUTPUT_LENGTH) },
+      (text, length) => truncateToBudget(text, length, marker)
+    ),
     ...(existingOutputFile ? { outputFile: existingOutputFile } : {}),
   }
 }
@@ -289,7 +294,12 @@ ${executionGuidance}
               toolCallId: toolOptions.toolCallId,
             })
             const executedCwd = result.cwd ?? cwd
-            const output = compactCommandOutput(result.stdout, result.stderr, result.outputFile)
+            const output = compactCommandOutput(
+              result.stdout,
+              result.stderr,
+              result.outputFile,
+              getToolOutputBudget(toolOptions)
+            )
             context.onUsed?.()
             return {
               success: result.exitCode === 0,
@@ -364,7 +374,12 @@ ${executionGuidance}
             ...(baseCwd ? { baseCwd } : {}),
             injectBundledNode: true,
           })
-          const output = compactCommandOutput(result.stdout, result.stderr, result.outputFile)
+          const output = compactCommandOutput(
+            result.stdout,
+            result.stderr,
+            result.outputFile,
+            getToolOutputBudget(toolOptions)
+          )
           context.onUsed?.()
           return {
             success: result.success,

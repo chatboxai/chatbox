@@ -76,10 +76,11 @@ import {
   withToolCallLimitPause,
 } from './generation-flow'
 import { MidRunCompactionController } from './MidRunCompactionController'
-import { createModelMessageTokenCounter, textTokenCounter } from './mid-run-compaction'
+import { createModelMessageTokenCounter, estimateModelMessagesTokens, textTokenCounter } from './mid-run-compaction'
 import { estimateRequestOverheadTokens } from './request-overhead'
 import type { GenerationRuntimeStore } from './runtime-store'
 import { createInitialState, processStreamChunk } from './stream-chunk-processor'
+import { withToolOutputBudgets } from './tool-output-budget'
 
 const STREAM_PERSIST_INTERVAL_MS = 2_000
 const CONTEXT_READ_ATTEMPTS = 3
@@ -953,9 +954,22 @@ export class GenerationService<TContext> {
         }
       }
       if (Object.keys(prepared.tools).length > 0) {
+        const windowBudget = compaction?.getBudget(settings, globalSettings) ?? null
+        const budgetedTools = withToolOutputBudgets(prepared.tools, {
+          countTokens: countText,
+          getAvailableTokens: async (stepMessages) => {
+            if (!windowBudget) return null
+            const { toolTokens } = await readRequestOverhead()
+            return (
+              windowBudget.usableTokens -
+              estimateModelMessagesTokens([...stepMessages], countMessageTokens) -
+              toolTokens
+            )
+          },
+        })
         chatOptions.tools = shouldPauseOnToolCallLimit(settings, globalSettings)
-          ? withToolCallLimitPause(prepared.tools, MAX_TOOL_CALLS_BEFORE_CONFIRMATION)
-          : prepared.tools
+          ? withToolCallLimitPause(budgetedTools, MAX_TOOL_CALLS_BEFORE_CONFIRMATION)
+          : budgetedTools
       }
 
       const stream = model.chatStream(prepared.coreMessages, chatOptions) as AsyncGenerator<ModelStreamPart<ToolSet>>

@@ -1,3 +1,4 @@
+import { fitTextHead, getToolOutputBudget } from '@chatbox/core/generation/tool-output-budget'
 import type { BlobStoragePort } from '@chatbox/core/ports'
 import { type ToolSet, tool } from 'ai'
 import { z } from 'zod'
@@ -165,8 +166,12 @@ export class LocalWorkMode<W extends LocalWorkspacePort> {
           const result = await this.execution.execute(code, files, signal, undefined, context.skillPreferences)
           throwIfWorkAborted(signal)
           if (!result.error) await this.workspace.commit(context.sessionId, result.files, signal)
+          const kept = fitTextHead(result.stdout, getToolOutputBudget(options))
           return {
-            stdout: result.stdout,
+            stdout:
+              kept < result.stdout.length
+                ? `${result.stdout.slice(0, kept)}\n[${result.stdout.length - kept} more characters omitted; write large output to a file and read it in parts.]`
+                : result.stdout,
             error: explainQuickJSError(result.error),
             exitCode: result.error ? 1 : 0,
             files: result.error ? [] : Object.keys(result.files),

@@ -19,6 +19,7 @@
     "./domain/settings": "./src/domain/settings/index.ts",
     "./domain/settings/settings-schema": "./src/domain/settings/settings-schema.ts",
     "./generation": "./src/generation/index.ts",
+    "./generation/tool-output-budget": "./src/generation/tool-output-budget.ts",
     "./message-approval": "./src/message-approval.ts",
     "./model": "./src/model.ts",
     "./persistence": "./src/persistence/index.ts",

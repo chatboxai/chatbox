@@ -24,10 +24,13 @@ export type AttachmentMessage = {
 }
 export type AttachmentMessages = Iterable<AttachmentMessage> | AsyncIterable<AttachmentMessage>
 
-/** The workspace path an uploaded file is copied to, or undefined for a file without stored content. */
+/**
+ * The workspace path an uploaded file is copied to, or undefined for a file without stored content
+ * and for an offloaded tool result, which stays out of the workspace.
+ */
 export function workspaceInputPath(attachment: WorkspaceAttachment): string | undefined {
   const key = attachment.rawStorageKey ?? attachment.storageKey
-  if (!key) return undefined
+  if (!key || key.startsWith('tool-result:')) return undefined
   const name = attachment.name.replace(/[\\/:%\u0000-\u001f]/g, '_').slice(-100) || 'attachment'
   return `input/${sessionDirectoryName(attachment.id ?? key).slice(0, 80)}-${name}`
 }

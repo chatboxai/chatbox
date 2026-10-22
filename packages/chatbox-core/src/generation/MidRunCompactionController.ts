@@ -166,9 +166,14 @@ export class MidRunCompactionController {
         this.failed = true
         return effective
       }
-      // Covered attachments leave the request with their messages; the summary keeps their paths.
+      // Covered attachments leave the request with their messages; the summary keeps their paths. This run's
+      // sandbox and file tools were set up before its tool results were offloaded, so their references are
+      // left to later requests, which read them from the stored summary.
+      const attachments = result.attachments ?? {}
+      const readable = attachments.compactedFiles?.filter((file) => !file.storageKey?.startsWith('tool-result:'))
       const summary =
-        result.summary + describeCompactedAttachments(result.attachments ?? {}, this.options.attachmentPolicy)
+        result.summary +
+        describeCompactedAttachments({ ...attachments, compactedFiles: readable }, this.options.attachmentPolicy)
       this.rewrite = { summary, keepToolCallId }
       const rewritten = rewriteModelMessagesWithSummary(source, summary, keepStart, this.options.language)
       this.compactedTokens = estimateModelMessagesTokens(rewritten, this.countMessage) + overhead

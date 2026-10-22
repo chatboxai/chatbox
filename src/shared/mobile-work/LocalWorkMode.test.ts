@@ -1,3 +1,5 @@
+import { textTokenCounter } from '@chatbox/core/generation'
+import { attachToolOutputBudget, DEFAULT_TOOL_OUTPUT_BUDGET } from '@chatbox/core/generation/tool-output-budget'
 import { type ToolSet, tool } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
@@ -137,6 +139,32 @@ it('registers the host CLI only while product info is enabled', async () => {
   expect(disabled.tools.chatbox_cli).toBeUndefined()
   expect(disabled.active.has('chatbox_cli')).toBe(false)
   expect(host).toHaveBeenCalledTimes(1)
+})
+
+it('keeps the head of script output within the call budget', async () => {
+  const { work } = fixture()
+  const stdout = Array.from({ length: 800 }, (_, index) => `row ${index}`).join('\n')
+  vi.spyOn(work.execution, 'execute').mockResolvedValue({ stdout, files: {} })
+  const { tools } = await work.createTools({
+    sessionId: 'budget',
+    modelName: 'custom',
+    signal: new AbortController().signal,
+  })
+  const countTokens = textTokenCounter('default')
+  const options = attachToolOutputBudget(
+    { toolCallId: 'code', messages: [], context: undefined },
+    { ...DEFAULT_TOOL_OUTPUT_BUDGET, maxTokens: 500, countTokens }
+  )
+
+  const result = (await tools.code_execution.execute?.({ code: 'console.log(rows)' }, options)) as { stdout: string }
+
+  expect(countTokens(result.stdout)).toBeLessThanOrEqual(560)
+  expect(result.stdout.startsWith('row 0\n')).toBe(true)
+  expect(result.stdout).toMatch(
+    /\n\[\d+ more characters omitted; write large output to a file and read it in parts\.\]$/
+  )
+  const unbounded = (await execute(tools, 'code_execution', { code: 'console.log(rows)' })) as { stdout: string }
+  expect(unbounded.stdout).toBe(stdout)
 })
 
 it('returns runtime guidance while discarding files from failed execution', async () => {

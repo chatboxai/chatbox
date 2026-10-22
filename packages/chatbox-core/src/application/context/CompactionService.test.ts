@@ -1,18 +1,17 @@
 import { buildCompactionHandoff, buildContext, selectContextMessages } from '@shared/context'
 import { sandboxAttachmentIdentity, sandboxAttachmentRelPath } from '@shared/sandbox/attachment-path'
 import { uploadedFilePath, uploadedFileToolHint } from '@shared/uploaded-file-tools'
-import type { SessionContextSource } from '../../ports/session-context-source'
-import { InMemorySessionRecordStore } from '../../testing/InMemorySessionRecordStore'
-import { InMemorySessionRowStore } from '../../testing/InMemorySessionRowStore'
-import { RowBackedSessionRepository } from '../session/RowBackedSessionRepository'
-import { SessionRowWriteQueue } from '../session/SessionRowWriteQueue'
-import { verifySessionTreeRoundTrip } from '../../session/session-tree/verify'
-import { decodeSessionTree } from '../../session/session-tree/decode'
-import { convertLegacyTreeToRowFormat } from '../session/compatibility/row-format'
-
 import { describe, expect, test, vi } from 'vitest'
 import type { LoggerPort } from '../../ports'
+import type { SessionContextSource } from '../../ports/session-context-source'
+import { decodeSessionTree } from '../../session/session-tree/decode'
+import { verifySessionTreeRoundTrip } from '../../session/session-tree/verify'
+import { InMemorySessionRecordStore } from '../../testing/InMemorySessionRecordStore'
+import { InMemorySessionRowStore } from '../../testing/InMemorySessionRowStore'
 import type { Message, MessageFile, Session, SessionSettings, Settings } from '../../types'
+import { convertLegacyTreeToRowFormat } from '../session/compatibility/row-format'
+import { RowBackedSessionRepository } from '../session/RowBackedSessionRepository'
+import { SessionRowWriteQueue } from '../session/SessionRowWriteQueue'
 import { getCompactionBudget } from '../token-estimation/math'
 import { selectTokenEstimationContext } from '../token-estimation/TokenEstimationService'
 import {
@@ -690,6 +689,43 @@ describe('attachments of compacted history', () => {
     expect(text).not.toContain('REPORT ROWS')
     expect(request.at(-1)).toMatchObject({ role: 'user' })
     expect(text).toContain('next-user')
+  })
+
+  test('keeps the path of an offloaded tool result when the summary omits it', async () => {
+    const harness = createHarness({
+      messages: [
+        message('system', 'system'),
+        message('user-1', 'user'),
+        {
+          id: 'assistant-1',
+          role: 'assistant',
+          contentParts: [
+            {
+              type: 'tool-call',
+              state: 'result',
+              toolCallId: 'tc-1',
+              toolName: 'web_fetch',
+              args: {},
+              result: 'preview',
+              resultStorageKey: 'tool-result:session-1:tc-1',
+            },
+          ],
+        },
+        message('user-2', 'user'),
+        message('assistant-2', 'assistant'),
+      ],
+    })
+    await expect(harness.service.run('session-1', { kind: 'manual' })).resolves.toMatchObject({ status: 'compacted' })
+
+    const request = await buildContext([...harness.session.messages, message('next-user', 'user')], {
+      compactionPoints: harness.session.compactionPoints,
+      attachmentResolver,
+      modelSupportToolUseForFile: true,
+    })
+
+    const text = requestText(request)
+    expect(text).not.toContain('preview')
+    expect(text).toContain(uploadedFileToolHint('tool-result:session-1:tc-1'))
   })
 
   test('names files without a path when no tool of the request can open them', async () => {

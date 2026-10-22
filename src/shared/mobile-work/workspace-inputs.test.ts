@@ -1,7 +1,7 @@
-import { expect, it } from 'vitest'
 import { InMemoryBlobStorage } from '@chatbox/core/testing'
-import { describeCompactedAttachments } from '../context/attachments'
-import { collectWorkspaceInputs, type AttachmentMessage, workspaceInputPath } from './workspace-inputs'
+import { expect, it } from 'vitest'
+import { collectCompactedAttachments, describeCompactedAttachments } from '../context/attachments'
+import { type AttachmentMessage, collectWorkspaceInputs, workspaceInputPath } from './workspace-inputs'
 
 it('preflights streamed attachment facts and new-message images without conversation text', async () => {
   const blobs = new InMemoryBlobStorage()
@@ -48,4 +48,34 @@ it('seeds the files a compaction summary references at the path its reference na
   const path = workspaceInputPath(report)
   expect(Object.keys(seeded)).toEqual([path])
   expect(reference).toContain(`<WORKSPACE_PATH>${path}</WORKSPACE_PATH>`)
+})
+
+it('leaves offloaded tool results a compaction summary covers out of the workspace', async () => {
+  const blobs = new InMemoryBlobStorage()
+  await blobs.set('tool-result:session:tc-1', 'large result')
+  const { compactedFiles = [] } = collectCompactedAttachments([
+    {
+      id: 'assistant',
+      role: 'assistant',
+      contentParts: [
+        {
+          type: 'tool-call',
+          state: 'result',
+          toolCallId: 'tc-1',
+          toolName: 'web_fetch',
+          args: {},
+          result: 'preview',
+          resultStorageKey: 'tool-result:session:tc-1',
+        },
+      ],
+    },
+  ])
+
+  const seeded = await collectWorkspaceInputs({}, [{ compactedFiles, contentParts: [] }], blobs, async () => '')
+
+  expect(compactedFiles).toHaveLength(1)
+  expect(seeded).toEqual({})
+  expect(describeCompactedAttachments({ compactedFiles }, { workspacePath: workspaceInputPath })).not.toContain(
+    'WORKSPACE_PATH'
+  )
 })

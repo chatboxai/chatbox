@@ -15,6 +15,7 @@ import {
   useEffect,
   useId,
   useMemo,
+  useRef,
   useState,
 } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -23,6 +24,7 @@ import rehypeKatex from 'rehype-katex'
 import remarkBreaks from 'remark-breaks'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
+import type { ThemedToken } from 'shiki'
 import * as latex from '../packages/latex'
 import { isRenderableCodeLanguage } from './Artifact'
 import 'katex/dist/katex.min.css' // `rehype-katex` does not import the CSS for you
@@ -251,7 +253,9 @@ function Markdown(props: {
                   hiddenCodeActions={hiddenCodeActions}
                   hiddenCodeCopyButton={hiddenCodeCopyButton}
                   enableMermaidRendering={enableMermaidRendering}
-                  generating={generating && Boolean(props['data-code-generating'])}
+                  // The remark plugin marks open fences only while generating, so this component keeps its identity
+                  // when generation ends and finished blocks stay mounted.
+                  generating={Boolean(props['data-code-generating'])}
                   forceColorScheme={forceColorScheme}
                   onCodeCopy={onCodeCopy}
                   onPreviewWebpage={onPreviewWebpage}
@@ -303,7 +307,6 @@ function Markdown(props: {
             hiddenCodeActions,
             hiddenCodeCopyButton,
             enableMermaidRendering,
-            generating,
             forceColorScheme,
             onCodeCopy,
             onPreviewWebpage,
@@ -714,6 +717,106 @@ const StreamingPlainCodeBlock = memo(
   }
 )
 
+// Mirrors Shiki's getTokenStyleObject, so a line looks the same before and after the block closes.
+function tokenStyle(token: ThemedToken): CSSProperties | undefined {
+  const fontStyle = token.fontStyle ?? 0
+  if (!token.color && !fontStyle) return undefined
+  const decorations = [fontStyle & 4 ? 'underline' : '', fontStyle & 8 ? 'line-through' : ''].filter(Boolean)
+  return {
+    color: token.color,
+    fontStyle: fontStyle & 1 ? 'italic' : undefined,
+    fontWeight: fontStyle & 2 ? 'bold' : undefined,
+    textDecoration: decorations.length ? decorations.join(' ') : undefined,
+  }
+}
+
+const HighlightedLine = memo(({ tokens }: { tokens: ThemedToken[] }) => (
+  <span className="line">
+    {/* An empty block adds no line break to copied text; the newline keeps blank lines in a selection. */}
+    {tokens.every((token) => token.content.length === 0)
+      ? '\n'
+      : tokens.map((token, tokenIndex) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: a completed line's tokens never change
+          <span key={tokenIndex} style={tokenStyle(token)}>
+            {token.content}
+          </span>
+        ))}
+  </span>
+))
+
+type StreamedLines = { key: string; code: string; highlighter: StreamHighlighter | null; lines: ThemedToken[][] }
+
+const StreamingHighlightedCodeBlock = memo(
+  ({
+    code: blockText,
+    language,
+    theme,
+    lineNumberStyle,
+  }: {
+    code: string
+    language: string
+    theme: ShikiTheme
+    lineNumberStyle: CSSProperties
+  }) => {
+    const streamRef = useRef<StreamedLines | null>(null)
+    useEffect(
+      () => () => {
+        streamRef.current?.highlighter?.tokenizer.dispose()
+        streamRef.current = null
+      },
+      []
+    )
+
+    // Markdown ends every code block with a newline; the text after the last real one is the line still being written.
+    const code = blockText.endsWith('\n') ? blockText.slice(0, -1) : blockText
+    const key = `${theme}\0${language}`
+    let stream = streamRef.current
+    if (stream && (stream.key !== key || !code.startsWith(stream.code))) {
+      stream.highlighter?.tokenizer.dispose()
+      stream = null
+    }
+    if (!stream) {
+      stream = { key, code: '', highlighter: createStreamHighlighter(language, theme), lines: [] }
+      streamRef.current = stream
+    }
+    // Only the text after the previous render reaches the tokenizer, so each chunk costs its own new lines.
+    if (stream.highlighter && code.length > stream.code.length) {
+      try {
+        for (const line of stream.highlighter.tokenizer.pushCode(code.slice(stream.code.length)))
+          stream.lines.push(line)
+        stream.code = code
+      } catch (error) {
+        console.warn('Failed to highlight streaming code block; showing plain text until it finishes', error)
+        stream.highlighter.tokenizer.dispose()
+        stream.highlighter = null
+      }
+    }
+    if (!stream.highlighter) {
+      return (
+        <StreamingPlainCodeBlock lines={blockText.split('\n')} language={language} lineNumberStyle={lineNumberStyle} />
+      )
+    }
+
+    return (
+      <div className="shiki-code-wrapper max-w-full min-w-0" style={lineNumberStyle}>
+        <pre
+          className={`shiki ${theme}`}
+          style={{ backgroundColor: stream.highlighter.bg, color: stream.highlighter.fg }}
+          tabIndex={0}
+        >
+          <code className="shiki-streaming-lines">
+            {stream.lines.map((tokens, lineIndex) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: streaming lines only append, so existing indexes stay stable
+              <HighlightedLine key={lineIndex} tokens={tokens} />
+            ))}
+            <span className="line">{code.slice(code.lastIndexOf('\n') + 1)}</span>
+          </code>
+        </pre>
+      </div>
+    )
+  }
+)
+
 const ShikiCodeBlock = memo(
   ({
     code,
@@ -735,7 +838,16 @@ const ShikiCodeBlock = memo(
     }, [lines.length])
 
     if (generating) {
-      return <StreamingPlainCodeBlock lines={lines} language={language} lineNumberStyle={lineNumberStyle} />
+      return canStreamHighlight(language) ? (
+        <StreamingHighlightedCodeBlock
+          code={code}
+          language={language}
+          theme={theme}
+          lineNumberStyle={lineNumberStyle}
+        />
+      ) : (
+        <StreamingPlainCodeBlock lines={lines} language={language} lineNumberStyle={lineNumberStyle} />
+      )
     }
 
     return <HighlightedShikiCodeBlock code={code} language={language} theme={theme} lineNumberStyle={lineNumberStyle} />

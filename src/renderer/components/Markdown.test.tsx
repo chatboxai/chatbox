@@ -4,6 +4,7 @@ import { MantineProvider } from '@mantine/core'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@/test-utils'
+import type { StreamHighlighter } from '../packages/shiki'
 
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
@@ -21,16 +22,25 @@ Object.defineProperty(window, 'matchMedia', {
   ),
 })
 
-const { openViewer, sandboxPersistArtifact, sandboxExportFile, highlight, highlightSync, preloadLanguage } = vi.hoisted(
-  () => ({
-    openViewer: vi.fn(),
-    sandboxPersistArtifact: vi.fn(),
-    sandboxExportFile: vi.fn(),
-    highlight: vi.fn(async () => '<pre class="shiki"><code>highlighted async</code></pre>'),
-    highlightSync: vi.fn((): string | null => '<pre class="shiki"><code>highlighted sync</code></pre>'),
-    preloadLanguage: vi.fn(async () => {}),
-  })
-)
+const {
+  openViewer,
+  sandboxPersistArtifact,
+  sandboxExportFile,
+  highlight,
+  highlightSync,
+  preloadLanguage,
+  canStreamHighlight,
+  createStreamHighlighter,
+} = vi.hoisted(() => ({
+  openViewer: vi.fn(),
+  sandboxPersistArtifact: vi.fn(),
+  sandboxExportFile: vi.fn(),
+  highlight: vi.fn(async () => '<pre class="shiki"><code>highlighted async</code></pre>'),
+  highlightSync: vi.fn((): string | null => '<pre class="shiki"><code>highlighted sync</code></pre>'),
+  preloadLanguage: vi.fn(async () => {}),
+  canStreamHighlight: vi.fn((_language: string) => false),
+  createStreamHighlighter: vi.fn((_language: string, _theme: string): StreamHighlighter | null => null),
+}))
 
 vi.mock('@/platform', () => ({
   default: {
@@ -47,6 +57,8 @@ vi.mock('../packages/shiki', () => ({
   highlight,
   highlightSync,
   preloadLanguage,
+  canStreamHighlight,
+  createStreamHighlighter,
 }))
 
 vi.mock('./Artifact', () => ({
@@ -97,6 +109,8 @@ afterEach(() => {
   highlight.mockClear()
   highlightSync.mockClear()
   preloadLanguage.mockClear()
+  canStreamHighlight.mockReset().mockReturnValue(false)
+  createStreamHighlighter.mockReset().mockReturnValue(null)
 })
 
 describe('Markdown code wrapping', () => {
@@ -166,10 +180,10 @@ describe('Markdown tables', () => {
 })
 
 describe('Markdown streaming code highlighting', () => {
-  const renderStreamingMarkdown = (source: string) => (
+  const renderStreamingMarkdown = (source: string, generating = true) => (
     <MantineProvider forceColorScheme="dark">
       <BlockCodeCollapsedStateProvider>
-        <Markdown generating hiddenCodeActions forceColorScheme="dark">
+        <Markdown generating={generating} hiddenCodeActions forceColorScheme="dark">
           {source}
         </Markdown>
       </BlockCodeCollapsedStateProvider>
@@ -197,6 +211,78 @@ describe('Markdown streaming code highlighting', () => {
     expect(highlightSync).toHaveBeenCalledWith('<div>one</div>\n<p>two</p>\n', 'html', 'one-dark-pro')
     expect(document.querySelector('.shiki')?.textContent).toBe('highlighted sync')
     expect(highlight).not.toHaveBeenCalled()
+  })
+
+  const streamWithLineTokenizer = (onChunk: (chunk: string) => void = () => {}) => {
+    let pending = ''
+    const tokenizer = {
+      pushCode: vi.fn((chunk: string) => {
+        onChunk(chunk)
+        const lines = (pending + chunk).split('\n')
+        pending = lines.pop() ?? ''
+        return lines.map((content) => [{ content, offset: 0 }])
+      }),
+      dispose: vi.fn(),
+    }
+    canStreamHighlight.mockReturnValue(true)
+    createStreamHighlighter.mockReturnValue({ tokenizer })
+    return tokenizer
+  }
+
+  it('highlights completed lines while streaming and highlights the whole block once it closes', async () => {
+    const tokenizer = streamWithLineTokenizer()
+    const lineTexts = () => Array.from(document.querySelectorAll('pre code .line'), (line) => line.textContent)
+
+    const view = render(renderStreamingMarkdown('```js\nconst a = 1\n\nconst b'))
+    const container = document.querySelector('.code-block-container')
+    expect(lineTexts()).toEqual(['const a = 1', '\n', 'const b'])
+    view.rerender(renderStreamingMarkdown('```js\nconst a = 1\n\nconst b = 2'))
+    expect(lineTexts()).toEqual(['const a = 1', '\n', 'const b = 2'])
+    expect(tokenizer.pushCode.mock.calls).toEqual([['const a = 1\n\nconst b'], [' = 2']])
+    expect(highlightSync).not.toHaveBeenCalled()
+
+    view.rerender(renderStreamingMarkdown('```js\nconst a = 1\n\nconst b = 2\n```'))
+    await waitFor(() =>
+      expect(highlightSync).toHaveBeenCalledWith('const a = 1\n\nconst b = 2\n', 'js', 'one-dark-pro')
+    )
+    expect(document.querySelector('.shiki')?.textContent).toBe('highlighted sync')
+    expect(tokenizer.dispose).toHaveBeenCalledOnce()
+
+    view.rerender(renderStreamingMarkdown('```js\nconst a = 1\n\nconst b = 2\n```', false))
+    expect(document.querySelector('.code-block-container')).toBe(container)
+  })
+
+  it('applies every theme font style to streamed tokens', () => {
+    canStreamHighlight.mockReturnValue(true)
+    createStreamHighlighter.mockReturnValue({
+      tokenizer: {
+        pushCode: vi.fn(() => [[{ content: 'link', offset: 0, color: '#61afef', fontStyle: 1 | 2 | 4 | 8 }]]),
+        dispose: vi.fn(),
+      },
+    })
+
+    render(renderStreamingMarkdown('```md\nlink\nnext'))
+
+    const token = document.querySelector<HTMLElement>('pre code .line span')
+    expect(token?.style.fontStyle).toBe('italic')
+    expect(token?.style.fontWeight).toBe('bold')
+    expect(token?.style.textDecoration).toBe('underline line-through')
+  })
+
+  it('keeps a streaming block as plain text after the highlighter fails', () => {
+    const tokenizer = streamWithLineTokenizer(() => {
+      throw new Error('tokenizer failed')
+    })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    const view = render(renderStreamingMarkdown('```js\nconst a = 1'))
+    view.rerender(renderStreamingMarkdown('```js\nconst a = 1\nconst b = 2'))
+
+    expect(document.querySelector('.shiki-streaming-plain')?.textContent).toContain('const b = 2')
+    expect(tokenizer.pushCode).toHaveBeenCalledOnce()
+    expect(tokenizer.dispose).toHaveBeenCalledOnce()
+    expect(warn).toHaveBeenCalledOnce()
+    warn.mockRestore()
   })
 
   it.each([

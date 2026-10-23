@@ -1,4 +1,4 @@
-import type { BundledLanguage } from 'shiki'
+import type { BundledLanguage, ThemedToken } from 'shiki'
 import { createHighlighter } from 'shiki'
 
 export type ShikiTheme = 'one-dark-pro' | 'one-light'
@@ -102,6 +102,54 @@ async function ensureLang(h: Highlighter, lang: string): Promise<string> {
   await pendingLangs.get(lang)
 
   return h.getLoadedLanguages().includes(lang) ? lang : 'plaintext'
+}
+
+type GrammarState = ReturnType<Highlighter['codeToTokens']>['grammarState']
+
+export type StreamHighlighter = {
+  tokenizer: { pushCode(chunk: string): ThemedToken[][]; dispose(): void }
+  fg?: string
+  bg?: string
+}
+
+// A block streams highlighted once its grammar has loaded; plaintext has nothing to color.
+function streamLang(language: string): BundledLanguage | null {
+  if (!instance) return null
+  const lang = resolveLangSync(instance, normalizeLanguage(language))
+  return lang && lang !== 'plaintext' ? (lang as BundledLanguage) : null
+}
+
+export function canStreamHighlight(language: string): boolean {
+  return streamLang(language) !== null
+}
+
+/** Carries the grammar state across pushCode calls, so a streaming block only tokenizes the lines each chunk completes. */
+export function createStreamHighlighter(language: string, theme: ShikiTheme): StreamHighlighter | null {
+  const h = instance
+  const lang = streamLang(language)
+  if (!h || !lang) return null
+  const { fg, bg } = h.codeToTokens('', { lang, theme })
+  let tail = ''
+  let grammarState: GrammarState
+  return {
+    fg,
+    bg,
+    tokenizer: {
+      pushCode(chunk) {
+        const text = tail + chunk
+        const end = text.lastIndexOf('\n')
+        if (end === -1) {
+          tail = text
+          return []
+        }
+        tail = text.slice(end + 1)
+        const result = h.codeToTokens(text.slice(0, end), { lang, theme, grammarState })
+        grammarState = result.grammarState
+        return result.tokens
+      },
+      dispose() {},
+    },
+  }
 }
 
 export async function preloadLanguage(language: string): Promise<void> {

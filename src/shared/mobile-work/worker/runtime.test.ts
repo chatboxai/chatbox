@@ -36,6 +36,69 @@ describe('local work mode worker', () => {
     expect(new TextDecoder().decode(decodeBase64(result.result.files['output/example.txt'].base64))).toBe('HELLO')
   })
 
+  it('extracts an uploaded zip into a writable directory', async () => {
+    const archive = zipSync({ 'data/a.txt': new TextEncoder().encode('alpha'), 'empty/': new Uint8Array() })
+    const run = (code: string) =>
+      runRequest({ id: 'unzip', files: { 'input/site.zip': { base64: encodeBase64(archive) } }, code })
+
+    const result = await run(
+      `console.log(JSON.stringify(await files.unzip('input/site.zip', 'output/site'))); console.log(await files.readText('output/site/data/a.txt'))`
+    )
+    expect(result.result.error).toBeUndefined()
+    expect(result.result.stdout).toBe('["output/site/data/a.txt"]\nalpha\n')
+    expect(Object.keys(result.result.files)).toEqual(['output/site/data/a.txt'])
+    expect((await run(`await files.unzip('input/site.zip', 'input/site')`)).result.error).toMatch(/read-only/)
+  })
+
+  it('normalizes zip entry names and skips macOS metadata', async () => {
+    const text = new TextEncoder().encode('hi')
+    const archive = zipSync({ './hello.txt': text, '100%.txt': text, '__MACOSX/._hello.txt': text })
+    const result = await runRequest({
+      id: 'unzip-names',
+      files: { 'input/names.zip': { base64: encodeBase64(archive) } },
+      code: `console.log(JSON.stringify(await files.unzip('input/names.zip', 'output')))`,
+    })
+    expect(result.result.error).toBeUndefined()
+    expect(result.result.stdout).toBe('["output/hello.txt","output/100_.txt"]\n')
+  })
+
+  it('budgets stored zip entries by their stored size', async () => {
+    const archive = zipSync({ 'a.bin': new Uint8Array(8 * 1024 * 1024) }, { level: 0 })
+    const view = new DataView(archive.buffer)
+    const eocd = archive.length - 22
+    const directoryOffset = view.getUint32(eocd + 16, true)
+    const record = archive.slice(directoryOffset, eocd)
+    new DataView(record.buffer).setUint32(24, 0, true)
+    const forged = new Uint8Array(directoryOffset + record.length * 3 + 22)
+    forged.set(archive.subarray(0, directoryOffset))
+    for (let i = 0; i < 3; i++) forged.set(record, directoryOffset + record.length * i)
+    forged.set(archive.subarray(eocd), directoryOffset + record.length * 3)
+    const forgedView = new DataView(forged.buffer)
+    forgedView.setUint16(forged.length - 22 + 8, 3, true)
+    forgedView.setUint16(forged.length - 22 + 10, 3, true)
+    forgedView.setUint32(forged.length - 22 + 12, record.length * 3, true)
+    const result = await runRequest({
+      id: 'unzip-forged',
+      files: { 'input/forged.zip': { base64: encodeBase64(forged) } },
+      code: `await files.unzip('input/forged.zip', 'output')`,
+    })
+    expect(result.result.error).toMatch(/exceeds 20 MiB/)
+  })
+
+  it.each([
+    ['escaping paths', { '../evil.txt': new Uint8Array([1]) }, /inside the workspace/],
+    ['oversized contents', { 'big.bin': new Uint8Array(21 * 1024 * 1024) }, /exceeds 20 MiB/],
+    ['colliding names', { 'report:2026.txt': new Uint8Array([1]), 'report%2026.txt': new Uint8Array([2]) }, /collide/],
+  ])('rejects zip archives with %s', async (_, entries, error) => {
+    const result = await runRequest({
+      id: 'unzip-bad',
+      files: { 'input/bad.zip': { base64: encodeBase64(zipSync(entries)) } },
+      code: `await files.unzip('input/bad.zip', 'output')`,
+    })
+    expect(result.result.error).toMatch(error)
+    expect(result.result.files).toEqual({})
+  })
+
   it('reads generated presentation text through the guest docs bridge', async () => {
     const result = await runRequest({
       skillPreferences: { spreadsheets: true, presentations: true },

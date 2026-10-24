@@ -13,6 +13,11 @@ export function isWorkDocument(name: string): boolean {
   return WORK_DOCUMENT_EXTENSIONS.some((extension) => name.toLowerCase().endsWith(extension))
 }
 
+/** Archives that code_execution can extract with files.unzip. */
+export function isWorkArchive(name: string): boolean {
+  return name.toLowerCase().endsWith('.zip')
+}
+
 export function isLocalDocument(name: string): boolean {
   return /\.(docx|xlsx|pptx)$/i.test(name)
 }

@@ -5,6 +5,7 @@ import {
   sessionDirectoryName,
   textToBase64,
   validateWorkspaceFiles,
+  workspaceSegment,
   type WorkspaceFiles,
 } from './workspace-path'
 
@@ -31,7 +32,7 @@ export type AttachmentMessages = Iterable<AttachmentMessage> | AsyncIterable<Att
 export function workspaceInputPath(attachment: WorkspaceAttachment): string | undefined {
   const key = attachment.rawStorageKey ?? attachment.storageKey
   if (!key || key.startsWith('tool-result:')) return undefined
-  const name = attachment.name.replace(/[\\/:%\u0000-\u001f]/g, '_').slice(-100) || 'attachment'
+  const name = workspaceSegment(attachment.name).slice(-100) || 'attachment'
   return `input/${sessionDirectoryName(attachment.id ?? key).slice(0, 80)}-${name}`
 }
 

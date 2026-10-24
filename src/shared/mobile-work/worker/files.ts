@@ -3,7 +3,7 @@ export interface EncodedFile {
 }
 
 export const MAX_FILE_BYTES = 10 * 1024 * 1024
-const MAX_TOTAL_BYTES = 20 * 1024 * 1024
+export const MAX_TOTAL_BYTES = 20 * 1024 * 1024
 const MAX_FILES = 128
 
 export function workspacePath(value: unknown): string {

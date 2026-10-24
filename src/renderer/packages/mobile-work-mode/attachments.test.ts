@@ -21,6 +21,7 @@ describe('local work attachment preparation', () => {
     'letter.doc',
     'table.xls',
     'deck.ppt',
+    'archive.zip',
   ])('stores original bytes and a compact reference for %s', async (name) => {
     const read = vi.fn().mockResolvedValue('data:application/octet-stream;base64,YWJj')
     const write = vi.fn().mockResolvedValue(undefined)
@@ -31,7 +32,7 @@ describe('local work attachment preparation', () => {
     expect(write).toHaveBeenCalledWith(result.rawStorageKey, 'data:application/octet-stream;base64,YWJj')
     expect(result.storageKey).not.toBe(asset.id)
   })
-  it.each(['archive.zip', 'script.exe'])(
+  it.each(['archive.rar', 'script.exe'])(
     'rejects unsupported input %s before reading or storing bytes',
     async (name) => {
       const read = vi.fn()

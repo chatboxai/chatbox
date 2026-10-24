@@ -11,6 +11,11 @@ export function workspacePath(path: string): string {
   return parts.join('/')
 }
 
+/** Replace characters a workspace path segment cannot contain. */
+export function workspaceSegment(name: string): string {
+  return name.replace(/[\\/:%\u0000-\u001f]/g, '_')
+}
+
 export function sessionDirectoryName(sessionId: string): string {
   if (!sessionId || sessionId.length > 128) throw new Error('Invalid session identity')
   return Array.from(new TextEncoder().encode(sessionId), (byte) => byte.toString(16).padStart(2, '0')).join('')

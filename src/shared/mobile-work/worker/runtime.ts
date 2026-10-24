@@ -1,16 +1,7 @@
 import { isMobileSkillEnabled, type MobileSkillId, type MobileSkillPreferences } from '../skill-settings'
-import { workspaceSegment } from '../workspace-path'
 import RELEASE_SYNC from '@jitl/quickjs-singlefile-browser-release-sync'
 import { newQuickJSWASMModuleFromVariant, type QuickJSDeferredPromise } from 'quickjs-emscripten-core'
-import {
-  decodeBase64,
-  encodeBase64,
-  type EncodedFile,
-  MAX_FILE_BYTES,
-  MAX_TOTAL_BYTES,
-  WorkerFiles,
-  workspacePath,
-} from './files'
+import { decodeBase64, encodeBase64, type EncodedFile, MAX_FILE_BYTES, WorkerFiles } from './files'
 
 export interface WorkerRequest {
   id: string
@@ -26,6 +17,7 @@ export interface WorkerResponse {
   result: {
     stdout: string
     files: Record<string, EncodedFile>
+    deleted?: string[]
     error?: string
     parsed?: import('../document-parser').ParsedLocalDocument
   }
@@ -94,31 +86,13 @@ export async function runRequest(request: WorkerRequest): Promise<WorkerResponse
         return { path }
       },
       'files.list': () => workspace.list(),
-      'files.unzip': async (path, directory) => {
-        const { unzipSync } = await import('fflate')
-        const target = workspacePath(directory)
-        let total = 0
-        const entries = unzipSync(workspace.read(path), {
-          filter: (entry) => {
-            total += Math.max(entry.size, entry.originalSize)
-            if (total > MAX_TOTAL_BYTES) throw new Error('Archive exceeds 20 MiB when extracted')
-            return !entry.name.endsWith('/') && !entry.name.startsWith('__MACOSX/')
-          },
-        })
-        const destinations = new Map<string, Uint8Array>()
-        for (const [name, bytes] of Object.entries(entries)) {
-          const segments = name
-            .replace(/\\/g, '/')
-            .split('/')
-            .filter((segment) => segment && segment !== '.')
-          const path = `${target}/${segments.map(workspaceSegment).join('/')}`
-          if (destinations.has(path)) throw new Error(`Archive entries collide at ${path}`)
-          destinations.set(path, bytes)
-        }
-        for (const [path, bytes] of destinations) workspace.write(path, bytes)
-        return [...destinations.keys()]
-      },
+      'files.extract': async (path, directory) =>
+        (await import('./archives')).extractArchive(workspace, path, directory),
+      'files.zip': async (paths, zipPath) => (await import('./archives')).createZip(workspace, paths, zipPath),
+      'files.remove': async (path) => (await import('./archives')).removePaths(workspace, path),
+      'files.move': async (from, to) => (await import('./archives')).movePaths(workspace, from, to),
     }
+    handlers['files.unzip'] = handlers['files.extract']
     let documentsPromise: Promise<ReturnType<typeof import('./documents')['createDocumentTools']>> | undefined
     for (const method of [
       'readSpreadsheet',
@@ -200,7 +174,7 @@ export async function runRequest(request: WorkerRequest): Promise<WorkerResponse
           delete globalThis.__call;
           delete globalThis.__log;
           const invoke = (name) => async (...args) => JSON.parse(await call(name, JSON.stringify(args)));
-          globalThis.files = Object.freeze(Object.fromEntries(['readText', 'writeText', 'readBase64', 'writeBase64', 'list', 'unzip'].map(name => [name, invoke('files.' + name)])));
+          globalThis.files = Object.freeze(Object.fromEntries(['readText', 'writeText', 'readBase64', 'writeBase64', 'list', 'extract', 'unzip', 'zip', 'remove', 'move'].map(name => [name, invoke('files.' + name)])));
           globalThis.docs = Object.freeze(Object.fromEntries(['readSpreadsheet', 'writeSpreadsheet', 'writePresentation', 'readDocument', 'readPresentation'].map(name => [name, invoke('docs.' + name)])));
           globalThis.console = Object.freeze(Object.fromEntries(['log', 'info', 'warn', 'error'].map(name => [name, (...values) => log(values.map(value => typeof value === 'string' ? value : JSON.stringify(value)).join(' '))])));
         })();
@@ -228,8 +202,11 @@ export async function runRequest(request: WorkerRequest): Promise<WorkerResponse
       context.dispose()
       runtime.dispose()
     }
-    return { id: request.id, result: { stdout, files: workspace.serialize() } }
+    return { id: request.id, result: { stdout, ...workspace.serialize() } }
   } catch (error) {
-    return { id: request?.id ?? '', result: { stdout, files: files?.serialize() ?? {}, error: message(error) } }
+    return {
+      id: request?.id ?? '',
+      result: { stdout, ...(files?.serialize() ?? { files: {} }), error: message(error) },
+    }
   }
 }

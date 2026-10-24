@@ -165,7 +165,7 @@ export class LocalWorkMode<W extends LocalWorkspacePort> {
           const files = await this.workspace.snapshot(context.sessionId)
           const result = await this.execution.execute(code, files, signal, undefined, context.skillPreferences)
           throwIfWorkAborted(signal)
-          if (!result.error) await this.workspace.commit(context.sessionId, result.files, signal)
+          if (!result.error) await this.workspace.commit(context.sessionId, result.files, signal, result.deleted)
           const kept = fitTextHead(result.stdout, getToolOutputBudget(options))
           return {
             stdout:
@@ -175,6 +175,7 @@ export class LocalWorkMode<W extends LocalWorkspacePort> {
             error: explainQuickJSError(result.error),
             exitCode: result.error ? 1 : 0,
             files: result.error ? [] : Object.keys(result.files),
+            deleted: result.error ? [] : (result.deleted ?? []),
           }
         },
       }),

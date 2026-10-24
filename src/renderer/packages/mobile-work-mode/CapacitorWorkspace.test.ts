@@ -123,6 +123,49 @@ describe('Capacitor local workspace', () => {
     expect(filesystem.writeFile).not.toHaveBeenCalled()
   })
 
+  it('deletes committed removals and frees their budget for new files', async () => {
+    const { workspace, files } = fixture()
+    const big = btoa('x'.repeat(10 * 1024 * 1024))
+    await workspace.write('session', 'output/a.bin', big)
+    await workspace.write('session', 'output/b.bin', big)
+    await workspace.commit('session', { 'output/c.bin': { base64: big } }, new AbortController().signal, [
+      'output/a.bin',
+    ])
+    expect(Object.keys(await workspace.snapshot('session')).sort()).toEqual(['output/b.bin', 'output/c.bin'])
+    await workspace.commit('session', {}, new AbortController().signal, ['output/missing.txt'])
+    expect([...files.keys()].some((path) => path.endsWith('output/a.bin'))).toBe(false)
+  })
+
+  it('keeps moved sources and removes new destinations when a write fails', async () => {
+    const { workspace, filesystem, files } = fixture()
+    const big = btoa('x'.repeat(8 * 1024 * 1024))
+    await workspace.write('session', 'output/old/a.bin', big)
+    await workspace.write('session', 'output/old/b.bin', big)
+    const moves = { 'output/new/a.bin': { base64: big }, 'output/new/b.bin': { base64: big } }
+    const sources = ['output/old/a.bin', 'output/old/b.bin']
+    filesystem.writeFile.mockImplementation(async ({ path, directory, data }) => {
+      if (path.endsWith('new/b.bin')) throw new Error('No space left')
+      files.set(`${directory}/${path}`, data)
+      return { uri: '' }
+    })
+    await expect(workspace.commit('session', moves, new AbortController().signal, sources)).rejects.toThrow(
+      'No space left'
+    )
+    expect(Object.keys(await workspace.snapshot('session')).sort()).toEqual(sources)
+  })
+
+  it('rejects protected deletions before any native change', async () => {
+    const { workspace, filesystem } = fixture()
+    await workspace.write('session', 'input/data.csv', textToBase64('a,b'))
+    for (const path of ['input/data.csv', 'artifacts/a.txt', '../file.txt']) {
+      await expect(
+        workspace.commit('session', { 'out.txt': { base64: textToBase64('x') } }, new AbortController().signal, [path])
+      ).rejects.toThrow()
+    }
+    expect(filesystem.deleteFile).not.toHaveBeenCalled()
+    expect(await workspace.readText('session', 'input/data.csv')).toBe('a,b')
+  })
+
   it('rejects an aborted commit without modifying files', async () => {
     const { workspace, filesystem } = fixture()
     const controller = new AbortController()

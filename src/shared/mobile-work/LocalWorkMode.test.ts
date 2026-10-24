@@ -167,6 +167,29 @@ it('keeps the head of script output within the call budget', async () => {
   expect(unbounded.stdout).toBe(stdout)
 })
 
+it('commits and reports deletions from a successful execution', async () => {
+  const { work, workspace } = fixture()
+  vi.spyOn(work.execution, 'execute').mockResolvedValue({
+    stdout: '',
+    files: { 'output/b.txt': { base64: 'aGk=' } },
+    deleted: ['output/a.txt'],
+  })
+  const { tools } = await work.createTools({
+    sessionId: 'move',
+    modelName: 'custom',
+    signal: new AbortController().signal,
+  })
+  const result = await execute(tools, 'code_execution', { code: `await files.move('output/a.txt', 'output/b.txt')` })
+  expect(result).toMatchObject({ exitCode: 0, files: ['output/b.txt'], deleted: ['output/a.txt'] })
+  expect(workspace.commit).toHaveBeenCalledWith(
+    'move',
+    { 'output/b.txt': { base64: 'aGk=' } },
+    expect.any(AbortSignal),
+    ['output/a.txt']
+  )
+  expect(tools.code_execution.description).toContain('files.extract')
+})
+
 it('returns runtime guidance while discarding files from failed execution', async () => {
   const { work, workspace } = fixture()
   vi.spyOn(work.execution, 'execute').mockResolvedValue({

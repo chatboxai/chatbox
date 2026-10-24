@@ -1692,7 +1692,6 @@
   "Check all": "检查全部",
   "Checking {{done}} of {{total}}…": "正在检查，已完成 {{done}} / {{total}} 项…",
   "{{ok}} passed · {{fail}} need attention": "{{ok}} 项通过 · {{fail}} 项需要处理",
-  "Speech recognition & speech synthesis": "语音识别与语音合成",
   "Not available yet. No setup is needed.": "暂未支持，无需配置。",
   "Reset model selections?": "重置模型选择？",
   "This replaces your selections on this page with automatic models and Chatbox services. Your provider credentials are kept. Some services require Chatbox AI.": "将本页选择重置为自动选择模型和 Chatbox 服务，保留已配置的提供方凭据。部分服务需要开通 Chatbox AI。",

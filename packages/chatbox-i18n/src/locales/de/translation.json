@@ -1688,7 +1688,6 @@
   "Check all": "Alle prüfen",
   "Checking {{done}} of {{total}}…": "{{done}} von {{total}} werden geprüft…",
   "{{ok}} passed · {{fail}} need attention": "{{ok}} bestanden · {{fail}} erfordern Aufmerksamkeit",
-  "Speech recognition & speech synthesis": "Spracherkennung und Sprachsynthese",
   "Not available yet. No setup is needed.": "Noch nicht verfügbar. Keine Einrichtung erforderlich.",
   "Reset model selections?": "Modellauswahl zurücksetzen?",
   "This replaces your selections on this page with automatic models and Chatbox services. Your provider credentials are kept. Some services require Chatbox AI.": "Ersetzt die Auswahl auf dieser Seite durch automatische Modelle und Chatbox-Dienste. Die Zugangsdaten der Anbieter bleiben erhalten. Einige Dienste erfordern Chatbox AI.",

@@ -106,6 +106,14 @@ export default class CustomOpenAI extends AbstractAISDKModel {
     )
   }
 
+  protected getTranscriptionEndpoint() {
+    return {
+      baseURL: this.options.apiHost,
+      apiKey: this.options.apiKey,
+      fetch: createFetchWithProxy(this.options.useProxy, this.dependencies),
+    }
+  }
+
   protected getImageModel() {
     const modelId = this.options.model.modelId
     if (!modelId) return null

@@ -170,6 +170,15 @@ export default class ChatboxAI extends AbstractAISDKModel implements ModelInterf
     }
   }
 
+  protected getTranscriptionEndpoint() {
+    return {
+      baseURL: `${getChatboxAPIOrigin()}/gateway/openai/v1`,
+      apiKey: this.options.licenseKey || '',
+      headers: this.getChatHeaders({}),
+      fetch: this.chatboxAIFetch.bind(this),
+    }
+  }
+
   protected getCallSettings(options: CallChatCompletionOptions): CallSettings {
     if (this.options.model.apiStyle === 'anthropic') {
       let providerOptions: CallSettings['providerOptions'] = {}

@@ -58,6 +58,7 @@ export function createDefaultSettings(): Settings {
     betaUpdate: false,
     defaultEmbeddingModel: undefined,
     defaultRerankModel: undefined,
+    voiceInputCorrection: true,
     shortcuts: {
       quickToggle: 'Alt+`',
       inputBoxFocus: 'mod+i',

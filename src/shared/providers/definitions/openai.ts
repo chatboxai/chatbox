@@ -147,6 +147,14 @@ export const openaiProvider = defineProvider({
         modelId: 'text-embedding-3-large',
         type: 'embedding',
       },
+      {
+        modelId: 'gpt-transcribe',
+        type: 'transcription',
+      },
+      {
+        modelId: 'gpt-4o-mini-transcribe',
+        type: 'transcription',
+      },
     ],
   },
   createModel: (config) => {

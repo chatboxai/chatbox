@@ -26,6 +26,7 @@ import { DesktopBuiltInBrowser } from './desktop-built-in-browser'
 import type { Exporter, Platform, PlatformType } from './interfaces'
 import DesktopKnowledgeBaseController from './knowledge-base/desktop-controller'
 import DesktopSessionAttachmentRagController from './session-attachment-rag/desktop-controller'
+import { DesktopSystemSpeech } from './desktop_system_speech'
 import DesktopExporter from './desktop_exporter'
 import { desktopResourceFiles } from './desktop-resource-files'
 import { parseTextFileLocally } from './web_platform_utils'
@@ -41,6 +42,7 @@ export default class DesktopPlatform implements Platform {
   public exporter: Exporter
   public resourceFiles: ReturnType<typeof desktopResourceFiles>
   public builtInBrowser?: DesktopBuiltInBrowser
+  public systemSpeech?: DesktopSystemSpeech
 
   private _kbController?: DesktopKnowledgeBaseController
   private _sessionAttachmentRagController?: DesktopSessionAttachmentRagController
@@ -54,6 +56,7 @@ export default class DesktopPlatform implements Platform {
     this.exporter = new DesktopExporter(ipc)
     this.resourceFiles = desktopResourceFiles(ipc)
     this.builtInBrowser = new DesktopBuiltInBrowser(ipc)
+    this.systemSpeech = new DesktopSystemSpeech(ipc)
   }
 
   public getStorageType(): string {

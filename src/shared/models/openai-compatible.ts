@@ -19,6 +19,7 @@ export interface OpenAICompatibleSettings {
   maxOutputTokens?: number
   stream?: boolean
   customFetch?: typeof globalThis.fetch
+  headers?: Record<string, string>
   listModelsFallback?: ProviderModelInfo[]
 }
 
@@ -61,6 +62,15 @@ export default abstract class OpenAICompatible extends AbstractAISDKModel implem
       baseURL: this.options.apiHost,
       fetch: createOpenAIChatCompletionSseFetch(fetch),
     })
+  }
+
+  protected getTranscriptionEndpoint() {
+    return {
+      baseURL: this.options.apiHost,
+      apiKey: this.options.apiKey,
+      headers: this.options.headers,
+      fetch: this.options.customFetch || createFetchWithProxy(this.options.useProxy, this.dependencies),
+    }
   }
 
   protected getChatModel() {

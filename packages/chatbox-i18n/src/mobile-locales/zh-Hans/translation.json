@@ -367,5 +367,9 @@
   "{{size}} processed (uncompressed)": "已处理 {{size}}（未压缩）",
   "Conversation": "对话",
   "Message": "消息",
-  "Showing up to {{count}} results. Narrow your search to find other matches.": "最多显示 {{count}} 条结果。请缩小搜索范围以查找其他匹配项。"
+  "Showing up to {{count}} results. Narrow your search to find other matches.": "最多显示 {{count}} 条结果。请缩小搜索范围以查找其他匹配项。",
+  "Listening": "正在聆听",
+  "Open Settings": "打开设置",
+  "Voice input failed": "语音输入失败",
+  "Voice input is unavailable in this host.": "当前环境不支持语音输入。"
 }

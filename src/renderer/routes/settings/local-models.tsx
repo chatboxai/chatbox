@@ -1,3 +1,4 @@
+import { describeSystemSpeechUnsupported, getSystemSpeechUnsupportedReason } from '@chatbox/core/domain/settings'
 import { Button, Loader, Menu, Text, UnstyledButton } from '@mantine/core'
 import { formatFileSize } from '@shared/utils'
 import { IconCircleCheck, IconDatabase, IconMessage, IconPlus, IconRefresh } from '@tabler/icons-react'
@@ -12,6 +13,7 @@ import {
   StatusPill,
   TypePanel,
 } from '@/components/settings/local-models/LocalModelsParts'
+import { SystemSpeechPanel } from '@/components/settings/local-models/SystemSpeechPanel'
 import { SettingsPage } from '@/components/settings/SettingsLayout'
 import type { LocalServiceModel } from '@/packages/local-models/client'
 import { formatServiceAddress, getServiceLocation, LOCAL_SERVICES } from '@/packages/local-models/services'
@@ -24,8 +26,11 @@ import {
   useLocalServiceStatuses,
 } from '@/packages/local-models/use-local-services'
 import { toastError } from '@/packages/toast'
+import { useSystemSpeechStatus } from '@/packages/voice-input/useSystemSpeechStatus'
+import platform from '@/platform'
 import { createEmptyWithModel } from '@/stores/session'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { systemSpeechStatusText } from './-voiceInputSlot'
 
 export const Route = createFileRoute('/settings/local-models')({
   component: RouteComponent,
@@ -38,6 +43,7 @@ export function RouteComponent() {
   const usage = useKnowledgeBaseEmbeddingUsage()
   const chatPanelRef = useRef<HTMLElement>(null)
   const embeddingPanelRef = useRef<HTMLElement>(null)
+  const speechPanelRef = useRef<HTMLElement>(null)
 
   return (
     <SettingsPage
@@ -46,9 +52,15 @@ export function RouteComponent() {
         'Run chat, knowledge search and search ranking on this device or your own server without using Chatbox AI points.'
       )}
     >
-      <Overview statuses={statuses} chatPanelRef={chatPanelRef} embeddingPanelRef={embeddingPanelRef} />
+      <Overview
+        statuses={statuses}
+        chatPanelRef={chatPanelRef}
+        embeddingPanelRef={embeddingPanelRef}
+        speechPanelRef={speechPanelRef}
+      />
       <ChatModelsPanel statuses={statuses} panelRef={chatPanelRef} />
       <EmbeddingPanel statuses={statuses} usage={usage} panelRef={embeddingPanelRef} />
+      <SystemSpeechPanel panelRef={speechPanelRef} />
       <LaterPanel />
     </SettingsPage>
   )
@@ -66,12 +78,18 @@ function Overview({
   statuses,
   chatPanelRef,
   embeddingPanelRef,
+  speechPanelRef,
 }: {
   statuses: ServiceStatus[]
   chatPanelRef: RefObject<HTMLElement>
   embeddingPanelRef: RefObject<HTMLElement>
+  speechPanelRef: RefObject<HTMLElement>
 }) {
   const { t } = useTranslation()
+  const voiceInputLanguage = useSettingsStore((state) => state.voiceInputLanguage)
+  const { data: speechStatus } = useSystemSpeechStatus(voiceInputLanguage)
+  const speechAvailable = speechStatus?.available && speechStatus.localeSupported
+  const speechUnsupportedReason = speechStatus && getSystemSpeechUnsupportedReason(speechStatus)
   const chatCount = countModels(statuses, 'chat')
   const embeddingCount = countModels(statuses, 'embedding')
   const anyConnected = statuses.some(({ snapshot }) => snapshot?.status === 'connected')
@@ -117,8 +135,23 @@ function Overview({
     {
       key: 'asr',
       name: t('Speech recognition'),
-      summary: '—',
-      pill: <StatusPill tone="neutral">{t('Coming later')}</StatusPill>,
+      summary: speechUnsupportedReason
+        ? describeSystemSpeechUnsupported(speechUnsupportedReason, t)
+        : (speechStatus?.locale ?? '—'),
+      pill: (
+        <StatusPill tone={speechAvailable ? (speechStatus.assetsInstalled ? 'success' : 'warning') : 'neutral'}>
+          {speechUnsupportedReason
+            ? t('Unavailable')
+            : speechStatus && !speechStatus.assetsInstalled
+              ? t('Needs download')
+              : systemSpeechStatusText(speechStatus, t)}
+        </StatusPill>
+      ),
+      // Same condition as SystemSpeechPanel rendering, so the tile only links to a panel that is on the page.
+      target:
+        platform.systemSpeech?.kind === 'file' && speechStatus?.unsupportedReason !== 'platform'
+          ? speechPanelRef
+          : undefined,
     },
     {
       key: 'ocr',
@@ -139,7 +172,7 @@ function Overview({
             <Text span fz={13} fw={600} c={tile.target ? undefined : 'chatbox-tertiary'}>
               {tile.name}
             </Text>
-            <Text span fz={12} lh="18px" c="chatbox-secondary" className="truncate">
+            <Text span fz={12} lh="18px" c="chatbox-secondary" className="break-words">
               {tile.summary}
             </Text>
             <span className="self-start">{tile.pill}</span>
@@ -528,10 +561,7 @@ function LaterPanel() {
       <Text id={titleId} component="h3" m={0} fz={14} fw={600} c="chatbox-secondary">
         {t('Coming later')}
       </Text>
-      {[
-        t('Speech recognition (ASR): turn recordings into text drafts'),
-        t('Image text recognition (OCR): read text in images and scanned pages'),
-      ].map((label) => (
+      {[t('Image text recognition (OCR): read text in images and scanned pages')].map((label) => (
         <div key={label} className="flex items-center gap-2.5">
           <Text span fz={13} c="chatbox-secondary" className="flex-1 min-w-0">
             {label}

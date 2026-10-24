@@ -367,5 +367,9 @@
   "{{size}} processed (uncompressed)": "{{size}} processed (uncompressed)",
   "Conversation": "Conversation",
   "Message": "Message",
-  "Showing up to {{count}} results. Narrow your search to find other matches.": "Showing up to {{count}} results. Narrow your search to find other matches."
+  "Showing up to {{count}} results. Narrow your search to find other matches.": "Showing up to {{count}} results. Narrow your search to find other matches.",
+  "Listening": "Listening",
+  "Open Settings": "Open Settings",
+  "Voice input failed": "Voice input failed",
+  "Voice input is unavailable in this host.": "Voice input is unavailable in this host."
 }

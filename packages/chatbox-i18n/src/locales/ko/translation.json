@@ -1688,7 +1688,6 @@
   "Check all": "모두 확인",
   "Checking {{done}} of {{total}}…": "{{total}}개 중 {{done}}개 확인 중…",
   "{{ok}} passed · {{fail}} need attention": "{{ok}}개 통과 · {{fail}}개 조치 필요",
-  "Speech recognition & speech synthesis": "음성 인식 및 음성 합성",
   "Not available yet. No setup is needed.": "아직 지원하지 않습니다. 설정할 필요가 없습니다.",
   "Reset model selections?": "모델 선택을 초기화할까요?",
   "This replaces your selections on this page with automatic models and Chatbox services. Your provider credentials are kept. Some services require Chatbox AI.": "이 페이지의 선택을 자동 모델과 Chatbox 서비스로 바꿉니다. 제공업체 인증 정보는 유지됩니다. 일부 서비스에는 Chatbox AI가 필요합니다.",

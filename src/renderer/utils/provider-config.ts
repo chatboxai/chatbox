@@ -9,7 +9,7 @@ export const CUSTOM_PROVIDER_ID_CONFLICT = 'builtin-provider-id-conflict'
 const modelInfoSchema = z.object({
   modelId: z.string(),
   nickname: z.string().optional(),
-  type: z.enum(['chat', 'embedding', 'rerank', 'image']).optional().default('chat'),
+  type: z.enum(['chat', 'embedding', 'rerank', 'image', 'transcription']).optional().default('chat'),
   capabilities: z.array(z.enum(MODEL_CAPABILITIES)).optional(),
   contextWindow: z.number().optional(),
   maxOutput: z.number().optional(),

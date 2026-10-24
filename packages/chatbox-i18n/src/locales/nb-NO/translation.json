@@ -1688,7 +1688,6 @@
   "Check all": "Kontroller alle",
   "Checking {{done}} of {{total}}…": "Kontrollerer {{done}} av {{total}}…",
   "{{ok}} passed · {{fail}} need attention": "{{ok}} bestått · {{fail}} krever tiltak",
-  "Speech recognition & speech synthesis": "Talegjenkjenning og talesyntese",
   "Not available yet. No setup is needed.": "Ikke tilgjengelig ennå. Ingen konfigurering er nødvendig.",
   "Reset model selections?": "Tilbakestille modellvalgene?",
   "This replaces your selections on this page with automatic models and Chatbox services. Your provider credentials are kept. Some services require Chatbox AI.": "Erstatter valgene på denne siden med automatiske modeller og Chatbox-tjenester. Leverandørenes påloggingsinformasjon beholdes. Noen tjenester krever Chatbox AI.",

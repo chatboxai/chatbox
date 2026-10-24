@@ -29,6 +29,7 @@ import { contentColumnContainerClassName, paddedContentColumnClassName } from '@
 import Page from '@/components/layout/Page'
 import { getForceShowNewUserScenarioCardsFlag } from '@/dev/devToolsFlags'
 import { useMyCopilots, useRemoteCopilotsByCursor } from '@/hooks/useCopilots'
+import { clearMessageDraft, messageDraftStorageKey } from '@/hooks/useMessageInput'
 import { useProviders } from '@/hooks/useProviders'
 import { useIsSmallScreen } from '@/hooks/useScreenChange'
 import useVersion from '@/hooks/useVersion'
@@ -337,7 +338,7 @@ function Index() {
       }
 
       switchCurrentSession(newSession.id)
-      localStorage.removeItem('new-chat')
+      clearMessageDraft(messageDraftStorageKey(undefined, true))
 
       return newSession
     },

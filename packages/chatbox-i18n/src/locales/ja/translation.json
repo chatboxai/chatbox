@@ -1688,7 +1688,6 @@
   "Check all": "すべて確認",
   "Checking {{done}} of {{total}}…": "{{total}} 件中 {{done}} 件を確認中…",
   "{{ok}} passed · {{fail}} need attention": "{{ok}} 件成功 · {{fail}} 件は対応が必要",
-  "Speech recognition & speech synthesis": "音声認識と音声合成",
   "Not available yet. No setup is needed.": "未対応です。設定は不要です。",
   "Reset model selections?": "モデルの選択をリセットしますか？",
   "This replaces your selections on this page with automatic models and Chatbox services. Your provider credentials are kept. Some services require Chatbox AI.": "このページの選択を自動モデルと Chatbox サービスに置き換えます。プロバイダーの認証情報は保持されます。一部のサービスには Chatbox AI が必要です。",

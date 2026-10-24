@@ -7,7 +7,39 @@ import { defineConfig, type ElectronViteConfig, externalizeDepsPlugin } from 'el
 import { visualizer } from 'rollup-plugin-visualizer'
 import type { Plugin } from 'vite'
 import packageJson from './release/app/package.json'
+
 createRequire(import.meta.url)('./scripts/build-mobile-work-worker.cjs').buildWorkModeWorker()
+
+/**
+ * Bundles the Qwen3-ASR utility process entry next to main.js. The main build inlines dynamic imports into one
+ * file, so the entry cannot be a second Rollup input.
+ */
+function qwen3AsrWorker(minify: boolean): Plugin {
+  let source = ''
+  return {
+    name: 'qwen3-asr-worker',
+    async buildStart() {
+      const esbuild = await import('esbuild')
+      const result = await esbuild.build({
+        entryPoints: [resolve(__dirname, 'src/main/speech/qwen3-asr-worker.ts')],
+        bundle: true,
+        platform: 'node',
+        format: 'cjs',
+        target: 'node22',
+        external: ['electron', 'sherpa-onnx-node'],
+        minify,
+        write: false,
+        metafile: true,
+      })
+      source = result.outputFiles[0].text
+      for (const input of Object.keys(result.metafile.inputs)) this.addWatchFile(resolve(__dirname, input))
+    },
+    generateBundle() {
+      this.emitFile({ type: 'asset', fileName: 'qwen3-asr-worker.js', source })
+    },
+  }
+}
+
 /**
  * Vite plugin to inject <base href="/"> for web builds
  * This ensures relative paths resolve correctly for SPA routes like /session/xxx
@@ -170,6 +202,7 @@ export default defineConfig(({ mode }) => {
               }),
             ]
           : [externalizeDepsPlugin()]),
+        qwen3AsrWorker(isProduction),
         process.env.SENTRY_AUTH_TOKEN
           ? sentryVitePlugin({
               authToken: process.env.SENTRY_AUTH_TOKEN,

@@ -1688,7 +1688,6 @@
   "Check all": "فحص الكل",
   "Checking {{done}} of {{total}}…": "جارٍ فحص {{done}} من {{total}}…",
   "{{ok}} passed · {{fail}} need attention": "نجح {{ok}} · يحتاج {{fail}} إلى معالجة",
-  "Speech recognition & speech synthesis": "التعرّف على الكلام وتوليد الكلام",
   "Not available yet. No setup is needed.": "غير متاح بعد. لا يلزم أي إعداد.",
   "Reset model selections?": "إعادة تعيين اختيارات النماذج؟",
   "This replaces your selections on this page with automatic models and Chatbox services. Your provider credentials are kept. Some services require Chatbox AI.": "يستبدل اختيارات هذه الصفحة بالنماذج التلقائية وخدمات Chatbox. تبقى بيانات اعتماد المزوّدين محفوظة. تتطلب بعض الخدمات Chatbox AI.",

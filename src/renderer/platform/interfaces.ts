@@ -1,6 +1,8 @@
 import type { FileEditRequest, FileEditResult } from '@shared/file-edits'
+
 /** biome-ignore-all lint/suspicious/noExplicitAny: <any> */
 
+import type { SystemSpeechStatus } from '@chatbox/core/domain/settings'
 import type { SessionRowStorePort } from '@chatbox/core/ports'
 import type { LocalMemoryScanResult } from '@shared/agent-persona/memory-import'
 import type { AnalyticsEventParams } from '@shared/analytics'
@@ -72,9 +74,58 @@ export interface BuiltInBrowser {
   dispose(): Promise<void>
 }
 
+/** On-device speech recognition that transcribes a finished recording (the macOS helper). */
+export interface FileSystemSpeech {
+  kind: 'file'
+  getStatus(locale: string): Promise<SystemSpeechStatus>
+  /** Downloads the language's recognition assets through the system, reporting progress from 0 to 1. */
+  prepare(locale: string, onProgress: (fraction: number) => void): Promise<void>
+  /** Transcribes a 16 kHz mono WAV recording. Rejects with SystemSpeechError. */
+  transcribe(wav: Uint8Array, options: { locale?: string; signal?: AbortSignal }): Promise<string>
+}
+
+/** One dictation captured and recognized by the system while the user speaks. */
+export interface LiveSpeechSession {
+  /**
+   * The recognized text, once recognition finishes after `stop()` or ends by itself (an interruption or leaving the
+   * app). Rejects with SystemSpeechError; never settles after `cancel()`.
+   */
+  result: Promise<string>
+  stop(): void
+  cancel(): void
+}
+
+/** On-device speech recognition that listens on the microphone itself (iOS, Android). */
+export interface LiveSystemSpeech {
+  kind: 'live'
+  getStatus(locale: string): Promise<SystemSpeechStatus>
+  /**
+   * Asks the system to download the language's recognition assets. Absent where the system installs them from its
+   * own settings (iOS). Resolving does not mean the language is installed; check the status again.
+   */
+  prepare?(locale: string, onProgress: (fraction: number) => void): Promise<void>
+  /**
+   * Asks for access when needed and starts listening. Rejects with SystemSpeechError. Once `signal` is aborted it
+   * does not start, and the returned session is already canceled.
+   */
+  listen(options: {
+    locale: string
+    onPartial: (text: string) => void
+    signal: AbortSignal
+  }): Promise<LiveSpeechSession>
+  /** Opens the app's page in the system settings, where microphone and speech recognition access are granted. */
+  openSettings(): Promise<void>
+}
+
+/** On-device speech recognition provided by the operating system. */
+export type SystemSpeech = FileSystemSpeech | LiveSystemSpeech
+
 export interface Platform extends Storage {
   type: PlatformType
   builtInBrowser?: BuiltInBrowser & { forSession(sessionId: string): BuiltInBrowser }
+  systemSpeech?: SystemSpeech
+  /** Asks the operating system for microphone access where it requires an app-level prompt. */
+  requestMicrophoneAccess?(): Promise<boolean>
   /** Whether this platform is backed by the Electron main/preload bridge. */
   isDesktopLike: boolean
 

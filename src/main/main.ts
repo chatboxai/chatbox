@@ -73,6 +73,8 @@ import { runRipgrepSearch } from './ripgrep-search'
 import { cleanupSandboxResources, registerSandboxHandlers } from './sandbox'
 import { bufferToArrayBuffer } from './sandbox/read-file-base64'
 import { registerSkillsHandlers } from './skills'
+import { registerSpeechHandlers } from './speech/ipc-handlers'
+import { stopQwen3AsrWorker } from './speech/qwen3-asr-process'
 import {
   delStoreBlob,
   getConfig,
@@ -816,6 +818,7 @@ if (quitForInstallRequested) {
           log.error('shortcut: failed to unregister', e)
         }
         mcpIpc.closeAllTransports()
+        stopQwen3AsrWorker()
         destroyTray()
       })
       app.on('before-quit', (event) => {
@@ -1265,6 +1268,7 @@ registerSandboxHandlers()
 registerSkillsHandlers()
 registerOAuthHandlers()
 registerAgentPersonaHandlers()
+registerSpeechHandlers()
 if (!IS_HARMONY_BUILD) {
   registerDesktopDirectRequestHandlers()
   registerBuiltInBrowserHandlers()

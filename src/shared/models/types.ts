@@ -35,6 +35,8 @@ export interface ModelInterface {
     contentParts: MessageContentParts,
     finishReason: string | undefined
   ) => MessageContentParts
+  /** Speech to text for models whose provider exposes an OpenAI-compatible transcription endpoint. */
+  transcribe?: (audio: Uint8Array, options: TranscribeOptions) => Promise<string>
   paint: (
     params: {
       prompt: string

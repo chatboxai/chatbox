@@ -1688,7 +1688,6 @@
   "Check all": "Tümünü kontrol et",
   "Checking {{done}} of {{total}}…": "{{total}} öğeden {{done}} tanesi kontrol ediliyor…",
   "{{ok}} passed · {{fail}} need attention": "{{ok}} başarılı · {{fail}} ilgilenilmesi gerekiyor",
-  "Speech recognition & speech synthesis": "Konuşma tanıma ve konuşma sentezi",
   "Not available yet. No setup is needed.": "Henüz kullanılamıyor. Kurulum gerekmez.",
   "Reset model selections?": "Model seçimleri sıfırlansın mı?",
   "This replaces your selections on this page with automatic models and Chatbox services. Your provider credentials are kept. Some services require Chatbox AI.": "Bu sayfadaki seçimleri otomatik modeller ve Chatbox hizmetleriyle değiştirir. Sağlayıcı kimlik bilgileri korunur. Bazı hizmetler Chatbox AI gerektirir.",

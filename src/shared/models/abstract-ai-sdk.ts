@@ -53,6 +53,7 @@ import { bindReplaySource } from './provider-part-metadata'
 import { createRetryableChatModel } from './retryable-chat-model'
 import { simulateStreamingWithTextReplayMetadataMiddleware, textReplayMetadataMiddleware } from './text-replay-metadata'
 import { repairToolCallJson } from './tool-call-json-repair'
+import { type TranscribeOptions, type TranscriptionEndpoint, transcribeWithProvider } from './transcription'
 import type {
   CallChatCompletionOptions,
   CallSettings,
@@ -239,6 +240,18 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
       return provider.embeddingModel(this.options.model.modelId)
     }
     return null
+  }
+
+  protected getTranscriptionEndpoint(): TranscriptionEndpoint | null {
+    return null
+  }
+
+  public async transcribe(audio: Uint8Array, options: TranscribeOptions): Promise<string> {
+    const endpoint = this.getTranscriptionEndpoint()
+    if (!endpoint) {
+      throw new ApiError(`${this.name} does not support speech recognition`)
+    }
+    return transcribeWithProvider(endpoint, this.options.model.modelId, audio, options)
   }
 
   public isSupportSystemMessage() {

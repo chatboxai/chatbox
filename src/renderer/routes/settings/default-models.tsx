@@ -1,5 +1,6 @@
 /** biome-ignore-all lint/style/noNonNullAssertion: auto-text fallbacks are always defined for these selectors */
 
+import { isSystemVoiceInput, resolveVoiceInputLanguage, UNSUPPORTED_SYSTEM_SPEECH } from '@chatbox/core/domain/settings'
 import NiceModal from '@ebay/nice-modal-react'
 import { Anchor, Button, Flex, Stack, Text, Title } from '@mantine/core'
 import { TestId } from '@shared/automation/testids'
@@ -64,6 +65,7 @@ import {
 } from './-modelRigSettings'
 import { runSlotTest, type SlotTestStatus } from './-modelRigTest'
 import { modelEndpointLocation } from './-modelSource'
+import { VoiceInputSlotSelector } from './-voiceInputSlot'
 
 export const Route = createFileRoute('/settings/default-models')({
   component: RouteComponent,
@@ -75,7 +77,7 @@ const IDLE_SLOT: SlotUiState = { status: 'idle', latencyMs: 0 }
 
 const ACTIVE_SLOT_IDS = MODEL_RIG_SLOT_IDS.filter((id) => !FUTURE_SLOT_IDS.has(id))
 
-const GROUPS: { title: string; hint: string; slotIds: ModelRigSlotId[] }[] = [
+const GROUPS: { title: string; hint: string; slotIds: ModelRigSlotId[]; anchor?: string }[] = [
   { title: 'Conversations', hint: 'Default models for chats and everyday tasks.', slotIds: ['llm', 'fast'] },
   { title: 'Images & documents', hint: 'Make attachments readable by your models.', slotIds: ['ocr', 'parser'] },
   {
@@ -84,6 +86,13 @@ const GROUPS: { title: string; hint: string; slotIds: ModelRigSlotId[] }[] = [
     slotIds: ['embedding', 'rerank', 'search'],
   },
   { title: 'Image creation', hint: 'Choose the model used in Image Creator.', slotIds: ['image'] },
+  {
+    title: 'Voice input',
+    hint: 'Dictate messages with the microphone in the chat input.',
+    slotIds: ['asr'],
+    // Local Models links here.
+    anchor: 'voice-input',
+  },
 ]
 
 const SLOT_COPY: Record<ModelRigSlotId, { name: string; desc: string }> = {
@@ -203,6 +212,13 @@ export function RouteComponent() {
       },
       searchWeb: async () => {
         await testWebSearchConnection(AbortSignal.timeout(20_000))
+      },
+      getSystemSpeechStatus: async () => {
+        const { voiceInputLanguage, language } = settingsStore.getState()
+        return (
+          (await platform.systemSpeech?.getStatus(resolveVoiceInputLanguage(voiceInputLanguage, language))) ??
+          UNSUPPORTED_SYSTEM_SPEECH
+        )
       },
     }),
     [pingChat, providers]
@@ -338,7 +354,7 @@ export function RouteComponent() {
       </Stack>
 
       {GROUPS.map((group) => (
-        <Stack key={group.title} gap="sm">
+        <Stack key={group.title} id={group.anchor} gap="sm">
           <Stack gap={2}>
             <Text fw={600}>{t(group.title)}</Text>
             <Text size="xs" c="chatbox-tertiary">
@@ -399,7 +415,7 @@ export function RouteComponent() {
       ))}
       <Stack gap="xs" pt="sm" className="border-0 border-t border-solid border-chatbox-border-primary">
         <Text size="sm" fw={500}>
-          {t('Speech recognition & speech synthesis')}
+          {t('Speech synthesis')}
         </Text>
         <Text size="xs" c="chatbox-tertiary">
           {t('Not available yet. No setup is needed.')}
@@ -576,6 +592,10 @@ function SlotSelector(
         <ScalableIcon icon={IconSelector} className="text-inherit" />
       </Flex>
     )
+  }
+
+  if (props.slotId === 'asr') {
+    return <VoiceInputSlotSelector disabled={props.running} />
   }
 
   if (props.slotId === 'parser') {
@@ -770,6 +790,13 @@ function sourceForSlot(
         ? 'Built-in parsing. Image recognition may use the selected OCR provider.'
         : 'Uses local parsing where supported, with Chatbox cloud parsing as a fallback.'
   if (slotId === 'search') return 'Search requests are sent to the selected service.'
+  if (slotId === 'asr') {
+    const voiceInputModel = settings.voiceInputModel
+    if (!voiceInputModel)
+      return 'Automatic uses on-device recognition only. Audio is never uploaded unless you choose a cloud service.'
+    if (isSystemVoiceInput(voiceInputModel)) return 'On-device model'
+    provider = voiceInputModel.provider
+  }
   if (!provider) return 'Automatic selection follows the defaults for this feature.'
   const endpoint =
     settings.providers?.[provider]?.apiHost ||

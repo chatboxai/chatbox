@@ -1,0 +1,541 @@
+import {
+  CHATBOX_VOICE_INPUT,
+  cloudLanguageHint,
+  correctTranscript,
+  describeVoiceInputError,
+  isSystemVoiceInput,
+  MAX_VOICE_INPUT_SECONDS,
+  resolveTranscriptCorrectionModel,
+  resolveVoiceInputEngine,
+  resolveVoiceInputLanguage,
+  SEND_TRANSCRIPT_WAIT_MS,
+  SystemSpeechError,
+  type SystemSpeechStatus,
+  TRANSCRIPT_CORRECTION_TIMEOUT_MS,
+  UNSUPPORTED_SYSTEM_SPEECH,
+  VOICE_INPUT_LANGUAGES,
+  type VoiceInputEngine,
+} from '@chatbox/core/domain/settings'
+import type { TFunction } from 'i18next'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import { createModel } from '@/adapters'
+import { type Recording, startRecording } from '@/packages/voice-input/recorder'
+import platform from '@/platform'
+import type { LiveSpeechSession } from '@/platform/interfaces'
+import { settingsStore } from '@/stores/settingsStore'
+import * as toastActions from '@/stores/toastActions'
+
+export type VoiceInputPhase =
+  | 'idle'
+  | 'checking'
+  | 'choose-engine'
+  | 'needs-assets'
+  | 'downloading'
+  | 'recording'
+  | 'transcribing'
+  | 'correcting'
+  | 'error'
+
+export interface VoiceInputError {
+  message: string
+  /** Follow-up the error bar offers besides retrying or dismissing. */
+  action?: 'microphone-settings' | 'speech-settings' | 'chatbox-plan' | 'choose-engine'
+}
+
+export const VOICE_INPUT_PLATFORMS: ReadonlySet<string> = new Set(['desktop', 'web', 'mobile'])
+
+const MICROPHONE_SETTINGS_URL = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone'
+const SPEECH_SETTINGS_URL = 'x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition'
+
+export function openPrivacySettings(action: 'microphone-settings' | 'speech-settings') {
+  // Mobile grants both from the app's own page in the system settings.
+  if (platform.systemSpeech?.kind === 'live') return void platform.systemSpeech.openSettings()
+  void platform.openLink(action === 'microphone-settings' ? MICROPHONE_SETTINGS_URL : SPEECH_SETTINGS_URL)
+}
+
+function languageLabel(locale: string) {
+  return VOICE_INPUT_LANGUAGES.find((item) => item.value === locale)?.label ?? locale
+}
+
+function recognitionLanguage() {
+  const settings = settingsStore.getState()
+  return resolveVoiceInputLanguage(settings.voiceInputLanguage, settings.language)
+}
+
+function toVoiceInputError(error: unknown, engine: VoiceInputEngine, t: TFunction): VoiceInputError {
+  if (error instanceof SystemSpeechError) {
+    if (error.code === 'permission-denied') {
+      return {
+        message: t('Microphone or speech recognition access is turned off for Chatbox.'),
+        action: 'speech-settings',
+      }
+    }
+    if (error.code === 'unsupported') {
+      return {
+        message: t(
+          'On-device speech recognition is not available for this language on this device, or Dictation is turned off in Settings.'
+        ),
+        action: 'choose-engine',
+      }
+    }
+    return { message: error.message }
+  }
+  const { message, chatboxPlan } = describeVoiceInputError(error, engine.kind === 'cloud' ? engine.provider : undefined)
+  return chatboxPlan ? { message, action: 'chatbox-plan' } : { message }
+}
+
+async function transcribe(engine: VoiceInputEngine, wav: Uint8Array, signal: AbortSignal) {
+  const language = recognitionLanguage()
+  if (engine.kind === 'system') {
+    if (platform.systemSpeech?.kind !== 'file') {
+      throw new SystemSpeechError('On-device speech recognition is not available on this device', 'unsupported')
+    }
+    return platform.systemSpeech.transcribe(wav, { locale: language, signal })
+  }
+  const model = await createModel({ provider: engine.provider, modelId: engine.model })
+  if (!model.transcribe) throw new Error(`${model.name} does not support speech recognition`)
+  return model.transcribe(wav, { mediaType: 'audio/wav', language: cloudLanguageHint(language), signal })
+}
+
+/**
+ * Records one dictation and appends its text to the draft. Automatic mode only uses on-device recognition;
+ * without it the user picks a cloud service first. A chosen engine is never swapped after a failure.
+ * On-device recognition either transcribes the finished recording (macOS) or listens live and shows the text
+ * while the user speaks (mobile); a cloud service always gets the finished recording. When correction is turned on,
+ * the fast model (or `chatModel`) fixes recognition errors before the text is delivered. `stopAndSend` finishes the
+ * dictation and delivers its text with `send` set, waiting only briefly for a final transcript or correction.
+ * Recognized text is never dropped: a transcription canceled or unmounted while running still delivers what it
+ * recognized, and unmounting delivers the text of a live recognition.
+ */
+export function useVoiceInput(
+  /**
+   * Called also after unmount. `replaces` is the exact text an earlier failed attempt on the same recording
+   * delivered, which this text supersedes.
+   */
+  onTranscript: (text: string, send: boolean, replaces?: string) => void,
+  chatModel?: { provider?: string; modelId?: string }
+) {
+  const { t } = useTranslation()
+  const onTranscriptRef = useRef(onTranscript)
+  onTranscriptRef.current = onTranscript
+  const chatModelRef = useRef(chatModel)
+  chatModelRef.current = chatModel
+
+  const [phase, setPhase] = useState<VoiceInputPhase>('idle')
+  const [elapsed, setElapsed] = useState(0)
+  const [level, setLevel] = useState(0)
+  const [error, setError] = useState<VoiceInputError>()
+  const [downloadProgress, setDownloadProgress] = useState(0)
+  const [assetsLocale, setAssetsLocale] = useState<string>()
+  const [assetsEngine, setAssetsEngine] = useState<SystemSpeechStatus['engine']>(null)
+  // Set when the device has on-device recognition but not for this language.
+  const [missingLanguage, setMissingLanguage] = useState<string>()
+  // Text recognized so far during live recognition; undefined while recording for a finished-file engine.
+  const [partial, setPartial] = useState<string>()
+  const partialRef = useRef('')
+
+  const recordingRef = useRef<Recording>()
+  const sessionRef = useRef<LiveSpeechSession>()
+  const engineRef = useRef<VoiceInputEngine>()
+  const wavRef = useRef<Uint8Array>()
+  // What a failed transcription of `wavRef` recognized and the text it delivered for that, which a retry replaces.
+  const deliveredRef = useRef<{ recognized: string; text: string }>()
+  const abortRef = useRef<AbortController>()
+  const correctionRef = useRef<AbortController>()
+  const timerRef = useRef<ReturnType<typeof setInterval>>()
+  // Bumped by every start, cancel and unmount; an async step whose generation is no longer current stops there.
+  const opRef = useRef(0)
+  // Generation whose transcript is sent as soon as it is delivered.
+  const sendOpRef = useRef<number>()
+
+  /**
+   * Delivers a finished transcript once, after the optional correction, and returns the delivered text. A superseded
+   * operation (canceled or unmounted) delivers its text as recognized and leaves the phase alone.
+   */
+  const deliver = useCallback(
+    async (op: number, transcript: string, replaces?: string) => {
+      let text = transcript
+      const correction =
+        text && op === opRef.current
+          ? resolveTranscriptCorrectionModel(settingsStore.getState(), chatModelRef.current)
+          : undefined
+      if (correction) {
+        const controller = new AbortController()
+        correctionRef.current = controller
+        setPhase('correcting')
+        text = await correctTranscript(text, () => createModel(correction), {
+          signal: controller.signal,
+          timeoutMs: sendOpRef.current === op ? SEND_TRANSCRIPT_WAIT_MS : TRANSCRIPT_CORRECTION_TIMEOUT_MS,
+        })
+      }
+      const current = op === opRef.current
+      const send = current && sendOpRef.current === op
+      if (current) setPhase('idle')
+      if (text || send) onTranscriptRef.current(text, send, text ? replaces : undefined)
+      if (current && !text && !replaces) toastActions.add(t('No speech was recognized.'))
+      // As the draft holds it, so a retry finds this text there.
+      return text.trim()
+    },
+    [t]
+  )
+
+  /** Reports a failure after appending the text recognized before it, so that text is never lost. */
+  const fail = useCallback(
+    async (op: number, error: VoiceInputError, recognized: string) => {
+      if (recognized) {
+        await deliver(op, recognized)
+        if (op !== opRef.current) return
+      }
+      setError(error)
+      setPhase('error')
+    },
+    [deliver]
+  )
+
+  const runTranscription = useCallback(
+    async (engine: VoiceInputEngine, wav: Uint8Array) => {
+      const op = opRef.current
+      const delivered = deliveredRef.current
+      const controller = new AbortController()
+      abortRef.current = controller
+      setPhase('transcribing')
+      try {
+        const text = await transcribe(engine, wav, controller.signal)
+        if (op === opRef.current) wavRef.current = undefined
+        await deliver(op, text, delivered?.text)
+      } catch (e) {
+        const recognized = e instanceof SystemSpeechError ? e.text : ''
+        if (op === opRef.current) sendOpRef.current = undefined
+        // A failure delivers its text unless an earlier attempt on the same recording already got as far.
+        if (recognized.length > (delivered?.recognized.length ?? 0)) {
+          const text = await deliver(op, recognized, delivered?.text)
+          if (text && op === opRef.current) deliveredRef.current = { recognized, text }
+        }
+        if (op !== opRef.current) return
+        setError(toVoiceInputError(e, engine, t))
+        setPhase('error')
+      }
+    },
+    [deliver, t]
+  )
+
+  const stop = useCallback(() => {
+    const session = sessionRef.current
+    if (session) {
+      // The session's result settles the phase once the recognizer delivers its final text.
+      clearInterval(timerRef.current)
+      setPhase('transcribing')
+      session.stop()
+      return
+    }
+    const recording = recordingRef.current
+    const engine = engineRef.current
+    if (!recording || !engine) return
+    recordingRef.current = undefined
+    clearInterval(timerRef.current)
+    setLevel(0)
+    const wav = recording.stop()
+    wavRef.current = wav
+    deliveredRef.current = undefined
+    void runTranscription(engine, wav)
+  }, [runTranscription])
+
+  const startTimer = useCallback(() => {
+    const startedAt = Date.now()
+    setElapsed(0)
+    setPhase('recording')
+    timerRef.current = setInterval(() => {
+      const seconds = Math.floor((Date.now() - startedAt) / 1000)
+      setElapsed(seconds)
+      if (seconds >= MAX_VOICE_INPUT_SECONDS) {
+        toastActions.add(t('Recording stopped at the 1-minute limit.'))
+        stop()
+      }
+    }, 250)
+  }, [stop, t])
+
+  const listen = useCallback(
+    async (engine: VoiceInputEngine, op: number) => {
+      if (platform.systemSpeech?.kind !== 'live') return
+      let session: LiveSpeechSession
+      try {
+        // Aborted by cancel and unmount, so a superseded start never takes over the native recognizer.
+        const controller = new AbortController()
+        abortRef.current = controller
+        session = await platform.systemSpeech.listen({
+          locale: recognitionLanguage(),
+          onPartial: (text) => {
+            partialRef.current = text
+            setPartial(text)
+          },
+          signal: controller.signal,
+        })
+      } catch (e) {
+        if (op !== opRef.current) return
+        setError(toVoiceInputError(e, engine, t))
+        setPhase('error')
+        return
+      }
+      if (op !== opRef.current) {
+        session.cancel()
+        return
+      }
+      sessionRef.current = session
+      engineRef.current = engine
+      wavRef.current = undefined
+      partialRef.current = ''
+      setPartial('')
+      startTimer()
+      const settle = () => {
+        sessionRef.current = undefined
+        clearInterval(timerRef.current)
+        setPartial(undefined)
+      }
+      // A session the send fallback has already finished delivers nothing more.
+      const current = () => op === opRef.current && sessionRef.current === session
+      session.result.then(
+        (text) => {
+          if (!current()) return
+          settle()
+          void deliver(op, text)
+        },
+        (e: unknown) => {
+          if (!current()) return
+          settle()
+          const recognized = (e instanceof SystemSpeechError && e.text) || partialRef.current
+          // Sending was already requested: send what was recognized instead of reporting the failure.
+          if (sendOpRef.current === op) return void deliver(op, recognized)
+          void fail(op, toVoiceInputError(e, engine, t), recognized)
+        }
+      )
+    },
+    [deliver, fail, startTimer, t]
+  )
+
+  const record = useCallback(
+    async (engine: VoiceInputEngine, op: number) => {
+      if (engine.kind === 'system' && platform.systemSpeech?.kind === 'live') return listen(engine, op)
+      const microphoneAllowed = !platform.requestMicrophoneAccess || (await platform.requestMicrophoneAccess())
+      if (op !== opRef.current) return
+      if (!microphoneAllowed) {
+        setError({ message: t('Microphone access is turned off for Chatbox.'), action: 'microphone-settings' })
+        setPhase('error')
+        return
+      }
+      let recording: Recording
+      try {
+        recording = await startRecording(setLevel)
+      } catch (e) {
+        if (op !== opRef.current) return
+        const denied = e instanceof DOMException && e.name === 'NotAllowedError'
+        setError({
+          message: denied ? t('Microphone access is turned off for Chatbox.') : describeVoiceInputError(e).message,
+        })
+        setPhase('error')
+        return
+      }
+      if (op !== opRef.current) {
+        recording.cancel()
+        return
+      }
+      recordingRef.current = recording
+      engineRef.current = engine
+      wavRef.current = undefined
+      startTimer()
+    },
+    [listen, startTimer, t]
+  )
+
+  const start = useCallback(async () => {
+    const op = ++opRef.current
+    setError(undefined)
+    setPhase('checking')
+    const { voiceInputModel } = settingsStore.getState()
+    const locale = recognitionLanguage()
+    const systemSpeech = !voiceInputModel || isSystemVoiceInput(voiceInputModel) ? platform.systemSpeech : undefined
+    const status: SystemSpeechStatus = systemSpeech ? await systemSpeech.getStatus(locale) : UNSUPPORTED_SYSTEM_SPEECH
+    if (op !== opRef.current) return
+    const engine = resolveVoiceInputEngine(voiceInputModel, status.available && status.localeSupported)
+    if (!engine) {
+      setMissingLanguage(status.available ? languageLabel(locale) : undefined)
+      setPhase('choose-engine')
+      return
+    }
+    if (engine.kind === 'system') {
+      if (!status.available || !status.localeSupported) {
+        setError({
+          message: t(
+            'On-device speech recognition is not available for this language on this device, or Dictation is turned off in Settings.'
+          ),
+          action: 'choose-engine',
+        })
+        setPhase('error')
+        return
+      }
+      if (!status.assetsInstalled) {
+        if (!systemSpeech?.prepare) {
+          // iOS installs on-device speech models for dictation languages; apps cannot download them.
+          setError({
+            message: t(
+              'On-device recognition for {{language}} is not ready. In Settings > General > Keyboard, turn on Enable Dictation and add a {{language}} keyboard, then try again.',
+              { language: languageLabel(locale) }
+            ),
+            action: 'choose-engine',
+          })
+          setPhase('error')
+          return
+        }
+        setAssetsLocale(status.locale)
+        setAssetsEngine(status.engine)
+        setPhase('needs-assets')
+        return
+      }
+    }
+    await record(engine, op)
+  }, [record, t])
+
+  const cancel = useCallback(() => {
+    // Skipping the correction keeps the transcript as recognized.
+    if (phase === 'correcting') return void correctionRef.current?.abort()
+    opRef.current++
+    clearInterval(timerRef.current)
+    recordingRef.current?.cancel()
+    recordingRef.current = undefined
+    sessionRef.current?.cancel()
+    sessionRef.current = undefined
+    abortRef.current?.abort()
+    wavRef.current = undefined
+    setPartial(undefined)
+    setLevel(0)
+    setError(undefined)
+    setPhase('idle')
+  }, [phase])
+
+  const retry = useCallback(() => {
+    const engine = engineRef.current
+    const wav = wavRef.current
+    setError(undefined)
+    if (engine && wav) {
+      void runTranscription(engine, wav)
+    } else {
+      void start()
+    }
+  }, [runTranscription, start])
+
+  const chooseChatboxAI = useCallback(() => {
+    settingsStore.getState().setSettings({ voiceInputModel: CHATBOX_VOICE_INPUT })
+    void start()
+  }, [start])
+
+  const downloadAssets = useCallback(async () => {
+    const systemSpeech = platform.systemSpeech
+    if (!systemSpeech?.prepare) return
+    const op = ++opRef.current
+    const locale = recognitionLanguage()
+    setDownloadProgress(0)
+    setPhase('downloading')
+    try {
+      await systemSpeech.prepare(locale, setDownloadProgress)
+      // Android may only open the system download flow or queue the download, so check what is installed now.
+      const status = await systemSpeech.getStatus(locale)
+      if (op !== opRef.current) return
+      setPhase('idle')
+      toastActions.add(
+        status.assetsInstalled && !status.assetsUnverified
+          ? t('Speech recognition is ready. Click the microphone to start.')
+          : t('Finish downloading speech recognition for {{language}} in the system, then try voice input again.', {
+              language: languageLabel(locale),
+            })
+      )
+    } catch (e) {
+      if (op !== opRef.current) return
+      setError({ message: describeVoiceInputError(e).message })
+      setPhase('error')
+    }
+  }, [t])
+
+  const toggle = useCallback(() => {
+    if (phase === 'recording') stop()
+    else if (phase === 'idle' || phase === 'error') void start()
+  }, [phase, start, stop])
+
+  const stopAndSend = useCallback(() => {
+    const op = opRef.current
+    sendOpRef.current = op
+    if (phase === 'recording') stop()
+    if (phase === 'correcting') {
+      const correction = correctionRef.current
+      setTimeout(() => correction?.abort(), SEND_TRANSCRIPT_WAIT_MS)
+    }
+    const session = sessionRef.current
+    if (!session) return
+    setTimeout(() => {
+      // The recognizer has not delivered its final text yet: send what it recognized so far.
+      if (op !== opRef.current || sessionRef.current !== session) return
+      sessionRef.current = undefined
+      session.cancel()
+      setPartial(undefined)
+      void deliver(op, partialRef.current)
+    }, SEND_TRANSCRIPT_WAIT_MS)
+  }, [deliver, phase, stop])
+
+  useEffect(() => {
+    if (phase !== 'recording' && phase !== 'transcribing' && phase !== 'correcting') return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        cancel()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [phase, cancel])
+
+  // The web view stops delivering microphone audio in the background, so a recording ends when the app is hidden.
+  useEffect(() => {
+    if (phase !== 'recording' || platform.type !== 'mobile') return
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden' && recordingRef.current) stop()
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
+  }, [phase, stop])
+
+  // A transcription in progress keeps running and delivers its text after unmount.
+  useEffect(
+    () => () => {
+      opRef.current++
+      clearInterval(timerRef.current)
+      recordingRef.current?.cancel()
+      if (sessionRef.current) {
+        sessionRef.current.cancel()
+        if (partialRef.current) onTranscriptRef.current(partialRef.current, false)
+      }
+      if (!wavRef.current) abortRef.current?.abort()
+      correctionRef.current?.abort()
+    },
+    []
+  )
+
+  return {
+    phase,
+    elapsed,
+    level,
+    partial,
+    error,
+    downloadProgress,
+    assetsLocale,
+    assetsEngine,
+    missingLanguage,
+    toggle,
+    stop,
+    stopAndSend,
+    cancel,
+    retry,
+    chooseChatboxAI,
+    downloadAssets,
+  }
+}
+
+export type VoiceInputController = ReturnType<typeof useVoiceInput>

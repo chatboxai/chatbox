@@ -1688,7 +1688,6 @@
   "Check all": "Kontrollera alla",
   "Checking {{done}} of {{total}}…": "Kontrollerar {{done}} av {{total}}…",
   "{{ok}} passed · {{fail}} need attention": "{{ok}} godkända · {{fail}} behöver åtgärdas",
-  "Speech recognition & speech synthesis": "Taligenkänning och talsyntes",
   "Not available yet. No setup is needed.": "Inte tillgängligt ännu. Ingen konfiguration behövs.",
   "Reset model selections?": "Återställa modellvalen?",
   "This replaces your selections on this page with automatic models and Chatbox services. Your provider credentials are kept. Some services require Chatbox AI.": "Ersätter valen på den här sidan med automatiska modeller och Chatbox-tjänster. Leverantörernas autentiseringsuppgifter behålls. Vissa tjänster kräver Chatbox AI.",

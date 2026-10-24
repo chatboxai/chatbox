@@ -1688,7 +1688,6 @@
   "Check all": "檢查全部",
   "Checking {{done}} of {{total}}…": "正在檢查，已完成 {{done}} / {{total}} 項…",
   "{{ok}} passed · {{fail}} need attention": "{{ok}} 項通過 · {{fail}} 項需要處理",
-  "Speech recognition & speech synthesis": "語音辨識與語音合成",
   "Not available yet. No setup is needed.": "暫未支援，無需設定。",
   "Reset model selections?": "重設模型選擇？",
   "This replaces your selections on this page with automatic models and Chatbox services. Your provider credentials are kept. Some services require Chatbox AI.": "將本頁選擇重設為自動選擇模型和 Chatbox 服務，保留已設定的供應商憑證。部分服務需要開通 Chatbox AI。",

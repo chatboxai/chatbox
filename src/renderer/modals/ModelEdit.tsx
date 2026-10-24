@@ -33,6 +33,7 @@ const ModelEdit = NiceModal.create((props: { model?: ProviderModelInfo; provider
     { value: 'image', label: t('Image')?.toString() ?? 'Image' },
     { value: 'embedding', label: t('Embedding')?.toString() ?? 'Embedding' },
     { value: 'rerank', label: t('Rerank')?.toString() ?? 'Rerank' },
+    { value: 'transcription', label: t('Speech recognition')?.toString() ?? 'Speech recognition' },
   ]
 
   useEffect(() => {

@@ -58,6 +58,7 @@ import { paddedContentColumnClassName } from '@/components/layout/contentColumn'
 import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
 import useInputBoxHistory from '@/hooks/useInputBoxHistory'
 import { useKnowledgeBase } from '@/hooks/useKnowledgeBase'
+import { messageDraftStorageKey } from '@/hooks/useMessageInput'
 import { useProviders } from '@/hooks/useProviders'
 import { useSaveBlob } from '@/hooks/useSaveBlob'
 import { useIsSmallScreen } from '@/hooks/useScreenChange'
@@ -131,6 +132,7 @@ import {
   SEND_BUTTON_BLOCKED_CLASS,
   SKILL_MENU_SURFACE_CLASS_NAME,
 } from './inputSurface'
+import { insertTranscript } from './insertTranscript'
 import { MessageInputField, type MessageInputFieldRef } from './MessageInputField'
 import PendingActionBar from './PendingActionBar'
 import { cleanupFile, markFileProcessing, onFileProcessed, storeFilePromise } from './preprocessState'
@@ -143,6 +145,8 @@ import TokenCountMenu from './TokenCountMenu'
 import { useModelToolCapabilities } from './useModelToolCapabilities'
 import { useReasoningControlState } from './useReasoningControlState'
 import { useThreadCreation } from './useThreadCreation'
+import { useVoiceInput, VOICE_INPUT_PLATFORMS } from './useVoiceInput'
+import { VoiceInputButton, VoiceInputPanel } from './VoiceInput'
 import { WebSearchUnavailableBanner } from './WebSearchUnavailableBanner'
 import WorkModeStatusRow from './WorkModeStatusRow'
 
@@ -279,6 +283,29 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
     const skillCommandQueryRef = useRef<string | null>(null)
     const skillMenuAnchorRef = useRef<HTMLDivElement | null>(null)
     const skillMenuFloatingRef = useRef<HTMLDivElement | null>(null)
+
+    // Draft to submit once a dictation finished with send has put its text into the input.
+    const [voiceSubmit, setVoiceSubmit] = useState<string>()
+    const draftKey = messageDraftStorageKey(sessionId, isNewSession)
+    const voice = useVoiceInput(
+      useCallback(
+        (text: string, send: boolean, replaces?: string) => {
+          const next = insertTranscript(messageInputFieldRef.current, draftKey, text, replaces)
+          if (next === undefined) return
+          if (send) {
+            setVoiceSubmit(next)
+            return
+          }
+          setTimeout(() => {
+            dom.focusMessageInput()
+            dom.setMessageInputCursorToEnd()
+          }, 0)
+        },
+        [draftKey]
+      ),
+      model
+    )
+    const voiceDictating = voice.phase === 'recording' || voice.phase === 'transcribing' || voice.phase === 'correcting'
 
     const debouncedUpdateTimerRef = useRef<ReturnType<typeof setTimeout>>()
     const resetHistoryIndexRef = useRef<() => void>(() => {})
@@ -573,8 +600,8 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
     )
 
     const disableSubmit = useMemo(
-      () => !(hasTextContent || attachments?.length || pictureKeys?.length),
-      [hasTextContent, attachments, pictureKeys]
+      () => !(hasTextContent || attachments?.length || pictureKeys?.length || voiceDictating),
+      [hasTextContent, attachments, pictureKeys, voiceDictating]
     )
     const currentQueueLength = useStore(messageQueueStore, (state) =>
       currentSessionId ? (state.queues[currentSessionId]?.length ?? 0) : 0
@@ -777,11 +804,12 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
     // keeps the hard block.
     const compactionBlocking = submitAvailability.blockReason === 'compaction'
     const compactionQueable = compactionBlocking && queueEnabled
+    const inputReadOnly = submitAvailability.blockReason !== undefined && !compactionQueable
     const submitBlocked =
       disableSubmit ||
       isPreprocessing ||
       submitInProgress ||
-      (submitAvailability.blockReason !== undefined && !compactionQueable) ||
+      inputReadOnly ||
       hasPreprocessErrors ||
       hasBlockedSessionRagFiles ||
       stopGenerationStatus !== 'idle'
@@ -899,6 +927,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
     type SubmitOptions = { allowUnreadySessionAttachments?: boolean; steer?: boolean }
     type InsertFilesOptions = { source?: 'pasted-text' }
     const handleSubmitRef = useRef<(needGenerating?: boolean, options?: SubmitOptions) => void>(() => {})
+    const voiceSubmitArgsRef = useRef<[boolean, SubmitOptions]>([true, {}])
     const getPreviousHistoryInputRef = useRef(getPreviousHistoryInput)
     getPreviousHistoryInputRef.current = getPreviousHistoryInput
     const getNextHistoryInputRef = useRef(getNextHistoryInput)
@@ -906,6 +935,11 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
     const insertFilesRef = useRef<(files: File[], options?: InsertFilesOptions) => void>(() => {})
 
     const handleSubmit = async (needGenerating = true, options: SubmitOptions = {}) => {
+      if (voiceDictating) {
+        voiceSubmitArgsRef.current = [needGenerating, options]
+        voice.stopAndSend()
+        return
+      }
       const submitAction = getSubmitAction({
         generating,
         compactionBlocking,
@@ -1089,6 +1123,12 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
       }
     }
     handleSubmitRef.current = handleSubmit
+
+    useEffect(() => {
+      if (voiceSubmit === undefined || (voiceSubmit.trim() && !hasTextContent)) return
+      setVoiceSubmit(undefined)
+      handleSubmitRef.current(...voiceSubmitArgsRef.current)
+    }, [voiceSubmit, hasTextContent])
 
     const onKeyDown = useCallback(
       (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1691,13 +1731,15 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
               </Flex>
             )}
 
+            {VOICE_INPUT_PLATFORMS.has(platform.type) && <VoiceInputPanel voice={voice} />}
+
             {/* Input Row */}
             <Flex align="flex-end" gap={4}>
               <MessageInputField
                 ref={messageInputFieldRef}
-                isNewSession={isNewSession}
+                draftKey={draftKey}
                 viewportHeight={viewportHeight}
-                isReadOnly={submitAvailability.blockReason !== undefined && !compactionQueable}
+                isReadOnly={inputReadOnly}
                 placeholder={
                   composerPlaceholder.kind === 'locked'
                     ? getSessionLockNotice(composerPlaceholder.reason, t)
@@ -1712,6 +1754,8 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
                 onKeyDown={onKeyDown}
                 onPaste={onPaste}
               />
+
+              {VOICE_INPUT_PLATFORMS.has(platform.type) && <VoiceInputButton voice={voice} disabled={inputReadOnly} />}
 
               <Tooltip
                 // `n` rather than `count`, so i18next does not engage plural resolution for a

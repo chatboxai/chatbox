@@ -1692,7 +1692,6 @@
   "Check all": "Check all",
   "Checking {{done}} of {{total}}…": "Checking {{done}} of {{total}}…",
   "{{ok}} passed · {{fail}} need attention": "{{ok}} passed · {{fail}} need attention",
-  "Speech recognition & speech synthesis": "Speech recognition & speech synthesis",
   "Not available yet. No setup is needed.": "Not available yet. No setup is needed.",
   "Reset model selections?": "Reset model selections?",
   "This replaces your selections on this page with automatic models and Chatbox services. Your provider credentials are kept. Some services require Chatbox AI.": "This replaces your selections on this page with automatic models and Chatbox services. Your provider credentials are kept. Some services require Chatbox AI.",

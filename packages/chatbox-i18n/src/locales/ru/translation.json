@@ -1688,7 +1688,6 @@
   "Check all": "Проверить всё",
   "Checking {{done}} of {{total}}…": "Проверка {{done}} из {{total}}…",
   "{{ok}} passed · {{fail}} need attention": "Успешно: {{ok}} · Требуют внимания: {{fail}}",
-  "Speech recognition & speech synthesis": "Распознавание и синтез речи",
   "Not available yet. No setup is needed.": "Пока недоступно. Настройка не требуется.",
   "Reset model selections?": "Сбросить выбор моделей?",
   "This replaces your selections on this page with automatic models and Chatbox services. Your provider credentials are kept. Some services require Chatbox AI.": "Выбранные на этой странице модели будут заменены автоматическим выбором и сервисами Chatbox. Учётные данные провайдеров сохранятся. Для некоторых сервисов требуется Chatbox AI.",

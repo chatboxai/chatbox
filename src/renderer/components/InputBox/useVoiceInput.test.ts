@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => {
   return {
     session,
     onPartial: undefined as ((text: string) => void) | undefined,
+    onLevel: undefined as ((level: number) => void) | undefined,
     status: { engine: 'sf-speech-recognizer', available: true, localeSupported: true, assetsInstalled: true } as Record<
       string,
       unknown
@@ -37,15 +38,23 @@ const mocks = vi.hoisted(() => {
       transcribe: vi.fn(async (_wav: Uint8Array, _options: { locale?: string; signal?: AbortSignal }) => ''),
       getStatus: vi.fn(async () => mocks.status),
       prepare: undefined as undefined | ((locale: string, onProgress: (n: number) => void) => Promise<void>),
-      listen: vi.fn(async (options: { locale: string; onPartial: (text: string) => void; signal: AbortSignal }) => {
-        mocks.onPartial = options.onPartial
-        mocks.signal = options.signal
-        session.result = new Promise<string>((resolve, reject) => {
-          session.resolve = resolve
-          session.reject = reject
-        })
-        return session
-      }),
+      listen: vi.fn(
+        async (options: {
+          locale: string
+          onPartial: (text: string) => void
+          onLevel: (level: number) => void
+          signal: AbortSignal
+        }) => {
+          mocks.onPartial = options.onPartial
+          mocks.onLevel = options.onLevel
+          mocks.signal = options.signal
+          session.result = new Promise<string>((resolve, reject) => {
+            session.resolve = resolve
+            session.reject = reject
+          })
+          return session
+        }
+      ),
       openSettings: vi.fn(async () => undefined),
     },
   }
@@ -132,6 +141,15 @@ describe('voice input with live system recognition', () => {
     expect(onTranscript).toHaveBeenCalledWith('你好世界', false, undefined)
     expect(voice.phase).toBe('idle')
     expect(voice.partial).toBeUndefined()
+  })
+
+  it('keeps waiting for the final text after a stop before anything was recognized', async () => {
+    await startListening()
+    await act(async () => voice.stop())
+
+    expect(mocks.session.stop).toHaveBeenCalled()
+    expect(voice.phase).toBe('transcribing')
+    expect(voice.partial).toBe('')
   })
 
   it('does not append text after a cancel', async () => {
@@ -288,7 +306,7 @@ describe('sending while dictating', () => {
     expect(onTranscript).toHaveBeenCalledTimes(1)
     expect(onTranscript).toHaveBeenCalledWith('你好', false, undefined)
     expect(voice.phase).toBe('error')
-    expect(voice.error?.message).toBe('recognizer failed')
+    expect(voice.error).toMatchObject({ message: 'recognizer failed', kept: true })
   })
 
   it('appends the text the recognizer reports with its failure', async () => {
@@ -309,6 +327,31 @@ describe('sending while dictating', () => {
     expect(onTranscript).not.toHaveBeenCalled()
     expect(mocks.toast).not.toHaveBeenCalled()
     expect(voice.phase).toBe('error')
+    expect(voice.error?.kept).toBe(false)
+  })
+
+  it('passes the native input level to the meter and flags a microphone that hears nothing', async () => {
+    // `flush` waits on a real timeout; the timer and the clock are faked.
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    try {
+      await startListening()
+      await act(async () => mocks.onLevel?.(0.6))
+      expect(voice.levelRef.current).toBe(0.6)
+
+      await act(async () => mocks.onLevel?.(0))
+      await act(async () => vi.advanceTimersByTime(2900))
+      expect(voice.silent).toBe(false)
+      await act(async () => vi.advanceTimersByTime(250))
+      expect(voice.silent).toBe(true)
+
+      await act(async () => {
+        mocks.onLevel?.(0.3)
+        vi.advanceTimersByTime(250)
+      })
+      expect(voice.silent).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('sends the draft as it is when nothing was recognized', async () => {

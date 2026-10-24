@@ -62,9 +62,11 @@ describe('createMobileSystemSpeech', () => {
 
   it('resolves with the final text of its own session and ignores other sessions', async () => {
     const onPartial = vi.fn()
+    const onLevel = vi.fn()
     const session = await createMobileSystemSpeech().listen({
       locale: 'zh-CN',
       onPartial,
+      onLevel,
       signal: new AbortController().signal,
     })
     const { id } = mocks.plugin.start.mock.calls[0][0]
@@ -74,6 +76,10 @@ describe('createMobileSystemSpeech', () => {
     emit('partial', { id, text: '你好' })
     expect(onPartial).toHaveBeenCalledTimes(1)
     expect(onPartial).toHaveBeenCalledWith('你好')
+    emit('level', { id: 'other', level: 1 })
+    emit('level', { id, level: 0.4 })
+    expect(onLevel).toHaveBeenCalledTimes(1)
+    expect(onLevel).toHaveBeenCalledWith(0.4)
 
     session.stop()
     expect(mocks.plugin.stop).toHaveBeenCalledWith({ id })
@@ -85,6 +91,7 @@ describe('createMobileSystemSpeech', () => {
     const session = await createMobileSystemSpeech().listen({
       locale: 'zh-CN',
       onPartial: vi.fn(),
+      onLevel: vi.fn(),
       signal: new AbortController().signal,
     })
     const { id } = mocks.plugin.start.mock.calls[0][0]
@@ -96,6 +103,7 @@ describe('createMobileSystemSpeech', () => {
     const session = await createMobileSystemSpeech().listen({
       locale: 'zh-CN',
       onPartial: vi.fn(),
+      onLevel: vi.fn(),
       signal: new AbortController().signal,
     })
     const { id } = mocks.plugin.start.mock.calls[0][0]
@@ -106,7 +114,7 @@ describe('createMobileSystemSpeech', () => {
   it('does not start listening without access', async () => {
     mocks.plugin.requestAccess.mockResolvedValueOnce({ granted: false })
     const error = await createMobileSystemSpeech()
-      .listen({ locale: 'zh-CN', onPartial: vi.fn(), signal: new AbortController().signal })
+      .listen({ locale: 'zh-CN', onPartial: vi.fn(), onLevel: vi.fn(), signal: new AbortController().signal })
       .catch((e: unknown) => e)
     expect(error).toBeInstanceOf(SystemSpeechError)
     expect(error).toMatchObject({ code: 'permission-denied' })
@@ -116,7 +124,12 @@ describe('createMobileSystemSpeech', () => {
   it('maps a rejected start to a speech error', async () => {
     mocks.plugin.start.mockRejectedValueOnce(Object.assign(new Error('Not available'), { code: 'unsupported' }))
     await expect(
-      createMobileSystemSpeech().listen({ locale: 'ja-JP', onPartial: vi.fn(), signal: new AbortController().signal })
+      createMobileSystemSpeech().listen({
+        locale: 'ja-JP',
+        onPartial: vi.fn(),
+        onLevel: vi.fn(),
+        signal: new AbortController().signal,
+      })
     ).rejects.toMatchObject({ code: 'unsupported' })
   })
 
@@ -131,6 +144,7 @@ describe('createMobileSystemSpeech', () => {
     const pending = createMobileSystemSpeech().listen({
       locale: 'zh-CN',
       onPartial: vi.fn(),
+      onLevel: vi.fn(),
       signal: controller.signal,
     })
     controller.abort()

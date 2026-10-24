@@ -111,6 +111,8 @@ export interface LiveSystemSpeech {
   listen(options: {
     locale: string
     onPartial: (text: string) => void
+    /** The input level from 0 to 1 while listening. */
+    onLevel: (level: number) => void
     signal: AbortSignal
   }): Promise<LiveSpeechSession>
   /** Opens the app's page in the system settings, where microphone and speech recognition access are granted. */

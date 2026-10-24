@@ -146,7 +146,7 @@ import { useModelToolCapabilities } from './useModelToolCapabilities'
 import { useReasoningControlState } from './useReasoningControlState'
 import { useThreadCreation } from './useThreadCreation'
 import { useVoiceInput, VOICE_INPUT_PLATFORMS } from './useVoiceInput'
-import { VoiceInputButton, VoiceInputPanel } from './VoiceInput'
+import { isMobileVoiceTakeover, MobileVoiceInputPanel, VoiceInputButton, VoiceInputPanel } from './VoiceInput'
 import { WebSearchUnavailableBanner } from './WebSearchUnavailableBanner'
 import WorkModeStatusRow from './WorkModeStatusRow'
 
@@ -306,6 +306,8 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
       model
     )
     const voiceDictating = voice.phase === 'recording' || voice.phase === 'transcribing' || voice.phase === 'correcting'
+    // The rest of the composer stays mounted, so the draft and attachments survive the takeover.
+    const voiceTakeover = platform.type === 'mobile' && isMobileVoiceTakeover(voice)
 
     const debouncedUpdateTimerRef = useRef<ReturnType<typeof setTimeout>>()
     const resetHistoryIndexRef = useRef<() => void>(() => {})
@@ -1714,7 +1716,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
               />
             )}
 
-            {stopGenerationStatus === 'failed' && (
+            {stopGenerationStatus === 'failed' && !voiceTakeover && (
               <Flex
                 role="alert"
                 align="center"
@@ -1731,10 +1733,18 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
               </Flex>
             )}
 
-            {VOICE_INPUT_PLATFORMS.has(platform.type) && <VoiceInputPanel voice={voice} />}
+            {voiceTakeover ? (
+              <MobileVoiceInputPanel
+                voice={voice}
+                hasDraft={Boolean(hasTextContent || attachments?.length || pictureKeys?.length)}
+                onSend={() => handleSubmit()}
+              />
+            ) : (
+              VOICE_INPUT_PLATFORMS.has(platform.type) && <VoiceInputPanel voice={voice} />
+            )}
 
             {/* Input Row */}
-            <Flex align="flex-end" gap={4}>
+            <Flex align="flex-end" gap={4} display={voiceTakeover ? 'none' : undefined}>
               <MessageInputField
                 ref={messageInputFieldRef}
                 draftKey={draftKey}
@@ -1798,6 +1808,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
               <Flex
                 align="center"
                 wrap="wrap"
+                display={voiceTakeover ? 'none' : undefined}
                 className="max-h-[30vh] overflow-y-auto"
                 onClick={() => dom.focusMessageInput()}
               >
@@ -1994,7 +2005,13 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
             )}
 
             {/* Toolbar Row */}
-            <Flex align="center" gap={0} className="shrink-0 w-full" justify="space-between">
+            <Flex
+              align="center"
+              gap={0}
+              className="shrink-0 w-full"
+              justify="space-between"
+              display={voiceTakeover ? 'none' : undefined}
+            >
               {/* Hidden file inputs */}
               <ImageUploadInput
                 ref={pictureInputRef}

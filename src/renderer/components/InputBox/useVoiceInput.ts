@@ -41,9 +41,16 @@ export interface VoiceInputError {
   message: string
   /** Follow-up the error bar offers besides retrying or dismissing. */
   action?: 'microphone-settings' | 'speech-settings' | 'chatbox-plan' | 'choose-engine'
+  /** The text recognized before the failure was added to the draft. */
+  kept?: boolean
 }
 
 export const VOICE_INPUT_PLATFORMS: ReadonlySet<string> = new Set(['desktop', 'web', 'mobile'])
+
+/** Input level at or above which the microphone counts as hearing sound. */
+const SOUND_LEVEL = 0.1
+/** How long the input stays below `SOUND_LEVEL` before the user is told no sound is coming in. */
+const SILENCE_HINT_MS = 3000
 
 const MICROPHONE_SETTINGS_URL = 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone'
 const SPEECH_SETTINGS_URL = 'x-apple.systempreferences:com.apple.preference.security?Privacy_SpeechRecognition'
@@ -124,7 +131,10 @@ export function useVoiceInput(
 
   const [phase, setPhase] = useState<VoiceInputPhase>('idle')
   const [elapsed, setElapsed] = useState(0)
-  const [level, setLevel] = useState(0)
+  // The input level (0–1) is read by the meter on each frame, so samples do not re-render the composer.
+  const levelRef = useRef(0)
+  const lastSoundAtRef = useRef(0)
+  const [silent, setSilent] = useState(false)
   const [error, setError] = useState<VoiceInputError>()
   const [downloadProgress, setDownloadProgress] = useState(0)
   const [assetsLocale, setAssetsLocale] = useState<string>()
@@ -149,6 +159,11 @@ export function useVoiceInput(
   // Generation whose transcript is sent as soon as it is delivered.
   const sendOpRef = useRef<number>()
 
+  const setLevel = useCallback((level: number) => {
+    levelRef.current = level
+    if (level >= SOUND_LEVEL) lastSoundAtRef.current = Date.now()
+  }, [])
+
   /**
    * Delivers a finished transcript once, after the optional correction, and returns the delivered text. A superseded
    * operation (canceled or unmounted) delivers its text as recognized and leaves the phase alone.
@@ -163,6 +178,8 @@ export function useVoiceInput(
       if (correction) {
         const controller = new AbortController()
         correctionRef.current = controller
+        // Shown while it is being corrected.
+        setPartial(text)
         setPhase('correcting')
         text = await correctTranscript(text, () => createModel(correction), {
           signal: controller.signal,
@@ -171,7 +188,10 @@ export function useVoiceInput(
       }
       const current = op === opRef.current
       const send = current && sendOpRef.current === op
-      if (current) setPhase('idle')
+      if (current) {
+        setPartial(undefined)
+        setPhase('idle')
+      }
       if (text || send) onTranscriptRef.current(text, send, text ? replaces : undefined)
       if (current && !text && !replaces) toastActions.add(t('No speech was recognized.'))
       // As the draft holds it, so a retry finds this text there.
@@ -187,7 +207,7 @@ export function useVoiceInput(
         await deliver(op, recognized)
         if (op !== opRef.current) return
       }
-      setError(error)
+      setError({ ...error, kept: Boolean(recognized) })
       setPhase('error')
     },
     [deliver]
@@ -213,7 +233,7 @@ export function useVoiceInput(
           if (text && op === opRef.current) deliveredRef.current = { recognized, text }
         }
         if (op !== opRef.current) return
-        setError(toVoiceInputError(e, engine, t))
+        setError({ ...toVoiceInputError(e, engine, t), kept: Boolean(deliveredRef.current) })
         setPhase('error')
       }
     },
@@ -239,15 +259,19 @@ export function useVoiceInput(
     wavRef.current = wav
     deliveredRef.current = undefined
     void runTranscription(engine, wav)
-  }, [runTranscription])
+  }, [runTranscription, setLevel])
 
   const startTimer = useCallback(() => {
     const startedAt = Date.now()
+    lastSoundAtRef.current = startedAt
     setElapsed(0)
+    setSilent(false)
     setPhase('recording')
     timerRef.current = setInterval(() => {
-      const seconds = Math.floor((Date.now() - startedAt) / 1000)
+      const now = Date.now()
+      const seconds = Math.floor((now - startedAt) / 1000)
       setElapsed(seconds)
+      setSilent(now - lastSoundAtRef.current >= SILENCE_HINT_MS)
       if (seconds >= MAX_VOICE_INPUT_SECONDS) {
         toastActions.add(t('Recording stopped at the 1-minute limit.'))
         stop()
@@ -269,6 +293,7 @@ export function useVoiceInput(
             partialRef.current = text
             setPartial(text)
           },
+          onLevel: setLevel,
           signal: controller.signal,
         })
       } catch (e) {
@@ -310,7 +335,7 @@ export function useVoiceInput(
         }
       )
     },
-    [deliver, fail, startTimer, t]
+    [deliver, fail, setLevel, startTimer, t]
   )
 
   const record = useCallback(
@@ -344,7 +369,7 @@ export function useVoiceInput(
       wavRef.current = undefined
       startTimer()
     },
-    [listen, startTimer, t]
+    [listen, setLevel, startTimer, t]
   )
 
   const start = useCallback(async () => {
@@ -410,7 +435,7 @@ export function useVoiceInput(
     setLevel(0)
     setError(undefined)
     setPhase('idle')
-  }, [phase])
+  }, [phase, setLevel])
 
   const retry = useCallback(() => {
     const engine = engineRef.current
@@ -521,7 +546,8 @@ export function useVoiceInput(
   return {
     phase,
     elapsed,
-    level,
+    levelRef,
+    silent,
     partial,
     error,
     downloadProgress,

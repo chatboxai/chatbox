@@ -26,6 +26,8 @@ interface SystemSpeechPlugin {
     event: 'error',
     listener: (event: { id: string; code: SystemSpeechErrorCode; message: string; text?: string }) => void
   ): Promise<PluginListenerHandle>
+  /** The input level from 0 to 1, about 12 times a second while listening. */
+  addListener(event: 'level', listener: (event: { id: string; level: number }) => void): Promise<PluginListenerHandle>
   addListener(event: 'downloadProgress', listener: (event: { progress: number }) => void): Promise<PluginListenerHandle>
 }
 
@@ -67,7 +69,7 @@ export function createMobileSystemSpeech(): LiveSystemSpeech {
         }
       : undefined,
 
-    async listen({ locale, onPartial, signal }): Promise<LiveSpeechSession> {
+    async listen({ locale, onPartial, onLevel, signal }): Promise<LiveSpeechSession> {
       if (!(await plugin.requestAccess()).granted) {
         throw new SystemSpeechError('Microphone or speech recognition access is turned off', 'permission-denied')
       }
@@ -78,6 +80,7 @@ export function createMobileSystemSpeech(): LiveSystemSpeech {
       })
       const handles = await Promise.all([
         plugin.addListener('partial', (event) => event.id === id && onPartial(event.text)),
+        plugin.addListener('level', (event) => event.id === id && onLevel(event.level)),
         plugin.addListener('end', (event) => event.id === id && settle?.resolve(event.text)),
         plugin.addListener(
           'error',

@@ -1,4 +1,4 @@
-import { createSummaryModel } from '@chatbox/core/application/context'
+import { createSummaryModel, summaryRequestFits } from '@chatbox/core/application/context'
 import { isExpectedGenerationError } from '@shared/models/error-classification'
 import type { Language, Message, ModelProvider, SessionSettings, Settings } from '@shared/types'
 import { createModel } from '@/adapters'
@@ -8,6 +8,7 @@ import * as promptFormat from '@/packages/prompts'
 import * as settingActions from '@/stores/settingActions'
 import { settingsStore } from '@/stores/settingsStore'
 import { reportError } from '@/utils/sentry'
+import { getEffectiveContextWindow } from './context-pressure'
 
 export interface SummaryGeneratorOptions {
   messages: Message[]
@@ -75,12 +76,27 @@ export async function generateSummaryWithStream(options: StreamingSummaryOptions
   const language = options.language ?? globalSettings.language
   const languageName = languageNameMap[language]
 
-  const settings = buildModelSettings(globalSettings, sessionSettings)
+  let settings = buildModelSettings(globalSettings, sessionSettings)
+  // Use the session model when the request does not fit the chosen summary model.
+  const fits = summaryRequestFits({
+    messages,
+    languageName,
+    prompt: options.prompt,
+    contextWindow: getEffectiveContextWindow(globalSettings, settings.provider, settings.modelId),
+    allowanceTokens: options.summaryAllowanceTokens,
+  })
+  if (!fits && sessionSettings?.provider && sessionSettings.modelId) {
+    settings = { ...globalSettings, ...sessionSettings }
+  }
 
   try {
-    const { model, providerOptions } = await createSummaryModel(settings, createModel, options.summaryAllowanceTokens)
+    const { model, providerOptions, maxOutputTokens } = await createSummaryModel(
+      settings,
+      createModel,
+      options.summaryAllowanceTokens
+    )
 
-    const promptMessages = promptFormat.summarizeConversation(messages, languageName, options.prompt)
+    const promptMessages = promptFormat.summarizeConversation(messages, languageName, options.prompt, maxOutputTokens)
     const coreMessages = await convertToModelMessages(promptMessages, { modelSupportVision: model.isSupportVision() })
 
     const result = await model.chat(coreMessages, {

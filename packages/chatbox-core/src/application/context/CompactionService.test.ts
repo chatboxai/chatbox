@@ -2,7 +2,7 @@ import { buildCompactionHandoff, buildContext, selectContextMessages } from '@sh
 import { sandboxAttachmentIdentity, sandboxAttachmentRelPath } from '@shared/sandbox/attachment-path'
 import { uploadedFilePath, uploadedFileToolHint } from '@shared/uploaded-file-tools'
 import { describe, expect, test, vi } from 'vitest'
-import type { LoggerPort } from '../../ports'
+import type { LoggerPort, SessionHeaderRead } from '../../ports'
 import type { SessionContextSource } from '../../ports/session-context-source'
 import { decodeSessionTree } from '../../session/session-tree/decode'
 import { verifySessionTreeRoundTrip } from '../../session/session-tree/verify'
@@ -36,6 +36,7 @@ function createHarness(
     logger?: LoggerPort
     messages?: Message[]
     maxContextMessageCount?: number
+    sessionSettings?: SessionSettings
   } = {}
 ) {
   let session: Session = {
@@ -52,7 +53,7 @@ function createHarness(
       autoCompaction: options.autoCompaction,
     },
   }
-  const sessionSettings: SessionSettings = {
+  const sessionSettings: SessionSettings = options.sessionSettings ?? {
     provider: 'openai',
     modelId: 'gpt-4.1',
     maxContextMessageCount: options.maxContextMessageCount ?? 10,
@@ -752,5 +753,49 @@ describe('attachments of compacted history', () => {
     expect(text).toContain('cannot be reopened')
     expect(text).not.toContain(uploadedFilePath('parsed-report'))
     expect(text).not.toContain('REPORT ROWS')
+  })
+})
+
+describe('model gate', () => {
+  test('uses the model the host resolves for a session that stores none', async () => {
+    // A template session stores no settings, no global default model is set, and the desktop host resolves one.
+    const measure = vi.fn<CompactionPolicyPort['measure']>(() => Promise.resolve(overThreshold))
+    const service = new CompactionService({
+      sessions: {
+        getSessionHeader: async () =>
+          ({
+            header: { id: 's1', name: 'Just chat', type: 'chat' },
+            activeThreadId: 's1',
+            revision: 1,
+            summary: { lastSummaryMessageId: null },
+          }) as unknown as SessionHeaderRead,
+        getSessionContextSource: async () => null,
+        getSessionSettings: async () => ({ provider: 'chatbox-ai', modelId: 'chatboxai-4' }),
+        commitSessionCompaction: async () => {
+          throw new Error('not reached')
+        },
+      },
+      settings: { getSettings: () => ({ autoCompaction: true }) as Settings },
+      policy: { measure, getBudget: () => budget, getCompactionContext: (source) => source.candidateMessages },
+      summaries: { generate: async () => ({ success: true, summary: 'Summary' }) },
+      createId: () => 'summary',
+    })
+
+    expect(await service.needsCompaction('s1')).toBe(true)
+    expect(measure).toHaveBeenCalledOnce()
+    expect(await service.run('s1', { kind: 'manual' })).toMatchObject({
+      status: 'failed',
+      failure: { code: 'session_not_found' },
+    })
+  })
+
+  test('summarizes with the model the host resolves for a session that stores none', async () => {
+    const harness = createHarness({ sessionSettings: { provider: 'chatbox-ai', modelId: 'chatboxai-4' } })
+    harness.session.settings = {}
+
+    expect(await harness.service.run('session-1', { kind: 'manual' })).toMatchObject({ status: 'compacted' })
+    expect(harness.generate).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionSettings: { provider: 'chatbox-ai', modelId: 'chatboxai-4' } })
+    )
   })
 })

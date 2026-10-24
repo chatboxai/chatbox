@@ -958,6 +958,17 @@ export class GenerationService<TContext> {
       }
       if (Object.keys(prepared.tools).length > 0) {
         const windowBudget = compaction?.getBudget(settings, globalSettings) ?? null
+        // The tools' messages are the step request; the step's own output so far is counted upstream
+        // of the stream consumer, which may still be persisting earlier chunks when a tool runs.
+        let stepOutput: string[] = []
+        chatOptions.modelOutput = {
+          onRequestStart: () => {
+            stepOutput = []
+          },
+          onOutput: (text) => {
+            stepOutput.push(text)
+          },
+        }
         const budgetedTools = withToolOutputBudgets(prepared.tools, {
           countTokens: countText,
           getAvailableTokens: async (stepMessages) => {
@@ -966,6 +977,7 @@ export class GenerationService<TContext> {
             return (
               windowBudget.usableTokens -
               estimateModelMessagesTokens([...stepMessages], countMessageTokens) -
+              countText(stepOutput.join('')) -
               toolTokens
             )
           },

@@ -15,7 +15,8 @@ function entryKey(providerId: string, modelId: string) {
 
 /**
  * Context the provider's service currently runs the model with. Kept in memory only, since it changes
- * with whoever loaded the model; a failed read counts as unknown.
+ * with whoever loaded the model. A read that finds nothing, such as for an unloaded model, or fails
+ * keeps the last known value, since a reload usually runs with the same service settings.
  */
 export function refreshRuntimeContextWindow(
   providerId: string,
@@ -32,7 +33,8 @@ export function refreshRuntimeContextWindow(
   const request = Promise.resolve()
     .then(read)
     .catch(() => undefined)
-    .then((value) => {
+    .then((reading) => {
+      const value = reading ?? entries.get(key)?.value
       entries.set(key, { value, checkedAt: Date.now() })
       pending.delete(key)
       return value

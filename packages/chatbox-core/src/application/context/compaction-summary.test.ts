@@ -2,7 +2,7 @@ import type { CallChatCompletionOptions, ModelInterface } from '@shared/models/t
 import type { Message, ModelProvider, SessionSettings } from '@shared/types'
 import type { ModelMessage } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
-import { createSummaryModel, generateCompactionSummaryWithModel } from './compaction-summary'
+import { createSummaryModel, generateCompactionSummaryWithModel, summaryRequestFits } from './compaction-summary'
 
 function modelWith(options: { supportsSystem?: boolean; supportsVision: boolean }) {
   const chat = vi.fn(async (_messages: ModelMessage[], _options?: CallChatCompletionOptions) => ({
@@ -188,7 +188,7 @@ describe('createSummaryModel', () => {
 
   it('caps the reply at the summary allowance of the run', async () => {
     const { createModel, result } = create('openai', 'gpt-5', {}, undefined, 1500)
-    await result
+    expect((await result).maxOutputTokens).toBe(1500)
     expect(createModel).toHaveBeenLastCalledWith(expect.objectContaining({ maxTokens: 1500 }))
   })
 
@@ -209,8 +209,9 @@ describe('createSummaryModel', () => {
     ['lm-studio', 'qwen3-8b'],
   ])('sends no reasoning options and keeps the limit for %s %s', async (provider, modelId) => {
     const { createModel, result } = create(provider, modelId, { maxTokens: 32_000 })
-    const { providerOptions } = await result
+    const { providerOptions, maxOutputTokens } = await result
     expect(providerOptions).toBeUndefined()
+    expect(maxOutputTokens).toBeUndefined()
     expect(createModel).toHaveBeenCalledTimes(1)
     expect(createModel).toHaveBeenCalledWith(expect.objectContaining({ maxTokens: 32_000 }))
   })
@@ -234,5 +235,33 @@ describe('generateCompactionSummaryWithModel request options', () => {
       languageName: 'English',
     })
     expect(chat.mock.calls[0]?.[1]).toMatchObject({ providerOptions })
+  })
+
+  it('tells the model the length target of its output cap', async () => {
+    const { chat, model } = modelWith({ supportsVision: false })
+    await generateCompactionSummaryWithModel({
+      model,
+      maxOutputTokens: 1228,
+      messages: [{ id: 'user', role: 'user', contentParts: [{ type: 'text', text: 'Hi' }] }],
+      languageName: 'English',
+    })
+    expect(JSON.stringify(chat.mock.calls[0]?.[0]?.at(-1))).toContain('cut off at 1228 tokens')
+  })
+})
+
+describe('summaryRequestFits', () => {
+  const messages: Message[] = [
+    { id: 'u1', role: 'user', contentParts: [{ type: 'text', text: 'word '.repeat(8_000) }] },
+  ]
+
+  it('counts the conversation, the instruction and the reply allowance against the window', () => {
+    const request = { messages, languageName: 'English', allowanceTokens: 1_000 }
+    expect(summaryRequestFits({ ...request, contextWindow: 8_192 })).toBe(false)
+    expect(summaryRequestFits({ ...request, contextWindow: 16_384 })).toBe(true)
+    expect(summaryRequestFits({ ...request, contextWindow: 16_384, allowanceTokens: 8_000 })).toBe(false)
+  })
+
+  it('treats an unknown window as fitting', () => {
+    expect(summaryRequestFits({ messages, languageName: 'English', contextWindow: undefined })).toBe(true)
   })
 })

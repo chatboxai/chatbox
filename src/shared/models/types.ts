@@ -115,6 +115,15 @@ export interface ChatStreamOptions {
    * failures.
    */
   onRequestResolved?: (request: ResolvedChatRequest) => void | Promise<void>
+  /** Sees each model request's output as it streams, before the SDK runs the tools that request calls. */
+  modelOutput?: ModelOutputObserver
+}
+
+export interface ModelOutputObserver {
+  /** A model request starts: a new step, or a retry of one. */
+  onRequestStart(): void
+  /** Reasoning or text the request streamed, or the input of a tool call it made. */
+  onOutput(text: string): void
 }
 
 export type ModelStatus = MessageStatus

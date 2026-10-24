@@ -3182,6 +3182,49 @@ describe('GenerationService', () => {
     expect(requestTokens + 4 * perCall).toBeLessThan(windowBudget.usableTokens)
   })
 
+  it('takes the step output streamed before a tool call out of its output budget', async () => {
+    const windowBudget = getCompactionBudget(16_384)!
+    harness.setCompaction({ getBudget: () => windowBudget, compact: vi.fn() })
+    const received: ToolOutputBudget[] = []
+    const read = {
+      description: 'read',
+      inputSchema: jsonSchema({ type: 'object' }),
+      execute: (_input: unknown, options: unknown) => {
+        received.push(getToolOutputBudget(options))
+        return Promise.resolve('ok')
+      },
+    }
+    harness.setPreparedTools({ read } as unknown as ToolSet)
+    const stepMessages: ModelMessage[] = [{ role: 'user', content: 'Read the report.' }]
+    const reasoning = 'Thinking about the report. '.repeat(400)
+    const input = '{"file_path":"report.txt"}'
+    harness.setChatStreamFactory((_messages, options) =>
+      (async function* reasonThenRead() {
+        const execute = options.tools?.read?.execute as (input: unknown, options: unknown) => Promise<unknown>
+        // An earlier attempt of the step does not count.
+        options.modelOutput?.onRequestStart()
+        options.modelOutput?.onOutput('Abandoned attempt. '.repeat(400))
+        options.modelOutput?.onRequestStart()
+        options.modelOutput?.onOutput(reasoning)
+        options.modelOutput?.onOutput(input)
+        await execute({ file_path: 'report.txt' }, { toolCallId: 'r1', messages: stepMessages })
+        yield { type: 'finish', finishReason: 'stop' } as ModelStreamPart<ToolSet>
+      })()
+    )
+
+    await harness.service.orchestrate('session-1', targetMessage(), { operationType: 'send_message' })
+
+    const countText = textTokenCounter('default')
+    const requestTokens =
+      estimateModelMessagesTokens(stepMessages, createModelMessageTokenCounter(countText)) +
+      (await estimateToolDefinitionTokens({ read } as unknown as ToolSet, countText))
+    const outputTokens = countText(reasoning + input)
+    expect(outputTokens).toBeGreaterThan(2_000)
+    expect(received.map((entry) => entry.maxTokens)).toEqual([
+      perCallToolOutputTokens(windowBudget.usableTokens - requestTokens - outputTokens, 1),
+    ])
+  })
+
   it('still resumes the paused batch when persisting the opt-out fails', async () => {
     harness.failSessionSettingsUpdate(new Error('storage failed'))
 

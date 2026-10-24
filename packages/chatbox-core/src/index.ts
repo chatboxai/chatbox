@@ -145,6 +145,7 @@ export {
   getRequestOverheadBeyond,
   isAutoCompactionEnabled,
   type RequestOverheadTokens,
+  summaryRequestFits,
 } from './application/context'
 export {
   COPILOT_PREFERENCES_STORAGE_KEY,

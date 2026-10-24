@@ -191,10 +191,8 @@ export class CompactionService {
     globalSettings: Settings,
     pendingMessage?: Message
   ): Promise<CompactionPressure | null> {
-    const modelId = session.settings?.modelId ?? globalSettings.defaultChatModel?.model
-    if (!modelId) return null
-
     const sessionSettings = await this.options.sessions.getSessionSettings(sessionId, session)
+    if (!(sessionSettings.modelId ?? globalSettings.defaultChatModel?.model)) return null
     return this.options.policy.measure({
       sessionId,
       header: session,
@@ -255,8 +253,6 @@ export class CompactionService {
       if (!read) return this.failure('session_not_found', 'Session not found')
       const session = read.header
       const globalSettings = this.options.settings.getSettings()
-      const modelId = session.settings?.modelId ?? globalSettings.defaultChatModel?.model
-      if (!modelId) return { status: 'skipped', reason: 'no_model' }
       const sessionSettings = await this.options.sessions.getSessionSettings(sessionId, session)
       const sourceRequest = {
         sessionId,
@@ -285,7 +281,7 @@ export class CompactionService {
         messages: flattenToolCallPartsToText(
           projectContextMessagesForModel(plan.messages, { language: globalSettings.language, purpose: 'summarize' })
         ),
-        sessionSettings: session.settings,
+        sessionSettings,
         language: globalSettings.language,
         prompt: options.prompt?.trim() || globalSettings.compactionPrompt,
         summaryAllowanceTokens: this.options.policy.getBudget({ header: session, sessionSettings, globalSettings })

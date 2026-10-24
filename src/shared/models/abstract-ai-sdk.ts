@@ -369,7 +369,7 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
 
     const statusQueue = new StatusQueue()
 
-    const model = createRetryableChatModel(baseModel, (status) => statusQueue.push(status))
+    const model = createRetryableChatModel(baseModel, (status) => statusQueue.push(status), options.modelOutput)
 
     const result = streamText({
       model,

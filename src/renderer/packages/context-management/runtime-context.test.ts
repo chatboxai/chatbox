@@ -48,4 +48,11 @@ describe('runtime context cache', () => {
     expect(await refreshRuntimeContextWindow('ollama', 'b', throwing)).toBeUndefined()
     expect(getRuntimeContextWindowSync('ollama', 'a')).toBeUndefined()
   })
+
+  it('keeps the last known reading when the model is no longer loaded', async () => {
+    await refreshRuntimeContextWindow('ollama', 'qwen3', async () => 16_384)
+    vi.advanceTimersByTime(30_000)
+    expect(await refreshRuntimeContextWindow('ollama', 'qwen3', async () => undefined)).toBe(16_384)
+    expect(getRuntimeContextWindowSync('ollama', 'qwen3')).toBe(16_384)
+  })
 })

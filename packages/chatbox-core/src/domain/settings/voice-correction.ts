@@ -2,6 +2,8 @@ import type { ModelInterface } from '@shared/models/types'
 
 /** How long sending waits for a pending final transcript or correction before it uses the text it already has. */
 export const SEND_TRANSCRIPT_WAIT_MS = 1500
+/** How long a stopped live recognition waits for its final transcript before it ends with the text it already has. */
+export const STOP_TRANSCRIPT_WAIT_MS = 3000
 /** A correction that takes longer keeps the transcript as recognized. */
 export const TRANSCRIPT_CORRECTION_TIMEOUT_MS = 5000
 

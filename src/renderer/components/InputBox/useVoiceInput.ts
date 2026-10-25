@@ -9,6 +9,7 @@ import {
   resolveVoiceInputEngine,
   resolveVoiceInputLanguage,
   SEND_TRANSCRIPT_WAIT_MS,
+  STOP_TRANSCRIPT_WAIT_MS,
   SystemSpeechError,
   type SystemSpeechStatus,
   TRANSCRIPT_CORRECTION_TIMEOUT_MS,
@@ -240,6 +241,18 @@ export function useVoiceInput(
     [deliver, t]
   )
 
+  /** Ends a live recognition that has not delivered its final text yet with the text it recognized so far. */
+  const finishSession = useCallback(
+    (op: number, session: LiveSpeechSession) => {
+      if (op !== opRef.current || sessionRef.current !== session) return
+      sessionRef.current = undefined
+      session.cancel()
+      setPartial(undefined)
+      void deliver(op, partialRef.current)
+    },
+    [deliver]
+  )
+
   const stop = useCallback(() => {
     const session = sessionRef.current
     if (session) {
@@ -247,6 +260,8 @@ export function useVoiceInput(
       clearInterval(timerRef.current)
       setPhase('transcribing')
       session.stop()
+      const op = opRef.current
+      setTimeout(() => finishSession(op, session), STOP_TRANSCRIPT_WAIT_MS)
       return
     }
     const recording = recordingRef.current
@@ -259,7 +274,7 @@ export function useVoiceInput(
     wavRef.current = wav
     deliveredRef.current = undefined
     void runTranscription(engine, wav)
-  }, [runTranscription, setLevel])
+  }, [finishSession, runTranscription, setLevel])
 
   const startTimer = useCallback(() => {
     const startedAt = Date.now()
@@ -495,15 +510,8 @@ export function useVoiceInput(
     }
     const session = sessionRef.current
     if (!session) return
-    setTimeout(() => {
-      // The recognizer has not delivered its final text yet: send what it recognized so far.
-      if (op !== opRef.current || sessionRef.current !== session) return
-      sessionRef.current = undefined
-      session.cancel()
-      setPartial(undefined)
-      void deliver(op, partialRef.current)
-    }, SEND_TRANSCRIPT_WAIT_MS)
-  }, [deliver, phase, stop])
+    setTimeout(() => finishSession(op, session), SEND_TRANSCRIPT_WAIT_MS)
+  }, [finishSession, phase, stop])
 
   useEffect(() => {
     if (phase !== 'recording' && phase !== 'transcribing' && phase !== 'correcting') return

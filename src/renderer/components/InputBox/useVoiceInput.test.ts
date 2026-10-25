@@ -72,6 +72,7 @@ vi.mock('@/adapters', () => ({
 vi.mock('@chatbox/core/domain/settings', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@chatbox/core/domain/settings')>()),
   SEND_TRANSCRIPT_WAIT_MS: 20,
+  STOP_TRANSCRIPT_WAIT_MS: 40,
 }))
 vi.mock('@/packages/voice-input/recorder', () => ({ startRecording: mocks.startRecording }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
@@ -150,6 +151,32 @@ describe('voice input with live system recognition', () => {
     expect(mocks.session.stop).toHaveBeenCalled()
     expect(voice.phase).toBe('transcribing')
     expect(voice.partial).toBe('')
+  })
+
+  it('ends a stopped recognition with its partial text when the final text does not arrive in time', async () => {
+    await startListening()
+    await act(async () => mocks.onPartial?.('你好'))
+    await act(async () => voice.toggle())
+    await flush(50)
+
+    expect(mocks.session.cancel).toHaveBeenCalled()
+    expect(onTranscript).toHaveBeenCalledWith('你好', false, undefined)
+    expect(voice.phase).toBe('idle')
+
+    await act(async () => mocks.session.resolve('你好世界'))
+    await flush()
+    expect(onTranscript).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports missing speech when a stopped recognition times out without text', async () => {
+    await startListening()
+    await act(async () => voice.toggle())
+    await flush(50)
+
+    expect(mocks.session.cancel).toHaveBeenCalled()
+    expect(onTranscript).not.toHaveBeenCalled()
+    expect(mocks.toast).toHaveBeenCalledWith('No speech was recognized.')
+    expect(voice.phase).toBe('idle')
   })
 
   it('does not append text after a cancel', async () => {

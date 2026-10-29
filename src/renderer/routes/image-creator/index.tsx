@@ -11,6 +11,7 @@ import {
   Stack,
   Text,
   Textarea,
+  Transition,
   UnstyledButton,
 } from '@mantine/core'
 import { useElementSize } from '@mantine/hooks'
@@ -64,6 +65,7 @@ import { settingsStore, useSettingsStore } from '@/stores/settingsStore'
 import * as toastActions from '@/stores/toastActions'
 import { getHomeWelcomeCardMode } from '@/utils/homeWelcomeCard'
 import { HISTORY_PANEL_WIDTH } from './-components/constants'
+import { DinoDash } from './-components/DinoDash'
 import { EmptyState } from './-components/EmptyState'
 import { GeneratedImagesGallery } from './-components/GeneratedImagesGallery'
 import { HistoryPanel } from './-components/HistoryPanel'
@@ -319,6 +321,13 @@ function ImageCreatorPage() {
   }, [historyCache.length])
 
   const isCurrentlyGenerating = currentGeneratingId !== null
+  const isWaitingForImages = currentRecord?.status === 'generating' && currentRecord.generatedImages.length === 0
+  const gameEnabled = useSettingsStore((s) => s.enableImageGenerationGame)
+  // A run left 'generating' by an earlier session has nothing behind it and keeps the shimmer. A record whose run
+  // started here keeps its game until its images arrive, which can be a moment after the run reports it is done.
+  const [startedRecordId, setStartedRecordId] = useState<string | null>(null)
+  if (currentGeneratingId && currentGeneratingId !== startedRecordId) setStartedRecordId(currentGeneratingId)
+  const showWaitingGame = gameEnabled && isWaitingForImages && currentRecord?.id === startedRecordId
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -535,10 +544,6 @@ function ImageCreatorPage() {
 
               {currentRecord && (
                 <Stack gap="lg" className="animate-in fade-in duration-300">
-                  {currentRecord.status === 'generating' && currentRecord.generatedImages.length === 0 && (
-                    <LoadingShimmer />
-                  )}
-
                   {currentRecord.status === 'error' && (
                     <ImageGenerationErrorTips
                       record={currentRecord}
@@ -553,16 +558,32 @@ function ImageCreatorPage() {
                     />
                   )}
 
-                  {currentRecord.generatedImages.length > 0 && (
-                    <Flex justify="center" w="100%">
-                      <GeneratedImagesGallery
-                        images={currentRecord.generatedImages}
-                        thumbnails={currentRecord.generatedImageThumbnails}
-                        onUseAsReference={(urlOrKey) => handleUseAsReference(urlOrKey, currentRecord.id)}
-                        onReport={() => void handleReportGeneratedImage(currentRecord)}
-                      />
-                    </Flex>
-                  )}
+                  {/* The images and the waiting game share one cell, so finished images show under the fading game. */}
+                  <div className="grid empty:hidden [&>*]:self-start [&>*]:[grid-area:1/1]">
+                    {currentRecord.generatedImages.length > 0 && (
+                      <Flex justify="center" w="100%">
+                        <GeneratedImagesGallery
+                          images={currentRecord.generatedImages}
+                          thumbnails={currentRecord.generatedImageThumbnails}
+                          onUseAsReference={(urlOrKey) => handleUseAsReference(urlOrKey, currentRecord.id)}
+                          onReport={() => void handleReportGeneratedImage(currentRecord)}
+                        />
+                      </Flex>
+                    )}
+                    {gameEnabled && (
+                      <Transition key={currentRecord.id} mounted={showWaitingGame} transition="fade" duration={300}>
+                        {(styles) => (
+                          <DinoDash
+                            style={styles}
+                            waiting={showWaitingGame}
+                            // Focus moves on to the prompt, so the next Space types instead of scrolling the page.
+                            onLeaveWithFocus={() => textareaRef.current?.focus()}
+                          />
+                        )}
+                      </Transition>
+                    )}
+                    {isWaitingForImages && !showWaitingGame && <LoadingShimmer />}
+                  </div>
 
                   <PromptDisplay
                     prompt={currentRecord.prompt}

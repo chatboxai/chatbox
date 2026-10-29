@@ -192,6 +192,7 @@ export const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
   { page: 'appearance', id: 'theme-color', label: 'Theme color' },
   { page: 'appearance', id: 'font-size', label: 'Font Size' },
   { page: 'appearance', id: 'startup-page', label: 'Startup Page' },
+  { page: 'appearance', id: 'image-generation-game', label: 'Play a mini game while images generate' },
   { page: 'appearance', id: 'user-avatar', label: 'User Avatar' },
   { page: 'appearance', id: 'assistant-avatar', label: 'Default Assistant Avatar' },
   { page: 'appearance', id: 'background-image', label: 'Background Image' },

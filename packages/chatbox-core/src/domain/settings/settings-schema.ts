@@ -618,6 +618,7 @@ export const SettingsSchema = GlobalSessionSettingsSchema.extend({
   injectDefaultMetadata: z.boolean().default(true), // 是否注入默认附加元数据（如模型名称、当前日期）
   autoPreviewArtifacts: z.boolean().default(false), // 是否自动展开预览 artifacts
   autoCollapseCodeBlock: z.boolean().default(true), // 是否自动折叠代码块
+  enableImageGenerationGame: z.boolean().default(true), // 生图等待时是否显示小游戏
   pasteLongTextAsAFile: z.boolean().default(true), // 是否将长文本粘贴为文件
 
   autoGenerateTitle: z.boolean().default(true),

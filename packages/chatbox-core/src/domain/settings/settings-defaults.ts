@@ -48,6 +48,7 @@ export function createDefaultSettings(): Settings {
     injectDefaultMetadata: true,
     autoPreviewArtifacts: false,
     autoCollapseCodeBlock: true,
+    enableImageGenerationGame: true,
     pasteLongTextAsAFile: true,
     autoGenerateTitle: true,
     autoCompaction: true,

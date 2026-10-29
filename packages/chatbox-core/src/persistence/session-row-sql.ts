@@ -1224,7 +1224,8 @@ export class SqlSessionRowStore implements SessionRowStorePort {
               return result?.thread ?? null
             },
             this.boundedReads,
-            this.linksCache
+            this.linksCache,
+            this.createRowId
           )
         } catch (error) {
           assertSessionReadRevision(

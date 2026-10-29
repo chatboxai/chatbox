@@ -33,10 +33,11 @@ export async function applySqlLocalMutation(
   expectedRevision: number,
   readThread: (id: string) => Promise<ThreadRow | null>,
   bounded = true,
-  cache = new ThreadLinksCache()
+  cache = new ThreadLinksCache(),
+  createId: () => string = uuid
 ) {
   const sessionId = diff.sessionId
-  const mutationId = uuid()
+  const mutationId = createId()
   const plan = await prepareThreadLinksWriteSet(
     {
       thread: readThread,

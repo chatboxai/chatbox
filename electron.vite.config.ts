@@ -407,7 +407,6 @@ export default defineConfig(({ mode }) => {
         // cache artifacts that intermittently break MUI internals after branch or
         // dependency changes with runtime errors like "createTheme_default is not a function".
         force: true,
-        include: ['mermaid'],
         esbuildOptions: {
           target: 'es2015',
         },

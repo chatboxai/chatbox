@@ -1,0 +1,126 @@
+/*
+ * Mermaid diagram colors for pele, taken from the Tailwind CSS v3 palette.
+ * Flowchart nodes are colored by symbol role: process (blue), decision (amber),
+ * data / IO (emerald), start / end (violet), flag (rose); notes are yellow.
+ * Series colors use the lightest shade whose labels (drawn in --pele-bg) keep 4.5:1 contrast.
+ */
+.chatbox-mermaid {
+  --pele-bg: #ffffff;
+  --pele-fg: #27272a;
+  --pele-muted: #71717a;
+  --pele-line: #71717a;
+  --pele-accent: #2563eb;
+  --pele-critical: #f43f5e;
+  --pele-surface: #dbeafe;
+  --pele-border: #60a5fa;
+  --pele-surface-alt: #f4f4f5;
+  --pele-series-1: #2563eb;
+  --pele-series-2: #c2410c;
+  --pele-series-3: #047857;
+  --pele-series-4: #e11d48;
+  --pele-series-5: #7c3aed;
+  --pele-series-6: #b45309;
+  --pele-series-7: #0e7490;
+  --pele-series-8: #db2777;
+  --mermaid-decision-fill: #fef3c7;
+  --mermaid-decision-border: #fbbf24;
+  --mermaid-data-fill: #d1fae5;
+  --mermaid-data-border: #34d399;
+  --mermaid-terminal-fill: #ede9fe;
+  --mermaid-terminal-border: #a78bfa;
+  --mermaid-flag-fill: #ffe4e6;
+  --mermaid-flag-border: #fb7185;
+  --mermaid-note-fill: #fef9c3;
+  --mermaid-note-border: #facc15;
+  --mermaid-cluster-border: #d4d4d8;
+  /* labels on fills set in the diagram source use whichever contrasts more */
+  --pele-fg-on-light: #18181b;
+  --pele-fg-on-dark: #ffffff;
+}
+
+:root[data-mantine-color-scheme="dark"] .chatbox-mermaid {
+  --pele-bg: #18181b;
+  --pele-fg: #f4f4f5;
+  --pele-muted: #a1a1aa;
+  --pele-line: #a1a1aa;
+  --pele-accent: #60a5fa;
+  --pele-critical: #fb7185;
+  --pele-surface: #172554;
+  --pele-border: #3b82f6;
+  --pele-surface-alt: #27272a;
+  --pele-series-1: #60a5fa;
+  --pele-series-2: #fb923c;
+  --pele-series-3: #34d399;
+  --pele-series-4: #fb7185;
+  --pele-series-5: #a78bfa;
+  --pele-series-6: #fbbf24;
+  --pele-series-7: #22d3ee;
+  --pele-series-8: #f472b6;
+  --mermaid-decision-fill: #451a03;
+  --mermaid-decision-border: #f59e0b;
+  --mermaid-data-fill: #022c22;
+  --mermaid-data-border: #10b981;
+  --mermaid-terminal-fill: #2e1065;
+  --mermaid-terminal-border: #8b5cf6;
+  --mermaid-flag-fill: #4c0519;
+  --mermaid-flag-border: #f43f5e;
+  --mermaid-note-fill: #422006;
+  --mermaid-note-border: #eab308;
+  --mermaid-cluster-border: #3f3f46;
+}
+
+/* shortcut: overrides pele's private --_s/--_b/--_a/--_bg/--_m per element group; re-check these names when upgrading pele */
+
+.chatbox-mermaid .pele-flowchart .pele-shape-diam,
+.chatbox-mermaid .pele-flowchart .pele-shape-hex {
+  --_s: var(--mermaid-decision-fill);
+  --_b: var(--mermaid-decision-border);
+}
+
+.chatbox-mermaid .pele-flowchart .pele-shape-cyl,
+.chatbox-mermaid .pele-flowchart .pele-shape-lean-r,
+.chatbox-mermaid .pele-flowchart .pele-shape-lean-l,
+.chatbox-mermaid .pele-flowchart .pele-shape-trap-t,
+.chatbox-mermaid .pele-flowchart .pele-shape-trap-b,
+.chatbox-mermaid .pele-flowchart .pele-shape-doc,
+.chatbox-mermaid .pele-flowchart .pele-shape-docs {
+  --_s: var(--mermaid-data-fill);
+  --_b: var(--mermaid-data-border);
+}
+
+.chatbox-mermaid .pele-flowchart .pele-shape-stadium,
+.chatbox-mermaid .pele-flowchart .pele-shape-circle,
+.chatbox-mermaid .pele-flowchart .pele-shape-dbl-circ,
+.chatbox-mermaid .pele-flowchart .pele-shape-sm-circ,
+.chatbox-mermaid .pele-flowchart .pele-shape-fr-circ {
+  --_s: var(--mermaid-terminal-fill);
+  --_b: var(--mermaid-terminal-border);
+}
+
+.chatbox-mermaid .pele-flowchart .pele-shape-odd,
+.chatbox-mermaid .pele-flowchart .pele-shape-flag {
+  --_s: var(--mermaid-flag-fill);
+  --_b: var(--mermaid-flag-border);
+}
+
+.chatbox-mermaid .pele-state-choice {
+  --_s: var(--mermaid-decision-fill);
+  --_b: var(--mermaid-decision-border);
+}
+
+.chatbox-mermaid .pele-notes {
+  --_a: var(--mermaid-note-fill);
+  --_b: var(--mermaid-note-border);
+}
+
+/* class and state-diagram notes; muted text is too light on the note fill */
+.chatbox-mermaid .pele-note {
+  --_a: var(--mermaid-note-fill);
+  --_bg: var(--mermaid-note-fill);
+  --_b: var(--mermaid-note-border);
+  --_m: var(--pele-fg);
+}
+
+.chatbox-mermaid .pele-cluster {
+  --_b: var(--mermaid-cluster-border);
+}

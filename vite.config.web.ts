@@ -63,7 +63,6 @@ export default defineConfig({
     postcss: './postcss.config.cjs',
   },
   optimizeDeps: {
-    include: ['mermaid'],
     esbuildOptions: {
       target: 'es2015',
     },

@@ -90,6 +90,31 @@ export function svgCodeToBase64(svgCode: string) {
   return 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svgCode)))
 }
 
+/**
+ * Serializes an SVG colored by page stylesheets and CSS variables into standalone code, which an
+ * image cannot read: every element's computed fill and stroke are inlined, and `background` is painted
+ * under the content so light text stays readable when the image is shown on a light backdrop.
+ */
+export function serializeStyledSvg(svg: SVGSVGElement, background: string): string {
+  const copy = svg.cloneNode(true) as SVGSVGElement
+  const sources = [svg, ...Array.from(svg.querySelectorAll<SVGElement>('*'))]
+  const targets = [copy, ...Array.from(copy.querySelectorAll<SVGElement>('*'))]
+  sources.forEach((source, i) => {
+    const { fill, stroke } = getComputedStyle(source)
+    targets[i].style.setProperty('fill', fill)
+    targets[i].style.setProperty('stroke', stroke)
+  })
+  const [x, y, width, height] = (svg.getAttribute('viewBox') ?? '').trim().split(/[\s,]+/)
+  const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
+  for (const [name, value] of Object.entries({ x, y, width, height, fill: background })) {
+    if (value) {
+      rect.setAttribute(name, value)
+    }
+  }
+  copy.prepend(rect)
+  return new XMLSerializer().serializeToString(copy)
+}
+
 export interface SvgRasterizeOptions {
   /** Maximum width or height of the allocated output canvas. */
   maxOutputDimension?: number

@@ -434,7 +434,6 @@ function RichContentFixture() {
           source={`flowchart LR
 A[Prompt] --> B[Tool]
 B --> C[Answer]`}
-          theme="light"
         />
         <SVGPreview xmlCode='<svg width="180" height="80" viewBox="0 0 180 80"><rect width="180" height="80" rx="10" fill="#12b886"/><text x="90" y="47" text-anchor="middle" fill="white" font-size="18">SVG Preview</text></svg>' />
       </Paper>

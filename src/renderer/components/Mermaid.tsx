@@ -1,7 +1,7 @@
-/** biome-ignore-all lint/security/noDangerouslySetInnerHtml: Mermaid sanitizes the generated SVG before returning it */
+/** biome-ignore-all lint/security/noDangerouslySetInnerHtml: Pele escapes diagram text and filters styles; links and images are disabled */
 import DataObjectIcon from '@mui/icons-material/DataObject'
 import { ChartBarStacked } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Gallery, Item } from 'react-photoswipe-gallery'
 import { trackJkAutoEvent } from '@/analytics/jk'
@@ -12,11 +12,11 @@ import * as picUtils from '@/packages/pic_utils'
 import platform from '@/platform'
 import { useUIStore } from '@/stores/uiStore'
 import * as toastActions from '../stores/toastActions'
+import './mermaid-diagram.css'
 
-export function MessageMermaid(props: { source: string; theme: 'light' | 'dark'; generating?: boolean }) {
-  const { source, theme, generating } = props
+export function MessageMermaid(props: { source: string; generating?: boolean }) {
+  const { source, generating } = props
 
-  const [svgId, setSvgId] = useState('')
   const [svgCode, setSvgCode] = useState('')
   const [renderError, setRenderError] = useState<string | null>(null)
   useEffect(() => {
@@ -27,15 +27,13 @@ export function MessageMermaid(props: { source: string; theme: 'light' | 'dark';
     let cancelled = false
     setRenderError(null)
     setSvgCode('')
-    setSvgId('')
     void (async () => {
       try {
-        const { id, svg } = await mermaidCodeToSvgCode(source, theme)
+        const svg = await mermaidCodeToSvgCode(source)
         if (cancelled) {
           return
         }
         setSvgCode(svg)
-        setSvgId(id)
       } catch (error) {
         if (cancelled) {
           return
@@ -59,7 +57,7 @@ export function MessageMermaid(props: { source: string; theme: 'light' | 'dark';
     return () => {
       cancelled = true
     }
-  }, [source, theme, generating])
+  }, [source, generating])
 
   if (generating) {
     // 测试下来，发现这种方法是视觉效果最好的。
@@ -73,7 +71,7 @@ export function MessageMermaid(props: { source: string; theme: 'light' | 'dark';
 
   return (
     // <SVGPreview xmlCode={svgCode} />
-    <MermaidSVGPreviewDangerous svgId={svgId} svgCode={svgCode} mermaidCode={source} />
+    <MermaidSVGPreviewDangerous svgCode={svgCode} mermaidCode={source} />
   )
 }
 
@@ -108,33 +106,32 @@ export function Loading() {
 }
 
 /**
- * 直接将 svg 代码注入到页面中，通过浏览器自身的修复能力处理 svg 代码，再通过 serializeToString 得到规范的 svg 代码。
- * 经过各种测试，发现有时候 mermaid 生成的 svg 代码并不规范，直接转化 base64 将无法完整显示。
- * 这里的做法是直接将 svg 代码注入到页面中，通过浏览器自身的修复能力处理 svg 代码，再通过 serializeToString 得到规范的 svg 代码。
+ * 直接将 svg 代码注入到页面中渲染；点击预览时按页面上的实际配色导出 PNG。
  */
 export function MermaidSVGPreviewDangerous(props: {
   svgCode: string
-  svgId: string
   mermaidCode: string
   className?: string
   generating?: boolean
 }) {
-  const { svgId, svgCode, mermaidCode, className, generating } = props
+  const { svgCode, mermaidCode, className, generating } = props
   const { t } = useTranslation()
   const setPictureShow = useUIStore((s) => s.setPictureShow)
+  const containerRef = useRef<HTMLDivElement>(null)
   if (!svgCode.includes('</svg') && generating) {
     return <Loading />
   }
   return (
     <div
-      className={cn('cursor-pointer my-2', className)}
+      // 配色见 mermaid-diagram.css；图表自带底色，放在任何背景的气泡里都保持对比
+      className={cn('chatbox-mermaid cursor-pointer my-2 rounded-md p-3 bg-[var(--pele-bg)]', className)}
       onClick={async () => {
-        const svg = document.getElementById(svgId)
+        const svg = containerRef.current?.querySelector('svg')
         if (!svg) {
           return
         }
-        const serializedSvgCode = new XMLSerializer().serializeToString(svg)
-        const base64 = picUtils.svgCodeToBase64(serializedSvgCode)
+        const exportSvgCode = picUtils.serializeStyledSvg(svg, getComputedStyle(svg).getPropertyValue('--pele-bg'))
+        const base64 = picUtils.svgCodeToBase64(exportSvgCode)
         const pngBase64 = await picUtils.svgToPngBase64(base64)
         setPictureShow({
           picture: {
@@ -153,7 +150,7 @@ export function MermaidSVGPreviewDangerous(props: {
       }}
     >
       {/* 这里直接注入了 svg 代码 */}
-      <div dangerouslySetInnerHTML={{ __html: svgCode }} />
+      <div ref={containerRef} dangerouslySetInnerHTML={{ __html: svgCode }} />
     </div>
   )
 }
@@ -263,17 +260,16 @@ export function SVGPreview(props: { xmlCode: string; className?: string; generat
   )
 }
 
-async function mermaidCodeToSvgCode(source: string, theme: 'light' | 'dark') {
-  if (typeof structuredClone !== 'function') {
-    await import('core-js/actual/structured-clone.js')
-  }
-  const { default: mermaid } = await import('mermaid')
-  mermaid.initialize({ theme: theme === 'light' ? 'default' : 'dark', suppressErrorRendering: true })
-  const id = `mermaidtmp${Math.random().toString(36).substring(2, 15)}`
-  const result = await mermaid.render(id, source)
-  // 考虑到 mermaid 工具内部本身已经使用了 dompurify 进行处理，因此可以先假设它的输出是安全的
-  // 经过测试，发现 dompurify.sanitize 有时候会导致最终的 svg 显示不完整
-  // 考虑到现代浏览器都不会执行 svg 中的 script 标签，所以这里不进行 sanitize。参考：https://stackoverflow.com/questions/7917008/xss-when-loading-untrusted-svg-using-img-tag
-  // return dompurify.sanitize(result.svg, { USE_PROFILES: { svg: true, svgFilters: true } })
-  return { id, svg: result.svg }
+async function mermaidCodeToSvgCode(source: string) {
+  const { renderAsync } = await import('pele/lazy')
+  const result = await renderAsync(source, {
+    // 图表来自模型输出：不发出外链和图片请求
+    links: false,
+    images: false,
+    // 同一页面有多张图时，避免 marker / clipPath 等 id 互相串用
+    idPrefix: `mermaid${Math.random().toString(36).substring(2, 15)}`,
+    // 用界面字体测量文字宽度，节点尺寸才和实际显示的字体一致
+    fontFamily: getComputedStyle(document.body).fontFamily,
+  })
+  return result.svg
 }

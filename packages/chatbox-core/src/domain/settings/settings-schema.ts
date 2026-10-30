@@ -572,6 +572,7 @@ export const SettingsSchema = GlobalSessionSettingsSchema.extend({
     .optional()
     .catch(undefined),
   autoScrollNewMessagesToTop: z.boolean().default(false),
+  mobileHapticsEnabled: z.boolean().optional().catch(undefined),
 
   theme: z.nativeEnum(Theme),
   interfaceColors: InterfaceColorsSchema,

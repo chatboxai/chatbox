@@ -1,5 +1,24 @@
 import { describe, expect, it } from 'vitest'
-import { ProviderSettingsSchema } from './settings-schema'
+import { mergeSettingsWithDefaults } from './merge-settings'
+import { createDefaultSettings } from './settings-defaults'
+import { decodePersistedSettings, encodePersistedSettings } from './settings-migrations'
+import { ProviderSettingsSchema, SettingsSchema } from './settings-schema'
+
+describe('mobile haptic preference', () => {
+  it('accepts settings without a mobile preference and discards malformed preferences', () => {
+    expect(SettingsSchema.parse(createDefaultSettings()).mobileHapticsEnabled).toBeUndefined()
+    expect(mergeSettingsWithDefaults({ mobileHapticsEnabled: 'disabled' }).mobileHapticsEnabled).toBeUndefined()
+  })
+
+  it.each([true, false])('preserves the %s preference through persistence and default merging', (enabled) => {
+    const settings = mergeSettingsWithDefaults({ mobileHapticsEnabled: enabled })
+    const persisted = JSON.parse(JSON.stringify(encodePersistedSettings(settings)))
+    const restored = decodePersistedSettings(persisted)
+
+    expect(restored).not.toBeNull()
+    expect(mergeSettingsWithDefaults(restored?.settings).mobileHapticsEnabled).toBe(enabled)
+  })
+})
 
 describe('provider model groups', () => {
   it('accepts saved settings without groups and retains groups when present', () => {

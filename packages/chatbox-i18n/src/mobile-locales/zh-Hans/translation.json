@@ -349,5 +349,6 @@
   "Message": "消息",
   "Showing up to {{count}} results. Narrow your search to find other matches.": "最多显示 {{count}} 条结果。请缩小搜索范围以查找其他匹配项。",
   "Open Settings": "打开设置",
-  "Voice input is unavailable in this host.": "当前环境不支持语音输入。"
+  "Voice input is unavailable in this host.": "当前环境不支持语音输入。",
+  "The model name always appears in the name row beside the assistant avatar. Turn on message timestamps to show the time there too.": "模型名称始终显示在助手头像旁的名字行。打开「显示消息的时间戳」后，时间也显示在名字行。"
 }

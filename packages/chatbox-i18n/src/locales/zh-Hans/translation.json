@@ -1391,7 +1391,7 @@
   "Tap to play while you wait": "点击屏幕，边玩边等",
   "Click or press Space to play again": "点击或按空格键再玩一次",
   "Tap to play again": "点击屏幕再玩一次",
-  "Play a mini game while images generate": "生成图片时玩小游戏",
+  "Play a mini game while images generate": "等待图片生成时玩小游戏",
   "Waiting to resume image generation": "等待恢复图片生成",
   "Checking every {{time}}": "每 {{time}} 检查一次",
   "Chatbox": "Chatbox",

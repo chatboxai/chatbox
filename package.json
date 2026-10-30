@@ -325,7 +325,9 @@
     "zod": "^4.0.17",
     "zustand": "^5.0.6",
     "@anthropic-ai/sandbox-runtime": "^0.0.54",
-    "pele": "1.12.0"
+    "pele": "1.12.0",
+    "onnxruntime-web": "1.30.0",
+    "@huggingface/tokenizers": "0.2.0"
   },
   "dependencies": {
     "@libsql/client": "^0.15.6",

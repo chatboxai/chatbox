@@ -19,6 +19,7 @@ export interface ElectronIPC {
   onSkillsBuiltinUpdated: (callback: () => void) => () => void
   onBuiltInBrowserTabs: (callback: (tabs: BuiltInBrowserTabs) => void) => () => void
   onSpeechPrepareProgress: (callback: (fraction: number) => void) => () => void
+  onOnDeviceEmbeddingDownloadProgress: (callback: (fraction: number) => void) => () => void
 
   // Auto-updater events
   onUpdaterChecking: (callback: () => void) => () => void

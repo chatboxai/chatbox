@@ -7,7 +7,9 @@ import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const systemSpeech = vi.hoisted(() => ({ kind: 'file' as const, getStatus: vi.fn(), prepare: vi.fn() }))
-vi.mock('@/platform', () => ({ default: { systemSpeech } }))
+const onDeviceEmbedding = vi.hoisted(() => ({ getStatus: vi.fn(), download: vi.fn(), delete: vi.fn() }))
+const embeddingUsage = vi.hoisted(() => ({ current: new Map<string, number>() }))
+vi.mock('@/platform', () => ({ default: { systemSpeech, onDeviceEmbedding, appLog: vi.fn(async () => {}) } }))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
 }))
@@ -20,37 +22,49 @@ vi.mock('@/stores/session', () => ({ createEmptyWithModel: vi.fn() }))
 vi.mock('@/packages/local-models/use-local-services', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/packages/local-models/use-local-services')>()),
   useLocalServiceStatuses: () => [],
-  useKnowledgeBaseEmbeddingUsage: () => new Map(),
+  useKnowledgeBaseEmbeddingUsage: () => embeddingUsage.current,
   useLocalServiceDiscovery: () => ({ state: null, recheck: vi.fn(), run: 0 }),
 }))
 
+import { ON_DEVICE_EMBEDDING_MODEL_STRING } from '@shared/on-device-embedding'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { settingsStore } from '@/stores/settingsStore'
 import { RouteComponent } from './local-models'
+
+function renderPage() {
+  return render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MantineProvider>
+        <TooltipProvider>
+          <RouteComponent />
+        </TooltipProvider>
+      </MantineProvider>
+    </QueryClientProvider>
+  )
+}
 
 beforeEach(() => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
   Element.prototype.scrollIntoView = vi.fn()
   settingsStore.getState().setSettings({ voiceInputLanguage: 'zh-CN' })
+  systemSpeech.getStatus.mockResolvedValue({
+    engine: 'qwen3-asr',
+    available: true,
+    locale: 'zh-CN',
+    localeSupported: true,
+    assetsInstalled: true,
+  })
+  onDeviceEmbedding.getStatus.mockReset().mockResolvedValue({ supported: true, installed: false })
+  onDeviceEmbedding.download.mockReset()
+  onDeviceEmbedding.delete.mockReset()
+  embeddingUsage.current = new Map()
 })
 
 afterEach(cleanup)
 
 describe('Local Models overview', () => {
   it('links the speech recognition tile to its panel when the recognizer is ready', async () => {
-    systemSpeech.getStatus.mockResolvedValue({
-      engine: 'qwen3-asr',
-      available: true,
-      locale: 'zh-CN',
-      localeSupported: true,
-      assetsInstalled: true,
-    })
-    render(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <MantineProvider>
-          <RouteComponent />
-        </MantineProvider>
-      </QueryClientProvider>
-    )
+    renderPage()
 
     const overview = screen.getByRole('navigation', { name: 'Overview' })
     await within(overview).findByText('Available')
@@ -58,5 +72,84 @@ describe('Local Models overview', () => {
 
     const panel = screen.getByRole('region', { name: 'Speech recognition' })
     expect(vi.mocked(Element.prototype.scrollIntoView).mock.contexts).toContain(panel)
+  })
+})
+
+describe('Downloaded embedding model', () => {
+  function embeddingPanel() {
+    return screen.getByRole('region', { name: 'Knowledge search (Embedding)' })
+  }
+
+  it('offers the model for download and shows it as available once downloaded', async () => {
+    let finish = () => {}
+    onDeviceEmbedding.download.mockImplementation((onProgress: (fraction: number) => void) => {
+      onProgress(0.42)
+      return new Promise<void>((resolve) => {
+        finish = resolve
+      })
+    })
+    renderPage()
+    const panel = embeddingPanel()
+    await within(panel).findByText('Multilingual E5 Small')
+    expect(within(panel).getByText('Recommended')).toBeTruthy()
+    expect(within(panel).getByText('Download {{size}} · About 100 languages · {{dimensions}} dimensions')).toBeTruthy()
+
+    onDeviceEmbedding.getStatus.mockResolvedValue({ supported: true, installed: true })
+    fireEvent.click(within(panel).getByRole('button', { name: 'Download' }))
+    await within(panel).findByText('Downloading… {{percent}}%')
+    finish()
+    await within(panel).findByText('Available')
+    expect(within(panel).getByRole('button', { name: 'Delete' })).toBeTruthy()
+  })
+
+  it('counts the downloaded model in the overview', async () => {
+    onDeviceEmbedding.getStatus.mockResolvedValue({ supported: true, installed: true })
+    renderPage()
+    const overview = screen.getByRole('navigation', { name: 'Overview' })
+    await within(overview).findByText('{{count}} models')
+  })
+
+  it('shows why a download failed', async () => {
+    onDeviceEmbedding.download.mockRejectedValue(new Error('checksum mismatch'))
+    renderPage()
+    const panel = embeddingPanel()
+    fireEvent.click(await within(panel).findByRole('button', { name: 'Download' }))
+    await within(panel).findByText('checksum mismatch')
+    expect(within(panel).getByRole('button', { name: 'Download' })).toBeTruthy()
+  })
+
+  it('keeps a model that knowledge bases use', async () => {
+    onDeviceEmbedding.getStatus.mockResolvedValue({ supported: true, installed: true })
+    embeddingUsage.current = new Map([[ON_DEVICE_EMBEDDING_MODEL_STRING, 2]])
+    renderPage()
+    const panel = embeddingPanel()
+    await within(panel).findByText('In use')
+    expect(within(panel).getByText(/Used by \{\{count\}\} knowledge bases/)).toBeTruthy()
+    expect(within(panel).getByRole('button', { name: 'Delete' }).hasAttribute('disabled')).toBe(true)
+  })
+
+  it('deletes an unused model after confirmation', async () => {
+    onDeviceEmbedding.getStatus.mockResolvedValue({ supported: true, installed: true })
+    onDeviceEmbedding.delete.mockImplementation(() => {
+      onDeviceEmbedding.getStatus.mockResolvedValue({ supported: true, installed: false })
+      return Promise.resolve({})
+    })
+    renderPage()
+    const panel = embeddingPanel()
+    fireEvent.click(await within(panel).findByRole('button', { name: 'Delete' }))
+    expect(onDeviceEmbedding.delete).not.toHaveBeenCalled()
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete model' }))
+    await within(panel).findByRole('button', { name: 'Download' })
+    expect(onDeviceEmbedding.delete).toHaveBeenCalledTimes(1)
+  })
+
+  it('explains that the device cannot use knowledge bases', async () => {
+    onDeviceEmbedding.getStatus.mockResolvedValue({ supported: false, installed: false })
+    renderPage()
+    const panel = embeddingPanel()
+    await within(panel).findByText(
+      "This device doesn't support knowledge bases, so it can't use on-device knowledge search models."
+    )
+    expect(within(panel).queryByRole('button', { name: 'Download' })).toBeNull()
   })
 })

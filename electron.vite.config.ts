@@ -11,22 +11,25 @@ import packageJson from './release/app/package.json'
 createRequire(import.meta.url)('./scripts/build-mobile-work-worker.cjs').buildWorkModeWorker()
 
 /**
- * Bundles the Qwen3-ASR utility process entry next to main.js. The main build inlines dynamic imports into one
+ * Bundles a utility process entry next to main.js as `<name>.js`. The main build inlines dynamic imports into one
  * file, so the entry cannot be a second Rollup input.
  */
-function qwen3AsrWorker(minify: boolean): Plugin {
+function utilityProcessEntry(name: string, entry: string, external: string[], minify: boolean): Plugin {
   let source = ''
   return {
-    name: 'qwen3-asr-worker',
+    name,
     async buildStart() {
       const esbuild = await import('esbuild')
       const result = await esbuild.build({
-        entryPoints: [resolve(__dirname, 'src/main/speech/qwen3-asr-worker.ts')],
+        entryPoints: [resolve(__dirname, entry)],
         bundle: true,
         platform: 'node',
         format: 'cjs',
         target: 'node22',
-        external: ['electron', 'sherpa-onnx-node'],
+        external: ['electron', ...external],
+        // Bundled ES modules (onnxruntime-web's Node build) read `import.meta.url`, which CommonJS output lacks.
+        banner: { js: 'const __import_meta_url = require("node:url").pathToFileURL(__filename).href;' },
+        define: { 'import.meta.url': '__import_meta_url' },
         minify,
         write: false,
         metafile: true,
@@ -35,7 +38,7 @@ function qwen3AsrWorker(minify: boolean): Plugin {
       for (const input of Object.keys(result.metafile.inputs)) this.addWatchFile(resolve(__dirname, input))
     },
     generateBundle() {
-      this.emitFile({ type: 'asset', fileName: 'qwen3-asr-worker.js', source })
+      this.emitFile({ type: 'asset', fileName: `${name}.js`, source })
     },
   }
 }
@@ -202,7 +205,13 @@ export default defineConfig(({ mode }) => {
               }),
             ]
           : [externalizeDepsPlugin()]),
-        qwen3AsrWorker(isProduction),
+        utilityProcessEntry(
+          'qwen3-asr-worker',
+          'src/main/speech/qwen3-asr-worker.ts',
+          ['sherpa-onnx-node'],
+          isProduction
+        ),
+        utilityProcessEntry('on-device-embedding-worker', 'src/main/on-device-embedding/worker.ts', [], isProduction),
         process.env.SENTRY_AUTH_TOKEN
           ? sentryVitePlugin({
               authToken: process.env.SENTRY_AUTH_TOKEN,

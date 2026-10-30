@@ -6,6 +6,7 @@ import {
   KNOWLEDGE_BASE_PARSED_CONTENT_TOO_LARGE_ERROR,
 } from '../../shared/knowledge-base'
 import { rerank } from '../../shared/models/rerank'
+import { EMBEDDING_QUERY_PROVIDER_OPTIONS } from '../../shared/on-device-embedding'
 import type { DocumentParserConfig } from '../../shared/types/settings'
 import { sentry } from '../adapters/sentry'
 import { getLogger } from '../util'
@@ -375,6 +376,7 @@ export async function searchKnowledgeBase(kbId: number, query: string) {
     const embedding = await embedMany({
       model: embeddingInstance,
       values: [query],
+      providerOptions: EMBEDDING_QUERY_PROVIDER_OPTIONS,
       // Embeddings are billable; network-error retries could double-charge.
       maxRetries: 0,
     })

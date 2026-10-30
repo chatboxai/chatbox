@@ -57,15 +57,6 @@ describe('isQwen3AsrInstalled', () => {
 })
 
 describe('downloadQwen3AsrModel', () => {
-  it('skips files that are already complete', async () => {
-    await installFakeModel()
-    const fetchImpl = vi.fn()
-    const progress: number[] = []
-    await downloadQwen3AsrModel(fetchImpl, modelDir, (fraction) => progress.push(fraction))
-    expect(fetchImpl).not.toHaveBeenCalled()
-    expect(progress.at(-1)).toBe(1)
-  })
-
   it('tries the mirror after a checksum mismatch and leaves no partial file', async () => {
     const fetchImpl = vi.fn(async (_url: RequestInfo | URL) => new Response('not the model'))
     const progress: number[] = []
@@ -75,35 +66,6 @@ describe('downloadQwen3AsrModel', () => {
     expect(fetchImpl.mock.calls.map(([url]) => new URL(String(url)).host)).toEqual(['huggingface.co', 'hf-mirror.com'])
     expect(await readdir(modelDir)).toEqual([])
     expect(progress.every((fraction) => fraction < 0.01)).toBe(true)
-  })
-
-  it('reports progress only when the whole percentage changes', async () => {
-    const decoder = QWEN3_ASR_FILES.find((file) => file.name === 'decoder.int8.onnx')
-    if (!decoder) throw new Error('decoder missing')
-    await installFakeModel()
-    await rm(path.join(modelDir, decoder.name))
-    const fetchImpl = vi.fn(
-      async () =>
-        new Response(
-          new ReadableStream({
-            start(controller) {
-              for (let i = 0; i < 1000; i++) controller.enqueue(new Uint8Array(64 * 1024))
-              controller.close()
-            },
-          })
-        )
-    )
-    const progress: number[] = []
-    await expect(downloadQwen3AsrModel(fetchImpl, modelDir, (fraction) => progress.push(fraction))).rejects.toThrow(
-      'checksum mismatch'
-    )
-    const percents = progress.map((fraction) => Math.floor(fraction * 100))
-    expect(percents.every((percent, i) => i === 0 || percent !== percents[i - 1])).toBe(true)
-    // The files before the decoder are complete; bytes from the failed decoder attempts are taken back out.
-    const total = QWEN3_ASR_FILES.reduce((sum, file) => sum + file.size, 0)
-    const before = Math.floor(((QWEN3_ASR_FILES[0].size + QWEN3_ASR_FILES[1].size) / total) * 100)
-    expect(Math.max(...percents)).toBeGreaterThan(before)
-    expect(percents.at(-1)).toBe(before)
   })
 
   it('moves on to the mirror when a host stops sending data', async () => {

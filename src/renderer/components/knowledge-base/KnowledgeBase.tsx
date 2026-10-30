@@ -1,6 +1,7 @@
 import { Alert, Button, Flex, Group, Pill, Stack, Text } from '@mantine/core'
 import { SystemProviders } from '@shared/defaults'
 import { supportsModelVision } from '@shared/models/capabilities'
+import { ON_DEVICE_EMBEDDING_MODEL, ON_DEVICE_PROVIDER_ID } from '@shared/on-device-embedding'
 import type { KnowledgeBase, ProviderModelInfo } from '@shared/types'
 import type { DocumentParserConfig, DocumentParserType } from '@shared/types/settings'
 import { parseKnowledgeBaseModelString } from '@shared/utils/knowledge-base-model-parser'
@@ -13,6 +14,11 @@ import { SettingsListItem, SettingsPage, SettingsSection } from '@/components/se
 import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
 import { useProviders } from '@/hooks/useProviders'
 import { navigateToSettings } from '@/modals/settings-navigation'
+import {
+  isOnDeviceModelString,
+  onDeviceEmbeddingOptionGroups,
+  useOnDeviceEmbeddingStatus,
+} from '@/packages/local-models/on-device-embedding'
 import { getLocalService, getServiceLocation } from '@/packages/local-models/services'
 import * as remote from '@/packages/remote'
 import { toastError } from '@/packages/toast'
@@ -202,9 +208,18 @@ const KnowledgeBasePage: React.FC = () => {
     [providers, t]
   )
 
+  const { data: onDeviceEmbeddingStatus } = useOnDeviceEmbeddingStatus()
+
   const embeddingModelList = useMemo(() => {
-    return getModelList((model) => !!model.type && model.type === 'embedding')
-  }, [getModelList])
+    return [
+      ...onDeviceEmbeddingOptionGroups(
+        onDeviceEmbeddingStatus,
+        kbList.map((kb) => kb.embeddingModel),
+        t('Downloaded by Chatbox')
+      ),
+      ...getModelList((model) => !!model.type && model.type === 'embedding'),
+    ]
+  }, [getModelList, onDeviceEmbeddingStatus, kbList, t])
 
   const rerankModelList = useMemo(() => {
     return getModelList((model) => model.type === 'rerank')
@@ -220,6 +235,7 @@ const KnowledgeBasePage: React.FC = () => {
 
   const getProviderName = useCallback(
     (providerId: string) => {
+      if (providerId === ON_DEVICE_PROVIDER_ID) return t('Downloaded by Chatbox')
       if (SystemProviders().some((it) => it.id === providerId)) {
         return SystemProviders().find((it) => it.id === providerId)?.name
       }
@@ -231,11 +247,14 @@ const KnowledgeBasePage: React.FC = () => {
 
       return providerId
     },
-    [customProviders]
+    [customProviders, t]
   )
 
   const getModelName = useCallback(
     (providerId: string, modelId: string) => {
+      if (providerId === ON_DEVICE_PROVIDER_ID && modelId === ON_DEVICE_EMBEDDING_MODEL.id) {
+        return ON_DEVICE_EMBEDDING_MODEL.name
+      }
       const provider = providers.find((it) => it.id === providerId)
       if (provider) {
         const model = provider.models?.find((it) => it.modelId === modelId)
@@ -251,9 +270,11 @@ const KnowledgeBasePage: React.FC = () => {
     (modelString: string) => {
       const parsed = parseKnowledgeBaseModelString(modelString)
       if (!parsed) return false
+      // Until its status loads, the downloaded model is not flagged.
+      if (parsed.providerId === ON_DEVICE_PROVIDER_ID) return onDeviceEmbeddingStatus?.installed ?? true
       return providers.some((provider) => provider.id === parsed.providerId)
     },
-    [providers]
+    [providers, onDeviceEmbeddingStatus]
   )
 
   function formatModelName(model: string) {
@@ -628,6 +649,18 @@ const KnowledgeBasePage: React.FC = () => {
                       isProviderAvailable={isProviderAvailable}
                       type="embedding"
                       t={t}
+                      unavailableTooltip={
+                        isOnDeviceModelString(kb.embeddingModel)
+                          ? String(
+                              t('Download {{name}} in Local Models to use this knowledge base', {
+                                name: ON_DEVICE_EMBEDDING_MODEL.name,
+                              })
+                            )
+                          : undefined
+                      }
+                      onUnavailableClick={
+                        isOnDeviceModelString(kb.embeddingModel) ? () => navigateToSettings('local-models') : undefined
+                      }
                     />
                     <Text span size="xs" c="chatbox-tertiary">
                       {t('Rerank')}:

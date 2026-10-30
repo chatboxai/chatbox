@@ -13,9 +13,11 @@ import {
   StatusPill,
   TypePanel,
 } from '@/components/settings/local-models/LocalModelsParts'
+import { OnDeviceEmbeddingSource } from '@/components/settings/local-models/OnDeviceEmbeddingSource'
 import { SystemSpeechPanel } from '@/components/settings/local-models/SystemSpeechPanel'
 import { SettingsPage } from '@/components/settings/SettingsLayout'
 import type { LocalServiceModel } from '@/packages/local-models/client'
+import { useOnDeviceEmbeddingStatus } from '@/packages/local-models/on-device-embedding'
 import { formatServiceAddress, getServiceLocation, LOCAL_SERVICES } from '@/packages/local-models/services'
 import {
   connectDiscoveredService,
@@ -90,8 +92,9 @@ function Overview({
   const { data: speechStatus } = useSystemSpeechStatus(voiceInputLanguage)
   const speechAvailable = speechStatus?.available && speechStatus.localeSupported
   const speechUnsupportedReason = speechStatus && getSystemSpeechUnsupportedReason(speechStatus)
+  const { data: onDeviceEmbeddingStatus } = useOnDeviceEmbeddingStatus()
   const chatCount = countModels(statuses, 'chat')
-  const embeddingCount = countModels(statuses, 'embedding')
+  const embeddingCount = countModels(statuses, 'embedding') + (onDeviceEmbeddingStatus?.installed ? 1 : 0)
   const anyConnected = statuses.some(({ snapshot }) => snapshot?.status === 'connected')
   const anyChecking = statuses.some(({ snapshot, isChecking }) => !snapshot && isChecking)
 
@@ -510,6 +513,7 @@ function EmbeddingPanel({
       title={t('Knowledge search (Embedding)')}
       description={t('Each knowledge base uses its own model; changing the model requires rebuilding the index.')}
     >
+      <OnDeviceEmbeddingSource usage={usage} />
       {sources.length ? (
         sources.map(({ status, models }) => (
           <SourceGroup

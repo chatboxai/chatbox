@@ -12,6 +12,7 @@ import type {
   BuiltInBrowserTabs,
   BuiltInBrowserViewRequest,
 } from '@shared/built-in-browser'
+import type { OnDeviceEmbeddingDeleteResult, OnDeviceEmbeddingStatus } from '@shared/on-device-embedding'
 import type { PlatformType as SharedPlatformType } from '@shared/platform'
 import type {
   SandboxExecLanguage,
@@ -122,10 +123,20 @@ export interface LiveSystemSpeech {
 /** On-device speech recognition provided by the operating system. */
 export type SystemSpeech = FileSystemSpeech | LiveSystemSpeech
 
+/** The embedding model Chatbox downloads and runs for knowledge bases. */
+export interface OnDeviceEmbedding {
+  getStatus(): Promise<OnDeviceEmbeddingStatus>
+  /** Downloads the model, or joins the download that is running. Rejects with the reason it failed. */
+  download(onProgress: (fraction: number) => void): Promise<void>
+  /** Keeps the model when knowledge bases use it or it is downloading. */
+  delete(): Promise<OnDeviceEmbeddingDeleteResult>
+}
+
 export interface Platform extends Storage {
   type: PlatformType
   builtInBrowser?: BuiltInBrowser & { forSession(sessionId: string): BuiltInBrowser }
   systemSpeech?: SystemSpeech
+  onDeviceEmbedding?: OnDeviceEmbedding
   /** Asks the operating system for microphone access where it requires an app-level prompt. */
   requestMicrophoneAccess?(): Promise<boolean>
   /** Whether this platform is backed by the Electron main/preload bridge. */

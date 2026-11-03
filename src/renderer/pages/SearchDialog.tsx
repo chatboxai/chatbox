@@ -1,6 +1,6 @@
 import type { SessionSearchHit } from '@chatbox/core/application/session'
 import { Dialog, DialogContent, useTheme } from '@mui/material'
-import { TestId } from '@shared/automation/testids'
+import { AutomationAdjacentAttr, TestId } from '@shared/automation/testids'
 import { useAtomValue } from 'jotai'
 import { Loader2, ScanSearch } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
@@ -189,6 +189,8 @@ export default function SearchDialog() {
                         <CommandItem
                           key={JSON.stringify([hit.sessionId, hit.messageId])}
                           value={`result-${groupIndex}-${hitIndex}`}
+                          data-testid={TestId.session.searchResult}
+                          {...{ [AutomationAdjacentAttr.sessionId]: hit.sessionId }}
                           className={cn(
                             theme.palette.mode === 'dark'
                               ? 'bg-slate-600 aria-selected:bg-slate-500'

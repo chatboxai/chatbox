@@ -27,6 +27,7 @@ import { isSessionGenerating } from '@/stores/sessionActivityStore'
 import { initSettingsStore } from '@/stores/settingsStore'
 import { initUpdateListeners } from '@/stores/updateStore'
 import { reportError } from '@/utils/sentry'
+import { applyAutomationSeedIfPresent } from './automation-seed'
 import type { RendererApplication } from './createRendererApplication'
 import { sessionRepository } from './renderer-application'
 
@@ -91,6 +92,7 @@ export async function initializeRenderer(): Promise<void> {
 
 /** Hydrates the application graph and registers post-migration host bindings before React renders. */
 export async function bootstrapRenderer(application: RendererApplication): Promise<Settings> {
+  await applyAutomationSeedIfPresent()
   const [, settings] = await Promise.all([
     application.bootstrap(),
     initSettingsStore(),

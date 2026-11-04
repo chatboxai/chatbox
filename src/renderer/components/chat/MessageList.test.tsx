@@ -780,6 +780,104 @@ describe('row transcript host', () => {
     expect(switcher.closest('[data-testid^="message-"]')).toBeNull()
     expect(switcher.closest('[data-transcript-message]')?.getAttribute('data-transcript-message')).toBe('m219')
   })
+  test.each([
+    ['the pivot', 'm2', 'm2', ['n1', 'n2']],
+    ['a distinct branch point', 'm2', 'm3', ['n1', 'n2']],
+    ['the pivot into an empty branch', 'm2', 'm2', []],
+  ] as const)(
+    'keeps the switcher above the shown head through a switch at %s',
+    async (_name, pivotId, branchPointId, branch) => {
+      h.read.mockImplementation(withForks([{ pivot: pivotId, branchPoint: branchPointId }]))
+      const view = render(<Host search="m0" />)
+      await waitFor(() => expect(h.firstReady).toBe(true))
+      const controller = h.controller!
+      const oldHeadId = `m${Number(branchPointId.slice(1)) + 1}`
+      const switcherId = `fork-${pivotId}`
+      expect(view.getByTestId(`message-${oldHeadId}`).firstElementChild).toBe(view.getByTestId(switcherId))
+
+      // A switch commit projects the new selection, then reads the selected branch after the branch point.
+      const rows = controller.getSnapshot().rows
+      const pivot = rows.find((row) => row.messageId === pivotId)!
+      const point = rows.find((row) => row.messageId === branchPointId)!
+      const newHeadId = branch[0] ?? null
+      const fork = { ...pivot.fork!, selectedBranchId: 'next', position: 0 }
+      const { message: _pivotMessage, ...pivotMetadata } = pivot
+      const { message: _pointMessage, ...pointMetadata } = point
+      act(() =>
+        controller.updateMetadata(
+          pivotId === branchPointId
+            ? [{ ...pivotMetadata, activeChildId: newHeadId, fork }]
+            : [
+                { ...pivotMetadata, fork },
+                { ...pointMetadata, activeChildId: newHeadId },
+              ],
+          []
+        )
+      )
+      let finish!: (value: SessionTranscriptPage) => void
+      h.read.mockImplementationOnce(
+        () =>
+          new Promise<SessionTranscriptPage>((resolve) => {
+            finish = resolve
+          })
+      )
+      const cursor = {
+        sessionId: 's',
+        threadId: 't',
+        threadOrder: -1,
+        revision: 2,
+        limit: 100,
+        maxBytes: 2 * 1024 * 1024,
+        scope: 'transcript' as const,
+        messageId: branchPointId,
+        direction: 'after' as const,
+      }
+      let pending!: Promise<boolean>
+      act(() => {
+        pending = controller.applyBranchCommit({
+          record: { id: 's', name: 'Chat', storageFormat: 'rows', activeThreadId: 't' },
+          previousRevision: 1,
+          revision: 2,
+          sharedPrefixEnd: { threadId: 't', messageId: branchPointId },
+          cursor,
+        })
+      })
+      expect(controller.getSnapshot().operation?.kind).toBe('branch')
+      expect(view.getAllByTestId(switcherId)).toHaveLength(1)
+      expect(view.getByTestId(`message-${oldHeadId}`).firstElementChild).toBe(view.getByTestId(switcherId))
+
+      const base = page({ sessionId: 's', limit: 100, maxBytes: 2 * 1024 * 1024, origin: 'head' })
+      const template = base.messages[Number(branchPointId.slice(1)) + 1]
+      const messages = branch.map((id, index) => ({
+        ...template,
+        messageId: id,
+        siblingOrder: index,
+        parentMessageId: index ? branch[index - 1] : branchPointId,
+        activeChildId: branch[index + 1] ?? null,
+        message: { ...template.message, id, role: index % 2 ? ('user' as const) : ('assistant' as const) },
+      }))
+      await act(async () => {
+        finish({
+          ...base,
+          revision: 2,
+          messages,
+          anchor: { threadId: 't', messageId: newHeadId },
+          older: null,
+          newer: null,
+        })
+        await pending
+      })
+      await waitFor(() => expect(controller.getSnapshot().operation).toBeNull())
+      expect(view.queryByTestId(`message-${oldHeadId}`)).toBeNull()
+      expect(view.getAllByTestId(switcherId)).toHaveLength(1)
+      const switcher = view.getByTestId(switcherId)
+      if (newHeadId) expect(view.getByTestId(`message-${newHeadId}`).firstElementChild).toBe(switcher)
+      else {
+        expect(switcher.closest('[data-testid^="message-"]')).toBeNull()
+        expect(switcher.closest('[data-transcript-message]')?.getAttribute('data-transcript-message')).toBe(pivotId)
+      }
+    }
+  )
   test.each([false, true])('shows historical thread dates with an empty thread=%s', async (empty) => {
     h.threadCount = 2
     h.read.mockImplementation(async (request: SessionTranscriptRequest) => {

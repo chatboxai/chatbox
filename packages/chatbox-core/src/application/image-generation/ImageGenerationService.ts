@@ -316,7 +316,12 @@ export class ImageGenerationService {
       const data = /^(https?:\/\/|data:)/.test(key) ? key : await this.options.resolveReferenceImage(key)
       if (!data)
         throw new Error('A reference image could not be loaded. Remove it and add the image again before generating.')
-      references.push(data)
+      const prepared =
+        params.model.provider === 'chatbox-ai' && this.options.prepareReferenceImage
+          ? await this.options.prepareReferenceImage(data)
+          : data
+      this.assert(attempt)
+      references.push(prepared)
     }
     this.assert(attempt)
     return references

@@ -8,6 +8,7 @@ import { getImageGenerationQueryBridge, type ImageGenerationQueryBridge } from '
 import { getModel } from '@shared/providers'
 import { validateImageGenerationRequest } from '@shared/providers/definitions/image-models'
 import type { ImageGeneration } from '@shared/types'
+import { t } from 'i18next'
 import { createModelDependencies } from '@/adapters'
 import { currentBlobStorage } from '@/adapters/CurrentBlobStorage'
 import { normalizePlausibleModel, normalizePlausibleProvider } from '@/analytics/plausible'
@@ -59,6 +60,13 @@ export function getImageGenerationService(): ImageGenerationService {
           await createModelDependencies()
         ),
       resolveReferenceImage: async (key) => (await createModelDependencies()).storage.getImage(key),
+      prepareReferenceImage: async (data) => {
+        try {
+          return await normalizeReferenceImage(data)
+        } catch {
+          throw new Error(t('Unable to open file') || 'Unable to open file')
+        }
+      },
       validateRequest: async (params, signal) => {
         if (params.model.provider === 'chatbox-ai') getLicenseKey()
         const capabilities = await getImageModelCapabilities(

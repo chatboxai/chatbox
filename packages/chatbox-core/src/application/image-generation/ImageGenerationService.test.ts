@@ -255,6 +255,34 @@ describe('ImageGenerationService', () => {
     expect(f.submit).not.toHaveBeenCalled()
   })
 
+  it.each(['cancel', 'background', 'delete'] as const)(
+    'does not submit when %s occurs while preparing a reference image',
+    async (reason) => {
+      const prepared = deferred<string>()
+      const prepareReferenceImage = vi.fn(() => prepared.promise)
+      const f = fixture({ prepareReferenceImage })
+      const handle = await f.service.start({ ...params, referenceImages: ['data:image/bmp;base64,Qk0='] })
+      await vi.waitFor(() => expect(prepareReferenceImage).toHaveBeenCalledOnce(), { timeout: 300 })
+      if (reason === 'cancel') void f.service.cancel()
+      if (reason === 'background') f.service.setForeground(false)
+      const deletion = reason === 'delete' ? f.service.deleteRecord(handle.recordId) : undefined
+      prepared.resolve('data:image/png;base64,cG5n')
+      await handle.completion
+      await deletion
+      expect(f.submit).not.toHaveBeenCalled()
+      if (reason === 'delete') expect(f.records.has(handle.recordId)).toBe(false)
+      else expect(f.records.get(handle.recordId)?.status).toBe('error')
+    }
+  )
+
+  it('submits a prepared reference image through the shared generation path', async () => {
+    const f = fixture({ prepareReferenceImage: async () => 'data:image/png;base64,cG5n' })
+    await (await f.service.start({ ...params, referenceImages: ['data:image/bmp;base64,Qk0='] })).completion
+    expect(f.submit).toHaveBeenCalledWith(
+      expect.objectContaining({ images: [{ image_url: 'data:image/png;base64,cG5n' }] })
+    )
+  })
+
   it('saves a late submission ID after Stop and resumes by GET without another POST', async () => {
     const f = fixture()
     const submitted = deferred<ImageGenerationTaskResponse>()

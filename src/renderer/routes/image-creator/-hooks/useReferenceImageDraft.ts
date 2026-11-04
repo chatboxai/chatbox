@@ -1,9 +1,12 @@
+import { t } from 'i18next'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { currentBlobStorage } from '@/adapters/CurrentBlobStorage'
 import { getLogger } from '@/lib/utils'
+import { normalizeReferenceImage } from '@/packages/normalizeReferenceImage'
 import { StorageKeyGenerator } from '@/storage/StoreStorage'
 import { getImageGenerationService } from '@/stores/imageGenerationActions'
 import { queryClient } from '@/stores/queryClient'
+import * as toastActions from '@/stores/toastActions'
 import { MAX_REFERENCE_IMAGES } from '../-components/constants'
 
 const log = getLogger('reference-image-draft')
@@ -109,8 +112,21 @@ export function useReferenceImageDraft() {
         reader.onload = async () => {
           if (typeof reader.result !== 'string') return
           const storageKey = StorageKeyGenerator.picture('image-creator-ref')
+          let data: string
           try {
-            await currentBlobStorage.set(storageKey, reader.result)
+            data = await normalizeReferenceImage(reader.result)
+          } catch (error) {
+            log.error('Failed to decode a reference image:', error)
+            if (draft.current.mounted && draft.current.uploadEpoch === epoch) {
+              toastActions.add(
+                t('Failed to upload {{filename}}: {{error}}', { filename: file.name, error: t('Unable to open file') })
+              )
+            }
+            return
+          }
+          if (!draft.current.mounted || draft.current.uploadEpoch !== epoch) return
+          try {
+            await currentBlobStorage.set(storageKey, data)
           } catch (error) {
             log.error('Failed to store a reference image:', error)
             return
@@ -123,7 +139,7 @@ export function useReferenceImageDraft() {
             await removeBlobs([storageKey])
             return
           }
-          queryClient.setQueryData(['blob', storageKey], reader.result)
+          queryClient.setQueryData(['blob', storageKey], data)
           draft.current.uploads.set(storageKey, 'draft')
           addReference(storageKey)
         }

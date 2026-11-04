@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   getModel: vi.fn(),
   getImage: vi.fn(),
   capabilities: vi.fn(),
+  normalize: vi.fn(async (data: string) => data),
   track: vi.fn(),
   storage: {},
   blobs: {},
@@ -152,6 +153,23 @@ describe('renderer image-generation facade', () => {
     mocks.licenseKey = 'another-license'
     expect(() => mocks.options?.asyncClient.submit(request)).toThrow('The active license changed')
     expect(mocks.submit).toHaveBeenCalledOnce()
+  })
+
+  it('prepares stored reference images for image generation', async () => {
+    getImageGenerationService()
+    mocks.normalize.mockResolvedValueOnce('data:image/png;base64,cG5n')
+    await expect(mocks.options?.prepareReferenceImage?.('data:image/bmp;base64,Ym1w')).resolves.toBe(
+      'data:image/png;base64,cG5n'
+    )
+    expect(mocks.normalize).toHaveBeenCalledWith('data:image/bmp;base64,Ym1w')
+  })
+
+  it('reports unreadable stored references with a localized error', async () => {
+    getImageGenerationService()
+    mocks.normalize.mockRejectedValueOnce(new Error('invalid bytes'))
+    await expect(mocks.options?.prepareReferenceImage?.('data:image/png;base64,YmFk')).rejects.toThrow(
+      'Unable to open file'
+    )
   })
 
   it('uses the renderer model factory, storage resolver and current catalog validation', async () => {

@@ -1438,6 +1438,8 @@
   "Wait for compaction to finish": "請等待壓縮完成",
   "Previous reply": "上一則回覆",
   "Next reply": "下一則回覆",
+  "Previous version": "上一個版本",
+  "Next version": "下一個版本",
   "Expand view": "展開查看",
   "Collapse other branches": "收合其他分支",
   "Reply {{index}}": "回覆 {{index}}",

@@ -1438,6 +1438,8 @@
   "Wait for compaction to finish": "Sıkıştırmanın tamamlanmasını bekle",
   "Previous reply": "Önceki yanıt",
   "Next reply": "Sonraki yanıt",
+  "Previous version": "Önceki sürüm",
+  "Next version": "Sonraki sürüm",
   "Expand view": "Görünümü genişlet",
   "Collapse other branches": "Diğer dalları daralt",
   "Reply {{index}}": "{{index}}. yanıt",

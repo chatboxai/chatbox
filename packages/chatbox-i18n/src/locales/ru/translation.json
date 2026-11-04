@@ -1438,6 +1438,8 @@
   "Wait for compaction to finish": "Дождитесь завершения сжатия",
   "Previous reply": "Предыдущий ответ",
   "Next reply": "Следующий ответ",
+  "Previous version": "Предыдущая версия",
+  "Next version": "Следующая версия",
   "Expand view": "Развернуть просмотр",
   "Collapse other branches": "Свернуть другие ветки",
   "Reply {{index}}": "Ответ {{index}}",

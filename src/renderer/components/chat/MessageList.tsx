@@ -700,6 +700,37 @@ const MessageList = forwardRef<
     const showThread = showThreadLabels && row.messageId === thread?.rootMessageId
     const hidden = message.role === 'system' && (hideSystemPrompt || (message.contentParts.length === 0 && !!row.fork))
     const spacing = first ? 'pt-4' : last ? '!pb-4' : ''
+    const forkProps = {
+      sessionId: session.id,
+      sessionType: session.type || 'chat',
+      liveMessages: controls.data?.cancellableMessages ?? [],
+      sessionLocks,
+      sessionMode,
+      assistantAvatarKey: session.assistantAvatarKey,
+      sessionPicUrl: session.picUrl,
+      assistantName,
+    } as const
+    const headFork = forkByHeadId.get(message.id)
+    const renderMessageItem = (forkSwitcher?: ReactNode) => (
+      <Message
+        id={message.id}
+        msg={message}
+        sessionId={session.id}
+        sessionType={session.type || 'chat'}
+        readOnly={session.type === 'picture'}
+        className={spacing}
+        collapseThreshold={message.role === 'system' ? 150 : undefined}
+        buttonGroup={last && message.role === 'assistant' ? 'always' : 'auto'}
+        sessionLocks={sessionLocks}
+        sessionMode={sessionMode}
+        shouldConfirmPromptCacheDelete={shouldConfirmPromptCacheDelete}
+        allowGeneratingStop
+        assistantAvatarKey={session.assistantAvatarKey}
+        sessionPicUrl={session.picUrl}
+        assistantName={assistantName}
+        forkSwitcher={forkSwitcher}
+      />
+    )
     // Small screens let each message own the 20px gap above it; wide layouts add space around user turns here.
     return (
       <Stack
@@ -748,6 +779,15 @@ const MessageList = forwardRef<
                       }
                 }
               />
+            ) : headFork ? (
+              <ForkGroup
+                {...forkProps}
+                msgId={headFork.pivotId}
+                fork={headFork.fork}
+                headRole={message.role === 'user' ? 'user' : 'assistant'}
+              >
+                {renderMessageItem}
+              </ForkGroup>
             ) : (
               <Message
                 id={message.id}
@@ -770,19 +810,8 @@ const MessageList = forwardRef<
             )}
           </ErrorBoundary>
         )}
-        {row.fork && row.fork.count > 1 && (
-          <ForkGroup
-            sessionId={session.id}
-            sessionType={session.type || 'chat'}
-            msgId={message.id}
-            fork={row.fork}
-            liveMessages={controls.data?.cancellableMessages ?? []}
-            sessionLocks={sessionLocks}
-            sessionMode={sessionMode}
-            assistantAvatarKey={session.assistantAvatarKey}
-            sessionPicUrl={session.picUrl}
-            assistantName={assistantName}
-          />
+        {row.fork && row.fork.count > 1 && !attachedForkPivotIds.has(message.id) && (
+          <ForkGroup {...forkProps} msgId={message.id} fork={row.fork} />
         )}
       </Stack>
     )
@@ -1270,3 +1299,12 @@ const ThreadLabel: FC<ThreadLabelProps> = memo(({ thread, sessionId, sessionMode
     </div>
   )
 })
+
+function canHostForkControls(message: SessionMessage): boolean {
+  return (
+    (message.role === 'user' || message.role === 'assistant') &&
+    !message.isSummary &&
+    !message.isForkMarker &&
+    !message.backgroundTask
+  )
+}

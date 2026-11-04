@@ -1438,6 +1438,8 @@
   "Wait for compaction to finish": "Vent til komprimeringen er ferdig",
   "Previous reply": "Forrige svar",
   "Next reply": "Neste svar",
+  "Previous version": "Forrige versjon",
+  "Next version": "Neste versjon",
   "Expand view": "Utvid visningen",
   "Collapse other branches": "Skjul andre grener",
   "Reply {{index}}": "Svar {{index}}",

@@ -91,6 +91,7 @@ import { formatMessageTimestamp, getMessageHeader, getMessageHeaderTitle } from 
 import {
   getConversationContentClassName,
   getConversationRowLayout,
+  getForkControlsInset,
   isErrorOnlyMessage,
   isUserMessageOnRight,
 } from './message-layout'
@@ -153,6 +154,8 @@ interface Props {
   /** The message follows every summary of the active conversation, so it can take a new compaction point. */
   compactHereAvailable?: boolean
 }
+
+const stopPropagation = (event: React.SyntheticEvent) => event.stopPropagation()
 
 const BackgroundTaskNotificationUI: FC<{ task: MessageBackgroundTask; className?: string }> = ({ task, className }) => {
   const { t } = useTranslation()
@@ -1319,6 +1322,7 @@ const _Message: FC<Props> = (props) => {
 
   if (conversationRole) {
     const isUser = conversationRole === 'user'
+    const forkControlsInset = getForkControlsInset(conversationRole, rowLayout, shouldShowAvatar)
     const avatar = shouldShowAvatar && (
       <Box className="relative shrink-0" title={isUser || isSmallScreen ? undefined : getMessageHeaderTitle(header)}>
         {isUser ? (
@@ -1372,6 +1376,19 @@ const _Message: FC<Props> = (props) => {
           paddingX: '1rem',
         }}
       >
+        {forkSwitcher && (
+          // Presses on the fork controls and branch previews must not open this message's long-press menu.
+          <Box
+            mb="4px"
+            style={{ paddingLeft: forkControlsInset.paddingLeft, paddingRight: forkControlsInset.paddingRight }}
+            onTouchStart={stopPropagation}
+            onTouchMove={stopPropagation}
+            onTouchEnd={stopPropagation}
+            onContextMenu={stopPropagation}
+          >
+            <div style={{ maxWidth: forkControlsInset.maxWidth }}>{forkSwitcher}</div>
+          </Box>
+        )}
         <Flex
           justify={isRightAlignedMessage ? 'flex-end' : 'flex-start'}
           align="flex-start"

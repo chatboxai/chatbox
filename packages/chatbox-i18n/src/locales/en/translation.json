@@ -1442,6 +1442,8 @@
   "Wait for compaction to finish": "Wait for compaction to finish",
   "Previous reply": "Previous reply",
   "Next reply": "Next reply",
+  "Previous version": "Previous version",
+  "Next version": "Next version",
   "Expand view": "Expand view",
   "Collapse other branches": "Collapse other branches",
   "Reply {{index}}": "Reply {{index}}",

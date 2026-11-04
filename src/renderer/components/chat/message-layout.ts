@@ -61,6 +61,21 @@ export function getConversationRowLayout(
   }
 }
 
+/**
+ * Insets of the row above a message that holds its fork controls: the row skips the avatar column and the far-side
+ * space so the controls line up with the reply's content edge or the user bubble's edge.
+ */
+export function getForkControlsInset(
+  role: 'user' | 'assistant',
+  layout: ConversationRowLayout,
+  showAvatar: boolean
+): { paddingLeft: number; paddingRight: number; maxWidth?: number } {
+  const avatarSpace = showAvatar ? layout.avatarSize + layout.avatarGap : 0
+  return role === 'user'
+    ? { paddingLeft: layout.farSideSpace, paddingRight: avatarSpace }
+    : { paddingLeft: avatarSpace, paddingRight: layout.farSideSpace, maxWidth: ASSISTANT_CONTENT_MAX_WIDTH }
+}
+
 const BUBBLE_PADDING = { small: 'px-3.5 py-[9px]', wide: 'px-4 py-2.5' } as const
 
 /**

@@ -1442,6 +1442,8 @@
   "Wait for compaction to finish": "请等待压缩完成",
   "Previous reply": "上一条回答",
   "Next reply": "下一条回答",
+  "Previous version": "上一个版本",
+  "Next version": "下一个版本",
   "Expand view": "展开查看",
   "Collapse other branches": "折叠其他分支",
   "Reply {{index}}": "回答 {{index}}",

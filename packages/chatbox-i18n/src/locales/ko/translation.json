@@ -1438,6 +1438,8 @@
   "Wait for compaction to finish": "압축이 완료될 때까지 기다려 주세요",
   "Previous reply": "이전 답변",
   "Next reply": "다음 답변",
+  "Previous version": "이전 버전",
+  "Next version": "다음 버전",
   "Expand view": "펼쳐 보기",
   "Collapse other branches": "다른 분기 접기",
   "Reply {{index}}": "답변 {{index}}",

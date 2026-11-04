@@ -1438,6 +1438,8 @@
   "Wait for compaction to finish": "Aguarde que a compactação termine",
   "Previous reply": "Resposta anterior",
   "Next reply": "Resposta seguinte",
+  "Previous version": "Versão anterior",
+  "Next version": "Versão seguinte",
   "Expand view": "Expandir vista",
   "Collapse other branches": "Recolher outros ramos",
   "Reply {{index}}": "Resposta {{index}}",

@@ -123,6 +123,28 @@ describe('User message side', () => {
   })
 })
 
+describe('Fork controls inset', () => {
+  test('lines reply controls up with the reply content, past the avatar column', () => {
+    expect(getForkControlsInset('assistant', getConversationRowLayout(false, true), true)).toEqual({
+      paddingLeft: 48,
+      paddingRight: 64,
+      maxWidth: ASSISTANT_CONTENT_MAX_WIDTH,
+    })
+    expect(getForkControlsInset('assistant', getConversationRowLayout(true, true), true).paddingLeft).toBe(40)
+  })
+
+  test('lines version controls up with the right edge of the user bubble', () => {
+    expect(getForkControlsInset('user', getConversationRowLayout(false, true), true)).toEqual({
+      paddingLeft: 64,
+      paddingRight: 48,
+    })
+    expect(getForkControlsInset('user', getConversationRowLayout(true, false), false)).toEqual({
+      paddingLeft: 44,
+      paddingRight: 0,
+    })
+  })
+})
+
 describe('Conversation content surface', () => {
   const content = (layout: 'classic' | 'bubble', role: 'user' | 'assistant', errorOnly = false) =>
     getConversationContentClassName({ layout, role, isSmallScreen: false, errorOnly })

@@ -1438,6 +1438,8 @@
   "Wait for compaction to finish": "انتظر حتى يكتمل الضغط",
   "Previous reply": "الرد السابق",
   "Next reply": "الرد التالي",
+  "Previous version": "النسخة السابقة",
+  "Next version": "النسخة التالية",
   "Expand view": "توسيع العرض",
   "Collapse other branches": "طي الفروع الأخرى",
   "Reply {{index}}": "الرد {{index}}",

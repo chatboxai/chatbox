@@ -1438,6 +1438,8 @@
   "Wait for compaction to finish": "圧縮が完了するまでお待ちください",
   "Previous reply": "前の回答",
   "Next reply": "次の回答",
+  "Previous version": "前のバージョン",
+  "Next version": "次のバージョン",
   "Expand view": "展開して表示",
   "Collapse other branches": "他の分岐を折りたたむ",
   "Reply {{index}}": "回答 {{index}}",

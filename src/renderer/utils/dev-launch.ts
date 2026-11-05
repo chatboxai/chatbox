@@ -1,6 +1,7 @@
 import {
   type DevLaunchEnvironment,
   type DevLaunchOptions,
+  isCleanScreenshotMode,
   parseDevLaunchOptions,
   parseSearchParams,
 } from '@shared/dev-launch'
@@ -19,6 +20,7 @@ function readRendererDevLaunchEnvironment(): DevLaunchEnvironment {
   return {
     CHATBOX_SKIP_GUIDE: process.env.CHATBOX_SKIP_GUIDE,
     CHATBOX_START_PAGE: process.env.CHATBOX_START_PAGE,
+    CHATBOX_SHOW_TIPS: process.env.CHATBOX_SHOW_TIPS,
   }
 }
 
@@ -34,6 +36,7 @@ export function captureRendererDevLaunchOptions(
     capturedLaunchOptions = {
       skipGuide: searchOptions.skipGuide || environmentOptions.skipGuide,
       startPage: searchOptions.startPage ?? environmentOptions.startPage,
+      showTips: searchOptions.showTips || environmentOptions.showTips,
     }
   }
   return capturedLaunchOptions
@@ -41,6 +44,14 @@ export function captureRendererDevLaunchOptions(
 
 export function getRendererDevLaunchOptions(): DevLaunchOptions {
   return capturedLaunchOptions ?? captureRendererDevLaunchOptions()
+}
+
+/**
+ * Whether this launch hides one-time tips and promotional prompts; see `isCleanScreenshotMode`.
+ * Only development and test builds honor it, so a launch flag never hides prompts in a release build.
+ */
+export function isRendererCleanScreenshotMode(buildMode: string = import.meta.env.MODE): boolean {
+  return buildMode !== 'production' && isCleanScreenshotMode(getRendererDevLaunchOptions())
 }
 
 export function resetRendererDevLaunchOptions() {

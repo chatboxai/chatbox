@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   captureRendererDevLaunchOptions,
   getRendererDevLaunchOptions,
+  isRendererCleanScreenshotMode,
   readRendererSearch,
   resetRendererDevLaunchOptions,
 } from './dev-launch'
@@ -29,6 +30,7 @@ describe('captureRendererDevLaunchOptions', () => {
     expect(captureRendererDevLaunchOptions({ hash: '#/?skipGuide=1', search: '' })).toEqual({
       skipGuide: true,
       startPage: null,
+      showTips: false,
     })
   })
 
@@ -36,6 +38,7 @@ describe('captureRendererDevLaunchOptions', () => {
     expect(captureRendererDevLaunchOptions({ hash: '', search: '?startPage=/settings' })).toEqual({
       skipGuide: true,
       startPage: '/settings',
+      showTips: false,
     })
   })
 
@@ -45,6 +48,7 @@ describe('captureRendererDevLaunchOptions', () => {
     expect(captureRendererDevLaunchOptions({ hash: '', search: '' })).toEqual({
       skipGuide: true,
       startPage: '/settings',
+      showTips: false,
     })
   })
 
@@ -58,6 +62,7 @@ describe('captureRendererDevLaunchOptions', () => {
     ).toEqual({
       skipGuide: true,
       startPage: '/settings',
+      showTips: false,
     })
   })
 
@@ -67,6 +72,52 @@ describe('captureRendererDevLaunchOptions', () => {
     expect(getRendererDevLaunchOptions()).toEqual({
       skipGuide: true,
       startPage: null,
+      showTips: false,
     })
+  })
+})
+
+describe('isRendererCleanScreenshotMode', () => {
+  beforeEach(() => {
+    resetRendererDevLaunchOptions()
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    resetRendererDevLaunchOptions()
+  })
+
+  it('is on for a skip-guide launch', () => {
+    captureRendererDevLaunchOptions({ hash: '#/?skipGuide=1', search: '' })
+    expect(isRendererCleanScreenshotMode()).toBe(true)
+  })
+
+  it('is off for a normal launch', () => {
+    captureRendererDevLaunchOptions({ hash: '#/', search: '' })
+    expect(isRendererCleanScreenshotMode()).toBe(false)
+  })
+
+  it('is off when the launch keeps tips', () => {
+    captureRendererDevLaunchOptions({ hash: '#/?skipGuide=1&showTips=1', search: '' })
+    expect(isRendererCleanScreenshotMode()).toBe(false)
+  })
+
+  it('is off in a production build even with skipGuide', () => {
+    captureRendererDevLaunchOptions({ hash: '#/?skipGuide=1', search: '' })
+    expect(isRendererCleanScreenshotMode('production')).toBe(false)
+    expect(isRendererCleanScreenshotMode('development')).toBe(true)
+  })
+
+  it('is off in a production build launched through the renderer build environment', () => {
+    vi.stubEnv('CHATBOX_SKIP_GUIDE', '1')
+    captureRendererDevLaunchOptions({ hash: '', search: '' })
+    expect(isRendererCleanScreenshotMode('production')).toBe(false)
+  })
+
+  it('reads showTips from the renderer build environment', () => {
+    vi.stubEnv('CHATBOX_SKIP_GUIDE', '1')
+    vi.stubEnv('CHATBOX_SHOW_TIPS', '1')
+    captureRendererDevLaunchOptions({ hash: '', search: '' })
+    expect(isRendererCleanScreenshotMode()).toBe(false)
   })
 })

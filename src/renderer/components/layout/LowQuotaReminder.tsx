@@ -9,6 +9,7 @@ import { buildChatboxUrl, getLicenseDetailRealtime } from '@/packages/remote'
 import platform from '@/platform'
 import { useLanguage, useSettingsStore } from '@/stores/settingsStore'
 import { uiStore, useUIStore } from '@/stores/uiStore'
+import { isRendererCleanScreenshotMode } from '@/utils/dev-launch'
 
 const LOW_QUOTA_RATIO = 0.05
 
@@ -22,7 +23,7 @@ export function SidebarLowQuotaReminder() {
   const { data: detail } = useQuery({
     queryKey: ['sidebar-low-quota', licenseKey],
     queryFn: async () => (await getLicenseDetailRealtime({ licenseKey: licenseKey ?? '' })).data,
-    enabled: !!licenseKey,
+    enabled: !!licenseKey && !isRendererCleanScreenshotMode(),
     staleTime: 30_000,
     // Use the reminder threshold for frequent quota refreshes.
     refetchInterval: (query) =>

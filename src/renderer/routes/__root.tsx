@@ -54,7 +54,7 @@ import platform from '@/platform'
 import { getSettingsSearchParam, navigateToDynamicPath, router } from '@/router'
 import Sidebar from '@/Sidebar'
 import * as atoms from '@/stores/atoms'
-import { getRendererDevLaunchOptions } from '@/utils/dev-launch'
+import { getRendererDevLaunchOptions, isRendererCleanScreenshotMode } from '@/utils/dev-launch'
 
 const useSessionHeader = (sessionId: string | null) => rendererApplication.sessionHooks.useSessionHeader(sessionId)
 
@@ -425,10 +425,15 @@ function Root() {
       {/* <OpenAttachLinkDialog /> */}
       {/* 图片预览 */}
       <PictureDialog />
-      {/* 似乎是从后端拉一个弹窗的配置 */}
-      <RemoteDialogWindow />
-      {/* 一次性客户端通知，与现有远程弹窗和更新提示保持独立 */}
-      <ClientNotificationWindow />
+      {/* Remote and one-time client notifications stay out of clean screenshot mode. */}
+      {!isRendererCleanScreenshotMode() && (
+        <>
+          {/* 似乎是从后端拉一个弹窗的配置 */}
+          <RemoteDialogWindow />
+          {/* 一次性客户端通知，与现有远程弹窗和更新提示保持独立 */}
+          <ClientNotificationWindow />
+        </>
+      )}
       {/* IndexedDB schema 与当前版本不匹配时的升级/刷新引导 */}
       <DbSchemaGuardDialog />
       <BackupTaskOverlay />

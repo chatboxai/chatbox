@@ -1402,6 +1402,7 @@ const _Message: FC<Props> = (props) => {
         >
           {(isUser ? !isRightAlignedMessage : !rowLayout.assistantAvatarAbove) && avatar}
           <Flex
+            ref={isUser ? swipeRingRef : undefined}
             direction="column"
             align={isRightAlignedMessage ? 'flex-end' : 'flex-start'}
             className={cn('relative min-w-0', !isUser && 'flex-1')}

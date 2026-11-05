@@ -1312,6 +1312,7 @@
   "Processed for {{seconds}}s": "已处理 {{seconds}} 秒",
   "Worked for {{time}}": "工作了 {{time}}",
   "Working Directory": "工作目录",
+  "Writing command": "正在编写命令",
   "Writing {{count}} lines": "写入 {{count}} 行",
   "Write File": "写入文件",
   "You can ": "您可以",

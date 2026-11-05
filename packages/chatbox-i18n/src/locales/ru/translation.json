@@ -1308,6 +1308,7 @@
   "Processed for {{seconds}}s": "Обработка: {{seconds}} с",
   "Worked for {{time}}": "Работал в течение {{time}}",
   "Working Directory": "Рабочий каталог",
+  "Writing command": "Составление команды",
   "Writing {{count}} lines": "Запись {{count}} строк",
   "Write File": "Записать файл",
   "You can ": "Вы можете ",

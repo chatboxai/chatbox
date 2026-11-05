@@ -1308,6 +1308,7 @@
   "Processed for {{seconds}}s": "已處理 {{seconds}} 秒",
   "Worked for {{time}}": "運行時間 {{time}}",
   "Working Directory": "工作目錄",
+  "Writing command": "正在編寫命令",
   "Writing {{count}} lines": "寫入 {{count}} 行",
   "Write File": "寫入檔案",
   "You can ": "您可以 ",

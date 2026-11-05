@@ -1312,6 +1312,7 @@
   "Processed for {{seconds}}s": "Processed for {{seconds}}s",
   "Worked for {{time}}": "Worked for {{time}}",
   "Working Directory": "Working Directory",
+  "Writing command": "Writing command",
   "Writing {{count}} lines": "Writing {{count}} lines",
   "Write File": "Write File",
   "You can ": "You can ",

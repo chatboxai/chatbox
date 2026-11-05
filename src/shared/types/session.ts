@@ -338,6 +338,7 @@ export const MessageStatusSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('preparing_tool_call'),
     toolName: z.string().optional(),
+    startedAt: z.number().optional(),
     progress: z
       .object({
         kind: z.enum(['size_kb', 'lines']),

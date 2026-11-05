@@ -1308,6 +1308,7 @@
   "Processed for {{seconds}}s": "{{seconds}}초 동안 처리 중",
   "Worked for {{time}}": "{{time}} 동안 작업함",
   "Working Directory": "작업 디렉터리",
+  "Writing command": "명령어 작성 중",
   "Writing {{count}} lines": "{{count}}줄 쓰기",
   "Write File": "파일 쓰기",
   "You can ": "다음을 할 수 있습니다: ",

@@ -28,8 +28,17 @@ export const TOOL_RESULT_SIZE_LIMIT = 30_000
 /** Number of leading characters kept as an inline preview when a result is offloaded. */
 export const TOOL_RESULT_PREVIEW_LENGTH = 1_500
 const PREPARING_PROGRESS_MIN_DURATION_MS = 800
-const PREPARING_PROGRESS_MIN_SIZE_KB = 1
-const PREPARING_PROGRESS_MIN_LINES = 10
+const PREPARING_PROGRESS_MIN_SIZE_KB = 0.5
+const PREPARING_PROGRESS_MIN_LINES = 3
+const PREPARING_LINE_SOURCE_TOOLS = new Set([
+  'code_execution',
+  'run_command',
+  'user_exec',
+  'write_file',
+  'edit_file',
+  'sandbox_write',
+  'sandbox_edit',
+])
 
 export interface StreamProcessorCallbacks {
   memoryToolContext?: MemoryToolContext
@@ -172,7 +181,7 @@ export async function processStreamChunk(
         skipUpdate: true,
         statusChunk: {
           type: 'status',
-          status: { type: 'preparing_tool_call' },
+          status: { type: 'preparing_tool_call', startedAt: preparingToolInput.startedAt },
         },
       }
     }
@@ -192,7 +201,11 @@ export async function processStreamChunk(
         skipUpdate: true,
         statusChunk: {
           type: 'status',
-          status: { type: 'preparing_tool_call', toolName: chunk.toolName },
+          status: {
+            type: 'preparing_tool_call',
+            toolName: chunk.toolName,
+            startedAt: preparingToolInput.startedAt,
+          },
         },
       }
     }
@@ -226,6 +239,7 @@ export async function processStreamChunk(
               status: {
                 type: 'preparing_tool_call',
                 toolName: preparingToolInput.toolName,
+                startedAt: preparingToolInput.startedAt,
                 progress,
               },
             } satisfies ModelStreamPart<ToolSet>)
@@ -473,7 +487,7 @@ async function getPreparingToolCallProgress(
   const lineSource = await getPreparingLineSource(toolName, inputText)
   if (lineSource !== undefined) {
     const lines = countLines(lineSource)
-    return lines >= PREPARING_PROGRESS_MIN_LINES ? { kind: 'lines', value: lines } : undefined
+    if (lines >= PREPARING_PROGRESS_MIN_LINES) return { kind: 'lines', value: lines }
   }
 
   const bytes = new TextEncoder().encode(inputText).length
@@ -482,15 +496,14 @@ async function getPreparingToolCallProgress(
 }
 
 async function getPreparingLineSource(toolName: string | undefined, inputText: string): Promise<string | undefined> {
-  if (!toolName || !['code_execution', 'write_file', 'edit_file', 'sandbox_write', 'sandbox_edit'].includes(toolName)) {
-    return undefined
-  }
+  if (!toolName || !PREPARING_LINE_SOURCE_TOOLS.has(toolName)) return undefined
 
   const parsed = await parsePartialJson(inputText).catch(() => null)
   if (!parsed || !parsed.value || typeof parsed.value !== 'object') return undefined
 
   const value = parsed.value as Record<string, unknown>
   if (toolName === 'code_execution') return getStringValue(value, 'code')
+  if (toolName === 'run_command' || toolName === 'user_exec') return getStringValue(value, 'command')
   if (toolName === 'write_file' || toolName === 'sandbox_write') return getStringValue(value, 'content')
   const edits = value.edits
   if (Array.isArray(edits)) {

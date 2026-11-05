@@ -1308,6 +1308,7 @@
   "Processed for {{seconds}}s": "Behandlet i {{seconds}} s",
   "Worked for {{time}}": "Jobbet i {{time}}",
   "Working Directory": "Arbeidskatalog",
+  "Writing command": "Skriver kommando",
   "Writing {{count}} lines": "Skriver {{count}} linjer",
   "Write File": "Skriv til fil",
   "You can ": "Du kan ",

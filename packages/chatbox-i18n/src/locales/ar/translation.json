@@ -1308,6 +1308,7 @@
   "Processed for {{seconds}}s": "تمت المعالجة لمدة {{seconds}} ث",
   "Worked for {{time}}": "استغرق {{time}}",
   "Working Directory": "دليل العمل",
+  "Writing command": "جارٍ كتابة الأمر",
   "Writing {{count}} lines": "كتابة {{count}} سطر",
   "Write File": "كتابة ملف",
   "You can ": "يمكنك",

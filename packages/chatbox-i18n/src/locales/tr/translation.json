@@ -1308,6 +1308,7 @@
   "Processed for {{seconds}}s": "{{seconds}} saniyedir işleniyor",
   "Worked for {{time}}": "{{time}} boyunca çalıştı",
   "Working Directory": "Çalışma Dizini",
+  "Writing command": "Komut yazılıyor",
   "Writing {{count}} lines": "{{count}} satır yazılıyor",
   "Write File": "Dosya Yaz",
   "You can ": "Şunu yapabilirsiniz: ",

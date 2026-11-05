@@ -1308,6 +1308,7 @@
   "Processed for {{seconds}}s": "Traitement depuis {{seconds}} s",
   "Worked for {{time}}": "A fonctionné pendant {{time}}",
   "Working Directory": "Répertoire de travail",
+  "Writing command": "Rédaction de la commande",
   "Writing {{count}} lines": "Écriture de {{count}} lignes",
   "Write File": "Écrire un fichier",
   "You can ": "Vous pouvez ",

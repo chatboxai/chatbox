@@ -1308,6 +1308,7 @@
   "Processed for {{seconds}}s": "処理時間：{{seconds}} 秒",
   "Worked for {{time}}": "{{time}} かかりました",
   "Working Directory": "作業ディレクトリ",
+  "Writing command": "コマンドを作成中",
   "Writing {{count}} lines": "{{count}} 行を書き込み",
   "Write File": "ファイルに書き込む",
   "You can ": "あなたは",

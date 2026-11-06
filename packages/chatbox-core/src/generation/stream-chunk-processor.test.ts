@@ -890,6 +890,28 @@ describe('processStreamChunk', () => {
     expect(secondPart.stepIndex).toBe(0)
   })
 
+  it('accumulates finished-step usage separately from the final total', async () => {
+    const first = await processStreamChunk(
+      chunk('finish-step', { usage: { inputTokens: 10, outputTokens: 2, totalTokens: 12 } }),
+      createInitialState(),
+      callbacks
+    )
+    const second = await processStreamChunk(
+      chunk('finish-step', { usage: { inputTokens: 15, outputTokens: 3, totalTokens: 18 } }),
+      first.state,
+      callbacks
+    )
+    expect(second.state.completedStepsUsage).toEqual({ inputTokens: 25, outputTokens: 5, totalTokens: 30 })
+    expect(second.state.usage).toBeUndefined()
+
+    const finished = await processStreamChunk(
+      chunk('finish', { finishReason: 'stop', totalUsage: { inputTokens: 25, outputTokens: 5, totalTokens: 30 } }),
+      second.state,
+      callbacks
+    )
+    expect(finished.state.usage).toEqual({ inputTokens: 25, outputTokens: 5, totalTokens: 30 })
+  })
+
   it('increments step index after finish-step and resumes after persisted step indices', async () => {
     const first = await processStreamChunk(
       chunk('tool-call', { toolCallId: 'tc1', toolName: 'search', args: { q: 'one' } }),

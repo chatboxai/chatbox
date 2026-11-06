@@ -651,8 +651,9 @@ export class GenerationService<TContext> {
     const persistAbortedGenerationIfNeeded = async (): Promise<boolean> => {
       if (!controller.signal.aborted) return false
       await segmentTransitions.settle()
+      const usage = processorState.usage ?? processorState.completedStepsUsage
       targetMessage = finishAbortedGeneration(
-        targetMessage,
+        usage ? { ...targetMessage, usage } : targetMessage,
         [...infoParts, ...processorState.contentParts],
         getAbortStoppedAt(controller.signal, host.now())
       )

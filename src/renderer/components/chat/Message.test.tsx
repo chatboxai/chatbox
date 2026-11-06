@@ -252,16 +252,30 @@ describe('Message token display', () => {
     }
   )
 
-  test('hides token metadata for canceled and blank replies', () => {
+  test('shows usage reported before the user stopped the reply', () => {
     expect(
       getMessageTokenDisplay(
         assistantMessage({
           finishReason: 'canceled',
-          usage: { totalTokens: 15 },
+          usage: { totalTokens: 15, cachedInputTokens: 8 },
           tokensUsed: 999,
         })
       )
-    ).toBeNull()
+    ).toEqual({ totalTokens: 15, cachedInputTokens: 8 })
+    expect(
+      getMessageTokenDisplay(
+        assistantMessage({ contentParts: [], finishReason: 'canceled', usage: { totalTokens: 15 } })
+      )
+    ).toEqual({
+      totalTokens: 15,
+    })
+  })
+
+  test('hides estimates for a stopped reply without provider usage', () => {
+    expect(getMessageTokenDisplay(assistantMessage({ finishReason: 'canceled', tokensUsed: 999 }))).toBeNull()
+  })
+
+  test('hides token metadata for blank replies', () => {
     expect(
       getMessageTokenDisplay(
         assistantMessage({

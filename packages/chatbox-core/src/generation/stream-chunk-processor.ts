@@ -5,7 +5,7 @@ import {
   finalizeReasoningDuration,
 } from '@shared/models/content-part-accumulator'
 import { BaseError } from '@shared/models/errors'
-import { toMessageUsage } from '@shared/models/message-usage'
+import { addMessageUsage, toMessageUsage } from '@shared/models/message-usage'
 import { isPersistentToolCallPauseError } from '@shared/models/persistent-tool-call-pause'
 import type { ModelStreamPart } from '@shared/models/types'
 import { extractToolResultImage } from '@shared/tool-result-image'
@@ -56,6 +56,8 @@ export interface StreamProcessorState {
   currentReasoningPart: MessageReasoningPart | undefined
   preparingToolInput: PreparingToolInputState | undefined
   usage: Message['usage']
+  /** Usage reported by finished steps; the run total until the final `finish` chunk arrives. */
+  completedStepsUsage: Message['usage']
   finishReason: string | undefined
   /**
    * Current generation step index. Tool calls emitted in the same step are a
@@ -101,6 +103,7 @@ export function createInitialState(initialParts?: MessageContentParts): StreamPr
     currentReasoningPart: undefined,
     preparingToolInput: undefined,
     usage: undefined,
+    completedStepsUsage: undefined,
     finishReason: undefined,
     stepIndex,
     pendingReasoningText: '',
@@ -126,7 +129,15 @@ export async function processStreamChunk(
   clearStatus?: boolean
 }> {
   const { contentParts } = state
-  let { currentTextPart, currentReasoningPart, preparingToolInput, usage, finishReason, stepIndex } = state
+  let {
+    currentTextPart,
+    currentReasoningPart,
+    preparingToolInput,
+    usage,
+    completedStepsUsage,
+    finishReason,
+    stepIndex,
+  } = state
   let { pendingReasoningText } = state
 
   const nextState = (): StreamProcessorState => ({
@@ -135,6 +146,7 @@ export async function processStreamChunk(
     currentReasoningPart,
     preparingToolInput,
     usage,
+    completedStepsUsage,
     finishReason,
     stepIndex,
     pendingReasoningText,
@@ -426,6 +438,9 @@ export async function processStreamChunk(
       currentTextPart = undefined
       currentReasoningPart = undefined
       stepIndex += 1
+      if (chunk.usage) {
+        completedStepsUsage = addMessageUsage(completedStepsUsage, toMessageUsage(chunk.usage))
+      }
       return {
         state: nextState(),
         skipUpdate: true,

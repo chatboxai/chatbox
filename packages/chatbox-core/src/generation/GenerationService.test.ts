@@ -1472,6 +1472,35 @@ describe('GenerationService', () => {
     expect(lastPersisted(harness)).toMatchObject({ generating: false, finishReason: 'canceled' })
   })
 
+  it('keeps usage reported by finished steps when Stop lands mid-run', async () => {
+    harness.setChatStreamFactory(() =>
+      (async function* stoppedAgentRun() {
+        yield { type: 'text-delta', text: 'step one' } as ModelStreamPart<ToolSet>
+        yield {
+          type: 'finish-step',
+          usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120, inputTokenDetails: { cacheReadTokens: 60 } },
+        } as ModelStreamPart<ToolSet>
+        yield { type: 'text-delta', text: ' step two' } as ModelStreamPart<ToolSet>
+        yield {
+          type: 'finish-step',
+          usage: { inputTokens: 150, outputTokens: 30, totalTokens: 180 },
+        } as ModelStreamPart<ToolSet>
+        yield { type: 'text-delta', text: ' step three' } as ModelStreamPart<ToolSet>
+        // The harness reads one chunk ahead, so Stop lands after step two is processed.
+        harness.runtime.beginStop('session-1', 'assistant-1', 42)
+        yield { type: 'text-delta', text: ' step four' } as ModelStreamPart<ToolSet>
+      })()
+    )
+
+    await harness.service.orchestrate('session-1', targetMessage())
+
+    expect(lastPersisted(harness)).toMatchObject({
+      generating: false,
+      finishReason: 'canceled',
+      usage: { inputTokens: 250, outputTokens: 50, totalTokens: 300, cachedInputTokens: 60 },
+    })
+  })
+
   it('wires steering into prepareStep and releases it when generation settles', async () => {
     const basePrepareStep = vi.fn(() => Promise.resolve({ activeTools: ['tool_a'] }))
     harness.setPrepareStep(basePrepareStep)

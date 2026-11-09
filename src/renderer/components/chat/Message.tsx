@@ -89,6 +89,7 @@ import MessageStatuses, { PreparingToolCallStatus } from './MessageLoading'
 import { getMessageActionVisibilityClass, type MessageButtonGroup } from './message-action-state'
 import { formatMessageTimestamp, getMessageHeader, getMessageHeaderTitle } from './message-header'
 import {
+  BLANK_REPLY_PRESS_TARGET_CLASS,
   getConversationContentClassName,
   getConversationRowLayout,
   getForkControlsInset,

@@ -15,6 +15,7 @@ import { combineMemoryStateTokens } from '@shared/types/agent-persona'
 import {
   trackAgentModePauseAction,
   trackAgentModeSuggested,
+  trackWorkModeRunStart,
   trackWorkModeSuggestionDecision,
 } from '@/analytics/agent-mode'
 import { rendererApplication } from '@/app/renderer-application'
@@ -394,6 +395,7 @@ const dependencies: GenerationServiceDependencies<ModelDependencies> = {
       trackWorkModeSuggestionDecision({ ...context, mode: 'chat_mode' }, suggested, fileCount)
     },
     trackAgentModeSuggested: (context) => trackAgentModeSuggested(context),
+    trackWorkModeRunStart: (context) => trackWorkModeRunStart(context),
     trackPauseAction: (options) => trackAgentModePauseAction(options),
     captureException: (error, context) => captureAgentModeException(error, context),
   },

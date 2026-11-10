@@ -35,6 +35,11 @@ export const BUILT_IN_BROWSER_DEFAULT_VIEWPORT = { width: 1024, height: 768 } as
 export const BUILT_IN_BROWSER_DEFAULT_READ_TIMEOUT_MS = 25_000
 export const BUILT_IN_BROWSER_MAX_READ_TIMEOUT_MS = 60_000
 
+/** Start of the error a request fails with when its page's main-frame load failed. */
+export const BUILT_IN_BROWSER_LOAD_FAILED = 'Failed to load'
+/** Start of the error a request fails with when its page's renderer crashed. */
+export const BUILT_IN_BROWSER_PAGE_CRASHED = 'The page crashed'
+
 /**
  * Which tab an observing request uses. Without `tab`, it uses the model's own tab, the latest one
  * opened for it: a url opens one when there is none, and a request without a url reads the tab the

@@ -2,10 +2,21 @@
 
 import { MantineProvider } from '@mantine/core'
 import type { MessageToolCallPart } from '@shared/types'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
-const { useImageGenerationRecordsMock } = vi.hoisted(() => ({ useImageGenerationRecordsMock: vi.fn() }))
+const { useImageGenerationRecordsMock, trackWorkArtifactActionMock } = vi.hoisted(() => ({
+  useImageGenerationRecordsMock: vi.fn(),
+  trackWorkArtifactActionMock: vi.fn(),
+}))
+
+vi.mock('@/analytics/agent-mode', () => ({ trackWorkArtifactAction: trackWorkArtifactActionMock }))
+
+vi.mock('@/packages/mobile-work-mode/artifacts', () => ({
+  readLocalWorkArtifact: vi.fn().mockResolvedValue(''),
+  localWorkPreviewDocument: () => '<p>report</p>',
+  shareLocalWorkArtifact: vi.fn().mockResolvedValue(undefined),
+}))
 
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
@@ -142,5 +153,46 @@ describe('generated images in the artifacts area', () => {
     expect(screen.getByTitle('report.html').textContent).toBe('report.html')
     expect(screen.getByRole('button', { name: 'Preview' })).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Save / Share' })).toBeTruthy()
+  })
+
+  it('reports actions on mobile HTML artifacts by where they start', async () => {
+    const artifact = (name: string, mimeType: string) => ({
+      path: `artifacts/run/${name}`,
+      name,
+      mimeType,
+      size: 100,
+      storageKey: `file:work:${name}`,
+    })
+    const part: MessageToolCallPart = {
+      type: 'tool-call',
+      state: 'result',
+      toolCallId: 'local-files',
+      toolName: 'create_download',
+      args: {},
+      result: { artifacts: [artifact('report.html', 'text/html'), artifact('summary.pdf', 'application/pdf')] },
+    }
+    render(
+      <MantineProvider>
+        <MessageArtifactsUI imageParts={[]} downloadParts={[part]} sessionId="s1" messageId="m1" />
+      </MantineProvider>
+    )
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Save / Share' })[1])
+    await waitFor(() =>
+      expect(screen.getAllByRole('button', { name: 'Save / Share' })[1]).toHaveProperty('disabled', false)
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    const surfaceShare = await waitFor(() => {
+      const buttons = screen.getAllByRole('button', { name: 'Save / Share' })
+      expect(buttons).toHaveLength(3)
+      expect(buttons[2]).toHaveProperty('disabled', false)
+      return buttons[2]
+    })
+    fireEvent.click(surfaceShare)
+
+    expect(trackWorkArtifactActionMock.mock.calls).toEqual([
+      ['s1', 'preview', 'artifact_card'],
+      ['s1', 'save_share', 'preview_surface'],
+    ])
   })
 })

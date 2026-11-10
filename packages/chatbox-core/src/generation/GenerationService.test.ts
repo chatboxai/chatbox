@@ -95,6 +95,7 @@ interface Harness {
   sessionSettings: SessionSettings
   globalSettings: Settings
   trackPauseAction: ReturnType<typeof vi.fn>
+  trackWorkModeRunStart: ReturnType<typeof vi.fn>
   afterMessageGenerated: ReturnType<typeof vi.fn>
   afterMessageFailed: ReturnType<typeof vi.fn>
   steeringInject: ReturnType<typeof vi.fn>
@@ -124,6 +125,7 @@ interface Harness {
   /** `commit: true` emulates a write that landed but still rejected (metadata failure). */
   failInsertion(error: Error, options?: { commit?: boolean }): void
   enableAgentModeSuggestion(result: Message['contentParts']): void
+  enableWorkMode(): void
   setNow(value: number): void
   setCompaction(port: GenerationCompactionPort): void
 }
@@ -155,6 +157,7 @@ function createHarness(options: { coordination?: Partial<GenerationCoordinationP
     return Promise.resolve()
   })
   let agentModeSuggestionEnabled = false
+  let workModeEnabled = false
   let suggestionResult: Message['contentParts'] = []
   let sessionSettingsUpdateError: Error | undefined
   let persistenceFailure: { call: number; error: Error; missing?: boolean } | undefined
@@ -165,6 +168,7 @@ function createHarness(options: { coordination?: Partial<GenerationCoordinationP
   const preparedRequests: GenerationPreparationRequest<ModelContext>[] = []
   const inserted: Array<{ message: Message; afterMessageId: string }> = []
   const trackPauseAction = vi.fn()
+  const trackWorkModeRunStart = vi.fn()
   const afterMessageGenerated = vi.fn()
   const afterMessageFailed = vi.fn()
   const steeringInject = vi.fn((_messages: ModelMessage[], _anchorMessageId: string) =>
@@ -412,7 +416,7 @@ function createHarness(options: { coordination?: Partial<GenerationCoordinationP
       getConfig: () => Promise.resolve({} as Config),
       getKnowledgeBase: () => undefined,
       getWebBrowsing: (sessionId, provider, settings) => webBrowsingResolver(sessionId, provider, settings),
-      getAgentModeEntry: () => ({ value: agentModeSuggestionEnabled ? 'auto' : 'off' }),
+      getAgentModeEntry: () => ({ value: workModeEnabled ? 'on' : agentModeSuggestionEnabled ? 'auto' : 'off' }),
       setAgentMode: () => undefined,
       lockAgentMode: () => undefined,
       createPictureStorageKey: (sessionId, messageId) => `picture:${sessionId}:${messageId}`,
@@ -427,6 +431,7 @@ function createHarness(options: { coordination?: Partial<GenerationCoordinationP
       trackGenerate: vi.fn(),
       trackSuggestionDecision: vi.fn(),
       trackAgentModeSuggested: vi.fn(),
+      trackWorkModeRunStart,
       trackPauseAction,
       captureException: vi.fn(),
     },
@@ -450,6 +455,7 @@ function createHarness(options: { coordination?: Partial<GenerationCoordinationP
     sessionSettings,
     globalSettings,
     trackPauseAction,
+    trackWorkModeRunStart,
     afterMessageGenerated,
     afterMessageFailed,
     steeringInject,
@@ -503,6 +509,10 @@ function createHarness(options: { coordination?: Partial<GenerationCoordinationP
     enableAgentModeSuggestion(result) {
       agentModeSuggestionEnabled = true
       suggestionResult = result
+    },
+    enableWorkMode() {
+      agentModeSuggestionEnabled = true
+      workModeEnabled = true
     },
     setNow(value) {
       now = value
@@ -2918,6 +2928,33 @@ describe('GenerationService', () => {
       { type: 'text', text: 'before', stepIndex: 0 },
       expect.objectContaining({ type: 'tool-call', toolCallId: 'tool-1' }),
     ])
+  })
+
+  it('reports every accepted Work Mode reply for the host to keep one per session', async () => {
+    harness.enableWorkMode()
+    harness.session.messages[0].files = [{ id: 'file-1', name: 'a.csv', fileType: 'text/csv' }]
+    await harness.service.orchestrate('session-1', targetMessage(), { operationType: 'send_message' })
+
+    expect(harness.trackWorkModeRunStart).toHaveBeenCalledWith({
+      sessionId: 'session-1',
+      provider: 'openai',
+      model: 'test-model',
+      fileCount: 1,
+    })
+
+    harness.trackWorkModeRunStart.mockClear()
+    harness.session.messages.unshift(
+      { id: 'user-0', role: 'user', contentParts: [{ type: 'text', text: 'Earlier' }] },
+      { id: 'assistant-0', role: 'assistant', contentParts: [{ type: 'text', text: 'Reply' }] }
+    )
+    await harness.service.orchestrate('session-1', targetMessage(), { operationType: 'send_message' })
+    expect(harness.trackWorkModeRunStart).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not report a Chat Mode reply', async () => {
+    await harness.service.orchestrate('session-1', targetMessage(), { operationType: 'send_message' })
+
+    expect(harness.trackWorkModeRunStart).not.toHaveBeenCalled()
   })
 
   it('ends the first user turn with the existing Agent Mode suggestion projection', async () => {

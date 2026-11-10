@@ -563,6 +563,7 @@ When you create a Git commit that includes code changes, append this exact trail
   const builtInBrowserToolSet =
     includeAgentTools && browserSessionId
       ? getBuiltInBrowserToolSet(platform.builtInBrowser?.forSession(browserSessionId), {
+          sessionId: browserSessionId,
           hasParseLink: includeParseLinkTool,
           imageResults,
           fileAccess: {

@@ -331,6 +331,13 @@ export interface GenerationAnalyticsPort extends AnalyticsPort {
     fileCount: number
   ): void
   trackAgentModeSuggested(context: { hasFiles: boolean; fileCount: number }): void
+  /** A Work Mode reply was accepted; the host keeps one report per session. */
+  trackWorkModeRunStart(context: {
+    sessionId: string
+    provider?: ModelProvider
+    model?: string
+    fileCount: number
+  }): void
   trackPauseAction(options: {
     type: 'approval' | 'tool_limit'
     action: 'approve' | 'deny' | 'timeout' | 'continue' | 'stop' | 'disable_session' | 'disable_global'
@@ -766,6 +773,14 @@ export class GenerationService<TContext> {
       })
       if (!options?.appendToMessage) {
         infoParts.push(...prepared.infoParts)
+      }
+      if (agentModeSupported && agentModeValue === 'on') {
+        analytics.trackWorkModeRunStart({
+          sessionId,
+          provider: settings.provider,
+          model: settings.modelId,
+          fileCount: lastUserMessage?.files?.length ?? 0,
+        })
       }
 
       const chatOptions = { ...prepared.chatOptions }

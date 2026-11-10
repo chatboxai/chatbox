@@ -43,6 +43,7 @@ import {
 import clsx from 'clsx'
 import { type FC, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { trackWorkArtifactAction } from '@/analytics/agent-mode'
 import { ImageGenerationResultGallery } from '@/components/chat/ImageGenerationResultGallery'
 import { ImageInStorage } from '@/components/Image'
 import { useBlob } from '@/hooks/useBlob'
@@ -861,6 +862,7 @@ const DesktopCreateDownloadUI: FC<{ part: MessageToolCallPart } & ToolCallAction
 
   const handleSave = useCallback(async () => {
     if (!filePath) return
+    if (sessionId && isHtmlFile(filePath)) trackWorkArtifactAction(sessionId, 'save_share', 'artifact_card')
     setSaving(true)
     setSaveError(null)
     try {
@@ -877,10 +879,11 @@ const DesktopCreateDownloadUI: FC<{ part: MessageToolCallPart } & ToolCallAction
     } finally {
       setSaving(false)
     }
-  }, [filePath, t])
+  }, [filePath, sessionId, t])
 
   const handlePreviewHtml = useCallback(async () => {
     if (!filePath) return
+    if (sessionId) trackWorkArtifactAction(sessionId, 'preview', 'artifact_card')
     setPreviewing(true)
     setPreviewError(null)
     try {

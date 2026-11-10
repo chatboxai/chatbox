@@ -1,5 +1,6 @@
 import { canResumeImageGeneration } from '@chatbox/core/application/image-generation'
 import NiceModal from '@ebay/nice-modal-react'
+import { TestId } from '@shared/automation/testids'
 import {
   ActionIcon,
   Box,
@@ -628,6 +629,7 @@ function ImageCreatorPage() {
 
               <input
                 ref={fileInputRef}
+                data-testid={TestId.imageCreator.referenceInput}
                 type="file"
                 accept="image/*"
                 multiple
@@ -693,6 +695,7 @@ function ImageCreatorPage() {
                     onAddReference={() => fileInputRef.current?.click()}
                     trailing={
                       <ActionIcon
+                        data-testid={TestId.imageCreator.submit}
                         size={32}
                         variant="filled"
                         color={isCurrentlyGenerating ? 'dark' : 'chatbox-brand'}

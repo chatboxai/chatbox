@@ -157,6 +157,7 @@ export function HistoryItem({ record, isActive, isMobile, modelDisplayName, onCl
       opened={menuOpened}
       onChange={setMenuOpened}
       position="bottom-end"
+      withinPortal={!isMobile}
       items={[{ text: t('Delete'), icon: IconTrash, doubleCheck: true, onClick: () => onDelete(record.id) }]}
     >
       <div className="group relative min-w-0">

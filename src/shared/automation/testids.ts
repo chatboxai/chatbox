@@ -50,6 +50,7 @@ export const TestId = {
     attachmentImageInput: 'attachment-image-input',
     attachmentFileInput: 'attachment-file-input',
     attachmentImagePreview: 'attachment-image-preview',
+    attachmentFilePreview: 'attachment-file-preview',
     webSearchToggle: 'web-search-toggle',
     queuedMessageEnqueue: 'queued-message-enqueue',
     queuedMessageBar: 'queued-message-bar',
@@ -67,6 +68,11 @@ export const TestId = {
     newThread: 'new-thread-button',
     rollbackThread: 'rollback-thread-button',
     sessionSettings: 'session-settings-trigger',
+  },
+  imageCreator: {
+    referenceInput: 'image-creator-reference-input',
+    referencePreview: 'image-creator-reference-preview',
+    submit: 'image-creator-submit',
   },
   model: {
     selectorTrigger: 'model-selector-trigger',
@@ -195,6 +201,15 @@ export const TestId = {
     actionBarView: 'tool-call-action-bar-view',
     actionBarProgress: 'tool-call-action-bar-progress',
     actionBarCountdown: 'tool-call-action-bar-countdown',
+  },
+  archive: {
+    root: 'archive-page',
+    list: 'archive-list',
+    row: 'archive-session',
+    restore: 'archive-session-restore',
+    delete: 'archive-session-delete',
+    deleteAll: 'archive-delete-all',
+    empty: 'archive-empty',
   },
   settings: {
     pauseOnToolCallLimitSwitch: 'settings-pause-on-tool-call-limit',

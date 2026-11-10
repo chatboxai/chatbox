@@ -201,6 +201,7 @@ function SessionItem(props: Props) {
   const menuItems: ActionMenuItemProps[] = [
     {
       text: pinActionLabel || '',
+      testId: touchLayout ? TestId.sidebar.sessionPin : undefined,
       icon: session.starred ? IconPinnedFilled : IconPinned,
       onClick: () => {
         void rendererApplication.sessions.updateSessionHeader(session.id, { starred: !session.starred })
@@ -229,6 +230,7 @@ function SessionItem(props: Props) {
       : []),
     {
       text: archiveActionLabel || '',
+      testId: touchLayout ? TestId.sidebar.sessionArchive : undefined,
       icon: IconArchive,
       disabled: archiving,
       onClick: () => {

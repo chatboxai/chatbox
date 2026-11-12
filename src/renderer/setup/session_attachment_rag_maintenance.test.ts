@@ -160,6 +160,35 @@ test('does not clean orphan attachments after an incomplete ownership scan', asy
   expect(runMaintenance).not.toHaveBeenCalled()
 })
 
+test('skips a session whose data is gone instead of abandoning the sweep', async () => {
+  const source = createSource()
+  source.listSessionsMetaPage.mockResolvedValue({
+    items: [
+      { id: 'deleted', name: 'Deleted', type: 'chat', sortOrder: 0, createdAt: 1 },
+      { id: 'session-1', name: 'Session', type: 'chat', sortOrder: 1, createdAt: 1 },
+    ],
+    nextCursor: null,
+    total: 2,
+  })
+  const { runSessionAttachmentRagMaintenancePass } = await loadMaintenance()
+  // Reset modules discard the class identity loaded above, so resolve it after loading.
+  const { SessionNotFoundError } = await import('@chatbox/core')
+  source.getSessionOwnership.mockImplementation((sessionId: string) =>
+    sessionId === 'deleted'
+      ? Promise.reject(new SessionNotFoundError('deleted'))
+      : Promise.resolve({ messageIds: [], attachmentReferences: [] })
+  )
+  runMaintenance.mockClear()
+
+  await runSessionAttachmentRagMaintenancePass({ source })
+
+  expect(runMaintenance).toHaveBeenCalledWith({
+    sessionIds: ['session-1'],
+    messageIds: [],
+    attachmentReferences: [],
+  })
+})
+
 test('contains initial maintenance failures without running cleanup', async () => {
   vi.useFakeTimers()
   try {

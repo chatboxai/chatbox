@@ -264,7 +264,8 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
   }
 
   async *iterateSessionAttachmentFacts(request: SessionAttachmentFactsRequest) {
-    if (!(await this.ensureRows(request.sessionId))) throw new Error('Attachment source session is unavailable')
+    // A caller scanning many sessions must tell a deleted session apart from a failed read.
+    if (!(await this.ensureRows(request.sessionId))) throw new SessionNotFoundError(request.sessionId)
     yield* iterateRowAttachmentFacts(this.rows, request)
   }
 

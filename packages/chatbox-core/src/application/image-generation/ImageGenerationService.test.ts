@@ -926,3 +926,73 @@ describe('image billing consent before persistence', () => {
     expect(f.submit).toHaveBeenCalledOnce()
   })
 })
+
+describe('canResumeImageGeneration', () => {
+  async function failedRecord(f: ReturnType<typeof fixture>) {
+    const handle = await f.service.start(params)
+    const record = await handle.completion
+    expect(record).toMatchObject({ status: 'error', taskId: 'task-1' })
+    return record as ImageGeneration
+  }
+
+  it.each([
+    ['an HTTP error', new Error('Image status request failed (502)')],
+    ['a network error', new TypeError('Failed to fetch')],
+  ])('resumes a task whose polling hit %s, since the task may still finish', async (_label, error) => {
+    const f = fixture()
+    f.poll.mockRejectedValueOnce(error)
+    const record = await failedRecord(f)
+    expect(record.taskFinished).toBeUndefined()
+    expect(canResumeImageGeneration(record)).toBe(true)
+  })
+
+  it.each([
+    ['with an error code', [{ uuid: 'failed', status: 'failed' as const, error_code: 'ai_provider_error' }]],
+    ['without details', [{ uuid: 'failed', status: 'failed' as const }]],
+  ])('retries a failure the provider reported as finished %s', async (_label, items) => {
+    const f = fixture()
+    f.poll.mockResolvedValueOnce({ ...done, items })
+    const record = await failedRecord(f)
+    expect(record.taskFinished).toBe(true)
+    expect(canResumeImageGeneration(record)).toBe(false)
+  })
+
+  it('resumes interrupted and unsaved tasks', async () => {
+    const interrupted = fixture()
+    await existing(interrupted, { status: 'generating', taskId: 'task-1' })
+    await interrupted.service.bootstrap()
+    const interruptedRecord = interrupted.records.get('existing')
+    expect(interruptedRecord && canResumeImageGeneration(interruptedRecord)).toBe(true)
+
+    const unsaved = fixture()
+    const update = unsaved.storage.update.getMockImplementation()
+    unsaved.storage.update.mockImplementation(async (id, patch) => {
+      if (patch.taskId) throw new Error('disk full')
+      return update ? update(id, patch) : null
+    })
+    const handle = await unsaved.service.start(params)
+    const record = await handle.completion
+    expect(record).toMatchObject({ errorCode: 'image_task_persistence_failed', taskId: 'task-1' })
+    expect(record && canResumeImageGeneration(record)).toBe(true)
+  })
+
+  it('clears the finished mark when a record is resumed or retried', async () => {
+    const f = fixture()
+    await existing(f, { taskId: 'task-1', taskFinished: true, error: 'All images failed to generate' })
+    f.poll.mockResolvedValueOnce(pending).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    const resumed = await f.service.resume('existing')
+    expect(resumed).toMatchObject({ status: 'error', taskId: 'task-1' })
+    expect(resumed?.taskFinished).toBeUndefined()
+    await existing(f, { id: 'other', taskId: 'task-2', taskFinished: true })
+    f.poll.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    const retried = await (await f.service.retry('other')).completion
+    expect(retried?.taskFinished).toBeUndefined()
+  })
+
+  it('needs a failed record that kept its task ID', () => {
+    expect(canResumeImageGeneration({ status: 'error', taskId: 'task-1' })).toBe(true)
+    expect(canResumeImageGeneration({ status: 'error', taskId: undefined })).toBe(false)
+    expect(canResumeImageGeneration({ status: 'done', taskId: 'task-1' })).toBe(false)
+    expect(canResumeImageGeneration({ status: 'error', taskId: 'task-1', taskFinished: true })).toBe(false)
+  })
+})

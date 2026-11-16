@@ -12,7 +12,7 @@ import {
 } from '@tabler/icons-react'
 import { Trans, useTranslation } from 'react-i18next'
 import { QuotaExhaustedCard } from '@/components/chat/QuotaExhaustedCard'
-import { ErrorNotice } from '@/components/common/ErrorNotice'
+import { ErrorNotice, ErrorNoticeAction, ErrorNoticeActions, ErrorNoticeDetails } from '@/components/common/ErrorNotice'
 import classes from '@/components/common/ErrorNotice.module.css'
 import LinkTargetBlank from '@/components/common/Link'
 import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
@@ -55,7 +55,13 @@ function ImageGenerationTaskErrorMessage({ errorCode }: { errorCode: ImageGenera
   return null
 }
 
-export function ImageGenerationErrorTips({ record, onRetry, isRetrying }: ImageGenerationErrorTipsProps) {
+export function ImageGenerationErrorTips({
+  record,
+  onRetry,
+  onEdit,
+  onResume,
+  isRetrying,
+}: ImageGenerationErrorTipsProps) {
   const { t, i18n } = useTranslation()
   const plan = useSettingsStore((state) => state.licenseDetail?.plan)
 

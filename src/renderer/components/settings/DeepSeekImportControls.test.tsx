@@ -46,6 +46,23 @@ vi.mock('./BackupDialog', () => ({
       </div>
     ) : null,
 }))
+function importResult(importedConversations = [{ id: 'local-session', name: 'Imported chat' }]) {
+  return {
+    total: importedConversations.length + 1,
+    processed: importedConversations.length + 1,
+    importedSessions: importedConversations.length,
+    importedMessages: importedConversations.length * 4,
+    skippedSessions: 1,
+    importedImages: 0,
+    issueCount: 1,
+    issues: [{ session: 'Broken chat', code: 'skipped-session' }],
+    cancelled: false,
+    firstSessionId: importedConversations[0]?.id,
+    importedConversations,
+    refreshPending: true,
+    cleanupPending: true,
+  }
+}
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.platform.type = 'desktop'
@@ -64,21 +81,7 @@ beforeEach(() => {
     value: vi.fn(() => ({ matches: false, addEventListener() {}, removeEventListener() {} })),
   })
   mocks.inspect.mockResolvedValue(2)
-  mocks.import.mockResolvedValue({
-    total: 2,
-    processed: 2,
-    importedSessions: 1,
-    importedMessages: 4,
-    skippedSessions: 1,
-    importedImages: 0,
-    issueCount: 1,
-    issues: [{ session: 'Broken chat', code: 'skipped-session' }],
-    cancelled: false,
-    firstSessionId: 'local-session',
-    importedConversations: [{ id: 'local-session', name: 'Imported chat' }],
-    refreshPending: true,
-    cleanupPending: true,
-  })
+  mocks.import.mockResolvedValue(importResult())
 })
 afterEach(() => {
   cleanup()
@@ -101,8 +104,8 @@ it('previews a ZIP, imports it and displays partial results before opening the i
   const view = await show(),
     file = new File(['zip'], 'deepseek.zip', { type: 'application/zip' })
   const input = view.container.querySelector('input[type="file"]')
-  expect(input).not.toBeNull()
-  fireEvent.change(input!, { target: { files: [file] } })
+  if (!input) throw new Error('ZIP file input not found')
+  fireEvent.change(input, { target: { files: [file] } })
   await screen.findByText(/Found 2 conversations/)
   fireEvent.click(screen.getByRole('button', { name: 'Start import' }))
   const summary = await screen.findByRole('group', { name: 'Import summary' })
@@ -113,8 +116,13 @@ it('previews a ZIP, imports it and displays partial results before opening the i
     screen.getByText('Some temporary files could not be removed. Chatbox will try again on the next start.')
   ).toBeTruthy()
   expect(mocks.import).toHaveBeenCalledWith(file, 'Reply did not complete.', undefined)
-  fireEvent.click(screen.getByRole('button', { name: 'Open imported conversation' }))
-  expect(mocks.switchSession).toHaveBeenCalledWith('local-session')
+  expect(screen.getByLabelText('Select Imported chat')).toHaveProperty('checked', true)
+  expect(screen.getByLabelText('Select all')).toHaveProperty('checked', true)
+  expect(screen.queryByRole('button', { name: 'Done' })).toBeNull()
+  expect(screen.queryByRole('button', { name: /Archive selected/ })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Keep selected conversations (1)' }))
+  await waitFor(() => expect(mocks.switchSession).toHaveBeenCalledWith('local-session'))
+  expect(mocks.archive).not.toHaveBeenCalled()
   expect(mocks.navigate).not.toHaveBeenCalled()
 })
 it('passes a pasted signed link unchanged and clears it after starting', async () => {
@@ -124,7 +132,8 @@ it('passes a pasted signed link unchanged and clears it after starting', async (
   fireEvent.click(screen.getByRole('button', { name: 'Download and import' }))
   await waitFor(() => expect(mocks.import).toHaveBeenCalledWith(url, 'Reply did not complete.', undefined))
   await screen.findByRole('group', { name: 'Import summary' })
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Done' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Keep selected conversations (1)' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   fireEvent.click(screen.getByRole('button', { name: 'Import from DeepSeek' }))
   expect(screen.getByLabelText('Download link')).toHaveProperty('value', '')
 })
@@ -139,6 +148,7 @@ it.each([
       total: 2,
       processed: importedSessions,
       importedSessions,
+      importedConversations: importedSessions > 0 ? [{ id: 'local-session', name: 'Imported chat' }] : [],
       importedMessages: importedSessions * 2,
       importedImages: 0,
       skippedSessions: 0,
@@ -182,17 +192,76 @@ it('offers an optional default import folder and existing folders', async () => 
   )
 })
 
-it('lists only this import and archives selected conversations through the session service', async () => {
+async function importFromLink() {
   await show()
   fireEvent.change(screen.getByLabelText('Download link'), { target: { value: 'https://example.com/export.zip' } })
   fireEvent.click(screen.getByRole('button', { name: 'Download and import' }))
   await screen.findByRole('group', { name: 'Import summary' })
+}
+
+it('archives unchecked conversations on confirmation and opens the first retained conversation', async () => {
+  mocks.import.mockResolvedValueOnce(
+    importResult([
+      { id: 'first', name: 'First chat' },
+      { id: 'second', name: 'Second chat' },
+      { id: 'third', name: 'Third chat' },
+    ])
+  )
+  await importFromLink()
   expect(screen.getByText('Review imported conversations')).toBeTruthy()
+  expect(screen.getByText('Uncheck conversations to archive them.')).toBeTruthy()
+  fireEvent.click(screen.getByLabelText('Select First chat'))
+  expect(screen.getByLabelText('Select all')).toHaveProperty('indeterminate', true)
+  expect(mocks.archive).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Keep selected conversations (2)' }))
+  await waitFor(() => expect(mocks.archive).toHaveBeenCalledExactlyOnceWith(['first']))
+  await waitFor(() => expect(mocks.switchSession).toHaveBeenCalledExactlyOnceWith('second'))
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+it('archives all imported conversations and closes without navigating when none are retained', async () => {
+  await importFromLink()
+  fireEvent.click(screen.getByLabelText('Select all'))
+  fireEvent.click(screen.getByRole('button', { name: 'Keep selected conversations (0)' }))
+  await waitFor(() => expect(mocks.archive).toHaveBeenCalledExactlyOnceWith(['local-session']))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(mocks.switchSession).not.toHaveBeenCalled()
+})
+
+it('preserves selections and allows retrying if archiving fails', async () => {
+  mocks.archive.mockRejectedValueOnce(new Error('write failed'))
+  await importFromLink()
   fireEvent.click(screen.getByLabelText('Select Imported chat'))
-  fireEvent.click(screen.getByRole('button', { name: 'Archive selected (1)' }))
-  await waitFor(() => expect(mocks.archive).toHaveBeenCalledWith(['local-session']))
-  await screen.findByText('Archived')
-  expect(screen.queryByRole('button', { name: 'Open imported conversation' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Keep selected conversations (0)' }))
+  await screen.findByText('Failed to archive conversations. Please try again.')
+  expect(screen.getByLabelText('Select Imported chat')).toHaveProperty('checked', false)
+  expect(mocks.switchSession).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Keep selected conversations (0)' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(mocks.archive).toHaveBeenCalledTimes(2)
+})
+
+it('keeps selections across review pages and waits for archiving before navigating', async () => {
+  let finishArchive: () => void = () => {}
+  mocks.archive.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      finishArchive = resolve
+    })
+  )
+  mocks.import.mockResolvedValueOnce(
+    importResult(Array.from({ length: 51 }, (_, index) => ({ id: `chat-${index}`, name: `Chat ${index}` })))
+  )
+  await importFromLink()
+  fireEvent.click(screen.getByLabelText('Select Chat 0'))
+  fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
+  expect(screen.getByLabelText('Select Chat 50')).toHaveProperty('checked', true)
+  fireEvent.click(screen.getByLabelText('Select Chat 50'))
+  fireEvent.click(screen.getByRole('button', { name: 'Keep selected conversations (49)' }))
+  await waitFor(() => expect(mocks.archive).toHaveBeenCalledExactlyOnceWith(['chat-0', 'chat-50']))
+  expect(screen.getByLabelText('Select Chat 50')).toHaveProperty('disabled', true)
+  expect(mocks.switchSession).not.toHaveBeenCalled()
+  finishArchive()
+  await waitFor(() => expect(mocks.switchSession).toHaveBeenCalledExactlyOnceWith('chat-1'))
 })
 
 it('shows foreground guidance only in the mobile app', async () => {

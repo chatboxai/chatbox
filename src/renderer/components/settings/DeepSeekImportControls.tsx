@@ -5,9 +5,7 @@ import { Alert, Button, Checkbox, FileButton, Group, Loader, Select, Stack, Text
 import { formatFileSize } from '@shared/utils'
 import {
   IconAlertTriangle,
-  IconArchive,
   IconArrowRight,
-  IconCheck,
   IconCircleCheck,
   IconCircleX,
   IconFileZip,
@@ -41,7 +39,6 @@ export function DeepSeekImportControls() {
   const [useFolder, setUseFolder] = useState(false)
   const [folderChoice, setFolderChoice] = useState('deepseek-default')
   const [selected, setSelected] = useState<Set<string>>(new Set())
-  const [archived, setArchived] = useState<Set<string>>(new Set())
   const [archiving, setArchiving] = useState(false)
   const [reviewPage, setReviewPage] = useState(0)
   const inspection = useRef<AbortController | null>(null)
@@ -61,7 +58,6 @@ export function DeepSeekImportControls() {
     setError(undefined)
     setResult(undefined)
     setSelected(new Set())
-    setArchived(new Set())
     setReviewPage(0)
     setUseFolder(false)
     setFolderChoice('deepseek-default')
@@ -99,17 +95,18 @@ export function DeepSeekImportControls() {
     setResult(undefined)
     setUrl('')
     try {
-      setResult(
-        await rendererBackupService.importDeepSeek(
-          input,
-          t('Reply did not complete.'),
-          useFolder
-            ? folderChoice === 'deepseek-default'
-              ? { name: t('DeepSeek imports') }
-              : { id: folderChoice }
-            : undefined
-        )
+      const imported = await rendererBackupService.importDeepSeek(
+        input,
+        t('Reply did not complete.'),
+        useFolder
+          ? folderChoice === 'deepseek-default'
+            ? { name: t('DeepSeek imports') }
+            : { id: folderChoice }
+          : undefined
       )
+      setResult(imported)
+      setSelected(new Set(imported.importedConversations.map((item) => item.id)))
+      setReviewPage(0)
     } catch (failure) {
       if (!isAbortError(failure))
         setError(
@@ -126,17 +123,16 @@ export function DeepSeekImportControls() {
     }
   }
   const conversations = result?.importedConversations ?? []
-  const remaining = conversations.filter((item) => !archived.has(item.id))
-  const firstSessionId = conversations.length ? remaining[0]?.id : result?.firstSessionId
-  const archiveSelected = async () => {
-    if (archiving || selected.size === 0) return
+  const keepSelected = async () => {
+    if (archiving) return
     setArchiving(true)
     setError(undefined)
-    const ids = [...selected]
+    const ids = conversations.filter((item) => !selected.has(item.id)).map((item) => item.id)
+    const firstSessionId = conversations.find((item) => selected.has(item.id))?.id
     try {
-      await rendererApplication.sessions.archiveSessions(ids)
-      setArchived((current) => new Set([...current, ...ids]))
-      setSelected(new Set())
+      if (ids.length > 0) await rendererApplication.sessions.archiveSessions(ids)
+      close()
+      if (firstSessionId) switchCurrentSession(firstSessionId)
     } catch {
       setError(String(t('Failed to archive conversations. Please try again.')))
     } finally {
@@ -158,12 +154,6 @@ export function DeepSeekImportControls() {
       : result?.cancelled
         ? 'warning'
         : 'success'
-  const openImported = () => {
-    if (firstSessionId) {
-      close()
-      switchCurrentSession(firstSessionId)
-    }
-  }
   return (
     <>
       <SettingsSection title={t('Import conversations')}>
@@ -192,18 +182,21 @@ export function DeepSeekImportControls() {
         title={t('Import from DeepSeek')}
         footer={
           <div className={classes.footerActions}>
-            <Button variant="default" disabled={archiving} onClick={close}>
-              {result ? t('Done') : t('Cancel')}
-            </Button>
-            {result && firstSessionId ? (
+            {result ? (
               <Button
-                disabled={archiving}
-                onClick={openImported}
+                loading={archiving}
+                onClick={() => void keepSelected()}
                 rightSection={<IconArrowRight size={16} aria-hidden />}
               >
-                {t('Open imported conversation')}
+                {conversations.length > 0
+                  ? t('Keep selected conversations ({{count}})', { count: selected.size })
+                  : t('Close')}
               </Button>
-            ) : null}
+            ) : (
+              <Button variant="default" onClick={close}>
+                {t('Cancel')}
+              </Button>
+            )}
           </div>
         }
       >
@@ -255,42 +248,32 @@ export function DeepSeekImportControls() {
                     </Text>
                   </summary>
                   <div className={classes.reviewBody}>
+                    <Text size="xs" c="dimmed" mb="sm">
+                      {t('Uncheck conversations to archive them.')}
+                    </Text>
                     <div className={classes.reviewToolbar}>
                       <Checkbox
                         styles={{
                           label: {
-                            color:
-                              archiving || remaining.length === 0
-                                ? 'var(--chatbox-tint-tertiary)'
-                                : 'var(--chatbox-tint-primary)',
+                            color: archiving ? 'var(--chatbox-tint-tertiary)' : 'var(--chatbox-tint-primary)',
                             fontSize: 13,
                           },
                         }}
                         label={t('Select all')}
-                        disabled={archiving || remaining.length === 0}
-                        checked={remaining.length > 0 && selected.size === remaining.length}
-                        indeterminate={selected.size > 0 && selected.size < remaining.length}
+                        disabled={archiving}
+                        checked={selected.size === conversations.length}
+                        indeterminate={selected.size > 0 && selected.size < conversations.length}
                         onChange={(event) =>
-                          setSelected(new Set(event.currentTarget.checked ? remaining.map((item) => item.id) : []))
+                          setSelected(new Set(event.currentTarget.checked ? conversations.map((item) => item.id) : []))
                         }
                       />
-                      <Button
-                        variant="subtle"
-                        size="xs"
-                        loading={archiving}
-                        disabled={selected.size === 0}
-                        leftSection={<IconArchive size={15} aria-hidden />}
-                        onClick={() => void archiveSelected()}
-                      >
-                        {t('Archive selected ({{count}})', { count: selected.size })}
-                      </Button>
                     </div>
                     <div className={classes.reviewList}>
                       {conversations.slice(reviewPage * 50, (reviewPage + 1) * 50).map((item) => (
-                        <div key={item.id} className={classes.reviewRow} data-archived={archived.has(item.id)}>
+                        <div key={item.id} className={classes.reviewRow}>
                           <Checkbox
                             aria-label={String(t('Select {{name}}', { name: item.name }))}
-                            disabled={archiving || archived.has(item.id)}
+                            disabled={archiving}
                             checked={selected.has(item.id)}
                             onChange={(event) => {
                               const checked = event.currentTarget.checked
@@ -305,12 +288,6 @@ export function DeepSeekImportControls() {
                           <Text size="sm" className="min-w-0 flex-1" style={{ overflowWrap: 'anywhere' }}>
                             {item.name}
                           </Text>
-                          {archived.has(item.id) ? (
-                            <Group gap={4} wrap="nowrap" c="dimmed">
-                              <IconCheck size={13} aria-hidden />
-                              <Text size="xs">{t('Archived')}</Text>
-                            </Group>
-                          ) : null}
                         </div>
                       ))}
                     </div>

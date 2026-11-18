@@ -309,10 +309,6 @@
   border-top: 1px solid var(--chatbox-border-primary);
 }
 
-.reviewRow[data-archived="true"] {
-  color: var(--chatbox-tint-tertiary);
-}
-
 .progressPanel {
   width: 100%;
   padding-block: 20px;
@@ -348,10 +344,6 @@
     flex: 1;
   }
 
-  .footerActions > button:nth-child(2) {
-    flex-basis: 100%;
-    order: -1;
-  }
   .layout {
     gap: 18px;
   }

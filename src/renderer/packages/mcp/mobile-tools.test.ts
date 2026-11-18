@@ -56,8 +56,24 @@ describe('mobile MCP tool preparation', () => {
     expect(result.unavailable).toEqual(['Remote', 'Local'])
     expect(mcpController.getAvailableToolGroups).toHaveBeenCalledWith(new Set())
   })
-  test('does not connect after cancellation', async () => {
+  test('prepares Work Mode with a legacy AbortSignal and no configured services', async () => {
     const controller = new AbortController()
+    Object.defineProperty(controller.signal, 'throwIfAborted', { value: undefined })
+
+    await expect(
+      prepareMobileMCPTools({
+        enabled: true,
+        model: { isSupportToolUse: () => true },
+        settings: { mcp: { enabledBuiltinServers: [], servers: [] } },
+        signal: controller.signal,
+      })
+    ).resolves.toEqual({ tools: {}, instructions: '', unavailable: [] })
+    expect(mcpController.startServer).not.toHaveBeenCalled()
+  })
+
+  test('does not connect after cancellation with a legacy AbortSignal', async () => {
+    const controller = new AbortController()
+    Object.defineProperty(controller.signal, 'throwIfAborted', { value: undefined })
     controller.abort()
     await expect(
       prepareMobileMCPTools({
@@ -73,7 +89,9 @@ describe('mobile MCP tool preparation', () => {
   test('returns only connected tools from the enabled configuration snapshot', async () => {
     vi.mocked(mcpController.getServer).mockReturnValue({ status: { state: 'running' } } as MCPServer)
     const echo = { description: 'echo', inputSchema: z.object({}) }
-    vi.mocked(mcpController.getAvailableToolGroups).mockReturnValue([{ server: 'Remote', tools: { echo } }])
+    vi.mocked(mcpController.getAvailableToolGroups).mockReturnValue([
+      { serverId: 'Remote', server: 'Remote', tools: { echo } },
+    ])
     const result = await prepareMobileMCPTools({
       enabled: true,
       model: { isSupportToolUse: () => true },

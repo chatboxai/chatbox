@@ -4,6 +4,7 @@ import {
   type RemoteImageModels,
   isOpenAIImageGenerationAuthSupported as supportsOpenAIImageAuth,
 } from '@chatbox/core/application/image-generation'
+import { throwIfAborted } from '@chatbox/core/utils/abort'
 import { mergeSharedOAuthProviderSettings } from '@shared/oauth'
 import type { PlatformType } from '@shared/platform'
 import {
@@ -109,7 +110,7 @@ export async function getImageModelCapabilities(
   settings: Settings = settingsStore.getState(),
   signal?: AbortSignal
 ): Promise<ImageModelCapabilities | undefined> {
-  signal?.throwIfAborted()
+  throwIfAborted(signal)
   if (model.provider !== ModelProviderEnum.OpenRouter) return undefined
   const models = await waitForCatalog(loadRemoteModels(ModelProviderEnum.OpenRouter, settings), signal)
   return models.find((option) => option.modelId === model.modelId)?.capabilities

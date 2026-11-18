@@ -4,6 +4,7 @@ import {
   type ImageCompletionRequest,
   type ImageGenerationAPIResponse,
 } from '@chatbox/core/application/image-generation'
+import { throwIfAborted } from '@chatbox/core/utils/abort'
 import { ofetch } from 'ofetch'
 import { z } from 'zod'
 import { getLogger } from '@/lib/utils'
@@ -510,7 +511,7 @@ export async function createUserFile<T extends boolean>(
 }
 
 async function uploadUserFile(licenseKey: string, file: File, signal?: AbortSignal) {
-  signal?.throwIfAborted()
+  throwIfAborted(signal)
   const { url, filename } = await generateUploadUrl(
     {
       licenseKey,
@@ -518,9 +519,9 @@ async function uploadUserFile(licenseKey: string, file: File, signal?: AbortSign
     },
     signal
   )
-  signal?.throwIfAborted()
+  throwIfAborted(signal)
   await uploadFile(file, url, signal)
-  signal?.throwIfAborted()
+  throwIfAborted(signal)
   const result = await createUserFile(
     {
       licenseKey,
@@ -530,7 +531,7 @@ async function uploadUserFile(licenseKey: string, file: File, signal?: AbortSign
     },
     signal
   )
-  signal?.throwIfAborted()
+  throwIfAborted(signal)
   return result
 }
 

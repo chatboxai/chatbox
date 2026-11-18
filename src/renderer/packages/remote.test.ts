@@ -168,9 +168,10 @@ describe('cloud file parsing transport', () => {
       .mockResolvedValueOnce({ json: async () => ({ data: { uuid: 'fixture', content: 'Parsed text' } }) })
   })
 
-  it('passes cancellation through URL, raw upload, and parsing without persisting content', async () => {
+  it('passes a signal without throwIfAborted through uploaded document parsing', async () => {
     const file = new File(['fixture'], 'report.doc', { type: 'application/msword' })
-    const signal = new AbortController().signal
+    const { signal } = new AbortController()
+    Object.defineProperty(signal, 'throwIfAborted', { value: undefined })
     expect(await uploadAndParseUserFile('test-license', file, signal)).toBe('Parsed text')
     expect(afetch).toHaveBeenCalledTimes(2)
     expect(afetch.mock.calls.every((call) => call[1].signal === signal)).toBe(true)
@@ -184,10 +185,11 @@ describe('cloud file parsing transport', () => {
 
   it('does not start parsing when canceled during the upload', async () => {
     const controller = new AbortController()
+    Object.defineProperty(controller.signal, 'throwIfAborted', { value: undefined })
     upload.mockImplementationOnce(async () => controller.abort())
     await expect(
       uploadAndParseUserFile('test-license', new File(['fixture'], 'report.doc'), controller.signal)
-    ).rejects.toThrow()
+    ).rejects.toMatchObject({ name: 'AbortError' })
     expect(afetch).toHaveBeenCalledTimes(1)
     expect(setBlob).not.toHaveBeenCalled()
   })

@@ -3809,8 +3809,17 @@ describe('GenerationService', () => {
     expect(harness.runtime.get('session-1')).toBeUndefined()
   })
 
-  it('retries the last interrupted tool call before resuming generation', async () => {
-    const execute = vi.fn(() => Promise.resolve({ found: true }))
+  it.each(['resume', 'cancel'])('can %s the last interrupted tool call with a legacy signal', async (action) => {
+    const startRuntime = harness.runtime.start.bind(harness.runtime)
+    vi.spyOn(harness.runtime, 'start').mockImplementationOnce((sessionId, messageId) => {
+      const runtime = startRuntime(sessionId, messageId)
+      Object.defineProperty(runtime.abortController.signal, 'throwIfAborted', { value: undefined })
+      return runtime
+    })
+    const execute = vi.fn(() => {
+      if (action === 'cancel') harness.runtime.abort('session-1', 'assistant-1')
+      return Promise.resolve({ found: true })
+    })
     harness.setTools({
       search: {
         execute,
@@ -3843,6 +3852,22 @@ describe('GenerationService', () => {
         messages: expect.any(Array),
       }
     )
+    if (action === 'cancel') {
+      expect(harness.preparedRequests).toHaveLength(0)
+      expect(lastPersisted(harness)).toMatchObject({
+        generating: false,
+        finishReason: 'canceled',
+        contentParts: [
+          expect.objectContaining({
+            toolCallId: 'tool-1',
+            state: 'error',
+            result: { error: 'Tool execution stopped by user.', cancelled: true },
+          }),
+        ],
+      })
+      return
+    }
+    expect(harness.preparedRequests).toHaveLength(1)
     expect(lastPersisted(harness)).toMatchObject({
       generating: false,
       error: undefined,

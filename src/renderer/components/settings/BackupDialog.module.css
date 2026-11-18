@@ -12,6 +12,11 @@
   flex-shrink: 0;
 }
 
+.compact {
+  height: auto;
+  max-height: calc(100dvh - 48px);
+}
+
 .body {
   display: flex;
   flex: 1;
@@ -89,6 +94,10 @@
 }
 
 @media (max-width: 600px) {
+  .content.compact {
+    height: 100%;
+    max-height: none;
+  }
   .content {
     /* Match the fixed modal container when browser toolbars reduce its height. */
     height: 100%;

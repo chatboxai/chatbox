@@ -1,4 +1,6 @@
 export const JK_EVENTS = {
+  BUTTON_CLICK: 'button_click',
+  DEEPSEEK_CHAT_IMPORT_SUCCESS: 'deepseek_chat_import_success',
   ONBOARDING_CHOICE_CLICK: 'onboarding_choice_click',
   ONBOARDING_IMPORT_CHOICE_CLICK: 'onboarding_import_choice_click',
   LOGIN_BUTTON_CLICK: 'login_button_click',
@@ -23,10 +25,6 @@ export const JK_EVENTS = {
   WEB_SEARCH_CLICK: 'web_search_click',
   MEMORY_CLICK: 'memory_click',
   WORK_MODE_PAUSE_ACT: 'work_mode_pause_act',
-  WORK_MODE_RUN_START: 'work_mode_run_start',
-  WORK_MODE_BROWSER_BUILD_IN_START: 'work_mode_browser_build_in_start',
-  WORK_MODE_BROWSER_BUILD_IN_RESULT: 'work_mode_browser_build_in_result',
-  WORK_ARTIFACT_ACTION: 'work_artifact_action',
   AGENT_MODE_FREE_POINTS_CARD: 'agent_mode_free_points_card',
   AGENT_MODE_FREE_POINTS_CARD_CLICK: 'agent_mode_free_points_card_click',
   AGENT_MODE_FREE_POINTS_CLAIM_SUCCESS: 'agent_mode_free_points_claim_success',

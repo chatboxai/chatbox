@@ -1,3 +1,4 @@
+import type { SessionService } from '../../application/session/SessionService'
 import { createSessionMetaRecord } from '../../application/session/session-metadata'
 import type { BackupHostOptions } from '../../backup-host'
 import type { BackupCodec, BackupWorkspace } from '../../backup-v3'
@@ -7,6 +8,17 @@ import { createTaskYielder } from '../../utils/task-yield'
 import { convertDeepSeekSession, type SourceFile, sourceSession } from './convert'
 
 export { type ImportedSource, sourcesSchema } from './convert'
+export type DeepSeekImportFolder = { id: string } | { name: string }
+
+/** Share pages contain a single public conversation, not an account export. */
+export function isDeepSeekShareUrl(value: string): boolean {
+  try {
+    const url = new URL(value)
+    return url.hostname === 'chat.deepseek.com' && /^\/share(?:\/|$)/.test(url.pathname)
+  } catch {
+    return false
+  }
+}
 export interface DeepSeekImportIssue {
   session?: string
   code: string
@@ -18,6 +30,7 @@ export interface DeepSeekImportResult {
   importedSessions: number
   importedMessages: number
   importedImages: number
+  importedConversations: { id: string; name: string }[]
   skippedSessions: number
   issueCount: number
   issues: DeepSeekImportIssue[]
@@ -28,10 +41,12 @@ export interface DeepSeekImportResult {
   refreshPending?: boolean
 }
 export interface DeepSeekImportProgress {
-  phase: 'reading' | 'importing'
+  phase: 'reading' | 'preparing' | 'importing' | 'cleaning'
   total: number
   processed: number
   importedSessions: number
+  extractedFiles: number
+  extractedBytes: number
 }
 export interface DeepSeekArchive {
   sessions: { path: string; file: string }[]
@@ -43,6 +58,7 @@ export interface DeepSeekImportHost {
   metadata: Pick<BackupHostOptions['metadata'], 'createMany'>
   resources: BackupHostOptions['resources']
   getSettings?: BackupHostOptions['getSettings']
+  folders?: Pick<SessionService, 'updateSessionFolders'>
 }
 const decode = (bytes: Uint8Array, codec?: BackupCodec) =>
   codec ? codec.decodeUtf8(bytes) : new TextDecoder('utf-8', { fatal: true }).decode(bytes)
@@ -67,16 +83,13 @@ export async function inspectDeepSeekArchive(
     (entry) => {
       if (entry.path === 'manifest.json')
         version = (JSON.parse(decode(entry.data, codec)) as { export_format_version?: unknown }).export_format_version
-      if (/^chat_sessions\/[^/]+\.json$/.test(entry.path)) count++
     },
     {
       bounded: true,
       signal,
-      filter: (path) => path === 'manifest.json' || /^chat_sessions\/[^/]+\.json$/.test(path),
-      streamEntry: (path) => path !== 'manifest.json',
-      onStreamEntry: async (entry) => {
-        count++
-        for await (const _ of entry.data) throwIfAborted(signal)
+      filter: (path) => {
+        if (/^chat_sessions\/[^/]+\.json$/.test(path)) count++
+        return path === 'manifest.json'
       },
     }
   )
@@ -88,11 +101,14 @@ async function extract(
   source: ByteSource,
   workspace: BackupWorkspace,
   signal?: AbortSignal,
-  codec?: BackupCodec
+  codec?: BackupCodec,
+  onProgress?: (files: number, bytes: number) => void
 ): Promise<DeepSeekArchive> {
   const sessions: DeepSeekArchive['sessions'] = []
   let version: unknown,
-    sequence = 0
+    sequence = 0,
+    files = 0,
+    bytes = 0
   await readZipFileEntries(
     source,
     (entry) => {
@@ -111,8 +127,12 @@ async function extract(
           for await (const chunk of entry.data) {
             throwIfAborted(signal)
             await sink.write(chunk)
+            bytes += chunk.length
+            onProgress?.(files, bytes)
           }
           await sink.close()
+          files++
+          onProgress?.(files, bytes)
         } catch (error) {
           await sink.abort()
           throw error
@@ -145,6 +165,7 @@ export async function importDeepSeekArchive(options: {
   signal?: AbortSignal
   onProgress?(progress: DeepSeekImportProgress): void
   failureLabel: string
+  folder?: DeepSeekImportFolder
 }): Promise<DeepSeekImportResult> {
   const { host, signal } = options
   const result: DeepSeekImportResult = {
@@ -153,6 +174,7 @@ export async function importDeepSeekArchive(options: {
     importedSessions: 0,
     importedMessages: 0,
     importedImages: 0,
+    importedConversations: [],
     skippedSessions: 0,
     issueCount: 0,
     issues: [],
@@ -162,20 +184,52 @@ export async function importDeepSeekArchive(options: {
     result.issueCount++
     if (result.issues.length < 100) result.issues.push(value)
   }
+  let extractedFiles = 0,
+    extractedBytes = 0,
+    lastReadingProgressAt = Date.now()
   const notify = (phase: DeepSeekImportProgress['phase']) =>
     options.onProgress?.({
       phase,
       total: result.total,
       processed: result.processed,
       importedSessions: result.importedSessions,
+      extractedFiles,
+      extractedBytes,
     })
   const yieldTask = createTaskYielder()
   try {
     notify('reading')
-    const archive = await extract(options.source, host.workspace, signal, options.codec)
-    result.total = archive.sessions.length
+    result.total = await inspectDeepSeekArchive(options.source, signal, options.codec)
+    const archive = await extract(options.source, host.workspace, signal, options.codec, (files, bytes) => {
+      extractedFiles = files
+      extractedBytes = bytes
+      const now = Date.now()
+      if (now - lastReadingProgressAt >= 100) {
+        lastReadingProgressAt = now
+        notify('reading')
+      }
+    })
+    notify('reading')
     if (!host.rows.stageImportRows) throw new Error('Conversation import is unavailable')
+    notify('preparing')
     await host.rows.initialize()
+    let folderId: string | undefined
+    const folder = options.folder
+    if (folder && archive.sessions.length > 0) {
+      if (!host.folders) throw new Error('Import folders are unavailable')
+      const newId = 'name' in folder ? options.createId() : undefined
+      const folders = await host.folders.updateSessionFolders((current) => {
+        if ('id' in folder) return null
+        if (current.some((item) => item.name === folder.name && !item.workingDirectory && !item.copilotId)) return null
+        return [...current, { id: newId!, name: folder.name }]
+      })
+      folderId = (
+        'id' in folder
+          ? folders.find((item) => item.id === folder.id)
+          : folders.find((item) => item.name === folder.name && !item.workingDirectory && !item.copilotId)
+      )?.id
+      if (!folderId) throw new Error('The selected folder is unavailable. Please select another folder.')
+    }
     const batchTime = Date.now()
     for (const [index, entry] of archive.sessions.entries()) {
       throwIfAborted(signal)
@@ -247,6 +301,7 @@ export async function importDeepSeekArchive(options: {
           },
         })
         title = converted.record.name || entry.path
+        if (folderId) converted.record.folderId = folderId
         writer = await host.rows.stageImportRows(converted.record, host.jobId)
         await writer.appendThread(converted.thread)
         for (let offset = 0; offset < converted.rows.length; offset += 128) {
@@ -265,6 +320,7 @@ export async function importDeepSeekArchive(options: {
         result.importedMessages += converted.sourceMessageCount
         result.importedImages += images.size
         result.firstSessionId ??= sessionId
+        result.importedConversations.push({ id: sessionId, name: title })
         await host.metadata.createMany([
           // Preserve ZIP entry order in Chatbox's descending session list.
           createSessionMetaRecord(converted.record, batchTime - index / Math.max(1, result.total), importedAt),
@@ -288,6 +344,7 @@ export async function importDeepSeekArchive(options: {
     if (isAbortError(error) || signal?.aborted) result.cancelled = true
     else result.error = error instanceof Error ? error.message : 'Import failed'
   } finally {
+    notify('cleaning')
     try {
       await host.resources.cleanup(host.jobId)
       await host.workspace.dispose()

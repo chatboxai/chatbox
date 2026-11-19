@@ -20,7 +20,7 @@ import {
   type SessionThreadPage,
   type SessionThreadPageRequest,
 } from '../ports/session-row-store'
-import type { SessionRowIterationRequest, SessionStoredRow } from '../ports/session-row-transfer'
+import type { SessionRowImportBatch, SessionRowIterationRequest, SessionStoredRow } from '../ports/session-row-transfer'
 import type { SessionTextTokenRead, SessionTextTokenResult, SessionTextTokenSource } from '../ports/session-text-tokens'
 import {
   type SessionTokenCacheRequest,
@@ -892,16 +892,27 @@ export class SqlSessionRowStore implements SessionRowStorePort {
     }
   }
 
-  async stageImportRows(record: SessionRecordV2, jobId: string) {
+  async stageImportRows(record: SessionRecordV2, jobId: string, group?: SqlImportGroup) {
     const captured = structuredClone(record)
     await this.initialize()
-    const writer = await createSqlImportWriter(this.database, captured, jobId)
+    const writer = await createSqlImportWriter(this.database, captured, jobId, group)
     return {
       ...writer,
       publish: async () => {
         await writer.publish()
         this.linksCache.invalidate(captured.id)
       },
+    }
+  }
+
+  createImportBatch(jobId: string): SessionRowImportBatch {
+    const group = createSqlImportGroup(this.database)
+    return {
+      stageImportRows: async (record) => {
+        await group.ready()
+        return this.stageImportRows(record, jobId, group)
+      },
+      commit: group.commit,
     }
   }
 

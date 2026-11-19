@@ -276,7 +276,8 @@ class RendererBackupService {
   async importDeepSeek(
     input: ByteSource | string,
     failureLabel: string,
-    folder?: DeepSeekImportFolder
+    folder?: DeepSeekImportFolder,
+    total?: number
   ): Promise<DeepSeekImportResult> {
     if (typeof input === 'string') validateDeepSeekDownloadUrl(input)
     const source: DeepSeekImportSource = typeof input === 'string' ? 'link' : 'zip'
@@ -300,6 +301,7 @@ class RendererBackupService {
           signal,
           failureLabel,
           folder,
+          total,
           onProgress: (deepSeek) => {
             if (this.snapshot) this.update({ ...this.snapshot, deepSeek })
           },

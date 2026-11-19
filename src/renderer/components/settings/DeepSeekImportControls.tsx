@@ -79,7 +79,7 @@ export function DeepSeekImportControls() {
       if (inspection.current === controller) setReading(false)
     }
   }
-  const start = async (input: File | string) => {
+  const start = async (input: File | string, total?: number) => {
     if (typeof input === 'string' && isDeepSeekShareUrl(input)) {
       setError(
         String(
@@ -102,7 +102,8 @@ export function DeepSeekImportControls() {
           ? folderChoice === 'deepseek-default'
             ? { name: t('DeepSeek imports') }
             : { id: folderChoice }
-          : undefined
+          : undefined,
+        total
       )
       setResult(imported)
       setSelected(new Set(imported.importedConversations.map((item) => item.id)))
@@ -416,7 +417,7 @@ export function DeepSeekImportControls() {
                   {preview ? (
                     <Button
                       size="sm"
-                      onClick={() => void start(preview.file)}
+                      onClick={() => void start(preview.file, preview.count)}
                       rightSection={<IconArrowRight size={15} aria-hidden />}
                     >
                       {t('Start import')}

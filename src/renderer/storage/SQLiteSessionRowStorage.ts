@@ -535,6 +535,10 @@ export class SQLiteSessionRowStore implements SessionRowStorePort {
     return this.store.disposeImportRows(candidateId)
   }
 
+  createImportBatch(jobId: string) {
+    return this.store.createImportBatch(jobId)
+  }
+
   listSessionIds(): Promise<string[]> {
     return this.store.listSessionIds()
   }

@@ -115,7 +115,7 @@ it('previews a ZIP, imports it and displays partial results before opening the i
   expect(
     screen.getByText('Some temporary files could not be removed. Chatbox will try again on the next start.')
   ).toBeTruthy()
-  expect(mocks.import).toHaveBeenCalledWith(file, 'Reply did not complete.', undefined)
+  expect(mocks.import).toHaveBeenCalledWith(file, 'Reply did not complete.', undefined, 2)
   expect(screen.getByLabelText('Select Imported chat')).toHaveProperty('checked', true)
   expect(screen.getByLabelText('Select all')).toHaveProperty('checked', true)
   expect(screen.queryByRole('button', { name: 'Done' })).toBeNull()
@@ -130,7 +130,7 @@ it('passes a pasted signed link unchanged and clears it after starting', async (
   const url = 'https://example.com/export.zip?Signature=a%2Bb%3D&Expires=123'
   fireEvent.change(screen.getByLabelText('Download link'), { target: { value: ` ${url} ` } })
   fireEvent.click(screen.getByRole('button', { name: 'Download and import' }))
-  await waitFor(() => expect(mocks.import).toHaveBeenCalledWith(url, 'Reply did not complete.', undefined))
+  await waitFor(() => expect(mocks.import).toHaveBeenCalledWith(url, 'Reply did not complete.', undefined, undefined))
   await screen.findByRole('group', { name: 'Import summary' })
   fireEvent.click(screen.getByRole('button', { name: 'Keep selected conversations (1)' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -188,7 +188,12 @@ it('offers an optional default import folder and existing folders', async () => 
   fireEvent.change(screen.getByLabelText('Download link'), { target: { value: 'https://example.com/export.zip' } })
   fireEvent.click(screen.getByRole('button', { name: 'Download and import' }))
   await waitFor(() =>
-    expect(mocks.import).toHaveBeenCalledWith(expect.any(String), 'Reply did not complete.', { id: 'existing' })
+    expect(mocks.import).toHaveBeenCalledWith(
+      expect.any(String),
+      'Reply did not complete.',
+      { id: 'existing' },
+      undefined
+    )
   )
 })
 

@@ -100,12 +100,14 @@ function host() {
   const rows = new SqlSessionRowStore(db),
     metadata: SessionMetaRecord[] = [],
     images = new Map<string, Uint8Array>()
+  const metadataWrites = { count: 0 }
   const value: DeepSeekImportHost = {
     jobId: 'test-import',
     workspace: workspace(),
     rows,
     metadata: {
       createMany: async (entries) => {
+        metadataWrites.count++
         metadata.push(...entries)
       },
     },
@@ -127,7 +129,7 @@ function host() {
       cleanup: async () => {},
     },
   }
-  return { value, rows, metadata, images }
+  return { value, rows, metadata, images, db, metadataWrites }
 }
 let next = 0
 const createId = () => `local-${++next}`
@@ -323,6 +325,110 @@ describe('DeepSeek conversation import', () => {
     expect(result.importedConversations).toEqual([{ id: result.firstSessionId, name: 'a' }])
     expect(await target.rows.readExportCommit(result.firstSessionId!)).not.toBeNull()
     expect(target.metadata).toHaveLength(1)
+  })
+  it('commits small conversations together in shared native batches', async () => {
+    const target = host()
+    const sessions = Object.fromEntries(Array.from({ length: 20 }, (_, index) => [`s${index}`, session(`s${index}`)]))
+    const result = await importDeepSeekArchive({ ...options, source: archive(sessions), host: target.value })
+    expect(result).toMatchObject({ importedSessions: 20, skippedSessions: 0, issueCount: 0 })
+    expect(result.importedConversations.map((item) => item.name)).toEqual(Object.keys(sessions))
+    expect(target.db.batchCount).toBe(2)
+    expect(target.metadataWrites.count).toBe(2)
+    for (const meta of target.metadata) expect(await target.rows.readExportCommit(meta.id)).not.toBeNull()
+  })
+  it('waits for storage when shared batch commits fall behind conversion', async () => {
+    const target = host()
+    const executeBatch = target.db.executeBatch.bind(target.db)
+    let outstanding = 0,
+      peak = 0
+    target.db.executeBatch = async (statements, batchOptions) => {
+      const list = [...statements]
+      peak = Math.max(peak, ++outstanding)
+      try {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        return await executeBatch(list, batchOptions)
+      } finally {
+        outstanding--
+      }
+    }
+    const sessions = Object.fromEntries(Array.from({ length: 100 }, (_, index) => [`s${index}`, session(`s${index}`)]))
+    const result = await importDeepSeekArchive({ ...options, source: archive(sessions), host: target.value })
+    expect(result).toMatchObject({ importedSessions: 100, skippedSessions: 0 })
+    expect(peak).toBeLessThanOrEqual(2)
+  })
+  it('reports every conversation of a failed batch as skipped and lists none of them', async () => {
+    const target = host()
+    const executeBatch = target.db.executeBatch.bind(target.db)
+    target.db.executeBatch = async (statements, batchOptions) => {
+      const list = [...statements]
+      if (list.some((statement) => statement.sql.startsWith('INSERT INTO session_row_heads')))
+        throw new Error('disk full')
+      return executeBatch(list, batchOptions)
+    }
+    const result = await importDeepSeekArchive({
+      ...options,
+      source: archive({ a: session('a'), b: session('b') }),
+      host: target.value,
+    })
+    expect(result).toMatchObject({ importedSessions: 0, skippedSessions: 2, processed: 2 })
+    expect(result.issues.map((item) => item.code)).toEqual(['skipped-session', 'skipped-session'])
+    expect(target.metadata).toHaveLength(0)
+  })
+  it('extracts only conversation files and image attachments', async () => {
+    const target = host()
+    const written: string[] = []
+    const createFile = target.value.workspace.createFile.bind(target.value.workspace)
+    target.value.workspace.createFile = async (name) => {
+      written.push(name)
+      return createFile(name)
+    }
+    const fixture = session()
+    fixture.messages[0].fragments = [
+      { type: 'REQUEST', content: 'See image' },
+      {
+        type: 'FILE',
+        files: [
+          {
+            id: 'image',
+            file_name: 'image.png',
+            file_size: 8,
+            is_image: true,
+            export_path: 'chat_sessions/source_files/image.png',
+          },
+        ],
+      },
+    ] as (typeof fixture.messages)[0]['fragments']
+    const result = await importDeepSeekArchive({
+      ...options,
+      source: archive(
+        { source: fixture },
+        {
+          'chat_sessions/source_files/image.png': Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10),
+          'chat_sessions/source_files/notes_text': strToU8('plain text attachment'),
+          'chat_sessions/other/readme.txt': strToU8('unused'),
+        }
+      ),
+      host: target.value,
+    })
+    expect(result).toMatchObject({ importedSessions: 1, importedImages: 1 })
+    expect(written).toHaveLength(2)
+  })
+  it('skips the archive scan when the caller already inspected the source', async () => {
+    const source = archive({ source: session() })
+    let reads = 0
+    const counted = {
+      size: source.size,
+      readBytes: async (offset: number, length: number) => {
+        reads++
+        return new Uint8Array(await source.slice(offset, offset + length).arrayBuffer())
+      },
+    }
+    await importDeepSeekArchive({ ...options, source: counted, host: host().value })
+    const full = reads
+    reads = 0
+    const result = await importDeepSeekArchive({ ...options, source: counted, host: host().value, total: 1 })
+    expect(result).toMatchObject({ total: 1, importedSessions: 1 })
+    expect(reads).toBeLessThan(full)
   })
   it('creates independent local identities when importing the same source twice', async () => {
     const target = host(),

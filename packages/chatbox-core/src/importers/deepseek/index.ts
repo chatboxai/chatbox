@@ -2,7 +2,9 @@ import type { SessionService } from '../../application/session/SessionService'
 import { createSessionMetaRecord } from '../../application/session/session-metadata'
 import type { BackupHostOptions } from '../../backup-host'
 import type { BackupCodec, BackupWorkspace } from '../../backup-v3'
-import { type ByteSource, readFileBytes, readZipFileEntries } from '../../io'
+import { type ByteSink, type ByteSource, readFileBytes, readZipFileEntries } from '../../io'
+import type { SessionRowImportBatch, SessionRowImportWriter } from '../../ports/session-row-transfer'
+import type { SessionMetaRecord } from '../../types'
 import { isAbortError, throwIfAborted } from '../../utils/abort'
 import { createTaskYielder } from '../../utils/task-yield'
 import { convertDeepSeekSession, type SourceFile, sourceSession } from './convert'
@@ -54,7 +56,7 @@ export interface DeepSeekArchive {
 export interface DeepSeekImportHost {
   jobId: string
   workspace: BackupWorkspace
-  rows: Pick<BackupHostOptions['rows'], 'initialize' | 'stageImportRows'>
+  rows: Pick<BackupHostOptions['rows'], 'initialize' | 'stageImportRows' | 'createImportBatch'>
   metadata: Pick<BackupHostOptions['metadata'], 'createMany'>
   resources: BackupHostOptions['resources']
   getSettings?: BackupHostOptions['getSettings']
@@ -118,33 +120,68 @@ async function extract(
     {
       bounded: true,
       signal,
-      filter: (path) => path === 'manifest.json' || path.startsWith('chat_sessions/'),
+      filter: (path) => path === 'manifest.json' || SESSION_PATH.test(path) || ATTACHMENT_PATH.test(path),
       streamEntry: (path) => path !== 'manifest.json',
       onStreamEntry: async (entry) => {
-        const name = `deepseek-${sequence++}`
-        const sink = await workspace.createFile(name)
+        const session = SESSION_PATH.test(entry.path),
+          name = `deepseek-${sequence}`
+        // Only image attachments are imported; other attachments are read through without being stored.
+        let sink: ByteSink | null = session ? await workspace.createFile(name) : null,
+          head: Uint8Array | null = session ? null : new Uint8Array(0)
+        const sniff = async (data: Uint8Array) => {
+          head = null
+          if (imageMime(data.subarray(0, 16))) sink = await workspace.createFile(name)
+        }
         try {
           for await (const chunk of entry.data) {
             throwIfAborted(signal)
-            await sink.write(chunk)
             bytes += chunk.length
+            let data = chunk
+            if (head) {
+              data = concatBytes(head, chunk)
+              if (data.length < 16) {
+                head = data
+                continue
+              }
+              await sniff(data)
+            }
+            await sink?.write(data)
             onProgress?.(files, bytes)
           }
-          await sink.close()
+          if (head) {
+            const rest: Uint8Array = head
+            await sniff(rest)
+            await sink?.write(rest)
+          }
+          await sink?.close()
           files++
           onProgress?.(files, bytes)
         } catch (error) {
-          await sink.abort()
+          await sink?.abort()
           throw error
         }
+        if (!sink) return
+        sequence++
         await workspace.put('deepseek-paths', entry.path.normalize('NFC'), name)
-        if (/^chat_sessions\/[^/]+\.json$/.test(entry.path)) sessions.push({ path: entry.path, file: name })
+        if (session) sessions.push({ path: entry.path, file: name })
       },
     }
   )
   if (version !== 3) throw new Error('Unsupported DeepSeek export. Please select a version 3 ZIP archive.')
   return { sessions }
 }
+
+const SESSION_PATH = /^chat_sessions\/[^/]+\.json$/
+const ATTACHMENT_PATH = /^chat_sessions\/[^/]+_files\//
+function concatBytes(a: Uint8Array, b: Uint8Array): Uint8Array {
+  if (!a.length) return b
+  const out = new Uint8Array(a.length + b.length)
+  out.set(a)
+  out.set(b, a.length)
+  return out
+}
+
+const failureDetail = (error: unknown) => (error instanceof Error ? error.message.slice(0, 300) : 'Import failed')
 
 function imageMime(bytes: Uint8Array): string | null {
   if (bytes[0] === 0xff && bytes[1] === 0xd8) return 'image/jpeg'
@@ -156,7 +193,7 @@ function imageMime(bytes: Uint8Array): string | null {
   return null
 }
 
-/** Each conversation publishes independently. Cancellation never rolls back published rows. */
+/** Small conversations commit in shared atomic batches. Cancellation keeps every conversation queued before it. */
 export async function importDeepSeekArchive(options: {
   source: ByteSource
   host: DeepSeekImportHost
@@ -166,6 +203,8 @@ export async function importDeepSeekArchive(options: {
   onProgress?(progress: DeepSeekImportProgress): void
   failureLabel: string
   folder?: DeepSeekImportFolder
+  /** Conversation count from `inspectDeepSeekArchive` of this same source; skips repeating that scan. */
+  total?: number
 }): Promise<DeepSeekImportResult> {
   const { host, signal } = options
   const result: DeepSeekImportResult = {
@@ -197,9 +236,21 @@ export async function importDeepSeekArchive(options: {
       extractedBytes,
     })
   const yieldTask = createTaskYielder()
+  let batch: SessionRowImportBatch | undefined
+  const publications = new Set<Promise<void>>()
+  const listed: { meta: SessionMetaRecord; name: string }[] = []
+  const listCommitted = async () => {
+    if (!listed.length) return
+    const entries = listed.splice(0)
+    try {
+      await host.metadata.createMany(entries.map((entry) => entry.meta))
+    } catch (error) {
+      for (const entry of entries) issue({ session: entry.name, code: 'session-list', detail: failureDetail(error) })
+    }
+  }
   try {
     notify('reading')
-    result.total = await inspectDeepSeekArchive(options.source, signal, options.codec)
+    result.total = options.total ?? (await inspectDeepSeekArchive(options.source, signal, options.codec))
     const archive = await extract(options.source, host.workspace, signal, options.codec, (files, bytes) => {
       extractedFiles = files
       extractedBytes = bytes
@@ -210,7 +261,12 @@ export async function importDeepSeekArchive(options: {
       }
     })
     notify('reading')
-    if (!host.rows.stageImportRows) throw new Error('Conversation import is unavailable')
+    const stageImportRows = host.rows.stageImportRows
+    if (!stageImportRows) throw new Error('Conversation import is unavailable')
+    batch = host.rows.createImportBatch?.(host.jobId) ?? {
+      stageImportRows: (record) => stageImportRows.call(host.rows, record, host.jobId),
+      commit: async () => {},
+    }
     notify('preparing')
     await host.rows.initialize()
     let folderId: string | undefined
@@ -236,8 +292,8 @@ export async function importDeepSeekArchive(options: {
       notify('importing')
       const sessionId = options.createId(),
         importedAt = Date.now()
-      let writer: Awaited<ReturnType<NonNullable<typeof host.rows.stageImportRows>>> | undefined
-      let published = false,
+      let writer: SessionRowImportWriter | undefined
+      let queued = false,
         title = entry.path
       const images = new Map<string, string>()
       try {
@@ -302,7 +358,7 @@ export async function importDeepSeekArchive(options: {
         })
         title = converted.record.name || entry.path
         if (folderId) converted.record.folderId = folderId
-        writer = await host.rows.stageImportRows(converted.record, host.jobId)
+        writer = await batch.stageImportRows(converted.record)
         await writer.appendThread(converted.thread)
         for (let offset = 0; offset < converted.rows.length; offset += 128) {
           throwIfAborted(signal)
@@ -314,29 +370,42 @@ export async function importDeepSeekArchive(options: {
         const prepared = await writer.prepare((value) => issue({ session: title, code: value.reason }))
         if (prepared?.skipSession) throw new Error('No usable messages')
         throwIfAborted(signal)
-        await writer.publish()
-        published = true
-        result.importedSessions++
-        result.importedMessages += converted.sourceMessageCount
-        result.importedImages += images.size
-        result.firstSessionId ??= sessionId
-        result.importedConversations.push({ id: sessionId, name: title })
-        await host.metadata.createMany([
+        const published = writer,
+          name = title,
+          imageCount = images.size,
+          messageCount = converted.sourceMessageCount,
           // Preserve ZIP entry order in Chatbox's descending session list.
-          createSessionMetaRecord(converted.record, batchTime - index / Math.max(1, result.total), importedAt),
-        ])
+          meta = createSessionMetaRecord(converted.record, batchTime - index / Math.max(1, result.total), importedAt)
+        // Settles when the batch holding this conversation commits.
+        const publication = writer.publish().then(
+          () => {
+            result.importedSessions++
+            result.importedMessages += messageCount
+            result.importedImages += imageCount
+            result.firstSessionId ??= sessionId
+            result.importedConversations.push({ id: sessionId, name })
+            listed.push({ meta, name })
+          },
+          async (error: unknown) => {
+            result.skippedSessions++
+            issue({ session: name, code: 'skipped-session', detail: failureDetail(error) })
+            await published.dispose().catch(() => {})
+          }
+        )
+        queued = true
+        // Stores without shared batches keep one publication in flight.
+        if (!host.rows.createImportBatch) await publication
+        publications.add(publication)
+        void publication.finally(() => publications.delete(publication))
       } catch (error) {
         if (isAbortError(error) || signal?.aborted) throw error
-        if (!published) result.skippedSessions++
-        issue({
-          session: title,
-          code: published ? 'session-list' : 'skipped-session',
-          detail: error instanceof Error ? error.message.slice(0, 300) : 'Import failed',
-        })
+        result.skippedSessions++
+        issue({ session: title, code: 'skipped-session', detail: failureDetail(error) })
       } finally {
-        if (!published) await writer?.dispose()
+        if (!queued) await writer?.dispose()
       }
       result.processed++
+      await listCommitted()
       notify('importing')
       await yieldTask()
     }
@@ -344,6 +413,10 @@ export async function importDeepSeekArchive(options: {
     if (isAbortError(error) || signal?.aborted) result.cancelled = true
     else result.error = error instanceof Error ? error.message : 'Import failed'
   } finally {
+    // Conversations queued before a stop or failure are still committed and kept.
+    await batch?.commit().catch(() => {})
+    await Promise.all(publications)
+    await listCommitted()
     notify('cleaning')
     try {
       await host.resources.cleanup(host.jobId)

@@ -1,3 +1,4 @@
+import type { ResizeImageDataUrl } from '@shared/image-dimensions'
 /**
  * 获取图片base64，在必要时缩小到主流模型支持的尺寸，同时支持将 svg、gif 等文件转成 png 格式
  * @param file 图片文件
@@ -39,6 +40,8 @@ export function calculateImageResizeSize(
 export interface ImageResizeOptions {
   outputType?: 'image/jpeg' | 'image/png' | 'image/webp'
   quality?: number
+  /** Exact output size; defaults to the model upload size from `calculateImageResizeSize`. */
+  size?: { width: number; height: number }
 }
 
 export async function getImageBase64AndResize(file: File, options: ImageResizeOptions = {}) {
@@ -61,7 +64,7 @@ export async function getImageBase64AndResize(file: File, options: ImageResizeOp
       URL.revokeObjectURL(objectUrl)
       let resizeSize: { width: number; height: number }
       try {
-        resizeSize = calculateImageResizeSize(img.width, img.height)
+        resizeSize = options.size ?? calculateImageResizeSize(img.width, img.height)
       } catch (error) {
         reject(error)
         return
@@ -83,6 +86,15 @@ export async function getImageBase64AndResize(file: File, options: ImageResizeOp
       reject(error)
     }
     img.src = objectUrl
+  })
+}
+
+export const resizeImageDataUrl: ResizeImageDataUrl = async (dataUrl, size) => {
+  const blob = await fetch(dataUrl).then((response) => response.blob())
+  return getImageBase64AndResize(new File([blob], 'image', { type: blob.type }), {
+    size,
+    outputType: 'image/webp',
+    quality: 0.85,
   })
 }
 

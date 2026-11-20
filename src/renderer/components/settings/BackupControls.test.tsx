@@ -254,14 +254,14 @@ it.each([
   expect(backup.import).not.toHaveBeenCalled()
   expect(
     dialog.getByText(
-      'Settings import also replaces saved credentials, including clearing credentials that are absent from the backup.'
+      'Credentials in the backup take precedence. Credentials missing from the backup are kept on this device. Model provider and MCP server credentials are kept only if the address is unchanged.'
     )
   ).toBeTruthy()
   fireEvent.click(dialog.getByRole('button', { name: 'Import Backup' }))
   await waitFor(() => expect(backup.import).toHaveBeenCalledWith(file))
 })
 
-it.each([1, 2])('does not warn about replacing credentials for a V%s memory-only backup', async (formatVersion) => {
+it.each([1, 2])('omits the credential notice for a V%s memory-only backup', async (formatVersion) => {
   backup.preview.mockResolvedValue({
     formatVersion,
     selection: { sessions: false, settings: true, copilots: false, credentials: false },
@@ -271,7 +271,7 @@ it.each([1, 2])('does not warn about replacing credentials for a V%s memory-only
   if (!input) throw new Error('Missing backup picker')
   fireEvent.change(input, { target: { files: [new File(['backup'], 'backup.json')] } })
   const dialog = within(await screen.findByRole('dialog', { name: 'Import Backup' }))
-  expect(dialog.queryByText(/Settings import also replaces saved credentials/)).toBeNull()
+  expect(dialog.queryByText(/Credentials in the backup take precedence/)).toBeNull()
 })
 
 it.each([1, 2])('reports %i skipped attachments that are missing locally after export', async (count) => {

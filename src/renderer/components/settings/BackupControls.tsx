@@ -502,7 +502,7 @@ export function BackupControls() {
             ) ? (
               <Text size="sm">
                 {t(
-                  'Settings import also replaces saved credentials, including clearing credentials that are absent from the backup.'
+                  'Credentials in the backup take precedence. Credentials missing from the backup are kept on this device. Model provider and MCP server credentials are kept only if the address is unchanged.'
                 )}
               </Text>
             ) : null}

@@ -647,7 +647,7 @@ describe('incremental backup host import', () => {
     vi.spyOn(f.storage, 'set').mockImplementation((key, value) =>
       key === GLOBAL_KEYS.settings
         ? commitBackupSettings(value, {
-            settings: { replaceSettings },
+            settings: { getSettings: f.options.getSettings, replaceSettings },
             write: (encoded) => set(key, encoded),
             isDesktopLike: true,
           })

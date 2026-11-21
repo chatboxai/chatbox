@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import path from 'node:path'
 import { MantineProvider } from '@mantine/core'
+import postcss from 'postcss'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@/test-utils'
@@ -475,6 +479,189 @@ $$`}
     const tag = displayMath?.querySelector('.tag')
     expect(displayMath).not.toBeNull()
     expect(tag?.textContent).toContain('(1)')
+  })
+})
+
+describe('Markdown array column separators', () => {
+  const dialogue = [
+    '$$',
+    '\\begin{array}{@{}l@{}}',
+    '\\textcolor{#777777}{\\textsf{\\scriptsize 名字}} \\\\',
+    '\\colorbox{#252525}{\\textcolor{white}{\\small \\textsf{台词}}} \\\\',
+    '\\textcolor{#B0B0B0}{\\textsf{\\tiny 19:11 已读}}',
+    '\\end{array}',
+    '$$',
+    '',
+    '$\\textcolor{#999999}{\\textsf{旁白}}$',
+  ].join('\n')
+
+  it('renders display arrays whose column spec uses empty @{}', () => {
+    render(<Markdown>{dialogue}</Markdown>)
+    expect(document.querySelector('.katex-error')).toBeNull()
+    expect(document.querySelector('.katex-display')?.textContent).toContain('台词')
+    expect(document.querySelectorAll('.katex')).toHaveLength(2)
+  })
+
+  it('renders inline arrays whose column spec uses empty @{}', () => {
+    render(<Markdown>{'Line $\\begin{array}{@{}c@{}}a\\\\b\\end{array}$ end'}</Markdown>)
+    expect(document.querySelector('.katex-error')).toBeNull()
+    expect(document.querySelector('.katex')).not.toBeNull()
+  })
+
+  it('renders streaming display arrays whose column spec uses empty @{}', () => {
+    render(<Markdown generating>{'$$\n\\begin{array}{@{}l@{}}a\\end{array}'}</Markdown>)
+    expect(document.querySelector('.katex-error')).toBeNull()
+    expect(document.querySelector('.katex-display annotation')?.textContent).toContain('a')
+  })
+
+  it('still reports arrays with non-empty @{...} column material as errors', () => {
+    render(<Markdown>{'$$\n\\begin{array}{@{\\quad}l}a\\end{array}\n$$'}</Markdown>)
+    expect(document.querySelector('.katex-error')).not.toBeNull()
+  })
+})
+
+describe('Markdown \\( \\) delimiters', () => {
+  it('renders multiline \\( \\) math instead of escaped plain text', () => {
+    render(<Markdown>{'\\(\n\\begin{array}{l}\na \\\\\n\\frac{1}{2}\n\\end{array}\n\\)'}</Markdown>)
+    expect(document.querySelector('.katex-error')).toBeNull()
+    expect(document.querySelector('.katex')).not.toBeNull()
+    const outsideMath = document.body.cloneNode(true) as HTMLElement
+    outsideMath.querySelectorAll('.katex').forEach((node) => node.remove())
+    expect(outsideMath.textContent?.trim()).toBe('')
+  })
+
+  it('renders multiline \\( \\) arrays with empty @{} column separators', () => {
+    render(<Markdown>{'\\(\n\\begin{array}{@{}l@{}}\na \\\\\nb\n\\end{array}\n\\)'}</Markdown>)
+    expect(document.querySelector('.katex-error')).toBeNull()
+    expect(document.querySelector('.katex')).not.toBeNull()
+  })
+
+  it('renders single-line \\( \\) as inline math', () => {
+    render(<Markdown>{'用\\(x^2\\)包裹'}</Markdown>)
+    expect(document.querySelector('.katex')).not.toBeNull()
+  })
+
+  it('keeps \\( \\) inside fenced code literal', () => {
+    render(
+      <MantineProvider>
+        <BlockCodeCollapsedStateProvider>
+          <Markdown>{'```latex\n\\(\n\\frac{1}{2}\n\\)\n```'}</Markdown>
+        </BlockCodeCollapsedStateProvider>
+      </MantineProvider>
+    )
+    expect(document.querySelector('.katex')).toBeNull()
+    const highlightedSources = (highlightSync.mock.calls as unknown as unknown[][]).map(([code]) => String(code))
+    expect(highlightedSources.some((code) => code.startsWith('\\(\n\\frac{1}{2}\n\\)'))).toBe(true)
+  })
+
+  it('reports \\fcolorbox wrapping a bare \\begin{array} as a KaTeX error', () => {
+    render(<Markdown>{'\\(\n\\fcolorbox{red}{white}{\\begin{array}{l}a\\end{array}}\n\\)'}</Markdown>)
+    expect(document.querySelector('.katex-error')?.getAttribute('title')).toContain(
+      "Can't use function '\\begin' in text mode"
+    )
+  })
+})
+
+describe('Markdown math containers', () => {
+  // The renderer stylesheet's KaTeX rules on top of KaTeX's own stylesheet, so computed styles match the app.
+  const katexStyles = readFileSync(createRequire(import.meta.url).resolve('katex/dist/katex.min.css'), 'utf8')
+  const appKatexRules = postcss
+    .parse(readFileSync(path.resolve(process.cwd(), 'src/renderer/static/globals.css'), 'utf8'))
+    .nodes.filter((node) => node.type === 'rule' && node.selector.includes('katex'))
+    .map((node) => node.toString())
+    .join('\n')
+  const mathStyles = document.createElement('style')
+  mathStyles.textContent = `${katexStyles}\n${appKatexRules}`
+
+  beforeAll(() => {
+    document.head.appendChild(mathStyles)
+  })
+  afterAll(() => {
+    mathStyles.remove()
+  })
+
+  const style = (selector: string) => {
+    const element = document.querySelector(selector)
+    expect(element).not.toBeNull()
+    return getComputedStyle(element as Element)
+  }
+  // A framed card. jsdom cannot apply the inline `border` shorthand KaTeX emits for \fcolorbox, so the frame comes
+  // from \boxed, whose border KaTeX draws through its stylesheet.
+  const cardFormula = '\\[\n\\boxed{\\begin{array}{l}\\textsf{Card}\\\\ a+b\\end{array}}\n\\]'
+
+  it('does not clip a framed display formula inside its box', () => {
+    render(<Markdown>{cardFormula}</Markdown>)
+    expect(document.querySelector('.katex-error')).toBeNull()
+    expect(document.querySelector('.katex-display .fbox')).not.toBeNull()
+    expect(['', 'visible']).toContain(style('.katex-display > .katex').overflow)
+  })
+
+  it('pads display math evenly above and below inside its scroll box', () => {
+    render(<Markdown>{cardFormula}</Markdown>)
+    const display = style('.katex-display')
+    expect(display.overflowX).toBe('auto')
+    expect(display.paddingTop).toBe(display.paddingBottom)
+    expect(Number.parseFloat(display.paddingTop)).toBeGreaterThan(0)
+    expect(Number.parseFloat(display.paddingLeft)).toBeGreaterThan(0)
+    expect(display.paddingLeft).toBe(display.paddingRight)
+  })
+
+  it('scrolls a paragraph with oversized inline math inside the paragraph', () => {
+    render(<Markdown>{'Wide card \\(\\boxed{\\rule{78ex}{1ex}}\\) inline.'}</Markdown>)
+    expect(document.querySelector('.katex-error')).toBeNull()
+    expect(style('p').overflowX).toBe('auto')
+  })
+
+  it('keeps short inline math in the sentence flow on its baseline', () => {
+    render(<Markdown>{'Sum $x+y$ and \\(a^2\\) stay in this sentence.'}</Markdown>)
+    const paragraph = document.querySelector('p')
+    const inlineMath = Array.from(paragraph?.querySelectorAll('.katex') ?? [])
+    expect(inlineMath).toHaveLength(2)
+    expect(document.querySelectorAll('p')).toHaveLength(1)
+    expect(paragraph?.textContent).toMatch(/^Sum .+ and .+ stay in this sentence\.$/)
+    for (const math of inlineMath) {
+      expect(math.parentElement).toBe(paragraph)
+      const computed = getComputedStyle(math)
+      expect(['', 'inline']).toContain(computed.display)
+      expect(['', 'baseline']).toContain(computed.verticalAlign)
+    }
+  })
+
+  it('keeps ordinary display math as a centered block with a full-width formula box', () => {
+    render(<Markdown>{'Before\n\n$$\na^2+b^2=c^2\n$$\n\nAfter'}</Markdown>)
+    const display = style('.katex-display')
+    expect(display.display).toBe('block')
+    expect(display.textAlign).toBe('center')
+    expect(display.overflowY).toBe('hidden')
+    const formula = style('.katex-display > .katex')
+    expect(formula.display).toBe('inline-block')
+    expect(formula.minWidth).toBe('100%')
+  })
+
+  it('leaves paragraphs without math and fenced code outside the math scroll rule', () => {
+    render(
+      <MantineProvider>
+        <BlockCodeCollapsedStateProvider>
+          <Markdown>{'Plain paragraph.\n\n```latex\n\\(x\\)\n```'}</Markdown>
+        </BlockCodeCollapsedStateProvider>
+      </MantineProvider>
+    )
+    expect(document.querySelector('.katex')).toBeNull()
+    expect(['', 'visible']).toContain(style('p').overflowX)
+  })
+
+  it.each(['light', 'dark'])('applies the same theme-neutral containers in %s mode', (scheme) => {
+    document.documentElement.setAttribute('data-mantine-color-scheme', scheme)
+    try {
+      render(<Markdown>{`${cardFormula}\n\nInline $x$ here.`}</Markdown>)
+      const display = style('.katex-display')
+      expect(display.paddingTop).toBe(display.paddingBottom)
+      expect(['', 'transparent', 'rgba(0, 0, 0, 0)']).toContain(display.backgroundColor)
+      expect(['', 'visible']).toContain(style('.katex-display > .katex').overflow)
+      expect(style('p').overflowX).toBe('auto')
+    } finally {
+      document.documentElement.removeAttribute('data-mantine-color-scheme')
+    }
   })
 })
 

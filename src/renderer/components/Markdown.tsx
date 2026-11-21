@@ -126,6 +126,21 @@ function canRenderDisplayMath(value: string): boolean {
   }
 }
 
+/** Render-time KaTeX compatibility for math nodes; the message source passed to `Markdown` is left unchanged. */
+function remarkKatexCompat() {
+  return (tree: Root) => {
+    visit(tree, (node) => {
+      if (node.type !== 'math' && node.type !== 'inlineMath') return
+      const value = latex.stripEmptyArrayColumnSeparators(node.value)
+      if (value === node.value) return
+      node.value = value
+      const hChild = node.data?.hChildren?.[0]
+      if (hChild?.type === 'text') hChild.value = value
+      else if (hChild?.type === 'element') hChild.children = [{ type: 'text', value }]
+    })
+  }
+}
+
 /**
  * While generating, the trailing `$$` block is still being written and its partial source often fails to parse.
  * Show the last source that rendered so the formula does not flip between rendered math and a one-line error.
@@ -216,6 +231,7 @@ function Markdown(props: {
         ? [
             remarkGfm,
             remarkMath,
+            remarkKatexCompat,
             [remarkHoldGeneratingMath, { generating, renderedMath }],
             remarkBreaks,
             [remarkAddCodeIndex, { generating }],

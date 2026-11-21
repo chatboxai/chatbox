@@ -292,7 +292,8 @@
 .katex-display {
   overflow-x: auto;
   overflow-y: hidden;
-  padding-bottom: 0.5rem;
+  /* Even room on every side keeps frames such as \fcolorbox clear of the scroll box's clipping edge. */
+  padding: 0.5rem 0.25rem;
 }
 
 .katex-display > .katex {
@@ -301,10 +302,11 @@
   min-width: 100%;
 }
 
-/* Hide scrollbar for inline math */
-.katex:not(.katex-display) {
-  /* max-width: 100%; */
-  overflow: hidden;
+/* Oversized inline math scrolls within its own paragraph; the math itself stays inline on the text baseline. */
+p:has(> .katex) {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 0.125em;
 }
 
 /* Style scrollbar for displayed math equations */

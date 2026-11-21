@@ -8,11 +8,13 @@ import { applyIndexedDBLocalMutation } from './session-row-idb-local-mutation'
 import {
   readIndexedDBMetadata,
   readIndexedDBBranchPreview,
+  readIndexedDBContextPath,
   readIndexedDBRelations,
   readIndexedDBThreadState,
   readIndexedDBThreadSummaries,
 } from './session-row-idb-relations'
 import type {
+  SessionContextPathRequest,
   SessionMessageMetadataRequest,
   SessionBranchMessagesRequest,
   SessionRowMutationResult,
@@ -275,6 +277,9 @@ export class IndexedDBSessionRowStore implements SessionRowStorePort {
   }
   async readMessageRelationsPage(request: SessionMessageRelationsRequest) {
     return readIndexedDBRelations(await this.ensureDatabase('read-message-relations', request.sessionId), request)
+  }
+  async readContextPath(request: SessionContextPathRequest) {
+    return readIndexedDBContextPath(await this.ensureDatabase('read-message-relations', request.sessionId), request)
   }
   async readThreadState(request: SessionThreadStateRequest) {
     return readIndexedDBThreadState(await this.ensureDatabase('read-thread', request.sessionId), request)

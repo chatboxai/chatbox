@@ -1,5 +1,9 @@
 import type { SessionRowCommit } from '../ports/session-row-store'
+import { rowPathFacts } from '../session/context-path-facts'
 import type {
+  SessionContextPathEntry,
+  SessionContextPathRead,
+  SessionContextPathRequest,
   SessionKnownMessageMetadata,
   SessionMessageMetadataRead,
   SessionMessageMetadataRequest,
@@ -7,7 +11,7 @@ import type {
   SessionMessageRelationsRequest,
   SessionMessageRelationsSelector,
 } from '../ports/session-row-relations'
-import type { MessageRowMetadata } from '../session/session-tree/types'
+import type { MessageRowMetadata, SessionMessageFacts } from '../session/session-tree/types'
 
 export interface SessionRelationReader {
   /** Includes the start row; native readers bound traversal and transport to this page. */
@@ -27,6 +31,11 @@ export interface SessionRelationReader {
     options: { afterDepth?: number; limit: number; paused: true }
   ): Promise<Array<{ row: MessageRowMetadata; depth: number }>>
   messages?(ids: readonly string[]): Promise<MessageRowMetadata[]>
+  /**
+   * The thread's rows by id, shared with the reader's graph for one synchronous walk:
+   * callers copy what they keep and never mutate a row.
+   */
+  rowLookup?(threadId: string): Promise<(id: string) => Omit<MessageRowMetadata, 'selected'> | null>
   message(id: string): Promise<MessageRowMetadata | null>
   children(
     threadId: string,
@@ -56,6 +65,72 @@ export function requireMessageFacts(
 
 export function requireKnownMetadata(row: MessageRowMetadata): row is SessionKnownMessageMetadata {
   return requireMessageFacts(row) && typeof row.selected === 'boolean'
+}
+
+type ContextPathRow = Omit<MessageRowMetadata, 'selected'> & { facts: SessionMessageFacts }
+
+function contextPathEntry(row: ContextPathRow): SessionContextPathEntry {
+  const { facts } = row
+  return {
+    messageId: row.messageId,
+    kind: row.kind,
+    status: row.status,
+    facts: {
+      role: facts.role,
+      contextEligible: facts.contextEligible,
+      isForkMarker: facts.isForkMarker,
+      steered: facts.steered,
+      finishReason: facts.finishReason,
+      hasError: facts.hasError,
+      hasToolCall: facts.hasToolCall,
+      promptCacheChars: facts.promptCacheChars,
+    },
+  }
+}
+
+/**
+ * Walks a whole causal path inside one read, copying only the facts context
+ * planning needs. Anything a relation page would reject (a missing, foreign,
+ * repeated or factless row) makes the path unavailable, so callers take the
+ * paged walk and report the same error it does.
+ */
+export async function readContextPath(
+  request: SessionContextPathRequest,
+  commit: SessionRowCommit,
+  reader: SessionRelationReader
+): Promise<SessionContextPathRead> {
+  const unavailable = { ...commit, status: 'unavailable' as const }
+  if (!reader.rowLookup || commit.record.rowFormatVersion !== 3) return unavailable
+  if (!request.sessionId || !request.threadId || !request.messageId) return unavailable
+  try {
+    const lookup = await reader.rowLookup(request.threadId)
+    const reverse: ContextPathRow[] = []
+    const seen = new Set<string>()
+    for (let id: string | null = request.messageId; id !== null; ) {
+      const row = lookup(id)
+      if (
+        !row ||
+        row.messageId !== id ||
+        row.sessionId !== request.sessionId ||
+        row.threadId !== request.threadId ||
+        seen.has(id) ||
+        !requireMessageFacts(row)
+      )
+        return unavailable
+      seen.add(id)
+      reverse.push(row)
+      id = row.parentMessageId
+    }
+    const path = reverse.reverse()
+    return {
+      ...commit,
+      status: 'ready',
+      entries: path.map(contextPathEntry),
+      beforeTarget: rowPathFacts(path, request.excludeLeaf),
+    }
+  } catch {
+    return unavailable
+  }
 }
 
 export async function readMetadataSelection(

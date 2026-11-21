@@ -3,6 +3,7 @@ import { loadTreeLinks } from './session-row-idb-links'
 import { threadLinksRelationReader } from '@chatbox/core/persistence'
 import { MESSAGE_TREE, readTreeMessage, decodeTreeMetadata, type StoredTreeMetadata } from './session-row-idb-tree'
 import {
+  readContextPath,
   readMetadataSelection,
   readRelationsPage,
   readBranchPreviewFromMetadata,
@@ -13,6 +14,7 @@ import {
 import type { SessionBranchPreviewRequest } from '@chatbox/core/ports'
 import {
   SessionRowConflictError,
+  type SessionContextPathRequest,
   type SessionMessageMetadataRequest,
   type SessionMessageRelationsRequest,
   type SessionThreadStateRequest,
@@ -57,6 +59,11 @@ export function readIndexedDBMetadata(db: IDBDatabase, request: SessionMessageMe
 export function readIndexedDBRelations(db: IDBDatabase, request: SessionMessageRelationsRequest) {
   return withCommit(db, request, (tx, commit) =>
     readRelationsPage(request, commit, idbRelationReader(tx, request.sessionId, commit.revision))
+  )
+}
+export function readIndexedDBContextPath(db: IDBDatabase, request: SessionContextPathRequest) {
+  return withCommit(db, request, (tx, commit) =>
+    readContextPath(request, commit, idbRelationReader(tx, request.sessionId, commit.revision))
   )
 }
 export function readIndexedDBThreadState(db: IDBDatabase, request: SessionThreadStateRequest) {

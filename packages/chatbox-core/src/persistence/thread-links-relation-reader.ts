@@ -8,6 +8,18 @@ export interface ThreadLinksReadSource {
   loadThreadLinks(id: string): Promise<ThreadLinks>
 }
 
+/**
+ * Graph rows are plain data shared with the cached graph, so each read returns a deep copy.
+ * Path reads copy every ancestor of a long thread on each send, which keeps this a plain field copy.
+ */
+function copyPlainData<T>(value: T): T {
+  if (value === null || typeof value !== 'object') return value
+  if (Array.isArray(value)) return value.map((item) => copyPlainData(item)) as T
+  const copy: Record<string, unknown> = {}
+  for (const key of Object.keys(value)) copy[key] = copyPlainData((value as Record<string, unknown>)[key])
+  return copy as T
+}
+
 /** Each operation shares one graph and one active-path membership set per thread. */
 export function threadLinksRelationReader(source: ThreadLinksReadSource): SessionRelationReader {
   const loaded = new Map<string, Promise<{ graph: ThreadLinks; root: string | null; selected: ReadonlySet<string> }>>()
@@ -23,7 +35,7 @@ export function threadLinksRelationReader(source: ThreadLinksReadSource): Sessio
     return pending
   }
   async function known(row: ThreadLink): Promise<MessageRowMetadata> {
-    return structuredClone({ ...row, selected: (await thread(row.threadId)).selected.has(row.messageId) })
+    return copyPlainData({ ...row, selected: (await thread(row.threadId)).selected.has(row.messageId) })
   }
   return {
     message: async (id) => {
@@ -48,6 +60,10 @@ export function threadLinksRelationReader(source: ThreadLinksReadSource): Sessio
         id = direction === 'ancestors' ? row.parentMessageId : row.activeChildId
       }
       return result
+    },
+    rowLookup: async (threadId) => {
+      const { graph } = await thread(threadId)
+      return (id) => graph.get(id)
     },
     children: async (threadId, selector, limit) => {
       const { graph } = await thread(threadId)

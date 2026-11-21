@@ -1,6 +1,7 @@
 import { v4 as uuid } from 'uuid'
 import type { SessionBranchMessagesRequest, SessionBranchPreviewRequest } from '../ports/session-branch-source'
 import type {
+  SessionContextPathRequest,
   SessionMessageMetadataRequest,
   SessionMessageRelationsRequest,
   SessionThreadStateRequest,
@@ -47,7 +48,12 @@ import {
 } from './session-branch-preview'
 import { readBranchMessagesPage, validateBranchMessagesRequest } from './session-branch-reader'
 import { assertSessionReadRevision, validateSessionMessagesRequest } from './session-message-selection'
-import { readMetadataSelection, readRelationsPage, type SessionRelationReader } from './session-row-relations-read'
+import {
+  readContextPath,
+  readMetadataSelection,
+  readRelationsPage,
+  type SessionRelationReader,
+} from './session-row-relations-read'
 import { createTextTokenSource, isValidTextTokenResult } from './session-text-token-sql'
 import { assertSessionThreadPageRevision, validateSessionThreadPageRequest } from './session-thread-page'
 import {
@@ -158,6 +164,10 @@ export class InMemorySessionRowStore implements SessionRowStorePort {
   private relationReader(sessionId: string, state: SessionRowState): SessionRelationReader {
     const index = this.childrenIndex.get(sessionId)
     return {
+      rowLookup: async (threadId) => (id) => {
+        const row = state.messages.get(id)
+        return row && row.threadId === threadId ? row : null
+      },
       path: async (threadId, messageId, direction, limit) => {
         const rows: MessageRowMetadata[] = []
         let id: string | null = messageId
@@ -235,6 +245,13 @@ export class InMemorySessionRowStore implements SessionRowStorePort {
     const state = this.sessions.get(request.sessionId)
     assertSessionReadRevision(request, this.revisions.get(request.sessionId) ?? null)
     return state ? clone(await readRelationsPage(request, state, this.relationReader(request.sessionId, state))) : null
+  }
+  async readContextPath(request: SessionContextPathRequest) {
+    const state = this.sessions.get(request.sessionId)
+    assertSessionReadRevision(request, this.revisions.get(request.sessionId) ?? null)
+    if (!state) return null
+    const commit = { record: state.record, revision: state.revision }
+    return clone(await readContextPath(request, commit, this.relationReader(request.sessionId, state)))
   }
   async readThreadState(request: SessionThreadStateRequest) {
     const state = this.sessions.get(request.sessionId)

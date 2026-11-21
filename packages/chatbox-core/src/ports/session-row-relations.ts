@@ -1,5 +1,8 @@
+import type { SessionContextBeforeTarget } from './session-context-source'
 import type {
+  MessageRowKind,
   MessageRowMetadata,
+  MessageRowStatus,
   SessionMessageFacts,
   SessionThreadSummary,
   ThreadRow,
@@ -77,9 +80,52 @@ export interface SessionThreadSummariesRead extends SessionRowCommit {
   nextCursor: SessionThreadPageCursor | null
 }
 
+export interface SessionContextPathRequest {
+  sessionId: string
+  threadId: string
+  /** The path's leaf; the path runs from the thread root to this message. */
+  messageId: string
+  /** Leave the leaf out of `beforeTarget`, as for a generation target. */
+  excludeLeaf: boolean
+  expectedRevision: number
+}
+
+/** The row facts context selection reads, copied out of the store's graph. */
+export interface SessionContextPathEntry {
+  messageId: string
+  kind: MessageRowKind
+  status: MessageRowStatus
+  facts: Pick<
+    SessionMessageFacts,
+    | 'role'
+    | 'contextEligible'
+    | 'isForkMarker'
+    | 'steered'
+    | 'finishReason'
+    | 'hasError'
+    | 'hasToolCall'
+    | 'promptCacheChars'
+  >
+}
+
+export type SessionContextPathRead =
+  | (SessionRowCommit & {
+      status: 'ready'
+      /** Root first, leaf last. */
+      entries: SessionContextPathEntry[]
+      beforeTarget: SessionContextBeforeTarget
+    })
+  /** The store cannot vouch for the path; callers read it through relation pages instead. */
+  | (SessionRowCommit & { status: 'unavailable' })
+
 export interface SessionRowRelationsPort {
   readMessageMetadata(request: SessionMessageMetadataRequest): Promise<SessionMessageMetadataRead | null>
   readMessageRelationsPage(request: SessionMessageRelationsRequest): Promise<SessionMessageRelationsPage | null>
+  /**
+   * One read of a whole causal path for context planning, without materializing its rows.
+   * Stores that keep the thread graph in memory implement it; others leave it out.
+   */
+  readContextPath?(request: SessionContextPathRequest): Promise<SessionContextPathRead | null>
   readThreadState(request: SessionThreadStateRequest): Promise<SessionThreadStateRead | null>
   readThreadSummariesPage(request: SessionThreadPageRequest): Promise<SessionThreadSummariesRead | null>
 }

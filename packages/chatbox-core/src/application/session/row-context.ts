@@ -8,7 +8,11 @@ import type {
   SessionContextRequest,
   SessionContextSource,
 } from '../../ports/session-context-source'
-import type { SessionKnownMessageMetadata, SessionMessageRelationsCursor } from '../../ports/session-row-relations'
+import type {
+  SessionContextPathEntry,
+  SessionKnownMessageMetadata,
+  SessionMessageRelationsCursor,
+} from '../../ports/session-row-relations'
 import { SessionRowConflictError, type SessionRowStorePort } from '../../ports/session-row-store'
 import type {
   SessionTokenPlan,
@@ -18,7 +22,7 @@ import type {
 } from '../../ports/session-token-source'
 import type { SessionHeader, Message } from '../../types'
 import type { SessionRecordV2, ThreadRow } from '../../session/session-tree/types'
-import { SeedAttachmentCollector } from '../../session/context-path-facts'
+import { rowPathFacts } from '../../session/context-path-facts'
 
 export function contextHeader(record: SessionRecordV2, activeThread: ThreadRow): SessionHeader {
   const {
@@ -36,10 +40,10 @@ export function contextHeader(record: SessionRecordV2, activeThread: ThreadRow):
 }
 
 export interface RowContextEntry extends ContextSelectionEntry {
-  row: SessionKnownMessageMetadata
+  row: SessionContextPathEntry
 }
 
-export function contextEntry(row: SessionKnownMessageMetadata): RowContextEntry {
+export function contextEntry(row: SessionContextPathEntry): RowContextEntry {
   return {
     id: row.messageId,
     role: row.facts.role,
@@ -51,6 +55,51 @@ export function contextEntry(row: SessionKnownMessageMetadata): RowContextEntry 
     error: row.facts.hasError ? 'Message failed' : undefined,
     row,
   }
+}
+
+/**
+ * The causal path from the thread root to `leafId` with its facts. Stores that hold the
+ * thread graph answer in one read without materializing rows; otherwise, or when the store
+ * cannot vouch for the path, it is read and validated through relation pages.
+ */
+async function readContextPath(
+  rows: SessionRowStorePort,
+  request: { sessionId: string; threadId: string; leafId: string | null; excludeLeaf: boolean; revision: number }
+): Promise<{ path: SessionContextPathEntry[]; beforeTarget: SessionContextBeforeTarget }> {
+  const { sessionId, threadId, leafId, excludeLeaf, revision } = request
+  if (leafId && rows.readContextPath) {
+    const projected = await rows.readContextPath({
+      sessionId,
+      threadId,
+      messageId: leafId,
+      excludeLeaf,
+      expectedRevision: revision,
+    })
+    if (projected?.status === 'ready') return { path: projected.entries, beforeTarget: projected.beforeTarget }
+  }
+  const reverse: SessionKnownMessageMetadata[] = []
+  const seen = new Set<string>()
+  let cursor: SessionMessageRelationsCursor | undefined
+  if (leafId)
+    do {
+      const page = await rows.readMessageRelationsPage({
+        sessionId,
+        threadId,
+        selector: { kind: 'ancestors', messageId: leafId },
+        limit: 200,
+        cursor,
+        expectedRevision: revision,
+      })
+      if (!page || page.status !== 'ready') throw new Error('Context path facts are unavailable')
+      for (const row of page.rows) {
+        if (seen.has(row.messageId)) throw new Error('Context path contains a cycle')
+        seen.add(row.messageId)
+        reverse.push(row)
+      }
+      cursor = page.nextCursor ?? undefined
+    } while (cursor)
+  const path = reverse.reverse()
+  return { path, beforeTarget: rowPathFacts(path, excludeLeaf) }
 }
 
 export async function readRowContextPlan(rows: SessionRowStorePort, request: SessionContextRequest) {
@@ -79,50 +128,16 @@ export async function readRowContextPlan(rows: SessionRowStorePort, request: Ses
       : await rows.readThreadState({ sessionId: request.sessionId, expectedRevision: revision })
   if (!active || active.status !== 'ready') throw new Error('Active thread facts are unavailable')
   const leafId = request.targetMessageId ? target!.messageId : state.thread.activeLeafMessageId
-  const reverse: SessionKnownMessageMetadata[] = []
-  const seen = new Set<string>()
-  let cursor: SessionMessageRelationsCursor | undefined
-  if (leafId)
-    do {
-      const page = await rows.readMessageRelationsPage({
-        sessionId: request.sessionId,
-        threadId,
-        selector: { kind: 'ancestors', messageId: leafId },
-        limit: 200,
-        cursor,
-        expectedRevision: revision,
-      })
-      if (!page || page.status !== 'ready') throw new Error('Context path facts are unavailable')
-      for (const row of page.rows) {
-        if (seen.has(row.messageId)) throw new Error('Context path contains a cycle')
-        seen.add(row.messageId)
-        reverse.push(row)
-      }
-      cursor = page.nextCursor ?? undefined
-    } while (cursor)
-  const path = reverse.reverse()
+  const { path, beforeTarget } = await readContextPath(rows, {
+    sessionId: request.sessionId,
+    threadId,
+    leafId,
+    excludeLeaf: Boolean(request.targetMessageId),
+    revision,
+  })
   if (path.length && path[0].messageId !== state.thread.rootMessageId)
     throw new Error('Context path does not reach its thread root')
   const before = request.targetMessageId ? path.slice(0, -1) : path
-  const beforeTarget: SessionContextBeforeTarget = {
-    firstMessageTimestamp: path[0]?.facts.timestamp,
-    userMessageCount: 0,
-    hasAssistantMessage: false,
-    hasLegacyCommandHistory: false,
-    sandboxSeedAttachments: [],
-    fileResourceKeys: [],
-  }
-  const seeds = new SeedAttachmentCollector(beforeTarget.sandboxSeedAttachments)
-  for (const row of before) {
-    if (row.facts.role === 'user') {
-      beforeTarget.userMessageCount++
-      beforeTarget.lastUserMessageId = row.messageId
-    }
-    beforeTarget.hasAssistantMessage ||= row.facts.role === 'assistant'
-    beforeTarget.hasLegacyCommandHistory ||= row.facts.hasLegacyCommand
-    seeds.add(row.facts.seedAttachments ?? [])
-    beforeTarget.fileResourceKeys.push(...(row.facts.fileResourceKeys ?? []))
-  }
   const candidate = request.targetMessageId && !request.includeTarget ? before : path
   const final = await rows.readCommit(request.sessionId)
   if (final?.revision !== revision)

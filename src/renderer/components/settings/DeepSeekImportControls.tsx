@@ -28,6 +28,8 @@ import { SettingRow, SettingsSection } from './SettingsLayout'
 
 export function DeepSeekImportControls() {
   const { t } = useTranslation()
+  // The DeepSeek export bucket sends no CORS headers, so only native hosts can download its links.
+  const linkImport = platform.type !== 'web'
   const [opened, setOpened] = useState(false)
   const [url, setUrl] = useState('')
   const [preview, setPreview] = useState<{ file: File; count: number }>()
@@ -160,7 +162,9 @@ export function DeepSeekImportControls() {
       <SettingsSection title={t('Import conversations')}>
         <SettingRow
           label={t('DeepSeek')}
-          description={t('Import a DeepSeek ZIP file or paste its download link.')}
+          description={
+            linkImport ? t('Import a DeepSeek ZIP file or paste its download link.') : t('Import a DeepSeek ZIP file.')
+          }
           control={
             <Button
               variant="default"
@@ -425,29 +429,33 @@ export function DeepSeekImportControls() {
                   ) : null}
                 </div>
               </section>
-              <div className={classes.separator} aria-hidden>
-                {t('or')}
-              </div>
-              <div className={classes.linkRow}>
-                <TextInput
-                  className={classes.linkField}
-                  label={t('Download link')}
-                  type="url"
-                  autoComplete="off"
-                  value={url}
-                  placeholder="https://…"
-                  leftSection={<IconLink size={16} aria-hidden />}
-                  onChange={(event) => setUrl(event.currentTarget.value)}
-                  disabled={reading}
-                />
-                <Button
-                  variant={url.trim() ? 'filled' : 'default'}
-                  disabled={!url.trim() || reading}
-                  onClick={() => void start(url.trim())}
-                >
-                  {t('Download and import')}
-                </Button>
-              </div>
+              {linkImport ? (
+                <>
+                  <div className={classes.separator} aria-hidden>
+                    {t('or')}
+                  </div>
+                  <div className={classes.linkRow}>
+                    <TextInput
+                      className={classes.linkField}
+                      label={t('Download link')}
+                      type="url"
+                      autoComplete="off"
+                      value={url}
+                      placeholder="https://…"
+                      leftSection={<IconLink size={16} aria-hidden />}
+                      onChange={(event) => setUrl(event.currentTarget.value)}
+                      disabled={reading}
+                    />
+                    <Button
+                      variant={url.trim() ? 'filled' : 'default'}
+                      disabled={!url.trim() || reading}
+                      onClick={() => void start(url.trim())}
+                    >
+                      {t('Download and import')}
+                    </Button>
+                  </div>
+                </>
+              ) : null}
               <div className={classes.destination}>
                 <div className={classes.sectionTitle}>
                   <IconFolder size={16} aria-hidden />

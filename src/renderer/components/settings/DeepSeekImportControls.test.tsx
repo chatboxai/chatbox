@@ -269,6 +269,16 @@ it('keeps selections across review pages and waits for archiving before navigati
   await waitFor(() => expect(mocks.switchSession).toHaveBeenCalledExactlyOnceWith('chat-1'))
 })
 
+it('offers only ZIP selection on the web, where the export host blocks cross-origin downloads', async () => {
+  mocks.platform.type = 'web'
+  await show()
+  expect(screen.getByText('Import a DeepSeek ZIP file.')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Select ZIP file' })).toBeTruthy()
+  expect(screen.queryByLabelText('Download link')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Download and import' })).toBeNull()
+  expect(screen.queryByText('or')).toBeNull()
+})
+
 it('shows foreground guidance only in the mobile app', async () => {
   mocks.platform.type = 'mobile'
   await show()

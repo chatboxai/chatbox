@@ -147,7 +147,15 @@ describe('row context and independent token pages', () => {
     const ids = read.mock.calls.flatMap(([request]) => request.messageIds)
     expect(new Set(ids)).toEqual(new Set([...expected.map((message) => message.id), 'm1600']))
     expect(ids.length).toBeLessThanOrEqual(23)
-    expect(source?.pathMessageIds).toHaveLength(1600)
+    // The bounded read leaves the path identities out; a compaction fence asks for them.
+    expect(source?.pathMessageIds).toBeUndefined()
+    const fenced = await readRowContextSource(f.store, {
+      sessionId: 's',
+      targetMessageId: 'm1600',
+      maxContextMessageCount: 20,
+      includePathMessageIds: true,
+    })
+    expect(fenced?.pathMessageIds).toHaveLength(1600)
     expect(source?.beforeTarget.userMessageCount).toBe(compact ? 799 : 800)
   })
 

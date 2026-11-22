@@ -129,6 +129,11 @@ export interface SessionRowRepositoryPort
     sessionId: string,
     signal?: AbortSignal
   ): AsyncIterable<import('../resources').ResourceReference>
+  /** The resource library shared by every thread and branch of the session. */
+  readSessionResourceLibrary?(
+    sessionId: string,
+    signal?: AbortSignal
+  ): Promise<import('../session/resource-library').SessionResourceLibraryView | null>
   readSessionGeneratingMessageIds(sessionId: string): Promise<string[]>
   readSessionGenerationControl(request: SessionGenerationControlRequest): Promise<SessionGenerationControl | null>
   readSessionNamingMessages(request: {

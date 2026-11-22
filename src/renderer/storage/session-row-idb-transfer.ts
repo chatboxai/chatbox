@@ -1,3 +1,4 @@
+import { invalidateIndexedDBResources } from './session-row-idb-resources'
 import { MESSAGE_TREE } from './session-row-idb-tree'
 import {
   type SessionRowCommit,
@@ -298,6 +299,7 @@ export async function stageIndexedDBRows(
                 }
               })
               await requestValue(tx.objectStore(THREADS).put(revisionHead(sessionId, commit)))
+              invalidateIndexedDBResources(tx, sessionId)
               await requestValue(tx.objectStore(ROW_TRANSFER_STAGE).delete(sessionRange(stageId)))
             },
             [...ROW_STORES, ROW_TRANSFER_STAGE]

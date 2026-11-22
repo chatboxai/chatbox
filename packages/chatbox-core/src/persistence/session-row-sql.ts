@@ -1,5 +1,6 @@
 import type { SessionBranchMessagesRequest, SessionBranchPreviewRequest } from '../ports/session-branch-source'
 import type {
+  SessionContextWindowRequest,
   SessionMessageMetadataRequest,
   SessionMessageRelationsRequest,
   SessionThreadStateRequest,
@@ -28,6 +29,7 @@ import {
   validateTokenCacheRequest,
 } from '../ports/session-token-cache'
 import type { SessionThreadRequest, SessionTranscriptRequest } from '../ports/session-transcript-source'
+import type { SessionResourceLibraryCommit } from '../session/resource-library'
 import type {
   MessageRow,
   MessageRowKind,
@@ -47,7 +49,7 @@ import { createSqlImportWriter, disposeSqlImportRows } from './session-row-impor
 import { applySqlLocalMutation } from './session-row-local-sql'
 import { queryRowMetadata, sqlMetadataStringBytes } from './session-row-metadata-sql'
 import { parseRowExtra, rowExtra, SESSION_ROW_PROJECTION_SCHEMA_SQL } from './session-row-projection-sql'
-import { readMetadataSelection, readRelationsPage } from './session-row-relations-read'
+import { readContextWindow, readMetadataSelection, readRelationsPage } from './session-row-relations-read'
 import { loadSqlThreadLinks, sqlRelationReader } from './session-row-relations-sql'
 import { createSqlRowWriter } from './session-row-transfer-sql'
 import {
@@ -82,6 +84,8 @@ export interface SessionRowSqlStatement {
     | 'upsert-thread'
     | 'upsert-message'
     | 'delete-stale-text-tokens'
+    /** Clears the session resource library's verified marker in the publishing transaction. */
+    | 'invalidate-resource-library'
 }
 
 export interface SessionRowSqlBatchOptions {
@@ -662,7 +666,8 @@ export class SqlSessionRowStore implements SessionRowStorePort {
               SESSION_TEXT_TOKEN_SCHEMA_SQL +
               SESSION_TRANSCRIPT_SCHEMA_SQL +
               SESSION_TOKEN_CACHE_SQL +
-              SESSION_ROW_PROJECTION_SCHEMA_SQL
+              SESSION_ROW_PROJECTION_SCHEMA_SQL +
+              SESSION_RESOURCE_LIBRARY_SCHEMA_SQL
           )
         )
         .catch((error: unknown) => {
@@ -715,6 +720,26 @@ export class SqlSessionRowStore implements SessionRowStorePort {
               )
             )
           ),
+        this.boundedReads
+      )
+    )
+  }
+
+  async readContextWindow(request: SessionContextWindowRequest) {
+    return this.run('read-message-relations', request.sessionId, () =>
+      withSqlTranscriptCommit(
+        this.database,
+        { sessionId: request.sessionId, expectedRevision: request.expectedRevision },
+        () => this.readRevision(request.sessionId),
+        (commit) =>
+          readContextWindow(request, commit, {
+            pathIndex: async (threadId, root) =>
+              (
+                await this.linksCache.get(request.sessionId, threadId, commit.revision, () =>
+                  loadSqlThreadLinks(this.database, request.sessionId, threadId, this.boundedReads)
+                )
+              ).pathIndex(root),
+          }),
         this.boundedReads
       )
     )
@@ -1189,6 +1214,16 @@ export class SqlSessionRowStore implements SessionRowStorePort {
     )
   }
 
+  async readResourceLibrary(sessionId: string) {
+    await this.initialize()
+    return readSqlResourceLibrary(this.database, sessionId, this.boundedReads)
+  }
+
+  async commitResourceLibrary(commit: SessionResourceLibraryCommit): Promise<boolean> {
+    await this.initialize()
+    return commitSqlResourceLibrary(this.database, commit, this.createRowId)
+  }
+
   async readTextTokenResults(sources: readonly SessionTextTokenSource[]): Promise<SessionTextTokenResult[]> {
     await this.initialize()
     return new SessionTextTokenSqlCache(this.database, this.boundedReads).read(sources)
@@ -1271,6 +1306,8 @@ export class SqlSessionRowStore implements SessionRowStorePort {
           { kind: 'delete-session-threads', sql: DELETE_SESSION_THREADS_SQL, params: [sessionId] },
           { kind: 'delete-session-messages', sql: DELETE_SESSION_MESSAGES_SQL, params: [sessionId] },
           textTokenCleanupStatement(sessionId),
+          // The library belongs to the session and is removed with it.
+          ...deleteResourceLibraryStatements(sessionId),
         ],
         { sessionId, mode: 'delete', expectedRevision }
       )
@@ -1314,6 +1351,8 @@ export class SqlSessionRowStore implements SessionRowStorePort {
       validateCommit(rows.sessionId, rows.threads, commit)
       yield { kind: 'delete-session-threads', sql: DELETE_SESSION_THREADS_SQL, params: [rows.sessionId] }
       yield { kind: 'delete-session-messages', sql: DELETE_SESSION_MESSAGES_SQL, params: [rows.sessionId] }
+      // A replacement keeps registered resources but must be verified again against its rows.
+      yield { kind: 'invalidate-resource-library', ...invalidateResourceLibraryStatement(rows.sessionId) }
       for (const thread of rows.threads) {
         validateThreadRow(thread, rows.sessionId)
         yield threadStatement(thread, commit)

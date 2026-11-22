@@ -2,10 +2,10 @@ import { describe, expect, test, vi } from 'vitest'
 import type { SessionContextRequest } from '../../ports/session-context-source'
 import { InMemorySessionRowStore } from '../../testing/InMemorySessionRowStore'
 import { createRowTokenPlan, readRowContextSource } from './row-context'
-import { contextTree, fullWalkStore, seededRandom } from './row-context-path.test-support'
+import { comparableContextSource, contextTree, fullWalkStore, seededRandom } from './row-context-path.test-support'
 import { readRowPromptCacheDecision } from './row-prompt-cache'
 
-const coverage = { projected: 0, compacted: 0, fullPath: 0, conversationIds: 0 }
+const coverage = { projected: 0, compacted: 0, fullPath: 0, conversationIds: 0, bounded: 0 }
 const CAPS = [undefined, 0, 1, 2, 5, 20, 120, 500, Number.MAX_SAFE_INTEGER]
 
 async function settle<T>(work: Promise<T>): Promise<{ value?: T; error?: string }> {
@@ -68,6 +68,7 @@ describe('context path projection', () => {
   test('falls back to the paged walk when the projection is unavailable', async () => {
     const { store, oracle, tree } = await load(2, { count: 400, compactions: 2, branching: 0.1 })
     const unavailable = Object.assign(Object.create(Object.getPrototypeOf(store)), store) as InMemorySessionRowStore
+    Object.assign(unavailable, { readContextWindow: undefined })
     unavailable.readContextPath = async (request) => {
       const commit = await store.readCommit(request.sessionId)
       return commit && { ...commit, status: 'unavailable' as const }
@@ -152,11 +153,16 @@ describe('context path projection', () => {
       }
       for (const request of contextRequests(seed, tree.ids, tree.thread.activeLeafMessageId)) {
         const actual = await settle(readRowContextSource(store, request))
-        expect(actual).toEqual(await settle(readRowContextSource(oracle, request)))
+        const expected = await settle(readRowContextSource(oracle, request))
+        expect(await comparableContextSource(actual)).toEqual(await comparableContextSource(expected))
+        // Path identities are reported exactly when they are requested.
+        const fenced = await settle(readRowContextSource(store, { ...request, includePathMessageIds: true }))
+        expect(fenced).toEqual(expected)
         if (actual.error) continue
         if (actual.value?.mode === 'compacted') coverage.compacted++
         else coverage.fullPath++
-        if (actual.value?.conversationMessageIds) coverage.conversationIds++
+        if (actual.value?.conversationMessageIds || actual.value?.conversationScope) coverage.conversationIds++
+        if (!actual.value?.pathMessageIds) coverage.bounded++
       }
       for (const result of projected.mock.results)
         if (result.type === 'return' && (await result.value)?.status === 'ready') coverage.projected++
@@ -168,5 +174,6 @@ describe('context path projection', () => {
     expect(coverage.compacted).toBeGreaterThan(100)
     expect(coverage.fullPath).toBeGreaterThan(100)
     expect(coverage.conversationIds).toBeGreaterThan(100)
+    expect(coverage.bounded).toBeGreaterThan(1000)
   })
 })

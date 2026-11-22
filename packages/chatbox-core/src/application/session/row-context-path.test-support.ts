@@ -1,3 +1,4 @@
+import type { SessionContextSource } from '../../ports/session-context-source'
 import type { SessionRowSnapshot } from '../../ports/session-row-store'
 import { addSummaryRow, deriveMessageFacts, emptyThreadSummary } from '../../session/message-facts'
 import type { MessageRow, ThreadRow } from '../../session/session-tree/types'
@@ -204,9 +205,24 @@ export function contextTree(seed: number, options: ContextTreeOptions): ContextT
 export function fullWalkStore<T extends object>(store: T): T {
   return new Proxy(store, {
     get(target, property) {
-      if (property === 'readContextPath') return undefined
+      if (property === 'readContextPath' || property === 'readContextWindow') return undefined
       const value = Reflect.get(target, property, target)
       return typeof value === 'function' ? value.bind(target) : value
     },
   })
+}
+
+/**
+ * A context read as the whole-path read reports it. A bounded read leaves out the path
+ * identities and freezes the conversation scope lazily; everything else must be equal.
+ */
+export async function comparableContextSource<T extends { value?: SessionContextSource | null; error?: string }>(
+  result: T
+) {
+  if (!result.value) return result
+  const { pathMessageIds: _path, conversationMessageIds, conversationScope, ...rest } = result.value
+  const scope = conversationScope
+    ? await conversationScope()
+    : conversationMessageIds && new Set(conversationMessageIds)
+  return { value: { ...rest, scope } }
 }

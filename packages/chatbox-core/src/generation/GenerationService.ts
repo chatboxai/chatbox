@@ -45,6 +45,7 @@ import type { SessionMessagesSource } from '../ports/session-message-source'
 import type { SessionHeader } from '../ports/session-read-model'
 import { type SessionMessagesRequest, SessionRowConflictError } from '../ports/session-row-store'
 import { contextPathFacts } from '../session/context-path-facts'
+import type { SessionResourceLibraryView } from '../session/resource-library'
 import { throwIfAborted } from '../utils/abort'
 import {
   AGENT_MODE_SUGGESTION_PROMPT,
@@ -216,6 +217,8 @@ export interface GenerationPreparationRequest<TContext> {
   messages: Message[]
   targetMessageIndex: number
   history?: SessionContextBeforeTarget
+  /** Session-shared resources, independent of the history path; absent when unavailable. */
+  resources?: SessionResourceLibraryView
   model: ModelInterface
   modelContext: TContext
   attachments: AttachmentContentPort
@@ -525,7 +528,7 @@ export class GenerationService<TContext> {
     let source: SessionContextSource | null
     let session: SessionHeader
     let settings: SessionSettings | null | undefined
-    let conversationScope: ReadonlySet<string> = new Set()
+    let conversationScope: ReadonlySet<string> | (() => Promise<ReadonlySet<string> | null>) = new Set()
     let messages: Message[]
     let targetMessageIndex: number
     let promptTargetMessageIndex: number
@@ -562,8 +565,10 @@ export class GenerationService<TContext> {
         return
       }
       if (this.dependencies.steering && !override) {
-        if (!source.conversationMessageIds) throw new Error('Generation conversation identities are unavailable')
-        conversationScope = new Set(source.conversationMessageIds)
+        // A bounded read freezes the scope lazily; it is only loaded when a steer is requested.
+        if (source.conversationMessageIds) conversationScope = new Set(source.conversationMessageIds)
+        else if (source.conversationScope) conversationScope = source.conversationScope
+        else throw new Error('Generation conversation identities are unavailable')
       }
       session = source.header
       messages =
@@ -755,6 +760,7 @@ export class GenerationService<TContext> {
         messages,
         targetMessageIndex: promptTargetMessageIndex,
         history,
+        resources: source?.resources,
         model,
         modelContext: modelContext.context,
         attachments: this.dependencies.attachments,

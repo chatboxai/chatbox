@@ -8,6 +8,7 @@ import {
   type NodeSessionRowSqlDatabase,
   openNodeSessionRowDatabase,
 } from '../../../../packages/chatbox-core/src/persistence/node-sqlite.test-support'
+import { SESSION_RESOURCE_LIBRARY_SCHEMA_SQL } from '../../../../packages/chatbox-core/src/persistence/session-resource-library-sql'
 import { SESSION_ROW_PROJECTION_SCHEMA_SQL } from '../../../../packages/chatbox-core/src/persistence/session-row-projection-sql'
 import { SESSION_TEXT_TOKEN_SCHEMA_SQL } from '../../../../packages/chatbox-core/src/persistence/session-text-token-sql'
 import { SESSION_TOKEN_CACHE_SQL } from '../../../../packages/chatbox-core/src/persistence/session-token-cache-sql'
@@ -172,7 +173,8 @@ describe('SQLiteSessionRowStore', () => {
         SESSION_TEXT_TOKEN_SCHEMA_SQL +
         SESSION_TRANSCRIPT_SCHEMA_SQL +
         SESSION_TOKEN_CACHE_SQL +
-        SESSION_ROW_PROJECTION_SCHEMA_SQL
+        SESSION_ROW_PROJECTION_SCHEMA_SQL +
+        SESSION_RESOURCE_LIBRARY_SCHEMA_SQL
       )
         .replace(/\s+/g, ' ')
         .trim()
@@ -528,6 +530,9 @@ describe('SQLiteSessionRowStore', () => {
       'DELETE FROM session_threads WHERE session_id = ?',
       'DELETE FROM session_messages WHERE session_id = ?',
       expect.stringContaining('DELETE FROM session_text_tokens'),
+      // The session resource library is removed in the same transaction.
+      'DELETE FROM session_resources WHERE session_id=?',
+      'DELETE FROM session_resource_library_state WHERE session_id=?',
       expect.stringContaining('INSERT OR REPLACE INTO session_row_delete_receipts'),
     ])
   })

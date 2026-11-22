@@ -39,6 +39,7 @@
     "./session/message-swipe": "./src/session/message-swipe.ts",
     "./session/message-success": "./src/session/message-success.ts",
     "./session/session-tree": "./src/session/session-tree/index.ts",
+    "./session/resource-library": "./src/session/resource-library.ts",
     "./testing": "./src/testing/index.ts",
     "./testing/generation-stream": "./src/testing/generation-stream.ts",
     "./utils/chat-export": "./src/utils/chat-export.ts",

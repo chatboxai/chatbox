@@ -523,13 +523,14 @@ function createHarness(options: { coordination?: Partial<GenerationCoordinationP
   }
 }
 
-async function boundedHarness() {
+async function boundedHarness(prepare?: (session: ReturnType<typeof contextSession>) => void) {
   const harness = createHarness()
   const complete = contextSession(100)
   complete.id = 'session-1'
   const target = complete.messages.at(-1)
   if (!target) throw new Error('Missing target')
   target.id = 'assistant-1'
+  prepare?.(complete)
   Object.assign(harness.session, complete)
   const repository = new InMemorySessionRepository()
   await repository.seedSession(complete)
@@ -824,6 +825,20 @@ describe('generation context sources', () => {
     expect(harness.persisted[0].message.timestamp).toBe(42)
   })
 
+  it('passes the session resource library to preparation independently of the history path', async () => {
+    const harness = await boundedHarness((session) => {
+      session.messages[1].files = [{ id: 'early', name: 'early.csv', fileType: 'text/csv', storageKey: 'file:early' }]
+    })
+    await harness.service.orchestrate('session-1', targetMessage())
+
+    const library = await harness.repository.readSessionResourceLibrary('session-1')
+    expect(library?.fileResourceKeys).toContain('file:early')
+    expect(harness.preparedRequests[0].resources?.fileResourceKeys).toEqual(library?.fileResourceKeys)
+    expect(harness.preparedRequests[0].resources?.sandboxSeedAttachments).toEqual([
+      expect.objectContaining({ name: 'early.csv', storageKey: 'file:early' }),
+    ])
+  })
+
   it('includes the real append target in prompt facts', async () => {
     const harness = await boundedHarness()
     const expectedHistory = contextPathFacts(harness.session.messages)
@@ -857,7 +872,7 @@ describe('generation context sources', () => {
     const initialIds = harness.session.messages.map((message) => message.id)
     await harness.service.orchestrate('session-1', targetMessage())
     harness.session.messages.splice(2, 1)
-    expect(harness.steeringRegister.mock.calls[0][1]).toEqual(new Set(initialIds))
+    expect(await registeredScope(harness)).toEqual(new Set(initialIds))
     expect(harness.readSnapshot).not.toHaveBeenCalled()
     const requested = new Set(bodies.mock.calls.flatMap(([request]) => request.messageIds))
     expect(requested.size).toBeLessThanOrEqual(5)
@@ -869,9 +884,7 @@ describe('generation context sources', () => {
     const messages = snapshot.rows.messages.map((row) => ({ ...row, siblingOrder: row.siblingOrder * 2 }))
     await harness.rows.writeRows({ ...snapshot, revision: 2, rows: { ...snapshot.rows, messages } }, 1)
     await harness.service.orchestrate('session-1', targetMessage())
-    expect(harness.steeringRegister.mock.calls[0][1]).toEqual(
-      new Set(harness.session.messages.map((message) => message.id))
-    )
+    expect(await registeredScope(harness)).toEqual(new Set(harness.session.messages.map((message) => message.id)))
     expect(harness.readSnapshot).not.toHaveBeenCalled()
   })
 
@@ -888,12 +901,18 @@ describe('generation context sources', () => {
       },
     })
     await harness.service.orchestrate('session-1', targetMessage())
-    const ids = harness.steeringRegister.mock.calls[0][1] as ReadonlySet<string>
+    const ids = (await registeredScope(harness))!
     expect(ids.has('assistant-1')).toBe(true)
     expect(ids.has('private-other-branch')).toBe(false)
     expect(harness.readSnapshot).not.toHaveBeenCalled()
   })
 })
+
+/** The registered steering scope; bounded reads register it as a lazy loader. */
+async function registeredScope(harness: Pick<Harness, 'steeringRegister'>): Promise<ReadonlySet<string> | null> {
+  const scope = harness.steeringRegister.mock.calls[0][1]
+  return typeof scope === 'function' ? scope() : scope
+}
 
 function lastPersisted(harness: Harness): Message {
   const entry = harness.persisted.at(-1)
@@ -1545,7 +1564,8 @@ describe('GenerationService', () => {
 
     // The conversation gate covers every message of this generation's own
     // conversation; mid-run continuations are admitted separately.
-    expect(harness.steeringRegister).toHaveBeenCalledWith('session-1', new Set(['user-1', 'assistant-1']))
+    expect(harness.steeringRegister.mock.calls[0][0]).toBe('session-1')
+    expect(await registeredScope(harness)).toEqual(new Set(['user-1', 'assistant-1']))
     expect(stepResults).toEqual([
       { activeTools: ['tool_a'], messages: [{ role: 'user', content: 'Hello' }] },
       { activeTools: ['tool_a'], messages: [{ role: 'user', content: 'steered' }] },

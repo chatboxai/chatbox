@@ -12,6 +12,9 @@ import type {
   SessionMessageRelationsSelector,
 } from '../ports/session-row-relations'
 import type { MessageRowMetadata, SessionMessageFacts } from '../session/session-tree/types'
+import type { ContextPathIndex } from '../session/context-path-index'
+import { selectContextWindow } from '../session/context-window'
+import type { SessionContextWindowRead, SessionContextWindowRequest } from '../ports/session-row-relations'
 
 export interface SessionRelationReader {
   /** Includes the start row; native readers bound traversal and transport to this page. */
@@ -36,6 +39,8 @@ export interface SessionRelationReader {
    * callers copy what they keep and never mutate a row.
    */
   rowLookup?(threadId: string): Promise<(id: string) => Omit<MessageRowMetadata, 'selected'> | null>
+  /** The selected-path index of a thread's resident graph, or null when the graph cannot provide one. */
+  pathIndex?(threadId: string, rootMessageId: string | null): Promise<ContextPathIndex | null>
   message(id: string): Promise<MessageRowMetadata | null>
   children(
     threadId: string,
@@ -130,6 +135,53 @@ export async function readContextPath(
     }
   } catch {
     return unavailable
+  }
+}
+
+/**
+ * A bounded context read from the thread's selected-path index. The index must describe the
+ * thread row the caller read at the same revision (root and active leaf); anything else, and
+ * every case the bounded selector does not cover, answers `unavailable`.
+ */
+export async function readContextWindow(
+  request: SessionContextWindowRequest,
+  commit: SessionRowCommit,
+  reader: Pick<SessionRelationReader, 'pathIndex'>
+): Promise<SessionContextWindowRead> {
+  const unavailable = (reason: string) => ({ ...commit, status: 'unavailable' as const, reason })
+  if (!reader.pathIndex || commit.record.rowFormatVersion !== 3) return unavailable('no-index')
+  if (!request.sessionId || !request.threadId || !request.leafId) return unavailable('invalid-request')
+  let index: ContextPathIndex | null
+  try {
+    index = await reader.pathIndex(request.threadId, request.rootMessageId)
+  } catch {
+    return unavailable('no-index')
+  }
+  if (
+    !index ||
+    index.rootMessageId !== request.rootMessageId ||
+    (index.length ? index.rowAt(index.length - 1).messageId : null) !== request.activeLeafMessageId
+  )
+    return unavailable('index-mismatch')
+  const outcome = selectContextWindow(index, request)
+  if (outcome.status !== 'ready') return unavailable(outcome.reason)
+  const { selection } = outcome
+  const entry = (depth: number) => {
+    const row = index.rowAt(depth)
+    return contextPathEntry(row as ContextPathRow)
+  }
+  return {
+    ...commit,
+    status: 'ready',
+    window: {
+      selected: selection.selected.map(entry),
+      candidates: selection.candidates.map(entry),
+      ...(selection.point ? { compactionPoint: { ...selection.point } } : {}),
+      canManualCompact: selection.canManualCompact,
+      beforeTarget: selection.beforeTarget,
+      scope: { length: index.length, fingerprint: index.fingerprint() },
+      rowsRead: selection.rowsRead,
+    },
   }
 }
 

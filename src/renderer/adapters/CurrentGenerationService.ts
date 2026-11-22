@@ -7,6 +7,7 @@ import {
   withSessionGenerationLock,
 } from '@chatbox/core/generation'
 import type { LoggerPort, SessionContextSource } from '@chatbox/core/ports'
+import { mergeResourceKeys, mergeSeedAttachments } from '@chatbox/core/session/resource-library'
 import { buildContext } from '@shared/context'
 import { workModelDisclosure } from '@shared/mobile-work/model-disclosure'
 import type { Message, SessionPromptContextSnapshot, SessionSettings } from '@shared/types'
@@ -183,7 +184,10 @@ async function buildToolsForPausedToolCall(
       ? {
           sessionId: session.id,
           provider: sandboxProvider,
-          files: source.beforeTarget.sandboxSeedAttachments,
+          files: mergeSeedAttachments(
+            source.resources?.sandboxSeedAttachments,
+            source.beforeTarget.sandboxSeedAttachments
+          ),
         }
       : undefined
 
@@ -193,7 +197,7 @@ async function buildToolsForPausedToolCall(
     knowledgeBase,
     messages: promptMessages,
     fileMessages: messagesForPrompt,
-    fileResourceKeys: source.beforeTarget.fileResourceKeys,
+    fileResourceKeys: mergeResourceKeys(source.resources?.fileResourceKeys, source.beforeTarget.fileResourceKeys),
     agentMode: effectiveAgentMode,
     sessionSettings: settings,
     codeExecution,
@@ -271,6 +275,7 @@ const dependencies: GenerationServiceDependencies<ModelDependencies> = {
         messages: request.messages,
         targetMsgIx: request.targetMessageIndex,
         history: request.history,
+        resources: request.resources,
         fileResourceKeys: request.history?.fileResourceKeys,
         model: request.model,
         dependencies: request.modelContext,

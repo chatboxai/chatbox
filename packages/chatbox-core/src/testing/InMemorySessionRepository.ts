@@ -35,6 +35,7 @@ export class InMemorySessionRepository implements SessionRepositoryPort {
   readonly readSessionNamingMessages = this.data.readSessionNamingMessages.bind(this.data)
   readonly getSessionHeader = this.data.getSessionHeader.bind(this.data)
   readonly iterateSessionResourceReferences = this.data.iterateSessionResourceReferences.bind(this.data)
+  readonly readSessionResourceLibrary = this.data.readSessionResourceLibrary.bind(this.data)
   readonly iterateSessionAttachmentFacts = this.data.iterateSessionAttachmentFacts.bind(this.data)
   readonly readSessionGeneratingMessageIds = this.data.readSessionGeneratingMessageIds.bind(this.data)
   readonly readSessionGenerationControl = this.data.readSessionGenerationControl.bind(this.data)

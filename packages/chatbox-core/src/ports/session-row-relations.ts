@@ -1,4 +1,6 @@
 import type { SessionContextBeforeTarget } from './session-context-source'
+import type { ContextWindowRequest } from '../session/context-window'
+import type { CompactionPoint } from '../types/session'
 import type {
   MessageRowKind,
   MessageRowMetadata,
@@ -118,6 +120,36 @@ export type SessionContextPathRead =
   /** The store cannot vouch for the path; callers read it through relation pages instead. */
   | (SessionRowCommit & { status: 'unavailable' })
 
+export interface SessionContextWindowRequest extends ContextWindowRequest {
+  sessionId: string
+  threadId: string
+  expectedRevision: number
+  /** The thread row read at `expectedRevision`; the store's selected path must match it. */
+  rootMessageId: string | null
+  activeLeafMessageId: string | null
+}
+
+/** A bounded context read: the selected window of a selected path, without its other rows. */
+export interface SessionContextWindow {
+  /** Selected entries in selection order; the reserved current input is left out. */
+  selected: SessionContextPathEntry[]
+  /** Candidate entries in path order, with the applied point's boundary while its summary is kept. */
+  candidates: SessionContextPathEntry[]
+  compactionPoint?: CompactionPoint
+  canManualCompact: boolean
+  /** Light path facts; seeds and resource keys only when `pathResources` was requested. */
+  beforeTarget: SessionContextBeforeTarget
+  /** Length and fingerprint of the whole selected path, which freeze a generation's conversation scope. */
+  scope: { length: number; fingerprint: string }
+  /** Path rows the store visited for this read. */
+  rowsRead: number
+}
+
+export type SessionContextWindowRead =
+  | (SessionRowCommit & { status: 'ready'; window: SessionContextWindow })
+  /** The bounded read does not apply (or the store cannot vouch for it); callers read the whole path. */
+  | (SessionRowCommit & { status: 'unavailable'; reason: string })
+
 export interface SessionRowRelationsPort {
   readMessageMetadata(request: SessionMessageMetadataRequest): Promise<SessionMessageMetadataRead | null>
   readMessageRelationsPage(request: SessionMessageRelationsRequest): Promise<SessionMessageRelationsPage | null>
@@ -126,6 +158,12 @@ export interface SessionRowRelationsPort {
    * Stores that keep the thread graph in memory implement it; others leave it out.
    */
   readContextPath?(request: SessionContextPathRequest): Promise<SessionContextPathRead | null>
+  /**
+   * The context window of a target on the thread's selected path, read from a selected-path
+   * index of the store's resident graph instead of the whole path. Optional; stores without
+   * it, and every `unavailable` answer, make callers take the whole-path read.
+   */
+  readContextWindow?(request: SessionContextWindowRequest): Promise<SessionContextWindowRead | null>
   readThreadState(request: SessionThreadStateRequest): Promise<SessionThreadStateRead | null>
   readThreadSummariesPage(request: SessionThreadPageRequest): Promise<SessionThreadSummariesRead | null>
 }

@@ -309,6 +309,56 @@ describe('prepareAgentGenerationHarness', () => {
     }
   })
 
+  test('seeds and exposes the session library alongside the path facts', async () => {
+    const buildTools = vi.spyOn(toolsBuilder, 'buildToolsForSession')
+    const pathSeed = { id: 'path-file', name: 'path.csv', storageKey: 'parsed-path' }
+    const branchSeed = { id: 'branch-file', name: 'branch.csv', storageKey: 'parsed-branch' }
+    const messages: Message[] = [
+      { id: 'question', role: 'user', contentParts: [{ type: 'text', text: 'Compare both uploads.' }] },
+    ]
+    try {
+      await prepareAgentGenerationHarness({
+        session: { id: 'session-1', name: 'Session', type: 'chat' },
+        settings: { provider: ModelProviderEnum.ChatboxAI, modelId: 'test-model' } as SessionSettings,
+        globalSettings: {} as Settings,
+        configs: { uuid: 'config-1' } as Config,
+        messages,
+        targetMsgIx: messages.length,
+        history: {
+          userMessageCount: 1,
+          hasAssistantMessage: false,
+          hasLegacyCommandHistory: false,
+          fileResourceKeys: ['parsed-path'],
+          sandboxSeedAttachments: [pathSeed],
+        },
+        fileResourceKeys: ['parsed-path'],
+        resources: {
+          sessionId: 'session-1',
+          revision: 3,
+          entries: [],
+          // The library already holds the path file and also another branch's upload.
+          sandboxSeedAttachments: [pathSeed, branchSeed],
+          fileResourceKeys: ['parsed-path', 'parsed-branch', 'tool-result:archived-thread'],
+          imageStorageKeys: [],
+        },
+        model: createMockModel(),
+        dependencies: createModelDependencies(),
+        webBrowsing: false,
+        agentModeValue: 'on',
+        agentModeLocked: true,
+        agentModeSupported: true,
+        signal: new AbortController().signal,
+        sandboxProviderFactory: () => sandboxProviderMock as unknown as SandboxProvider,
+        isPro: () => true,
+      })
+      const options = buildTools.mock.calls.at(-1)?.[1]
+      expect(options?.codeExecution?.files).toEqual([pathSeed, branchSeed])
+      expect(options?.fileResourceKeys).toEqual(['parsed-path', 'parsed-branch', 'tool-result:archived-thread'])
+    } finally {
+      buildTools.mockRestore()
+    }
+  })
+
   test('prepares the real context, system prompt, tools, and sandbox gating for an uploaded file', async () => {
     const userMessage: Message = {
       id: 'msg-1',

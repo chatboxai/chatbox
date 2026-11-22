@@ -21,6 +21,7 @@ export * from './session-message-selection'
 
 export {
   readContextPath,
+  readContextWindow,
   readMetadataSelection,
   readRelationsPage,
   requireKnownMetadata,

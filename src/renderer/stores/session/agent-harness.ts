@@ -1,5 +1,10 @@
 import { createMemoryToolContext, type MemoryToolContext } from '@chatbox/core/application/memory'
 import type { SessionContextBeforeTarget, SessionHeader } from '@chatbox/core/ports'
+import {
+  mergeResourceKeys,
+  mergeSeedAttachments,
+  type SessionResourceLibraryView,
+} from '@chatbox/core/session/resource-library'
 import { buildAgentPersonaPrompt, buildMemoriesSection } from '@shared/agent-persona/prompt'
 import { buildContext, flattenToolCallPartsToText, selectMessagesBeforeTarget } from '@shared/context'
 import type { AttachmentPolicy } from '@shared/context/attachments'
@@ -80,6 +85,8 @@ export interface PrepareAgentGenerationHarnessOptions {
   targetMsgIx: number
   fileResourceKeys?: readonly string[]
   history?: SessionContextBeforeTarget
+  /** The session's shared resource library; united with the path facts when present. */
+  resources?: SessionResourceLibraryView
   model: ModelInterface
   dependencies: ModelDependencies
   knowledgeBase?: Pick<KnowledgeBase, 'id' | 'name'>
@@ -321,9 +328,11 @@ export async function prepareAgentGenerationHarness(
       ? {
           sessionId: session.id,
           provider: sandboxProvider,
-          files:
+          files: mergeSeedAttachments(
+            options.resources?.sandboxSeedAttachments,
             history?.sandboxSeedAttachments ??
-            allMessages.flatMap((message) => message.files?.map(toSandboxSeedAttachment) || []),
+              allMessages.flatMap((message) => message.files?.map(toSandboxSeedAttachment) || [])
+          ),
         }
       : undefined
 
@@ -337,7 +346,9 @@ export async function prepareAgentGenerationHarness(
     knowledgeBase,
     messages: promptMsgs,
     fileMessages: messagesForPrompt,
-    fileResourceKeys: options.fileResourceKeys,
+    fileResourceKeys: options.resources
+      ? mergeResourceKeys(options.resources.fileResourceKeys, options.fileResourceKeys)
+      : options.fileResourceKeys,
     agentMode: effectiveAgentMode,
     sessionSettings: settings,
     codeExecution: codeExecutionOption,

@@ -282,8 +282,8 @@ describe('row query event bridge', () => {
         const readCount = read.mock.calls.length
         const snapshots: ReturnType<typeof controller.getSnapshot>[] = []
         controller.subscribe(() => snapshots.push(controller.getSnapshot()))
-        const source = await repository.getSessionContextSource({ sessionId: 's' })
-        if (!source) throw new Error('Missing compaction context')
+        const source = await repository.getSessionContextSource({ sessionId: 's', includePathMessageIds: true })
+        if (!source?.pathMessageIds) throw new Error('Missing compaction context')
         const result = await repository.executeSessionCommand('s', {
           type: 'structure',
           operation: {

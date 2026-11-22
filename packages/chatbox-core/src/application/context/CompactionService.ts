@@ -259,6 +259,8 @@ export class CompactionService {
         expectedRevision: read.revision,
         maxContextMessageCount: sessionSettings.maxContextMessageCount,
         reserveCurrentInput: true,
+        // The commit is fenced on the whole causal path.
+        includePathMessageIds: true,
         ...(request.kind === 'generation' ? { targetMessageId: request.targetMessageId } : {}),
         ...(request.kind === 'targeted' ? { targetMessageId: request.targetMessageId, includeTarget: true } : {}),
       }

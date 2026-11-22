@@ -159,6 +159,7 @@ describe('runCompactionWithUIState', () => {
         expectedRevision: 1,
         maxContextMessageCount: 20,
         reserveCurrentInput: true,
+        includePathMessageIds: true,
       })
       expect(commitSessionCompactionMock).toHaveBeenCalledOnce()
       expect(states).toEqual(['running', 'completed'])

@@ -1,5 +1,6 @@
 import { MESSAGE_TREE, TREE_MESSAGE_ID } from './session-row-idb-tree'
 import { THREAD_ORDER_INDEX } from './session-row-idb-records'
+import { SESSION_RESOURCE_STATE_STORE, SESSION_RESOURCE_STORE } from './session-row-idb-resources'
 import { reportDbOpenSucceeded, toDbOpenError, watchDbOpenBlocked, watchDbVersionChange } from './db-schema-guard'
 
 interface IndexSchema {
@@ -31,6 +32,9 @@ const schema: StoreSchema[] = [
       index('byStatus', 'status', 'sessionId', 'threadId', 'messageId'),
     ],
   },
+  // Session resource library: additive stores, absent from older databases until the next open upgrades them.
+  { name: SESSION_RESOURCE_STORE, keyPath: ['sessionId', 'resourceId'] },
+  { name: SESSION_RESOURCE_STATE_STORE, keyPath: ['sessionId'] },
 ]
 function sameKeyPath(actual: string | string[] | null, expected: string | string[]): boolean {
   return JSON.stringify(actual) === JSON.stringify(expected)

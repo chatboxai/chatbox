@@ -62,7 +62,11 @@ describe('SQL causal context', () => {
   it('preserves compacted context and bidirectional transcript after a local middle deletion', async () => {
     const snapshot = contextSnapshot()
     const { reader, payloadIds } = await measuredStore(snapshot)
-    const first = await readRowContextSource(reader, { sessionId: snapshot.record.id, targetMessageId: 'target' })
+    const first = await readRowContextSource(reader, {
+      sessionId: snapshot.record.id,
+      targetMessageId: 'target',
+      includePathMessageIds: true,
+    })
     expect(first?.candidateMessages.map((message) => message.id)).toEqual(['system', 'boundary', 'summary', 'question'])
     expect([...payloadIds].sort()).toEqual(['boundary', 'question', 'summary', 'system', 'target'])
     const parent = snapshot.rows.messages.find((row) => row.messageId === 'prefix-2')!
@@ -80,7 +84,11 @@ describe('SQL causal context', () => {
       { record: snapshot.record, revision: 2 },
       1
     )
-    const context = await readRowContextSource(reader, { sessionId: snapshot.record.id, targetMessageId: 'target' })
+    const context = await readRowContextSource(reader, {
+      sessionId: snapshot.record.id,
+      targetMessageId: 'target',
+      includePathMessageIds: true,
+    })
     expect(context?.candidateMessages).toEqual(first?.candidateMessages)
     const head = await reader.readTranscriptWindow({ sessionId: snapshot.record.id, origin: 'head', limit: 4 })
     expect(head?.messages.map((row) => row.messageId)).toEqual(['system', 'prefix-0', 'prefix-1', 'prefix-2'])
@@ -95,7 +103,11 @@ describe('SQL causal context', () => {
     async (count) => {
       const snapshot = contextSnapshot(contextSession(count))
       const { reader, payloadIds, relationQueries } = await measuredStore(snapshot)
-      const result = await readRowContextSource(reader, { sessionId: snapshot.record.id, targetMessageId: 'target' })
+      const result = await readRowContextSource(reader, {
+        sessionId: snapshot.record.id,
+        targetMessageId: 'target',
+        includePathMessageIds: true,
+      })
       expect(result?.mode).toBe('compacted')
       expect(result?.pathMessageIds).toHaveLength(count + 4)
       expect([...payloadIds].sort()).toEqual(['boundary', 'question', 'summary', 'system', 'target'])
@@ -149,7 +161,11 @@ describe('SQL causal context', () => {
         },
       ])
     await expect(
-      readRowContextSource(reader, { sessionId: snapshot.record.id, targetMessageId: 'target' })
+      readRowContextSource(reader, {
+        sessionId: snapshot.record.id,
+        targetMessageId: 'target',
+        includePathMessageIds: true,
+      })
     ).rejects.toThrow()
     expect(payloadIds.size).toBe(0)
   })
@@ -170,7 +186,11 @@ describe('SQL causal context', () => {
     const session = contextSession()
     session.messages.find((message) => message.id === 'prefix-0')!.steered = true
     const { reader, payloadIds } = await measuredStore(contextSnapshot(session))
-    const result = await readRowContextSource(reader, { sessionId: session.id, targetMessageId: 'target' })
+    const result = await readRowContextSource(reader, {
+      sessionId: session.id,
+      targetMessageId: 'target',
+      includePathMessageIds: true,
+    })
     const options = { compactionPoints: session.compactionPoints, attachmentResolver: { read: async () => null } }
     expect(await buildContext(result!.candidateMessages, options)).toEqual(
       await buildContext(session.messages.slice(0, -1), options)

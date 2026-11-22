@@ -1,3 +1,4 @@
+import { invalidateIndexedDBResources } from './session-row-idb-resources'
 import { MESSAGE_TREE } from './session-row-idb-tree'
 import { messageMetadata } from './session-row-idb-messages'
 import {
@@ -244,6 +245,8 @@ function createImportWriter(db: IDBDatabase, id: string, commit: SessionRowCommi
               }
             })
             tx.objectStore(THREADS).put(revisionHead(sessionId, commit))
+            // Imported rows replace the session; its library is verified again on next use.
+            invalidateIndexedDBResources(tx, sessionId)
             stage.delete(allRange(id))
           },
           [...ROW_STORES, ROW_TRANSFER_STAGE]

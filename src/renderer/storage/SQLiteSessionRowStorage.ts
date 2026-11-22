@@ -12,6 +12,7 @@ import type {
   GeneratingMessageRef,
   SessionBranchMessagesRequest,
   SessionBranchPreviewRequest,
+  SessionContextWindowRequest,
   SessionMessageMetadataRequest,
   SessionMessageRelationsRequest,
   SessionMessagesRequest,
@@ -33,6 +34,7 @@ import type {
   SessionTranscriptPage,
   SessionTranscriptRequest,
 } from '@chatbox/core/ports'
+import type { SessionResourceLibraryCommit } from '@chatbox/core/session/resource-library'
 import type { MessageRowStatus, SessionRecordV2 } from '@chatbox/core/session/session-tree'
 
 const DB_NAME = 'chatbox-messages'
@@ -241,7 +243,9 @@ class CapacitorSessionRowSqlDatabase implements SessionRowSqlDatabase {
       { sql: 'DELETE FROM session_threads_staging WHERE mutation_id = ?', params: [mutationId] },
       { sql: 'DELETE FROM session_messages_staging WHERE mutation_id = ?', params: [mutationId] },
     ]
-    const staged = this.toStagingStatements(statements, mutationId, options)
+    // Statements that act on the published session directly join the final transaction.
+    const published: SessionRowSqlStatement[] = []
+    const staged = this.toStagingStatements(statements, mutationId, options, published)
     const tokenCleanup = textTokenCleanupStatement(options.sessionId)
     const cleanup: SessionRowSqlStatement[] = [
       { sql: 'DELETE FROM session_row_local_metadata WHERE mutation_id=?', params: [mutationId] },
@@ -270,6 +274,7 @@ class CapacitorSessionRowSqlDatabase implements SessionRowSqlDatabase {
           params: [mutationId],
         },
         tokenCleanup,
+        ...published,
         ...cleanup
       )
       if (options.resultRevision !== undefined) {
@@ -348,7 +353,8 @@ class CapacitorSessionRowSqlDatabase implements SessionRowSqlDatabase {
   private *toStagingStatements(
     statements: Iterable<SessionRowSqlStatement>,
     mutationId: string,
-    options: SessionRowSqlBatchOptions
+    options: SessionRowSqlBatchOptions,
+    published: SessionRowSqlStatement[]
   ): Generator<SessionRowSqlStatement> {
     for (const statement of statements) {
       switch (statement.kind) {
@@ -400,6 +406,10 @@ class CapacitorSessionRowSqlDatabase implements SessionRowSqlDatabase {
           break
         }
         case 'delete-stale-text-tokens':
+          break
+        case 'invalidate-resource-library':
+          if (options.mode !== 'replace') throw new Error('library invalidation is invalid in a row diff')
+          published.push({ sql: statement.sql, params: statement.params })
           break
         default:
           throw new Error('session row statement is missing staging metadata')
@@ -458,6 +468,9 @@ export class SQLiteSessionRowStore implements SessionRowStorePort {
   }
   readMessageRelationsPage(request: SessionMessageRelationsRequest) {
     return this.store.readMessageRelationsPage(request)
+  }
+  readContextWindow(request: SessionContextWindowRequest) {
+    return this.store.readContextWindow(request)
   }
   readThreadState(request: SessionThreadStateRequest) {
     return this.store.readThreadState(request)
@@ -545,6 +558,14 @@ export class SQLiteSessionRowStore implements SessionRowStorePort {
 
   findMessagesByStatus(status: MessageRowStatus): Promise<GeneratingMessageRef[]> {
     return this.store.findMessagesByStatus(status)
+  }
+
+  readResourceLibrary(sessionId: string) {
+    return this.store.readResourceLibrary(sessionId)
+  }
+
+  commitResourceLibrary(commit: SessionResourceLibraryCommit) {
+    return this.store.commitResourceLibrary(commit)
   }
 
   private connect(): Promise<SQLiteDBConnection> {

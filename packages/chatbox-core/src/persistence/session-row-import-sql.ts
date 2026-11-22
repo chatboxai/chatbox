@@ -8,6 +8,7 @@ import {
 } from '../ports/session-row-transfer'
 import { deriveMessageFacts } from '../session/message-facts'
 import type { MessageRow, MessageRowMetadata, SessionRecordV2, ThreadRow } from '../session/session-tree/types'
+import { invalidateResourceLibraryStatement } from './session-resource-library-sql'
 import { prepareImportIndex, type SessionImportIndex } from './session-row-import-plan'
 import { rowExtra } from './session-row-projection-sql'
 import {
@@ -473,6 +474,8 @@ export async function createSqlImportWriter(
             sql: 'UPDATE session_threads SET commit_revision=(SELECT revision FROM session_row_heads WHERE session_id=?) WHERE session_id=? AND threadOrder=-1',
             params: [sessionId, sessionId],
           },
+          // Imported rows replace the session; its library is verified again on next use.
+          invalidateResourceLibraryStatement(sessionId),
           ...candidateRows(id),
         ]
         try {

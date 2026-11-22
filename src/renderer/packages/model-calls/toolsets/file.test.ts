@@ -1,3 +1,4 @@
+import { mergeResourceKeys } from '@chatbox/core/session/resource-library'
 import { InMemorySessionRepository } from '@chatbox/core/testing'
 import { describe, expect, test, vi } from 'vitest'
 
@@ -215,8 +216,9 @@ test('resolves an attachment omitted by the real compacted repository source on 
   expect(source?.mode).toBe('compacted')
   expect(source?.candidateMessages.flatMap((message) => message.files ?? [])).toEqual([])
   const readBodies = vi.spyOn(repo.rowStore, 'readMessages')
-  const tool = buildFileTools(source?.candidateMessages ?? [], undefined, source?.beforeTarget.fileResourceKeys).tools
-    .read_file
+  // Readable keys as the send path builds them: the session library united with the path's keys.
+  const fileResourceKeys = mergeResourceKeys(source?.resources?.fileResourceKeys, source?.beforeTarget.fileResourceKeys)
+  const tool = buildFileTools(source?.candidateMessages ?? [], undefined, fileResourceKeys).tools.read_file
   vi.mocked(platform.getStoreBlob).mockResolvedValue('archived attachment')
   const input = { file_path: uploadedFilePath('older') }
   const options = { toolCallId: 'old', messages: [], context: undefined }

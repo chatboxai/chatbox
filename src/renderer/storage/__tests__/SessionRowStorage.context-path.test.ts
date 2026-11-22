@@ -5,6 +5,7 @@ import {
   readRowContextSource,
 } from '../../../../packages/chatbox-core/src/application/session/row-context'
 import {
+  comparableContextSource,
   contextTree,
   fullWalkStore,
   seededRandom,
@@ -86,8 +87,8 @@ it.each(Array.from({ length: 12 }, (_, index) => index + 101))(
             maxContextMessageCount: cap,
             includeConversationIds: random.chance(0.5),
           }
-          expect(await settle(readRowContextSource(store, context))).toEqual(
-            await settle(readRowContextSource(oracle, context))
+          expect(await comparableContextSource(await settle(readRowContextSource(store, context)))).toEqual(
+            await comparableContextSource(await settle(readRowContextSource(oracle, context)))
           )
         }
       }
@@ -107,7 +108,9 @@ it('returns path facts callers can mutate without changing the shared graph', as
   first.beforeTarget.sandboxSeedAttachments[0].name = 'changed'
   first.beforeTarget.fileResourceKeys.push('changed')
   const plan = { sessionId: 's', targetMessageId: 'm399', maxContextMessageCount: 50 }
-  expect(await readRowContextSource(store, plan)).toEqual(await readRowContextSource(oracle, plan))
+  expect(await comparableContextSource({ value: await readRowContextSource(store, plan) })).toEqual(
+    await comparableContextSource({ value: await readRowContextSource(oracle, plan) })
+  )
   expect(await store.readContextPath(request)).not.toEqual(first)
 })
 
@@ -152,7 +155,9 @@ it('follows commits from another window: branch switches and deleted summaries',
   )
   for (const request of [...requests.slice(0, 1), { sessionId: 's', targetMessageId: leaf, includeTarget: true }]) {
     const actual = await settle(readRowContextSource(store, request))
-    expect(actual).toEqual(await settle(readRowContextSource(oracle, request)))
+    expect(await comparableContextSource(actual)).toEqual(
+      await comparableContextSource(await settle(readRowContextSource(oracle, request)))
+    )
     expect(actual.value?.revision).toBe(2)
     expect(actual.value?.mode).toBe('full-path')
   }
@@ -183,7 +188,9 @@ it('follows commits from another window: branch switches and deleted summaries',
   )
   for (const request of [requests[0], { sessionId: 's', targetMessageId: leaf, maxContextMessageCount: 10 }]) {
     const actual = await settle(readRowContextSource(store, request))
-    expect(actual).toEqual(await settle(readRowContextSource(oracle, request)))
+    expect(await comparableContextSource(actual)).toEqual(
+      await comparableContextSource(await settle(readRowContextSource(oracle, request)))
+    )
     expect(actual.value?.revision).toBe(3)
   }
   const plan = await createRowTokenPlan(store, { sessionId: 's' })

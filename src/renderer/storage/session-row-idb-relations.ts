@@ -4,6 +4,7 @@ import { threadLinksRelationReader } from '@chatbox/core/persistence'
 import { MESSAGE_TREE, readTreeMessage, decodeTreeMetadata, type StoredTreeMetadata } from './session-row-idb-tree'
 import {
   readContextPath,
+  readContextWindow,
   readMetadataSelection,
   readRelationsPage,
   readBranchPreviewFromMetadata,
@@ -15,6 +16,7 @@ import type { SessionBranchPreviewRequest } from '@chatbox/core/ports'
 import {
   SessionRowConflictError,
   type SessionContextPathRequest,
+  type SessionContextWindowRequest,
   type SessionMessageMetadataRequest,
   type SessionMessageRelationsRequest,
   type SessionThreadStateRequest,
@@ -64,6 +66,14 @@ export function readIndexedDBRelations(db: IDBDatabase, request: SessionMessageR
 export function readIndexedDBContextPath(db: IDBDatabase, request: SessionContextPathRequest) {
   return withCommit(db, request, (tx, commit) =>
     readContextPath(request, commit, idbRelationReader(tx, request.sessionId, commit.revision))
+  )
+}
+export function readIndexedDBContextWindow(db: IDBDatabase, request: SessionContextWindowRequest) {
+  return withCommit(db, request, (tx, commit) =>
+    readContextWindow(request, commit, {
+      pathIndex: async (threadId, root) =>
+        (await loadTreeLinks(tx, request.sessionId, threadId, commit.revision)).pathIndex(root),
+    })
   )
 }
 export function readIndexedDBThreadState(db: IDBDatabase, request: SessionThreadStateRequest) {

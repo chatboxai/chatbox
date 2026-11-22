@@ -4,6 +4,7 @@ import type { SessionCopyRequest } from '../../ports/session-row-repository'
 import type { SessionTokenCacheResult } from '../../ports/session-token-cache'
 import type { SessionConversationStateRequest } from '../../ports/session-row-repository'
 import type { SessionGenerationControlRequest } from '../../ports/session-row-repository'
+import type { SessionOpenPreparationRequest } from '../../ports/session-row-repository'
 import type { SessionTokenPlanRequest, SessionTokenPageRequest } from '../../ports/session-token-source'
 import type { SessionCommandWriteOptions, SessionCommandWriteResult } from './SessionWriteCoordinator'
 import { SessionNotFoundError, type SessionWriteCoordinator } from './SessionWriteCoordinator'
@@ -156,6 +157,11 @@ export class SessionService {
   async prefetchSessionThreadLinks(request: SessionThreadRequest & { signal?: AbortSignal }): Promise<void> {
     await this.initialize()
     await this.repository.prefetchSessionThreadLinks?.(request)
+  }
+
+  async prepareSessionForOpen(request: SessionOpenPreparationRequest): Promise<void> {
+    await this.initialize()
+    await this.repository.prepareSessionForOpen?.(request)
   }
 
   async readSessionTranscriptWindow(request: SessionTranscriptRequest) {

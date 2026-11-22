@@ -67,6 +67,7 @@ import MessageNavigation, { FLOATING_BUTTON_GLASS_PROPS, ScrollToBottomButton } 
 import { getSessionAssistantName } from './message-header'
 import { areMinimapAnchorsEqual, buildMessageMinimapAnchors } from './message-navigation-utils'
 import { buildTranscriptRenderItems } from './message-render-items'
+import { SessionPreparationStatus } from './SessionPreparationStatus'
 import SummaryMessage from './SummaryMessage'
 import { createSendFollowIntent, sendFromHistoryFollowsTail } from './send-follow-intent'
 import { getTranscriptFirstItemIndex, getTranscriptItemLocation, withTopInset } from './transcript-virtuoso-position'
@@ -847,6 +848,21 @@ const MessageList = forwardRef<
       </button>
     </ErrorNotice>
   )
+  const preparation = transcript.preparation
+  // Before the first window the status replaces the hidden list; afterwards (a retry) it stays above the list.
+  const preparationNotice =
+    preparation?.phase === 'failed' ? (
+      <ErrorNotice icon="error" title={t("This conversation's files could not be prepared")}>
+        <ErrorNoticeDetails text={preparation.error.message} />
+        <ErrorNoticeActions>
+          <ErrorNoticeAction icon={IconReload} onClick={() => void transcript.retryPreparation()}>
+            {t('Try Again')}
+          </ErrorNoticeAction>
+        </ErrorNoticeActions>
+      </ErrorNotice>
+    ) : preparation?.phase === 'running' && transcript.firstWindowReady ? (
+      <SessionPreparationStatus className="py-1" />
+    ) : null
   const followingTail =
     followOutput &&
     followOutputRef.current &&
@@ -858,6 +874,11 @@ const MessageList = forwardRef<
   return (
     <div className={cn('w-full h-full min-h-0 mx-auto flex flex-col', className)}>
       <BlockCodeCollapsedStateProvider defaultCollapsed={!!settingsStore.getState().autoCollapseCodeBlock}>
+        {preparationNotice && (
+          <div className={cn('shrink-0 py-2', !isSmallScreen && 'px-[28px]')}>
+            <div className={paddedContentColumnClassName(widthFull)}>{preparationNotice}</div>
+          </div>
+        )}
         {transcriptErrorAt === 'navigate' && (
           <div className={cn('shrink-0 py-2', !isSmallScreen && 'px-[28px]')}>
             <div className={paddedContentColumnClassName(widthFull)}>{transcriptErrorNotice}</div>
@@ -1076,6 +1097,11 @@ const MessageList = forwardRef<
                   </div>
                 )}
               />
+            </div>
+          )}
+          {preparation?.phase === 'running' && !transcript.firstWindowReady && (
+            <div className="absolute inset-0 flex px-md pb-16">
+              <SessionPreparationStatus className="m-auto" />
             </div>
           )}
           {transcriptErrorAt === 'open' && (

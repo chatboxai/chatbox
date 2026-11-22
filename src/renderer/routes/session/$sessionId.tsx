@@ -8,6 +8,7 @@ import { useStore } from 'zustand'
 import { JK_PAGE_NAMES } from '@/analytics/jk-events'
 import { rendererApplication } from '@/app/renderer-application'
 import MessageList, { type MessageListRef } from '@/components/chat/MessageList'
+import { SessionPreparationStatus } from '@/components/chat/SessionPreparationStatus'
 import { ChatboxWelcomeCard } from '@/components/common/ChatboxWelcomeCard'
 import { ErrorBoundary } from '@/components/common/ErrorBoundary'
 import InputBox, { type InputBoxPayload } from '@/components/InputBox/InputBox'
@@ -354,6 +355,11 @@ function RouteComponent() {
       ) : (
         <SessionSidePanel key={currentSessionId} session={currentSession} builtInBrowser={builtInBrowser} />
       )}
+    </div>
+  ) : transcript.preparation?.phase === 'running' ? (
+    // Converting a conversation from before row storage happens before its header can be read.
+    <div className="flex h-full flex-1 items-center justify-center px-md">
+      <SessionPreparationStatus />
     </div>
   ) : (
     !isFetching && (

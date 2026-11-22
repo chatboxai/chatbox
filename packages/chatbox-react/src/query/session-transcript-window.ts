@@ -59,7 +59,11 @@ export interface SessionTranscriptWindowState {
   firstWindowReady: boolean
   operation: SessionTranscriptOperation | null
   layout: SessionTranscriptLayoutRequest | null
+  /** Present only while opening the session has real preparation work, or after that work failed. */
+  preparation: SessionTranscriptPreparation | null
 }
+
+export type SessionTranscriptPreparation = { phase: 'running' } | { phase: 'failed'; error: Error }
 
 export interface SessionTranscriptWindowPage extends Omit<SessionTranscriptPage, 'payloadBytes'> {
   /** A retained prefix has unknown bytes until it is read again. */
@@ -67,6 +71,8 @@ export interface SessionTranscriptWindowPage extends Omit<SessionTranscriptPage,
 }
 
 export interface SessionTranscriptWindowSource {
+  /** Runs before the first window read of every open; see `SessionOpenPreparationRequest`. */
+  prepareSession?(request: import('@chatbox/core/ports').SessionOpenPreparationRequest): Promise<void>
   prefetchThreadLinks?(
     request: import('@chatbox/core/ports').SessionThreadRequest & { signal?: AbortSignal }
   ): Promise<void>
@@ -116,6 +122,7 @@ function initialState(sessionId: string, pageSize: number, maxBytes: number): Se
     firstWindowReady: false,
     operation: null,
     layout: null,
+    preparation: null,
   }
 }
 
@@ -274,6 +281,7 @@ export class SessionTranscriptWindowController {
   } | null = null
   private pendingRefresh: TranscriptRefreshRange | null = null
   private browseProgress: { older?: number; newer?: number } = {}
+  private preparationAbort: AbortController | null = null
 
   constructor(private readonly options: SessionTranscriptWindowOptions) {
     if (!Number.isSafeInteger(options.pageSize) || options.pageSize < 1)
@@ -499,7 +507,52 @@ export class SessionTranscriptWindowController {
 
   open = (origin: SessionTranscriptOrigin = 'tail'): Promise<boolean> => {
     this.close()
-    return this.replace(navigationOrigin(origin), 'open')
+    const target = navigationOrigin(origin)
+    if (!this.options.source.prepareSession) return this.replace(target, 'open')
+    return this.prepare().then((opened) => (opened ? this.replace(target, 'open') : false))
+  }
+
+  /**
+   * Prepares the session before its first window. Resolves false only when a close or a newer
+   * preparation abandoned this one; a failure stays visible as `preparation` and the window
+   * still opens, because sends keep their own library fallback.
+   */
+  private async prepare(): Promise<boolean> {
+    const prepareSession = this.options.source.prepareSession
+    if (!prepareSession) return true
+    this.preparationAbort?.abort()
+    const abort = new AbortController()
+    this.preparationAbort = abort
+    try {
+      await prepareSession({
+        sessionId: this.options.sessionId,
+        signal: abort.signal,
+        onPreparing: () => {
+          if (!abort.signal.aborted) this.publishPreparation({ phase: 'running' })
+        },
+      })
+      if (abort.signal.aborted) return false
+      this.publishPreparation(null)
+      return true
+    } catch (error) {
+      if (abort.signal.aborted) return false
+      this.publishPreparation({ phase: 'failed', error: error instanceof Error ? error : new Error(String(error)) })
+      return true
+    } finally {
+      if (this.preparationAbort === abort) this.preparationAbort = null
+    }
+  }
+
+  private publishPreparation(preparation: SessionTranscriptPreparation | null): void {
+    if (preparation === null && this.state.preparation === null) return
+    this.publish({ ...this.state, preparation })
+  }
+
+  /** Repeats a failed preparation without rereading the open window. */
+  retryPreparation = async (): Promise<boolean> => {
+    if (this.state.preparation?.phase !== 'failed') return false
+    this.publishPreparation({ phase: 'running' })
+    return (await this.prepare()) && this.state.preparation === null
   }
 
   /** Search opens a page centered on the target, including when the target is already loaded. */
@@ -1631,6 +1684,8 @@ export class SessionTranscriptWindowController {
 
   /** Invalidates pending reads and releases pages; a later open starts a fresh view. */
   close = (): void => {
+    this.preparationAbort?.abort()
+    this.preparationAbort = null
     this.sequence += 1
     this.retryIntent = null
     this.pendingNavigation = null

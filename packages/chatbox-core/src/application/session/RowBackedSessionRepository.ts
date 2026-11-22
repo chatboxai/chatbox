@@ -26,6 +26,7 @@ import type {
   SessionForkOptionsPage,
   SessionForkOptionsRequest,
   SessionHeaderRead,
+  SessionOpenPreparationRequest,
   SessionRowRepositoryPort,
   SessionThreadCopyRequest,
   SessionThreadSummariesPage,
@@ -49,7 +50,7 @@ import { addSummaryRow, deriveMessageFacts, emptyThreadSummary } from '../../ses
 import type { SessionResourceLibraryView } from '../../session/resource-library'
 import type { MessageRow, SessionRecordV2, SessionRowRecord, ThreadRow } from '../../session/session-tree/types'
 import { type Message, type SessionHeader, SessionHeaderSchema } from '../../types/session'
-import { throwIfAborted } from '../../utils/abort'
+import { abortError, throwIfAborted } from '../../utils/abort'
 import { applySessionMessageDerivedPatch, type SessionMessageDerivedPatch } from './message-derived-data'
 import { iterateRowArtifactMarkdown } from './row-artifact'
 import { iterateRowAttachmentFacts } from './row-attachments'
@@ -121,6 +122,12 @@ function hasChanges(plan: SessionCommandPlan, previous: SessionRowRecord): boole
   )
 }
 
+interface SharedLibraryRead {
+  promise: Promise<SessionResourceLibraryView | null>
+  abort: AbortController
+  readers: number
+}
+
 /** The write queue owns every mutation and deletion of a session. */
 export class RowBackedSessionRepository implements SessionRowRepositoryPort {
   private readonly records: SessionRecordStorePort
@@ -130,6 +137,8 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
   private initialization?: Promise<void>
   /** Revisions at which this instance saw a session's resource library verified. */
   private readonly verifiedResourceLibraries = new Map<string, number>()
+  /** One running library verification or rebuild per session, shared by every reader. */
+  private readonly libraryReads = new Map<string, SharedLibraryRead>()
 
   constructor(options: RowBackedSessionRepositoryOptions) {
     this.records = options.records
@@ -150,10 +159,11 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
 
   private async ensureRows(
     sessionId: string,
-    upgradeSettings?: SessionHeader['settings']
+    upgradeSettings?: SessionHeader['settings'],
+    onMigrating?: () => void
   ): Promise<SessionRowCommit | null> {
     await this.initialize()
-    const result = await this.migration.ensureRows(sessionId, upgradeSettings)
+    const result = await this.migration.ensureRows(sessionId, upgradeSettings, onMigrating)
     if (result) requireRowRecord(result.record)
     return result
   }
@@ -510,10 +520,82 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
     return this.readResourceLibraryView(sessionId, signal)
   }
 
-  private async readResourceLibraryView(sessionId: string, signal?: AbortSignal) {
-    const view = await ensureSessionResourceLibrary(this.rows, sessionId, signal)
-    if (view) this.verifiedResourceLibraries.set(sessionId, view.revision)
-    return view
+  /**
+   * Prepare a session for its first displayed window: convert a historical record to rows and
+   * verify, or rebuild once, the session's resource library. `onPreparing` is called only when
+   * either step has real work, so a session that is already prepared opens without a loading
+   * state. Concurrent opens and sends share one rebuild; aborting stops it once no reader is
+   * left. A rebuild that keeps losing to concurrent commits resolves without a library; sends
+   * then rebuild or fall back to path facts as before.
+   */
+  async prepareSessionForOpen(request: SessionOpenPreparationRequest): Promise<void> {
+    const { sessionId, signal } = request
+    let reported = false
+    const report = () => {
+      if (reported || signal?.aborted) return
+      reported = true
+      request.onPreparing?.()
+    }
+    throwIfAborted(signal)
+    const commit = await this.ensureRows(sessionId, undefined, report)
+    throwIfAborted(signal)
+    if (!commit || !this.rows.readResourceLibrary) return
+    if (this.verifiedResourceLibraries.get(sessionId) === commit.revision) return
+    if (!this.libraryReads.has(sessionId)) {
+      if (isVerifiedResourceLibrary(await this.rows.readResourceLibrary(sessionId), commit.revision)) {
+        this.verifiedResourceLibraries.set(sessionId, commit.revision)
+        return
+      }
+      throwIfAborted(signal)
+    }
+    report()
+    await this.readResourceLibraryView(sessionId, signal)
+  }
+
+  private readResourceLibraryView(sessionId: string, signal?: AbortSignal): Promise<SessionResourceLibraryView | null> {
+    throwIfAborted(signal)
+    let read = this.libraryReads.get(sessionId)
+    if (!read) {
+      const abort = new AbortController()
+      const started: SharedLibraryRead = {
+        abort,
+        readers: 0,
+        promise: ensureSessionResourceLibrary(this.rows, sessionId, abort.signal)
+          .then((view) => {
+            if (view) this.verifiedResourceLibraries.set(sessionId, view.revision)
+            return view
+          })
+          .finally(() => {
+            if (this.libraryReads.get(sessionId) === started) this.libraryReads.delete(sessionId)
+          }),
+      }
+      read = started
+      this.libraryReads.set(sessionId, read)
+    }
+    const shared = read
+    shared.readers += 1
+    if (!signal) return shared.promise
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        shared.readers -= 1
+        if (shared.readers === 0) {
+          if (this.libraryReads.get(sessionId) === shared) this.libraryReads.delete(sessionId)
+          shared.abort.abort(signal.reason)
+        }
+        reject(abortError(signal.reason))
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      shared.promise.then(
+        (view) => {
+          signal.removeEventListener('abort', onAbort)
+          resolve(view)
+        },
+        (error: unknown) => {
+          signal.removeEventListener('abort', onAbort)
+          reject(error)
+        }
+      )
+    })
   }
 
   /**

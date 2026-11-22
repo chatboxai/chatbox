@@ -2,6 +2,7 @@
 import type {
   SessionCommandDelta,
   SessionHeaderRead,
+  SessionOpenPreparationRequest,
   SessionTranscriptPage,
   SessionTranscriptRequest,
 } from '@chatbox/core/ports'
@@ -387,7 +388,10 @@ function page(request: SessionTranscriptRequest): SessionTranscriptPage {
     newer: end < 220 ? cursor(`m${end - 1}`, 'after') : null,
   }
 }
-const source = {
+const source: {
+  readSessionTranscriptWindow(request: SessionTranscriptRequest): Promise<SessionTranscriptPage>
+  prepareSessionForOpen?(request: SessionOpenPreparationRequest): Promise<void>
+} = {
   readSessionTranscriptWindow: (request: SessionTranscriptRequest) => h.read(request) as Promise<SessionTranscriptPage>,
 }
 const bridge = { registerWindow: h.registerWindow } as unknown as Parameters<typeof useSessionTranscript>[0]['bridge']
@@ -937,6 +941,67 @@ describe('row transcript host', () => {
     expect(view.queryByTestId('message-m0') !== null).toBe(!hideSystem)
     expect(view.getByTestId('message-m1')).toBeTruthy()
     expect(h.read).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('session open preparation', () => {
+  function preparingSource() {
+    const calls: Array<{ request: SessionOpenPreparationRequest; resolve(): void; reject(error: Error): void }> = []
+    const readSource: typeof source = {
+      ...source,
+      prepareSessionForOpen: (request) =>
+        new Promise<void>((resolve, reject) => {
+          calls.push({ request, resolve, reject })
+        }),
+    }
+    return { calls, readSource }
+  }
+
+  test('shows a preparing status while an unprepared conversation is prepared, then its messages', async () => {
+    const { calls, readSource } = preparingSource()
+    const view = render(<Host readSource={readSource} />)
+    await waitFor(() => expect(calls).toHaveLength(1))
+    act(() => calls[0].request.onPreparing?.())
+    const status = view.getByRole('status', { name: 'Preparing this conversation…' })
+    expect(status.textContent).toContain('Preparing this conversation…')
+    expect(h.read).not.toHaveBeenCalled()
+    await act(async () => calls[0].resolve())
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    expect(view.queryByRole('status', { name: 'Preparing this conversation…' })).toBeNull()
+    expect(view.getByTestId('message-m219')).toBeTruthy()
+  })
+
+  test('opens a prepared conversation without a preparing status', async () => {
+    const prepare = vi.fn(async (_request: SessionOpenPreparationRequest) => {})
+    const observed: boolean[] = []
+    const view = render(<Host readSource={{ ...source, prepareSessionForOpen: prepare }} />)
+    const observer = new MutationObserver(() =>
+      observed.push(Boolean(view.queryByRole('status', { name: 'Preparing this conversation…' })))
+    )
+    observer.observe(view.container, { childList: true, subtree: true })
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    observer.disconnect()
+    expect(prepare).toHaveBeenCalledOnce()
+    expect(observed).not.toContain(true)
+  })
+
+  test('reports a failed preparation without hiding the conversation and retries it', async () => {
+    const { calls, readSource } = preparingSource()
+    const view = render(<Host readSource={readSource} />)
+    await waitFor(() => expect(calls).toHaveLength(1))
+    act(() => calls[0].request.onPreparing?.())
+    await act(async () => calls[0].reject(new Error('disk read failed')))
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    expect(view.queryByRole('status', { name: 'Preparing this conversation…' })).toBeNull()
+    expect(view.getByText("This conversation's files could not be prepared")).toBeTruthy()
+    expect(view.getByText('disk read failed')).toBeTruthy()
+    expect(view.getByTestId('message-m219')).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: 'Try Again' }))
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect(view.getByRole('status', { name: 'Preparing this conversation…' })).toBeTruthy()
+    await act(async () => calls[1].resolve())
+    await waitFor(() => expect(view.queryByText("This conversation's files could not be prepared")).toBeNull())
+    expect(view.queryByRole('status', { name: 'Preparing this conversation…' })).toBeNull()
   })
 })
 

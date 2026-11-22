@@ -42,8 +42,34 @@ export class SessionRowMigration {
     private readonly now: () => number = Date.now
   ) {}
 
-  ensureRows(sessionId: string, upgradeSettings?: SessionHeader['settings']): Promise<SessionRowCommit | null> {
-    return this.writes.run(sessionId, () => this.migrate(sessionId, upgradeSettings))
+  /** Callers waiting on a session that want to know when any caller converts its historical record. */
+  private readonly migrationObservers = new Map<string, Set<() => void>>()
+  private readonly converting = new Set<string>()
+
+  /**
+   * `onMigrating` is called when this call, or a concurrent one for the same session, converts a
+   * historical record, so whichever caller wins the write queue the others can show it.
+   */
+  async ensureRows(
+    sessionId: string,
+    upgradeSettings?: SessionHeader['settings'],
+    onMigrating?: () => void
+  ): Promise<SessionRowCommit | null> {
+    if (!onMigrating) return this.writes.run(sessionId, () => this.migrate(sessionId, upgradeSettings))
+    if (this.converting.has(sessionId)) onMigrating()
+    let observers = this.migrationObservers.get(sessionId)
+    if (!observers) {
+      observers = new Set()
+      this.migrationObservers.set(sessionId, observers)
+    }
+    observers.add(onMigrating)
+    try {
+      return await this.writes.run(sessionId, () => this.migrate(sessionId, upgradeSettings))
+    } finally {
+      observers.delete(onMigrating)
+      if (!observers.size && this.migrationObservers.get(sessionId) === observers)
+        this.migrationObservers.delete(sessionId)
+    }
   }
 
   private async migrate(
@@ -65,7 +91,21 @@ export class SessionRowMigration {
     if (source.id !== sessionId) {
       throw new SessionMigrationError(sessionId, 'source', new Error('Record identity does not match'))
     }
+    this.converting.add(sessionId)
+    for (const observer of this.migrationObservers.get(sessionId) ?? []) observer()
+    try {
+      return await this.convert(sessionId, source, expectedRevision, upgradeSettings)
+    } finally {
+      this.converting.delete(sessionId)
+    }
+  }
 
+  private async convert(
+    sessionId: string,
+    source: NonNullable<Awaited<ReturnType<SessionRecordStorePort['getRecord']>>>,
+    expectedRevision: Awaited<ReturnType<MigrationRows['getRevision']>>,
+    upgradeSettings?: SessionHeader['settings']
+  ): Promise<SessionRowCommit | null> {
     let verified: ReturnType<typeof verifySessionTreeRoundTrip>
     try {
       const input = upgradeSettings ? { ...source, settings: upgradeSettings } : source

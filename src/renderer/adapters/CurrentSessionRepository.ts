@@ -380,6 +380,10 @@ export class CurrentSessionRepository implements SessionRepositoryPort {
     return this.getData().prefetchSessionThreadLinks(request)
   }
 
+  prepareSessionForOpen(request: import('@chatbox/core/ports').SessionOpenPreparationRequest): Promise<void> {
+    return this.withForegroundSessionWork(() => this.getData().prepareSessionForOpen(request))
+  }
+
   readSessionTranscriptWindow(
     ...args: Parameters<SessionRepositoryPort['readSessionTranscriptWindow']>
   ): ReturnType<SessionRepositoryPort['readSessionTranscriptWindow']> {

@@ -8,7 +8,10 @@ import { useSessionTranscriptWindow } from './use-session-transcript-window'
 export interface SessionTranscriptOptions {
   sessionId: string
   platform: 'rn' | 'capacitor' | 'electron' | 'web'
-  source: Pick<SessionQuerySource, 'readSessionTranscriptWindow' | 'prefetchSessionThreadLinks'>
+  source: Pick<
+    SessionQuerySource,
+    'readSessionTranscriptWindow' | 'prefetchSessionThreadLinks' | 'prepareSessionForOpen'
+  >
   bridge: SessionQueryBridge
   initialOrigin?: SessionTranscriptOrigin
   captureAnchor?(): SessionTranscriptViewportAnchor | null
@@ -20,6 +23,10 @@ export function useSessionTranscript(options: SessionTranscriptOptions) {
       prefetchThreadLinks: options.source.prefetchSessionThreadLinks
         ? (request: import('@chatbox/core/ports').SessionThreadRequest & { signal?: AbortSignal }) =>
             options.source.prefetchSessionThreadLinks!(request)
+        : undefined,
+      prepareSession: options.source.prepareSessionForOpen
+        ? (request: import('@chatbox/core/ports').SessionOpenPreparationRequest) =>
+            options.source.prepareSessionForOpen!(request)
         : undefined,
       readTranscriptWindow: (request: Parameters<SessionQuerySource['readSessionTranscriptWindow']>[0]) =>
         options.source.readSessionTranscriptWindow(request),
@@ -49,5 +56,6 @@ export function useSessionTranscript(options: SessionTranscriptOptions) {
     isJumping: state.operation?.kind === 'navigate' && state.operation.phase !== 'error',
     error: state.operation?.error ?? null,
     retry: state.controller.retry,
+    retryPreparation: state.controller.retryPreparation,
   }
 }

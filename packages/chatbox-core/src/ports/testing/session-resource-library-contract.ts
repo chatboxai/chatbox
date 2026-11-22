@@ -249,6 +249,60 @@ export function describeSessionResourceLibraryContract(label: string, factory: S
       expect((await rows.readResourceLibrary?.('s'))?.verifiedRevision).toBe(await rows.getRevision('s'))
     })
 
+    it('rebuilds an unverified library while opening the session, so reopening and the first send skip the scan', async () => {
+      const { repository, rows } = await setup(factory)
+      await repository.createSessionRows({ id: 's', name: 'S' }, [
+        message('u0', 'user', { files: [file('old.txt', 'file:old')] }),
+        message('a0', 'assistant'),
+      ])
+      const scan = vi.spyOn(rows, 'iterateRows')
+      const preparing = vi.fn()
+      await repository.prepareSessionForOpen({ sessionId: 's', onPreparing: preparing })
+      expect(preparing).toHaveBeenCalledOnce()
+      expect(scan).toHaveBeenCalledOnce()
+      expect((await rows.readResourceLibrary?.('s'))?.verifiedRevision).toBe(await rows.getRevision('s'))
+
+      // Reopening, also from a fresh repository instance, neither scans nor reports preparation work.
+      const reopened = new RowBackedSessionRepository({
+        records: new InMemorySessionRecordStore(),
+        rows,
+        writes: new SessionRowWriteQueue((_id, operation) => operation()),
+      })
+      const again = vi.fn()
+      await reopened.prepareSessionForOpen({ sessionId: 's', onPreparing: again })
+      await repository.prepareSessionForOpen({ sessionId: 's', onPreparing: again })
+      expect(again).not.toHaveBeenCalled()
+
+      // The first send after opening writes and reads context on the verified fast path.
+      await repository.executeSessionCommand('s', {
+        type: 'append',
+        messages: [message('u1', 'user', { files: [file('new.txt', 'file:new')] })],
+      })
+      expect((await contextResources(repository, 's'))?.fileResourceKeys).toEqual(
+        expect.arrayContaining(['file:old', 'file:new'])
+      )
+      expect(scan).toHaveBeenCalledOnce()
+    })
+
+    it('keeps the send-time rebuild when the library goes stale after the session was opened', async () => {
+      const { repository, rows } = await setup(factory)
+      await repository.createSessionRows({ id: 's', name: 'S' }, [
+        message('u0', 'user', { files: [file('before.txt', 'file:before')] }),
+      ])
+      await repository.prepareSessionForOpen({ sessionId: 's' })
+      const snapshot = await rows.readSnapshot('s')
+      if (!snapshot) throw new Error('Missing snapshot')
+      const imported = structuredClone(snapshot)
+      imported.revision += 1
+      imported.rows.messages[0].message = message('u0', 'user', { files: [file('imported.txt', 'file:imported')] })
+      await rows.writeRows(imported, snapshot.revision)
+      const scan = vi.spyOn(rows, 'iterateRows')
+      const resources = await contextResources(repository, 's')
+      expect(resources?.fileResourceKeys).toEqual(expect.arrayContaining(['file:before', 'file:imported']))
+      expect(scan).toHaveBeenCalledOnce()
+      expect((await rows.readResourceLibrary?.('s'))?.verifiedRevision).toBe(imported.revision)
+    })
+
     it('verifies an empty library for a session without resources and does not rescan it', async () => {
       const { repository, rows } = await setup(factory)
       await repository.createSessionRows({ id: 's', name: 'S' }, [message('u0', 'user'), message('a0', 'assistant')])

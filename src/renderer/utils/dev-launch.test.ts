@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   captureRendererDevLaunchOptions,
   getRendererDevLaunchOptions,
+  getRendererSlowLibraryBackfillMs,
   isRendererCleanScreenshotMode,
   readRendererSearch,
   resetRendererDevLaunchOptions,
@@ -119,5 +120,27 @@ describe('isRendererCleanScreenshotMode', () => {
     vi.stubEnv('CHATBOX_SHOW_TIPS', '1')
     captureRendererDevLaunchOptions({ hash: '', search: '' })
     expect(isRendererCleanScreenshotMode()).toBe(false)
+  })
+})
+
+describe('getRendererSlowLibraryBackfillMs', () => {
+  beforeEach(() => {
+    resetRendererDevLaunchOptions()
+  })
+
+  it('reads the preview delay from the launch query in development builds', () => {
+    captureRendererDevLaunchOptions({ hash: '#/?skipGuide=1&slowLibraryBackfill=3000', search: '' })
+    expect(getRendererSlowLibraryBackfillMs('development')).toBe(3000)
+  })
+
+  it('is ignored by release builds and without a valid value', () => {
+    captureRendererDevLaunchOptions({ hash: '', search: '?slowLibraryBackfill=3000' })
+    expect(getRendererSlowLibraryBackfillMs('production')).toBe(0)
+    resetRendererDevLaunchOptions()
+    captureRendererDevLaunchOptions({ hash: '', search: '?slowLibraryBackfill=soon' })
+    expect(getRendererSlowLibraryBackfillMs('development')).toBe(0)
+    resetRendererDevLaunchOptions()
+    captureRendererDevLaunchOptions({ hash: '', search: '?slowLibraryBackfill=999999' })
+    expect(getRendererSlowLibraryBackfillMs('development')).toBe(60000)
   })
 })

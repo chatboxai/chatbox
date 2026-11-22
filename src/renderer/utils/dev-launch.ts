@@ -1,3 +1,4 @@
+import { parsePreparationPreviewDelay } from '@chatbox/react/query'
 import {
   type DevLaunchEnvironment,
   type DevLaunchOptions,
@@ -7,6 +8,7 @@ import {
 } from '@shared/dev-launch'
 
 let capturedLaunchOptions: DevLaunchOptions | undefined
+let capturedSlowLibraryBackfillMs = 0
 
 export function readRendererSearch(location: Pick<Location, 'hash' | 'search'>): string {
   const hashQueryIndex = location.hash.indexOf('?')
@@ -38,6 +40,7 @@ export function captureRendererDevLaunchOptions(
       startPage: searchOptions.startPage ?? environmentOptions.startPage,
       showTips: searchOptions.showTips || environmentOptions.showTips,
     }
+    capturedSlowLibraryBackfillMs = parsePreparationPreviewDelay(search.get('slowLibraryBackfill'))
   }
   return capturedLaunchOptions
 }
@@ -54,6 +57,17 @@ export function isRendererCleanScreenshotMode(buildMode: string = import.meta.en
   return buildMode !== 'production' && isCleanScreenshotMode(getRendererDevLaunchOptions())
 }
 
+/**
+ * Development preview: `slowLibraryBackfill=<ms>` keeps a conversation's one-time open preparation
+ * visible for that long. Release builds ignore it.
+ */
+export function getRendererSlowLibraryBackfillMs(buildMode: string = import.meta.env.MODE): number {
+  if (buildMode === 'production') return 0
+  getRendererDevLaunchOptions()
+  return capturedSlowLibraryBackfillMs
+}
+
 export function resetRendererDevLaunchOptions() {
   capturedLaunchOptions = undefined
+  capturedSlowLibraryBackfillMs = 0
 }

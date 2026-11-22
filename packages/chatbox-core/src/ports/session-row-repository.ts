@@ -149,6 +149,8 @@ export interface SessionRowRepositoryPort
   readSessionBranchPreview(request: SessionBranchPreviewRequest): Promise<SessionBranchPreview | null>
   readSessionBranchMessagesPage(request: SessionBranchMessagesRequest): Promise<SessionBranchMessagesPage | null>
   prefetchSessionThreadLinks?(request: SessionThreadRequest & { signal?: AbortSignal }): Promise<void>
+  /** Make a session ready to display and send; see `SessionOpenPreparationRequest`. */
+  prepareSessionForOpen?(request: SessionOpenPreparationRequest): Promise<void>
   readSessionTranscriptWindow(request: SessionTranscriptRequest): Promise<SessionTranscriptPage | null>
   readSessionThread(request: SessionThreadRequest): Promise<SessionThreadRead | null>
   readSessionThreadSummariesPage(request: SessionThreadPageRequest): Promise<SessionThreadSummariesPage | null>
@@ -163,4 +165,14 @@ export interface SessionRowRepositoryPort
   ): Promise<{ kind: 'rows'; delta: SessionCommandDelta }>
   deleteSession(sessionId: string, projectDeletion?: () => Promise<void>): Promise<void>
   getAllSessionIds(): Promise<string[]>
+}
+
+/**
+ * Opening a session converts a historical record to rows and verifies its resource library.
+ * `onPreparing` is called at most once, only when one of them has real work to do.
+ */
+export interface SessionOpenPreparationRequest {
+  sessionId: string
+  signal?: AbortSignal
+  onPreparing?(): void
 }

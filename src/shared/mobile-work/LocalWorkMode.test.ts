@@ -1,18 +1,23 @@
+import type { Message } from '@chatbox/core'
 import { textTokenCounter } from '@chatbox/core/generation'
 import { attachToolOutputBudget, DEFAULT_TOOL_OUTPUT_BUDGET } from '@chatbox/core/generation/tool-output-budget'
+import { resourceLibraryView } from '@chatbox/core/session/resource-library'
+import { InMemoryBlobStorage } from '@chatbox/core/testing'
 import { type ToolSet, tool } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { LocalWorkMode, WORK_INSTRUCTIONS } from './LocalWorkMode'
 import { MobileExecutionService } from './MobileExecutionService'
-import type { LocalWorkspacePort } from './workspace-port'
+import { workspaceInputPath, workspaceLibraryPath } from './workspace-inputs'
+import type { LocalWorkspacePort, LocalWorkspaceSeedPort } from './workspace-port'
 
 function fixture() {
-  const workspace: LocalWorkspacePort = {
+  const workspace: LocalWorkspacePort & LocalWorkspaceSeedPort = {
     snapshot: vi.fn(async () => ({})),
     commit: vi.fn(async () => {}),
     readText: vi.fn(async () => ''),
     readBase64: vi.fn(async () => ''),
+    seed: vi.fn(async () => ({ unplaced: [] })),
     deliver: vi.fn(async () => ({ path: 'artifacts/report.txt', name: 'report.txt', mimeType: 'text/plain', size: 0 })),
   }
   const calendarRead = vi.fn(async () => ({ events: [] }))
@@ -212,4 +217,70 @@ it('returns runtime guidance while discarding files from failed execution', asyn
   expect(workspace.commit).not.toHaveBeenCalled()
   expect(tools.code_execution.description).toContain('QuickJS')
   expect(tools.code_execution.description).toContain('files.readBase64')
+})
+
+describe('workspace seed for a generation', () => {
+  it('seeds the window messages with the session library united with the path', async () => {
+    const { work, workspace } = fixture()
+    const blobs = new InMemoryBlobStorage()
+    const report = { name: 'report.csv', storageKey: 'parsed-report', id: 'report' }
+    const old = { name: 'old.txt', storageKey: 'parsed-old', id: 'old' }
+    const messages: Message[] = [
+      {
+        id: 'user',
+        role: 'user',
+        contentParts: [{ type: 'text', text: 'Compare' }],
+        files: [{ ...report, fileType: 'text/csv' }],
+      },
+      { id: 'answer', role: 'assistant', contentParts: [] },
+    ]
+    const resources = resourceLibraryView('one', 3, [
+      { id: 'file:old', kind: 'file', name: 'old.txt', storageKey: 'parsed-old', fileId: 'old', registeredAt: 1 },
+    ])
+
+    await work.seedForGeneration(
+      {
+        session: { id: 'one' },
+        messages,
+        targetMessageIndex: 1,
+        resources,
+        history: {
+          userMessageCount: 1,
+          hasAssistantMessage: false,
+          hasLegacyCommandHistory: false,
+          sandboxSeedAttachments: [report],
+          fileResourceKeys: ['parsed-report'],
+        },
+      },
+      blobs
+    )
+
+    expect(workspace.seed).toHaveBeenCalledWith('one', [messages[0]], blobs, [old, report])
+  })
+
+  it('reports library files the workspace could not hold and fails their reads with the reason', async () => {
+    const { work, workspace } = fixture()
+    const contract = { id: 'contract', name: 'contract.pdf', storageKey: 'parsed-contract' }
+    vi.mocked(workspace.seed).mockResolvedValueOnce({ unplaced: [contract] })
+    const request = { session: { id: 'one' }, messages: [], targetMessageIndex: 0 }
+
+    const note = await work.seedForGeneration(request, new InMemoryBlobStorage())
+
+    expect(note).toContain('1 session files from earlier turns, threads, or branches are not in the workspace')
+    expect(note).toContain('contract.pdf')
+    const { tools } = await work.createTools({ sessionId: 'one', modelName: 'm', signal: new AbortController().signal })
+    for (const path of [workspaceLibraryPath(contract), workspaceInputPath(contract)])
+      await expect(execute(tools, 'read_file', { path })).rejects.toThrow(
+        'contract.pdf is not in the workspace because the workspace is full'
+      )
+    await expect(execute(tools, 'parse_file', { path: workspaceLibraryPath(contract) })).rejects.toThrow(
+      'not in the workspace because the workspace is full'
+    )
+    expect(workspace.readBase64).not.toHaveBeenCalled()
+
+    // A later seed that places every file clears the notice and the read guard.
+    expect(await work.seedForGeneration(request, new InMemoryBlobStorage())).toBe('')
+    await execute(tools, 'read_file', { path: workspaceLibraryPath(contract) })
+    expect(workspace.readBase64).toHaveBeenCalledWith('one', workspaceLibraryPath(contract))
+  })
 })

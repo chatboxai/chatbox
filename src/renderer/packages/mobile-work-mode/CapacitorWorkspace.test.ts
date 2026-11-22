@@ -1,4 +1,11 @@
 import { Directory, type FilesystemPlugin } from '@capacitor/filesystem'
+import type { Message } from '@chatbox/core'
+import { InMemoryBlobStorage } from '@chatbox/core/testing'
+import {
+  WorkspaceAttachmentCapacityError,
+  workspaceInputPath,
+  workspaceLibraryPath,
+} from '@shared/mobile-work/workspace-inputs'
 import { textToBase64 } from '@shared/mobile-work/workspace-path'
 import { describe, expect, it, vi } from 'vitest'
 import { CapacitorWorkspace } from './CapacitorWorkspace'
@@ -56,6 +63,44 @@ function fixture() {
 }
 
 describe('Capacitor local workspace', () => {
+  it('lets a later upload replace library seeds that an earlier generation wrote', async () => {
+    const { workspace } = fixture()
+    const blobs = new InMemoryBlobStorage()
+    const data = (megabytes: number) =>
+      `data:application/octet-stream;base64,${Buffer.alloc(megabytes * 1024 * 1024).toString('base64')}`
+    for (const key of ['lib1', 'lib2', 'lib3']) await blobs.set(key, data(6))
+    await blobs.set('fresh', data(3))
+    const library = ['lib1', 'lib2', 'lib3'].map((key) => ({ id: key, name: `${key}.bin`, storageKey: key }))
+    const fresh = { id: 'fresh', name: 'new.pdf', fileType: 'application/pdf', storageKey: 'fresh' }
+    const upload: Message = { id: 'upload', role: 'user', contentParts: [], files: [fresh] }
+
+    await expect(workspace.seed('session', [], blobs, library)).resolves.toEqual({ unplaced: [] })
+    await expect(workspace.preflight('session', [upload], blobs)).resolves.toHaveProperty(
+      workspaceInputPath(fresh) as string
+    )
+    await expect(workspace.seed('session', [upload], blobs, library)).resolves.toEqual({ unplaced: [library[0]] })
+    expect(Object.keys(await workspace.snapshot('session')).sort()).toEqual(
+      [workspaceInputPath(fresh), workspaceLibraryPath(library[1]), workspaceLibraryPath(library[2])].sort()
+    )
+
+    for (const key of ['w1', 'w2', 'w3']) await blobs.set(key, data(8))
+    const oversized: Message = {
+      id: 'oversized',
+      role: 'user',
+      contentParts: [],
+      files: ['w1', 'w2', 'w3'].map((key) => ({
+        id: key,
+        name: `${key}.bin`,
+        fileType: 'application/octet-stream',
+        storageKey: key,
+      })),
+    }
+    await expect(workspace.seed('session', [oversized], blobs, library)).rejects.toBeInstanceOf(
+      WorkspaceAttachmentCapacityError
+    )
+    expect(Object.keys(await workspace.snapshot('session'))).toHaveLength(3)
+  })
+
   it('removes all session files and rejects stale writes while preserving other sessions', async () => {
     const { workspace, filesystem, files } = fixture()
     await workspace.write('deleted', 'input/data.csv', textToBase64('input'))

@@ -1,10 +1,6 @@
 import { createMemoryToolContext, type MemoryToolContext } from '@chatbox/core/application/memory'
 import type { SessionContextBeforeTarget, SessionHeader } from '@chatbox/core/ports'
-import {
-  mergeResourceKeys,
-  mergeSeedAttachments,
-  type SessionResourceLibraryView,
-} from '@chatbox/core/session/resource-library'
+import { type SessionResourceLibraryView, sessionFileResources } from '@chatbox/core/session/resource-library'
 import { buildAgentPersonaPrompt, buildMemoriesSection } from '@shared/agent-persona/prompt'
 import { buildContext, flattenToolCallPartsToText, selectMessagesBeforeTarget } from '@shared/context'
 import type { AttachmentPolicy } from '@shared/context/attachments'
@@ -323,17 +319,15 @@ export async function prepareAgentGenerationHarness(
   })
   promptMsgs = updatedMsgs
 
+  const fileResources = sessionFileResources(options.resources, {
+    sandboxSeedAttachments:
+      history?.sandboxSeedAttachments ??
+      allMessages.flatMap((message) => message.files?.map(toSandboxSeedAttachment) || []),
+    fileResourceKeys: options.fileResourceKeys,
+  })
   const codeExecutionOption =
     canExecuteCode && sandboxProvider
-      ? {
-          sessionId: session.id,
-          provider: sandboxProvider,
-          files: mergeSeedAttachments(
-            options.resources?.sandboxSeedAttachments,
-            history?.sandboxSeedAttachments ??
-              allMessages.flatMap((message) => message.files?.map(toSandboxSeedAttachment) || [])
-          ),
-        }
+      ? { sessionId: session.id, provider: sandboxProvider, files: fileResources.seeds }
       : undefined
 
   const {
@@ -346,9 +340,7 @@ export async function prepareAgentGenerationHarness(
     knowledgeBase,
     messages: promptMsgs,
     fileMessages: messagesForPrompt,
-    fileResourceKeys: options.resources
-      ? mergeResourceKeys(options.resources.fileResourceKeys, options.fileResourceKeys)
-      : options.fileResourceKeys,
+    fileResourceKeys: fileResources.keys,
     agentMode: effectiveAgentMode,
     sessionSettings: settings,
     codeExecution: codeExecutionOption,

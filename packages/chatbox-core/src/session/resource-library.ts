@@ -274,3 +274,30 @@ export function mergeResourceKeys(
 ): string[] {
   return [...new Set([...(library ?? []), ...(path ?? [])])]
 }
+
+/** File facts of a library view or of a path (`SessionContextBeforeTarget`). */
+export interface SessionFileResourceFacts {
+  sandboxSeedAttachments?: readonly SessionContextSeedAttachment[]
+  fileResourceKeys?: readonly string[]
+}
+
+export interface SessionFileResources {
+  /** Sandbox seeds, library first, one per sandbox destination. */
+  seeds: SessionContextSeedAttachment[]
+  /** Keys `read_file` may resolve, library first, without duplicates. */
+  keys: string[]
+}
+
+/**
+ * The files a generation may use: the session library united with the path's facts.
+ * A verified library leaves the path's facts empty, so every consumer reads both through here.
+ */
+export function sessionFileResources(
+  resources: SessionFileResourceFacts | undefined,
+  history: SessionFileResourceFacts | undefined
+): SessionFileResources {
+  return {
+    seeds: mergeSeedAttachments(resources?.sandboxSeedAttachments, history?.sandboxSeedAttachments),
+    keys: mergeResourceKeys(resources?.fileResourceKeys, history?.fileResourceKeys),
+  }
+}

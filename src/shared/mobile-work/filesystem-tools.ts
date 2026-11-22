@@ -69,7 +69,12 @@ function matchesName(name: string, pattern: string): boolean {
 
 export function buildLocalFilesystemTools(
   workspace: LocalWorkspacePort,
-  context: { sessionId: string; signal: AbortSignal }
+  context: {
+    sessionId: string
+    signal: AbortSignal
+    /** Throws the reason a known file is not in the workspace. */
+    assertReadable?: (path: string) => void
+  }
 ): ToolSet {
   return {
     list_files: tool({
@@ -95,6 +100,7 @@ export function buildLocalFilesystemTools(
       execute: async (input, options) => {
         const { path, offset, limit } = readInput.parse(input)
         workspacePath(path)
+        context.assertReadable?.(path)
         throwIfWorkAborted(context.signal)
         const text = readText(await workspace.readBase64(context.sessionId, path))
         const selected = text.slice(offset, offset + limit)

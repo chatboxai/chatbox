@@ -5,7 +5,7 @@ import { createRowTokenPlan, readRowContextPlan, readRowContextSource } from '..
 import { SessionRowWriteQueue } from '../../application/session/SessionRowWriteQueue'
 import { InMemorySessionRecordStore } from '../../persistence/memory-session-record-store'
 import { contextPathIndexStats } from '../../session/context-path-index'
-import { mergeResourceKeys, mergeSeedAttachments } from '../../session/resource-library'
+import { sessionFileResources } from '../../session/resource-library'
 import type { Message } from '../../types'
 import type { SessionContextRequest, SessionContextSource } from '../session-context-source'
 import type { SessionContextWindowRead } from '../session-row-relations'
@@ -331,13 +331,8 @@ export function describeSessionContextWindowContract(label: string, factory: Ses
       const context = await setup(factory)
       await context.repository.createSessionRows({ id: 's', name: 'S' }, conversation(200, { files: true }))
       const request = { sessionId: 's', maxContextMessageCount: 4 }
-      const merged = (source: SessionContextSource | null) => ({
-        seeds: mergeSeedAttachments(
-          source?.resources?.sandboxSeedAttachments,
-          source?.beforeTarget.sandboxSeedAttachments
-        ),
-        keys: mergeResourceKeys(source?.resources?.fileResourceKeys, source?.beforeTarget.fileResourceKeys),
-      })
+      const merged = (source: SessionContextSource | null) =>
+        sessionFileResources(source?.resources, source?.beforeTarget)
       const withLibrary = await context.repository.getSessionContextSource(request)
       const whole = await context.repository.getSessionContextSource({ ...request, includePathMessageIds: true })
       if (context.rows.readResourceLibrary) {

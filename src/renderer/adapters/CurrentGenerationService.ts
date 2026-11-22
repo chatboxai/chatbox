@@ -7,7 +7,7 @@ import {
   withSessionGenerationLock,
 } from '@chatbox/core/generation'
 import type { LoggerPort, SessionContextSource } from '@chatbox/core/ports'
-import { mergeResourceKeys, mergeSeedAttachments } from '@chatbox/core/session/resource-library'
+import { sessionFileResources } from '@chatbox/core/session/resource-library'
 import { buildContext } from '@shared/context'
 import { workModelDisclosure } from '@shared/mobile-work/model-disclosure'
 import type { Message, SessionPromptContextSnapshot, SessionSettings } from '@shared/types'
@@ -179,16 +179,10 @@ async function buildToolsForPausedToolCall(
 
   const knowledgeBase = uiStore.getState().sessionKnowledgeBaseMap[session.id]
   const webBrowsing = getSessionWebBrowsing(session.id, settings.provider)
+  const fileResources = sessionFileResources(source.resources, source.beforeTarget)
   const codeExecution =
     canExecuteCode && sandboxProvider
-      ? {
-          sessionId: session.id,
-          provider: sandboxProvider,
-          files: mergeSeedAttachments(
-            source.resources?.sandboxSeedAttachments,
-            source.beforeTarget.sandboxSeedAttachments
-          ),
-        }
+      ? { sessionId: session.id, provider: sandboxProvider, files: fileResources.seeds }
       : undefined
 
   const { tools } = await buildToolsForSession(model, {
@@ -197,7 +191,7 @@ async function buildToolsForPausedToolCall(
     knowledgeBase,
     messages: promptMessages,
     fileMessages: messagesForPrompt,
-    fileResourceKeys: mergeResourceKeys(source.resources?.fileResourceKeys, source.beforeTarget.fileResourceKeys),
+    fileResourceKeys: fileResources.keys,
     agentMode: effectiveAgentMode,
     sessionSettings: settings,
     codeExecution,

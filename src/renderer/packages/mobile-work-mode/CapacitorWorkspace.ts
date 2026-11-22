@@ -2,7 +2,12 @@ import { Directory, Filesystem, type FilesystemPlugin } from '@capacitor/filesys
 import type { BlobStoragePort, Message } from '@chatbox/core'
 import { throwIfWorkAborted } from '@shared/mobile-work/abort'
 import { bundleStaticSite } from '@shared/mobile-work/site-preview'
-import { type AttachmentMessages, collectWorkspaceInputs } from '@shared/mobile-work/workspace-inputs'
+import {
+  type AttachmentMessages,
+  collectWorkspaceInputs,
+  planWorkspaceInputs,
+  type WorkspaceAttachment,
+} from '@shared/mobile-work/workspace-inputs'
 import { WorkspaceLifecycle } from '@shared/mobile-work/workspace-lifecycle'
 import {
   base64ToText,
@@ -14,7 +19,7 @@ import {
   type WorkspaceFiles,
   workspacePath,
 } from '@shared/mobile-work/workspace-path'
-import type { LocalWorkspacePort } from '@shared/mobile-work/workspace-port'
+import type { LocalWorkspacePort, WorkspaceSeedResult } from '@shared/mobile-work/workspace-port'
 import { type WorkArtifact, workArtifactMimeType } from '@shared/work-artifacts'
 
 export { WorkspaceAttachmentCapacityError } from '@shared/mobile-work/workspace-inputs'
@@ -161,14 +166,22 @@ export class CapacitorWorkspace implements LocalWorkspacePort {
   async preflight(
     sessionId: string | null,
     messages: AttachmentMessages,
-    blobs: BlobStoragePort
+    blobs: BlobStoragePort,
+    library?: readonly WorkspaceAttachment[]
   ): Promise<WorkspaceFiles> {
-    return collectWorkspaceInputs(sessionId ? await this.snapshot(sessionId) : {}, messages, blobs, hash)
+    return collectWorkspaceInputs(sessionId ? await this.snapshot(sessionId) : {}, messages, blobs, hash, library)
   }
 
-  async seed(sessionId: string, messages: Message[], blobs: BlobStoragePort): Promise<void> {
-    const pending = await this.preflight(sessionId, messages, blobs)
-    for (const [path, file] of Object.entries(pending)) await this.writeRaw(sessionId, path, file.base64)
+  async seed(
+    sessionId: string,
+    messages: Message[],
+    blobs: BlobStoragePort,
+    library?: readonly WorkspaceAttachment[]
+  ): Promise<WorkspaceSeedResult> {
+    const plan = await planWorkspaceInputs(await this.snapshot(sessionId), messages, blobs, hash, library)
+    for (const path of plan.removed) await this.deleteRaw(sessionId, path)
+    for (const [path, file] of Object.entries(plan.files)) await this.writeRaw(sessionId, path, file.base64)
+    return { unplaced: plan.unplaced }
   }
 
   async importPhoto(sessionId: string, asset: { filename: string; base64: string }): Promise<{ path: string }> {

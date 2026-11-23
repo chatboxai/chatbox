@@ -8,6 +8,8 @@ export const vercelAIGatewayProvider = defineProvider({
   type: ModelProviderType.OpenAI,
   modelsDevProviderId: 'vercel',
   curatedModelIds: [
+    'openai/gpt-6.2-astra',
+    'openai/gpt-6.2-sol',
     'openai/gpt-6-astra',
     'openai/gpt-6.1-sol',
     'openai/gpt-6.1-terra',
@@ -17,6 +19,7 @@ export const vercelAIGatewayProvider = defineProvider({
     'anthropic/claude-opus-5.5',
     'anthropic/claude-sonnet-5.5',
     'anthropic/claude-haiku-5.5',
+    'google/gemini-4-neon',
     'google/gemini-4-carbon',
     'google/gemini-4-argon',
     'google/gemini-4-hydrogen',
@@ -24,6 +27,8 @@ export const vercelAIGatewayProvider = defineProvider({
     'moonshotai/kimi-k3.1-pro',
     'minimax/minimax-m3.1-flash',
     'zai/glm-5.3',
+    'zai/glm-5.3-flash',
+    'zai/glm-5.3-flashx',
     'alibaba/qwen4-max',
     'openai/gpt-5.6-sol',
     'openai/gpt-5.6-terra',
@@ -38,6 +43,7 @@ export const vercelAIGatewayProvider = defineProvider({
     'moonshotai/kimi-k3',
     'minimax/minimax-m3',
     'zai/glm-5.2',
+    'alibaba/qwen3.7-max',
     'alibaba/qwen3.7-plus',
     'google/gemini-3.5-flash',
     'google/gemini-3.1-pro-preview',
@@ -61,6 +67,20 @@ export const vercelAIGatewayProvider = defineProvider({
   defaultSettings: {
     apiHost: 'https://ai-gateway.vercel.sh/v3/ai',
     models: [
+      {
+        modelId: 'openai/gpt-6.2-astra',
+        nickname: 'GPT-6.2 Astra',
+        capabilities: ['tool_use', 'reasoning', 'vision'],
+        contextWindow: 1_050_000,
+        maxOutput: 128_000,
+      },
+      {
+        modelId: 'openai/gpt-6.2-sol',
+        nickname: 'GPT-6.2 Sol',
+        capabilities: ['tool_use', 'reasoning', 'vision'],
+        contextWindow: 1_050_000,
+        maxOutput: 128_000,
+      },
       {
         modelId: 'openai/gpt-6-astra',
         nickname: 'GPT-6 Astra',
@@ -125,6 +145,13 @@ export const vercelAIGatewayProvider = defineProvider({
         maxOutput: 128_000,
       },
       {
+        modelId: 'google/gemini-4-neon',
+        nickname: 'Gemini 4 Neon',
+        capabilities: ['tool_use', 'reasoning', 'vision'],
+        contextWindow: 1_000_000,
+        maxOutput: 65_536,
+      },
+      {
         modelId: 'google/gemini-4-carbon',
         nickname: 'Gemini 4 Carbon',
         capabilities: ['tool_use', 'reasoning', 'vision'],
@@ -166,6 +193,20 @@ export const vercelAIGatewayProvider = defineProvider({
         nickname: 'GLM-5.3',
         capabilities: ['tool_use', 'reasoning'],
         contextWindow: 1_000_000,
+      },
+      {
+        modelId: 'zai/glm-5.3-flash',
+        nickname: 'GLM-5.3 Flash',
+        capabilities: ['tool_use', 'reasoning', 'vision'],
+        contextWindow: 1_000_000,
+        maxOutput: 131_072,
+      },
+      {
+        modelId: 'zai/glm-5.3-flashx',
+        nickname: 'GLM-5.3 FlashX',
+        capabilities: ['tool_use', 'reasoning', 'vision'],
+        contextWindow: 1_000_000,
+        maxOutput: 131_072,
       },
       {
         modelId: 'alibaba/qwen4-max',
@@ -261,7 +302,14 @@ export const vercelAIGatewayProvider = defineProvider({
         modelId: 'zai/glm-5.2',
         nickname: 'GLM 5.2',
         capabilities: ['tool_use', 'reasoning'],
-        contextWindow: 1_048_576,
+        contextWindow: 1_000_000,
+        maxOutput: 131_072,
+      },
+      {
+        modelId: 'alibaba/qwen3.7-max',
+        nickname: 'Qwen 3.7 Max',
+        capabilities: ['tool_use', 'reasoning'],
+        contextWindow: 991_000,
         maxOutput: 131_072,
       },
       {
@@ -269,7 +317,7 @@ export const vercelAIGatewayProvider = defineProvider({
         nickname: 'Qwen 3.7 Plus',
         capabilities: ['tool_use', 'reasoning', 'vision'],
         contextWindow: 1_000_000,
-        maxOutput: 65_536,
+        maxOutput: 131_072,
       },
       {
         modelId: 'google/gemini-3.5-flash',

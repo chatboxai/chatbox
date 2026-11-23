@@ -8,6 +8,8 @@ export const openRouterProvider = defineProvider({
   type: ModelProviderType.OpenAI,
   modelsDevProviderId: 'openrouter',
   curatedModelIds: [
+    'openai/gpt-6.2-astra',
+    'openai/gpt-6.2-sol',
     'openai/gpt-6-astra',
     'openai/gpt-6.1-sol',
     'openai/gpt-6.1-terra',
@@ -17,6 +19,7 @@ export const openRouterProvider = defineProvider({
     'anthropic/claude-opus-5.5',
     'anthropic/claude-sonnet-5.5',
     'anthropic/claude-haiku-5.5',
+    'google/gemini-4-neon',
     'google/gemini-4-carbon',
     'google/gemini-4-argon',
     'google/gemini-4-hydrogen',
@@ -25,6 +28,8 @@ export const openRouterProvider = defineProvider({
     'moonshotai/kimi-k3.1-pro',
     'minimax/minimax-m3.1-flash',
     'z-ai/glm-5.3',
+    'z-ai/glm-5.3-flash',
+    'z-ai/glm-5.3-flashx',
     'qwen/qwen4-max',
     'openai/gpt-5.6-sol',
     'openai/gpt-5.6-terra',
@@ -39,6 +44,7 @@ export const openRouterProvider = defineProvider({
     'moonshotai/kimi-k3',
     'minimax/minimax-m3',
     'z-ai/glm-5.2',
+    'qwen/qwen3.7-max',
     'qwen/qwen3.7-plus',
     'anthropic/claude-opus-4.8',
     'anthropic/claude-sonnet-4.6',
@@ -57,6 +63,20 @@ export const openRouterProvider = defineProvider({
   defaultSettings: {
     apiHost: 'https://openrouter.ai/api/v1',
     models: [
+      {
+        modelId: 'openai/gpt-6.2-astra',
+        nickname: 'GPT-6.2 Astra',
+        capabilities: ['tool_use', 'reasoning', 'vision'],
+        contextWindow: 1_050_000,
+        maxOutput: 128_000,
+      },
+      {
+        modelId: 'openai/gpt-6.2-sol',
+        nickname: 'GPT-6.2 Sol',
+        capabilities: ['tool_use', 'reasoning', 'vision'],
+        contextWindow: 1_050_000,
+        maxOutput: 128_000,
+      },
       {
         modelId: 'openai/gpt-6-astra',
         nickname: 'GPT-6 Astra',
@@ -121,6 +141,13 @@ export const openRouterProvider = defineProvider({
         maxOutput: 128_000,
       },
       {
+        modelId: 'google/gemini-4-neon',
+        nickname: 'Gemini 4 Neon',
+        capabilities: ['tool_use', 'reasoning', 'vision'],
+        contextWindow: 1_048_576,
+        maxOutput: 65_536,
+      },
+      {
         modelId: 'google/gemini-4-carbon',
         nickname: 'Gemini 4 Carbon',
         capabilities: ['tool_use', 'reasoning', 'vision'],
@@ -168,6 +195,20 @@ export const openRouterProvider = defineProvider({
         nickname: 'GLM-5.3',
         capabilities: ['tool_use', 'reasoning'],
         contextWindow: 1_048_576,
+      },
+      {
+        modelId: 'z-ai/glm-5.3-flash',
+        nickname: 'GLM-5.3 Flash',
+        capabilities: ['tool_use', 'reasoning', 'vision'],
+        contextWindow: 1_048_576,
+        maxOutput: 131_072,
+      },
+      {
+        modelId: 'z-ai/glm-5.3-flashx',
+        nickname: 'GLM-5.3 FlashX',
+        capabilities: ['tool_use', 'reasoning', 'vision'],
+        contextWindow: 1_048_576,
+        maxOutput: 131_072,
       },
       {
         modelId: 'qwen/qwen4-max',
@@ -265,11 +306,18 @@ export const openRouterProvider = defineProvider({
         maxOutput: 131_072,
       },
       {
+        modelId: 'qwen/qwen3.7-max',
+        nickname: 'Qwen 3.7 Max',
+        capabilities: ['tool_use', 'reasoning'],
+        contextWindow: 1_000_000,
+        maxOutput: 131_072,
+      },
+      {
         modelId: 'qwen/qwen3.7-plus',
         nickname: 'Qwen 3.7 Plus',
         capabilities: ['tool_use', 'reasoning', 'vision'],
         contextWindow: 1_000_000,
-        maxOutput: 65_536,
+        maxOutput: 131_072,
       },
       {
         modelId: 'anthropic/claude-opus-4.8',

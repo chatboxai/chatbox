@@ -200,6 +200,7 @@ test('shows the Free plan downgrade and license refresh guidance for a backend d
 })
 
 test.each([
+  { name: 'paid quota for Lite', errorCode: 10004, plan: 'lite', agentMode: false, action: 'upgrade' },
   { name: 'paid quota for Pro', errorCode: 10004, plan: 'pro', agentMode: false, action: 'upgrade' },
   { name: 'paid quota for Pro+', errorCode: 10004, plan: 'pro_plus', agentMode: false, action: 'buy_token' },
   { name: 'Free quota', errorCode: 20039, plan: 'free', agentMode: false, action: 'upgrade' },
@@ -224,7 +225,7 @@ test.each([
     agentMode: true,
     action: 'upgrade',
   },
-] as const)('tracks exposure and click for $name', ({ errorCode, plan, agentMode, action }) => {
+] as const)('tracks exposure and click for $name', async ({ errorCode, plan, agentMode, action }) => {
   settingsStore.setState((state) => ({
     ...state,
     language: 'en',
@@ -266,6 +267,20 @@ test.each([
     </MantineProvider>
   )
 
+  const buyPoints = screen.queryByRole('button', { name: 'Buy more points' })
+  if (plan === 'lite') {
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Upgrade plan',
+      'Buy more points',
+    ])
+    expect(
+      screen.getByText(
+        'You have used all your points for this period. Upgrade your plan for more points and access to advanced models, or keep your current plan and buy more points to continue.'
+      )
+    ).toBeTruthy()
+  } else {
+    expect(buyPoints).toBeNull()
+  }
   expect(trackingMocks.trackTokenExhaustedCard).toHaveBeenCalledOnce()
   expect(trackingMocks.trackTokenExhaustedCard).toHaveBeenCalledWith('exposure', expectedContext)
 
@@ -276,6 +291,20 @@ test.each([
   expect(platformMocks.openLink).toHaveBeenCalledWith(
     'https://chatboxai.app/redirect_app/view_more_plans/en?utm_source=app&utm_content=msg_quota_exhausted'
   )
+  if (buyPoints) {
+    platformMocks.openLink.mockRejectedValueOnce(new Error('No browser available'))
+    fireEvent.click(buyPoints)
+    expect((await screen.findByRole('alert')).textContent).toBe('Failed to open link')
+    expect(buyPoints).toHaveProperty('disabled', false)
+    platformMocks.openLink.mockClear()
+    fireEvent.click(buyPoints)
+    expect(screen.queryByRole('alert')).toBeNull()
+    await waitFor(() =>
+      expect(platformMocks.openLink).toHaveBeenCalledWith(
+        'https://chatboxai.app/en/user/overview?buyPack=4c5eabb0fba87ea31bcd5b22fc4c83f663c68abce8c3fe6391fbb98d1bbf772e'
+      )
+    )
+  }
 })
 
 test('renders file preprocessing errors as generic backend errors instead of OCR quota cards', () => {

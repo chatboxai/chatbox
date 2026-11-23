@@ -1,4 +1,5 @@
 export { MAX_TOOL_CALLS_BEFORE_CONFIRMATION } from '@shared/utils/tool-call-limit-pause'
+export * from './expansion-pack'
 export * from './merge-settings'
 export * from './settings-defaults'
 export * from './settings-migrations'

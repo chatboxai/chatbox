@@ -118,6 +118,7 @@ import { ScalableIcon } from '../common/ScalableIcon'
 import Disclaimer from '../Disclaimer'
 import { ModelProviderIcon } from '../icons/ModelProviderIcon'
 import ModelSelectorV2 from '../ModelSelectorV2'
+import type { ModelSelectorController } from '../ModelSelectorV2/types'
 import AgentModeButton from './AgentModeButton'
 import { FileMiniCard, getParserTypeLabel, ImageMiniCard } from './Attachments'
 import { getAgentModeUIState } from './agentModeState'
@@ -930,6 +931,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
 
     type SubmitOptions = { allowUnreadySessionAttachments?: boolean; steer?: boolean }
     type InsertFilesOptions = { source?: 'pasted-text' }
+    const modelSelectorControllerRef = useRef<ModelSelectorController>(null)
     const handleSubmitRef = useRef<(needGenerating?: boolean, options?: SubmitOptions) => void>(() => {})
     const voiceSubmitArgsRef = useRef<[boolean, SubmitOptions]>([true, {}])
     const getPreviousHistoryInputRef = useRef(getPreviousHistoryInput)
@@ -961,7 +963,11 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
         queueEnabled,
         hasModel: Boolean(model),
       })
-      if (submitAction === 'block' || (submitAction !== 'send' && !currentSessionId)) {
+      if (
+        submitAction === 'block' ||
+        submitAction === 'missing-model' ||
+        (submitAction !== 'send' && !currentSessionId)
+      ) {
         // Compaction and approval blocks keep the standard notice. A generating
         // reply is handled by the queue action in work mode; in chat mode the
         // queue is disabled, so surface the generating lock notice instead.
@@ -969,6 +975,9 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
           void notifySessionLockBlocked(submitAvailability.blockReason, t)
         } else if (generating && needGenerating && !queueEnabled) {
           void notifySessionLockBlocked('generating', t)
+        } else if (submitAction === 'missing-model') {
+          toastActions.add(t('Please select a model'))
+          modelSelectorControllerRef.current?.open()
         }
         return
       }
@@ -2190,6 +2199,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
                 {/* Model Selector */}
                 <Box className="min-w-0 flex-1 justify-end max-w-[200px]">
                   <ModelSelectorV2
+                    controllerRef={modelSelectorControllerRef}
                     onSelect={handleSelectModel}
                     selectedProviderId={model?.provider}
                     selectedModelId={model?.modelId}

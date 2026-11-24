@@ -1,4 +1,4 @@
-import { ChatboxAIAPIError, MESSAGE_ERROR_CODES } from '@shared/models/errors'
+import { ChatboxAIAPIError, isContextLengthError, MESSAGE_ERROR_CODES } from '@shared/models/errors'
 import type { ChatboxAIPlanType, Message } from '@shared/types'
 
 export type QuotaCardKind =
@@ -75,21 +75,6 @@ function resolveHttpStatusCode(msg: Message): number | undefined {
 
   const match = msg.error?.match(/Status Code (\d{3})/)
   return match ? Number.parseInt(match[1], 10) : undefined
-}
-
-function isContextLengthError(errorText: string | null | undefined): boolean {
-  if (!errorText) return false
-  const text = errorText.toLowerCase()
-  return (
-    text.includes('context_length_exceeded') ||
-    // Ollama's Qwen renderer, after truncating an overflowing request down to no user message.
-    text.includes('no user query found') ||
-    text.includes('prompt is too long') ||
-    text.includes('maximum context length') ||
-    text.includes('input token limit') ||
-    (text.includes('token') && text.includes('exceed') && text.includes('limit')) ||
-    (text.includes('exceed') && text.includes('max_prompt_tokens'))
-  )
 }
 
 function resolveQuotaCardKind(msg: Message): QuotaCardKind | undefined {

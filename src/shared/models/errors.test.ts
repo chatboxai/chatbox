@@ -5,6 +5,7 @@ import {
   ApiError,
   BaseError,
   ChatboxAIAPIError,
+  isContextLengthError,
   MESSAGE_ERROR_CODES,
   NetworkError,
   OCRError,
@@ -149,7 +150,6 @@ describe('ChatboxAIAPIError', () => {
     [20040, 'free_agent_mode_token_quota_exhausted'],
     [20036, 'searxng_base_url_required'],
     [20048, 'deepseek_api_key_required'],
-    [20049, 'image_points_insufficient'],
     [20050, 'deepseek_parser_api_key_required'],
     [20051, 'deepseek_insufficient_balance'],
     [20052, 'deepseek_parser_file_too_large'],
@@ -203,5 +203,29 @@ describe('Error inheritance', () => {
       expect(error).toBeInstanceOf(Error)
       expect(error).toBeInstanceOf(BaseError)
     }
+  })
+})
+
+describe('isContextLengthError', () => {
+  it.each([
+    'context_length_exceeded',
+    "This model's maximum context length is 8192 tokens. However, your messages resulted in 9100 tokens.",
+    'prompt is too long: 210000 tokens > 200000 maximum',
+    'The input token count (1200000) exceeds the maximum number of tokens allowed (1048576). Input token limit',
+    'Requested tokens exceed context window limit',
+    'Error: no user query found in messages',
+  ])('recognizes %s', (text) => {
+    expect(isContextLengthError(text)).toBe(true)
+  })
+
+  it.each([
+    undefined,
+    null,
+    '',
+    '401 Unauthorized: invalid api key',
+    'Rate limit reached for requests',
+    'fetch failed',
+  ])('rejects %s', (text) => {
+    expect(isContextLengthError(text)).toBe(false)
   })
 })

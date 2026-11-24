@@ -453,3 +453,19 @@ interface ChatboxAIAPIErrorDetail {
   code: number
   i18nKey: string
 }
+
+/** Whether a provider error text reports a request larger than the model's context window. */
+export function isContextLengthError(errorText: string | null | undefined): boolean {
+  if (!errorText) return false
+  const text = errorText.toLowerCase()
+  return (
+    text.includes('context_length_exceeded') ||
+    // Ollama's Qwen renderer, after truncating an overflowing request down to no user message.
+    text.includes('no user query found') ||
+    text.includes('prompt is too long') ||
+    text.includes('maximum context length') ||
+    text.includes('input token limit') ||
+    (text.includes('token') && text.includes('exceed') && text.includes('limit')) ||
+    (text.includes('exceed') && text.includes('max_prompt_tokens'))
+  )
+}

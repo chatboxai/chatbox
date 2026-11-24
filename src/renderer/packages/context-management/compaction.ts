@@ -1,4 +1,5 @@
 import {
+  type CompactionFailure,
   type CompactionRequest,
   type CompactionRunOptions,
   CompactionService,
@@ -17,7 +18,7 @@ import { settingsService } from '@/settings-runtime'
 import { setCompactionUIState } from '@/stores/atoms/compactionAtoms'
 import { getSessionLockStateNow } from '@/stores/session/action-guard'
 import { getSessionAgentModeEntry } from '@/stores/session/agent-mode'
-import { readConversationAnchorId, enqueueCompactionRequest, hasQueuedWork } from '@/stores/session/message-queue'
+import { enqueueCompactionRequest, hasQueuedWork, readConversationAnchorId } from '@/stores/session/message-queue'
 import { getSessionSettings } from '@/stores/session/session-settings'
 import { readRuntimeContextWindow, resolveTokenEstimationPolicy } from '../token-estimation/policy'
 import { rendererTokenEstimation } from '../token-estimation/row-history-service'
@@ -25,6 +26,7 @@ import { getCompactionContext } from './compaction-context'
 import { resolveCompactionBudget } from './compaction-detector'
 import { getConfiguredContextWindow, getEffectiveMaxOutputTokens } from './context-pressure'
 import { generateSummaryWithStream } from './summary-generator'
+
 const log = getLogger('compaction')
 
 const compactionService = new CompactionService({
@@ -246,8 +248,13 @@ async function compactWithUIState(
         error: null,
         streamingText: '',
         summaryMessageId: null,
+        segment: undefined,
       })
       options.onStart?.()
+    },
+    onSegment: (segment) => {
+      setCompactionUIState(sessionId, { segment, streamingText: '' })
+      options.onSegment?.(segment)
     },
     onStreamUpdate: (text) => {
       setCompactionUIState(sessionId, { streamingText: text })
@@ -280,7 +287,7 @@ async function compactWithUIState(
     case 'failed':
       setCompactionUIState(sessionId, {
         status: 'failed',
-        error: result.failure.message,
+        error: describeCompactionFailure(result.failure),
         streamingText: '',
         summaryMessageId: null,
         retryPrompt: options.prompt,
@@ -298,4 +305,17 @@ async function compactWithUIState(
       break
   }
   return result
+}
+
+function describeCompactionFailure(failure: CompactionFailure): string {
+  switch (failure.code) {
+    case 'too_long':
+      return t('This conversation is too long to compress with the current model.')
+    case 'branch_conflict':
+      return t(
+        'This conversation is too long to compress in one go, and another branch of it was already compressed below the point where it would be split. Switch to a model with a larger context window and try again.'
+      )
+    default:
+      return failure.message
+  }
 }

@@ -20,11 +20,19 @@ export type CompactionRequest =
   | GenerationCompactionRequest
   | TargetedCompactionRequest
 
+/** `estimatedCount` is re-estimated per segment and equals `index` on the last one. */
+export interface CompactionSegmentProgress {
+  index: number
+  estimatedCount: number
+}
+
 export interface CompactionRunOptions {
   prompt?: string
   /** Called after admission, when this run owns the session compaction lifecycle. */
   onStart?: () => void
   onStreamUpdate?: (text: string) => void
+  /** Called before each summary request when the history is compacted in several segments. */
+  onSegment?: (segment: CompactionSegmentProgress) => void
   abortSignal?: AbortSignal
 }
 
@@ -33,7 +41,18 @@ export type CompactionCoverage =
   | { kind: 'targeted'; boundaryMessageId: string }
   | (GenerationCompactionRequest & { boundaryMessageId: string })
 
-export type CompactionFailureCode = 'session_not_found' | 'summary_failed' | 'no_messages' | 'update_failed'
+export type CompactionFailureCode =
+  | 'session_not_found'
+  | 'summary_failed'
+  | 'no_messages'
+  | 'update_failed'
+  /** Nothing fits one summary request, not even a shortened message. */
+  | 'too_long'
+  /**
+   * The history must be compacted in segments, but a segment summary cannot be placed: another branch
+   * below that point already has its own compaction point.
+   */
+  | 'branch_conflict'
 
 export interface CompactionFailure {
   code: CompactionFailureCode

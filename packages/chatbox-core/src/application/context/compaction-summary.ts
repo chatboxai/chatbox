@@ -42,6 +42,11 @@ export async function createSummaryModel<T extends SessionSettings>(
   return { model: await createModel({ ...settings, maxTokens }), providerOptions, maxOutputTokens: maxTokens }
 }
 
+/** The estimate a summary request is sized by; tool calls are expected to be flattened to text already. */
+export function estimateSummaryInputTokens(message: Message): number {
+  return estimateTokensBySampling(getMessageText(message, false), 'default') + estimateImageTokens(message)
+}
+
 /**
  * Whether a summary request roughly fits a model's known context window: the conversation, the
  * instruction and the reply allowance. An unknown window counts as fitting.
@@ -56,7 +61,7 @@ export function summaryRequestFits(options: {
   if (!options.contextWindow) return true
   let tokens = options.allowanceTokens ?? COMPACTION_SUMMARY_ALLOWANCE_MAX_TOKENS
   for (const message of summarizeConversation(options.messages, options.languageName, options.prompt)) {
-    tokens += estimateTokensBySampling(getMessageText(message, false), 'default') + estimateImageTokens(message)
+    tokens += estimateSummaryInputTokens(message)
   }
   return tokens <= options.contextWindow
 }

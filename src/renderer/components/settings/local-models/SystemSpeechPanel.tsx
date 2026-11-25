@@ -7,7 +7,6 @@ import {
   VOICE_INPUT_LANGUAGES,
 } from '@chatbox/core/domain/settings'
 import { Button, Text } from '@mantine/core'
-import { IconMicrophone } from '@tabler/icons-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { type Ref, useCallback, useEffect, useState } from 'react'
@@ -16,7 +15,7 @@ import { SYSTEM_SPEECH_STATUS_KEY, useSystemSpeechStatus } from '@/packages/voic
 import platform from '@/platform'
 import { systemSpeechDownloadText } from '@/routes/settings/-voiceInputSlot'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { LocationPill, ModelRow, SourceGroup, StatusPill, TypePanel } from './LocalModelsParts'
+import { StandaloneModelCard, StatusPill, TypePanel } from './LocalModelsParts'
 
 const ENGINE_NAMES = {
   'speech-transcriber': 'SpeechTranscriber',
@@ -116,42 +115,36 @@ function SystemSpeechPanelContent({ panelRef }: { panelRef?: Ref<HTMLElement> })
   return (
     <TypePanel
       panelRef={panelRef}
-      icon={IconMicrophone}
       title={t('Speech recognition')}
-      description={
-        qwen
-          ? t(
-              'Voice input uses Qwen3-ASR, which Chatbox downloads and runs on this computer. Audio stays on this device.'
-            )
-          : t('Voice input uses the speech recognition built into macOS. Audio stays on this Mac.')
+      action={
+        <Link
+          to="/settings/default-models"
+          hash="voice-input"
+          className="text-xs !text-chatbox-tint-brand no-underline whitespace-nowrap"
+        >
+          {t('Use cloud speech →')}
+        </Link>
       }
     >
-      <SourceGroup name={qwen ? t('Downloaded by Chatbox') : 'macOS'} badges={<LocationPill location="local" />}>
-        <ModelRow
-          name={status?.engine ? ENGINE_NAMES[status.engine] : t('System speech recognition')}
-          badges={
-            <>
-              {pill}
-              {usable && isDefault && <StatusPill tone="brand">{t('Voice input default')}</StatusPill>}
-            </>
-          }
-          meta={
-            error ||
-            (reason
-              ? describeSystemSpeechUnsupported(reason, t)
-              : qwen
-                ? `${languageLabel} · ${t('Recognizes about 30 languages and detects the spoken one automatically.')}`
-                : `${languageLabel} · ${t('Language resources are downloaded and managed by the system.')}`)
-          }
-          action={action}
-        />
-      </SourceGroup>
-      <Text fz={12} lh="18px" c="chatbox-tertiary" className="px-0.5">
-        {t('Voice input can also use a cloud speech model.')}{' '}
-        <Link to="/settings/default-models" hash="voice-input" className="!text-chatbox-tint-brand no-underline">
-          {t('Change in Default Models')}
-        </Link>
-      </Text>
+      <StandaloneModelCard
+        name={status?.engine ? ENGINE_NAMES[status.engine] : t('System speech recognition')}
+        badges={
+          <>
+            <StatusPill tone="neutral">{qwen ? t('Built into Chatbox') : 'macOS'}</StatusPill>
+            {pill}
+            {usable && isDefault && <StatusPill tone="brand">{t('Voice input default')}</StatusPill>}
+          </>
+        }
+        meta={
+          error ||
+          (reason
+            ? describeSystemSpeechUnsupported(reason, t)
+            : qwen
+              ? [t('Audio stays on this device'), languageLabel, t('About 30 languages')].join(' · ')
+              : [t('Audio stays on this device'), languageLabel, t('Managed by macOS')].join(' · '))
+        }
+        action={action}
+      />
     </TypePanel>
   )
 }

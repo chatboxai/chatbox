@@ -1,9 +1,7 @@
 import { Text } from '@mantine/core'
-import type { IconProps } from '@tabler/icons-react'
 import clsx from 'clsx'
-import { type ElementType, type ReactNode, type Ref, useId } from 'react'
+import { type ReactNode, type Ref, useId } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ScalableIcon } from '@/components/common/ScalableIcon'
 import type { ServiceLocation } from '@/packages/local-models/services'
 
 export type PillTone = 'success' | 'brand' | 'warning' | 'error' | 'neutral'
@@ -14,6 +12,14 @@ const PILL_TONE_CLASSES: Record<PillTone, string> = {
   warning: 'bg-chatbox-background-warning-secondary text-chatbox-tint-warning',
   error: 'bg-chatbox-background-error-secondary text-chatbox-tint-error',
   neutral: 'bg-chatbox-background-gray-secondary text-chatbox-tint-secondary',
+}
+
+const DOT_TONE_CLASSES: Record<PillTone, { dot: string; text: string }> = {
+  success: { dot: 'bg-chatbox-tint-success', text: 'text-chatbox-tint-success' },
+  brand: { dot: 'bg-chatbox-tint-brand', text: 'text-chatbox-tint-brand' },
+  warning: { dot: 'bg-chatbox-tint-warning', text: 'text-chatbox-tint-warning' },
+  error: { dot: 'bg-chatbox-tint-error', text: 'text-chatbox-tint-error' },
+  neutral: { dot: 'bg-chatbox-tint-tertiary', text: 'text-chatbox-tint-secondary' },
 }
 
 export function StatusPill({ tone, children }: { tone: PillTone; children: ReactNode }) {
@@ -29,6 +35,16 @@ export function StatusPill({ tone, children }: { tone: PillTone; children: React
   )
 }
 
+export function StatusDot({ tone, children }: { tone: PillTone; children: ReactNode }) {
+  const styles = DOT_TONE_CLASSES[tone]
+  return (
+    <span className={clsx('inline-flex items-center gap-1.5 text-xs leading-4 whitespace-nowrap', styles.text)}>
+      <span className={clsx('w-1.5 h-1.5 rounded-full shrink-0', styles.dot)} />
+      {children}
+    </span>
+  )
+}
+
 export function LocationPill({ location }: { location: ServiceLocation }) {
   const { t } = useTranslation()
   if (location === 'local') return <StatusPill tone="neutral">{t('This device')}</StatusPill>
@@ -36,20 +52,16 @@ export function LocationPill({ location }: { location: ServiceLocation }) {
   return <StatusPill tone="neutral">{t('Location unknown')}</StatusPill>
 }
 
-/** Top level of the page: one panel per model type, holding one group per source. */
 export function TypePanel({
   panelRef,
-  icon,
   title,
   description,
   action,
   children,
 }: {
-  /** Lets the overview scroll to this panel. */
   panelRef?: Ref<HTMLElement>
-  icon: ElementType<IconProps>
   title: ReactNode
-  description: ReactNode
+  description?: ReactNode
   action?: ReactNode
   children: ReactNode
 }) {
@@ -68,14 +80,47 @@ export function TypePanel({
           <Text id={titleId} component="h3" m={0} fz={16} fw={600} lh="24px">
             {title}
           </Text>
-          <Text fz={12} lh="18px" c="chatbox-tertiary">
-            {description}
-          </Text>
+          {description && (
+            <Text fz={12} lh="18px" c="chatbox-tertiary">
+              {description}
+            </Text>
+          )}
         </div>
         {action}
       </div>
-      <div className="flex flex-col gap-2.5 px-3.5 pb-3.5">{children}</div>
+      <div className="flex flex-col gap-2.5">{children}</div>
     </section>
+  )
+}
+
+export function StandaloneModelCard({
+  name,
+  badges,
+  meta,
+  action,
+}: {
+  name: ReactNode
+  badges?: ReactNode
+  meta?: ReactNode
+  action?: ReactNode
+}) {
+  return (
+    <div className="flex items-center gap-3 px-4 py-3.5 rounded-xl border border-solid border-chatbox-border-primary bg-chatbox-background-raised">
+      <div className="flex flex-col flex-1 min-w-0 gap-1">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Text span fz={14} fw={500} className="break-all">
+            {name}
+          </Text>
+          {badges}
+        </div>
+        {meta && (
+          <Text span fz={12} lh="18px" c="chatbox-tertiary">
+            {meta}
+          </Text>
+        )}
+      </div>
+      {action}
+    </div>
   )
 }
 

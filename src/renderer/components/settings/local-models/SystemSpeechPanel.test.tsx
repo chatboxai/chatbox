@@ -69,7 +69,7 @@ describe('SystemSpeechPanel', () => {
     systemSpeech.getStatus.mockResolvedValue({ ...NEEDS_DOWNLOAD, assetsInstalled: true })
     renderPanel()
 
-    expect((await screen.findByRole('link', { name: 'Change in Default Models' })).getAttribute('href')).toBe(
+    expect((await screen.findByRole('link', { name: 'Use cloud speech →' })).getAttribute('href')).toBe(
       '/settings/default-models#voice-input'
     )
   })

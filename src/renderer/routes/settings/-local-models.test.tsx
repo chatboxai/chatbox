@@ -77,7 +77,7 @@ describe('Local Models overview', () => {
 
 describe('Downloaded embedding model', () => {
   function embeddingPanel() {
-    return screen.getByRole('region', { name: 'Knowledge search (Embedding)' })
+    return screen.getByRole('region', { name: 'Knowledge search' })
   }
 
   it('offers the model for download and shows it as available once downloaded', async () => {
@@ -92,7 +92,7 @@ describe('Downloaded embedding model', () => {
     const panel = embeddingPanel()
     await within(panel).findByText('Multilingual E5 Small')
     expect(within(panel).getByText('Recommended')).toBeTruthy()
-    expect(within(panel).getByText('Download {{size}} · About 100 languages · {{dimensions}} dimensions')).toBeTruthy()
+    expect(within(panel).getByText('On-device offline · About 100 languages · {{size}}')).toBeTruthy()
 
     onDeviceEmbedding.getStatus.mockResolvedValue({ supported: true, installed: true })
     fireEvent.click(within(panel).getByRole('button', { name: 'Download' }))

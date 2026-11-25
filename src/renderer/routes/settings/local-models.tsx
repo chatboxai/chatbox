@@ -1,15 +1,31 @@
-import { describeSystemSpeechUnsupported, getSystemSpeechUnsupportedReason } from '@chatbox/core/domain/settings'
+import {
+  describeSystemSpeechUnsupported,
+  getSystemSpeechUnsupportedReason,
+  resolveVoiceInputLanguage,
+  VOICE_INPUT_LANGUAGES,
+} from '@chatbox/core/domain/settings'
 import { Button, Loader, Menu, Text, UnstyledButton } from '@mantine/core'
+import { ON_DEVICE_EMBEDDING_MODEL } from '@shared/on-device-embedding'
 import { formatFileSize } from '@shared/utils'
-import { IconCircleCheck, IconDatabase, IconMessage, IconPlus, IconRefresh } from '@tabler/icons-react'
+import {
+  IconCircleCheck,
+  IconDatabase,
+  IconMessage,
+  IconMicrophone,
+  IconPlus,
+  type IconProps,
+  IconRefresh,
+  IconSparkles,
+} from '@tabler/icons-react'
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
-import { type ReactNode, type RefObject, useId, useRef, useState } from 'react'
+import { type ElementType, type ReactNode, type RefObject, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
 import {
   LocationPill,
   ModelRow,
   SourceGroup,
+  StatusDot,
   StatusPill,
   TypePanel,
 } from '@/components/settings/local-models/LocalModelsParts'
@@ -51,8 +67,9 @@ export function RouteComponent() {
     <SettingsPage
       title={t('Local Models')}
       description={t(
-        'Run chat, knowledge search and search ranking on this device or your own server without using Chatbox AI points.'
+        'Run chat, knowledge search, and speech recognition on this device or your own server. Data stays local and does not use Chatbox AI points.'
       )}
+      action={<ConnectServiceMenu />}
     >
       <Overview
         statuses={statuses}
@@ -63,7 +80,7 @@ export function RouteComponent() {
       <ChatModelsPanel statuses={statuses} panelRef={chatPanelRef} />
       <EmbeddingPanel statuses={statuses} usage={usage} panelRef={embeddingPanelRef} />
       <SystemSpeechPanel panelRef={speechPanelRef} />
-      <LaterPanel />
+      <LaterBanner />
     </SettingsPage>
   )
 }
@@ -89,6 +106,7 @@ function Overview({
 }) {
   const { t } = useTranslation()
   const voiceInputLanguage = useSettingsStore((state) => state.voiceInputLanguage)
+  const language = useSettingsStore((state) => resolveVoiceInputLanguage(state.voiceInputLanguage, state.language))
   const { data: speechStatus } = useSystemSpeechStatus(voiceInputLanguage)
   const speechAvailable = speechStatus?.available && speechStatus.localeSupported
   const speechUnsupportedReason = speechStatus && getSystemSpeechUnsupportedReason(speechStatus)
@@ -97,70 +115,88 @@ function Overview({
   const embeddingCount = countModels(statuses, 'embedding') + (onDeviceEmbeddingStatus?.installed ? 1 : 0)
   const anyConnected = statuses.some(({ snapshot }) => snapshot?.status === 'connected')
   const anyChecking = statuses.some(({ snapshot, isChecking }) => !snapshot && isChecking)
+  const onDeviceSize = formatFileSize(ON_DEVICE_EMBEDDING_MODEL.sizeBytes)
+  const speechLanguageLabel =
+    VOICE_INPUT_LANGUAGES.find((item) => item.value === (language ?? speechStatus?.locale))?.label ??
+    speechStatus?.locale ??
+    t('Follow Chatbox language')
 
-  const chatPill = !statuses.length ? (
-    <StatusPill tone="neutral">{t('Not connected')}</StatusPill>
+  const chatStatus = !statuses.length ? (
+    <StatusDot tone="neutral">{t('Not connected')}</StatusDot>
   ) : anyConnected ? (
-    <StatusPill tone="success">{t('Connected')}</StatusPill>
+    <StatusDot tone="success">{t('Connected')}</StatusDot>
   ) : anyChecking ? (
-    <StatusPill tone="brand">{t('Checking')}</StatusPill>
+    <StatusDot tone="brand">{t('Checking')}</StatusDot>
   ) : (
-    <StatusPill tone="error">{t("Can't connect")}</StatusPill>
+    <StatusDot tone="error">{t("Can't connect")}</StatusDot>
   )
+
+  const embeddingSummary = embeddingCount
+    ? t('{{count}} models', { count: embeddingCount })
+    : onDeviceEmbeddingStatus?.supported
+      ? t('Built-in model available ({{size}})', { size: onDeviceSize })
+      : t('Not configured')
+
+  const embeddingStatus = embeddingCount ? (
+    <StatusDot tone="success">{t('Available')}</StatusDot>
+  ) : onDeviceEmbeddingStatus?.supported ? (
+    <StatusDot tone="neutral">{t('Not downloaded')}</StatusDot>
+  ) : (
+    <StatusDot tone="neutral">{t('Not set')}</StatusDot>
+  )
+
+  const speechSummary = speechUnsupportedReason
+    ? describeSystemSpeechUnsupported(speechUnsupportedReason, t)
+    : speechStatus?.engine === 'qwen3-asr'
+      ? `Qwen3-ASR · ${speechLanguageLabel}`
+      : speechStatus
+        ? `macOS · ${speechLanguageLabel}`
+        : '—'
 
   const tiles: Array<{
     key: string
+    icon: ElementType<IconProps>
     name: string
     summary: string
-    pill: ReactNode
+    status: ReactNode
     target?: RefObject<HTMLElement>
   }> = [
     {
       key: 'chat',
+      icon: IconMessage,
       name: t('Chat models'),
       summary: statuses.length
         ? t('{{services}} services · {{models}} models', { services: statuses.length, models: chatCount })
-        : '—',
-      pill: chatPill,
+        : t('No local service configured'),
+      status: chatStatus,
       target: chatPanelRef,
     },
     {
       key: 'embedding',
+      icon: IconDatabase,
       name: t('Knowledge search'),
-      summary: embeddingCount ? t('{{count}} models', { count: embeddingCount }) : '—',
-      pill: embeddingCount ? (
-        <StatusPill tone="success">{t('Available')}</StatusPill>
-      ) : (
-        <StatusPill tone="neutral">{t('Not set')}</StatusPill>
-      ),
+      summary: embeddingSummary,
+      status: embeddingStatus,
       target: embeddingPanelRef,
     },
     {
       key: 'asr',
+      icon: IconMicrophone,
       name: t('Speech recognition'),
-      summary: speechUnsupportedReason
-        ? describeSystemSpeechUnsupported(speechUnsupportedReason, t)
-        : (speechStatus?.locale ?? '—'),
-      pill: (
-        <StatusPill tone={speechAvailable ? (speechStatus.assetsInstalled ? 'success' : 'warning') : 'neutral'}>
+      summary: speechSummary,
+      status: (
+        <StatusDot tone={speechAvailable ? (speechStatus.assetsInstalled ? 'success' : 'warning') : 'neutral'}>
           {speechUnsupportedReason
             ? t('Unavailable')
             : speechStatus && !speechStatus.assetsInstalled
               ? t('Needs download')
               : systemSpeechStatusText(speechStatus, t)}
-        </StatusPill>
+        </StatusDot>
       ),
-      // Same condition as SystemSpeechPanel rendering, so the tile only links to a panel that is on the page.
       target:
         platform.systemSpeech?.kind === 'file' && speechStatus?.unsupportedReason !== 'platform'
           ? speechPanelRef
           : undefined,
-    },
-    {
-      key: 'ocr',
-      name: t('Image text recognition'),
-      summary: '—',
-      pill: <StatusPill tone="neutral">{t('Coming later')}</StatusPill>,
     },
   ]
 
@@ -172,17 +208,28 @@ function Overview({
       {tiles.map((tile) => {
         const content = (
           <>
-            <Text span fz={13} fw={600} c={tile.target ? undefined : 'chatbox-tertiary'}>
-              {tile.name}
-            </Text>
-            <Text span fz={12} lh="18px" c="chatbox-secondary" className="break-words">
+            <div className="flex items-center justify-between gap-2 min-w-0">
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <ScalableIcon
+                  icon={tile.icon}
+                  size={15}
+                  className={
+                    tile.target ? 'text-chatbox-tint-secondary shrink-0' : 'text-chatbox-tint-tertiary shrink-0'
+                  }
+                />
+                <Text span fz={13} fw={600} c={tile.target ? undefined : 'chatbox-tertiary'} className="truncate">
+                  {tile.name}
+                </Text>
+              </span>
+              {tile.status}
+            </div>
+            <Text span fz={12} lh="18px" c="chatbox-tertiary" className="truncate">
               {tile.summary}
             </Text>
-            <span className="self-start">{tile.pill}</span>
           </>
         )
         const className =
-          'flex flex-col gap-1 px-3.5 py-3 min-w-0 shadow-[inset_-1px_-1px_0_var(--chatbox-border-primary)]'
+          'flex flex-col gap-1.5 px-3.5 py-3 min-w-0 shadow-[inset_-1px_-1px_0_var(--chatbox-border-primary)]'
         return tile.target ? (
           <UnstyledButton
             key={tile.key}
@@ -201,14 +248,14 @@ function Overview({
   )
 }
 
-function ConnectServiceMenu() {
+function ConnectServiceMenu({ variant = 'default' }: { variant?: 'default' | 'light' }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
   return (
     <Menu position="bottom-end" withinPortal={false}>
       <Menu.Target>
         <Button
-          variant="default"
+          variant={variant}
           size="compact-sm"
           leftSection={<ScalableIcon icon={IconPlus} size={14} />}
           className="shrink-0"
@@ -373,7 +420,20 @@ function modelMeta(model: LocalServiceModel, labels: { sizeUnknown: string; load
 
 function ChatModelsPanel({ statuses, panelRef }: { statuses: ServiceStatus[]; panelRef: RefObject<HTMLElement> }) {
   const { t } = useTranslation()
+  const providers = useSettingsStore((state) => state.providers) ?? {}
+  const { state, recheck, run } = useLocalServiceDiscovery(providers)
+  const [ignored, setIgnored] = useState<{ run: number; ids: string[] }>({ run: 0, ids: [] })
+  const [connecting, setConnecting] = useState<string | null>(null)
   const [creating, setCreating] = useState<string | null>(null)
+  const ignoredIds = ignored.run === run ? ignored.ids : []
+  const isChecking = !state || state.phase === 'checking'
+  const found =
+    state?.phase === 'done'
+      ? state.found.filter(
+          ({ service }) =>
+            !ignoredIds.includes(service.providerId) && !isServiceConfigured(providers[service.providerId])
+        )
+      : []
 
   const startChat = async (providerId: string, modelId: string) => {
     const key = `${providerId}:${modelId}`
@@ -387,19 +447,89 @@ function ChatModelsPanel({ statuses, panelRef }: { statuses: ServiceStatus[]; pa
     }
   }
 
+  const scanAction = isChecking ? (
+    <span
+      role="status"
+      className="inline-flex items-center gap-1.5 text-xs text-chatbox-tint-tertiary whitespace-nowrap"
+    >
+      <Loader size={12} />
+      {t('Scanning this device…')}
+    </span>
+  ) : (
+    <span role="status" className="inline-flex items-center gap-2 text-xs text-chatbox-tint-tertiary whitespace-nowrap">
+      <span className="inline-flex items-center gap-1">
+        <ScalableIcon icon={IconCircleCheck} size={14} className="text-chatbox-tint-success shrink-0" />
+        {t('Scanned this device')}
+      </span>
+      <UnstyledButton className="text-xs text-chatbox-tint-brand whitespace-nowrap" onClick={recheck}>
+        {t('Scan again')}
+      </UnstyledButton>
+    </span>
+  )
+
   return (
     <TypePanel
       panelRef={panelRef}
-      icon={IconMessage}
       title={t('Chat models')}
       description={t(
-        'Models from your connected Ollama and LM Studio. The service manages model files and inference; the connection settings are shared with Model Provider.'
+        'Model files are managed by Ollama or LM Studio; connection settings are shared with Model Provider.'
       )}
-      action={<ConnectServiceMenu />}
+      action={scanAction}
     >
-      <DiscoveryStatus statuses={statuses} />
+      {found.map(({ service, modelCount }) => (
+        <div
+          key={service.providerId}
+          className="flex flex-wrap items-center gap-2.5 px-4 py-3 rounded-xl border border-solid border-chatbox-tint-brand bg-chatbox-background-raised"
+        >
+          <div className="flex flex-col flex-1 min-w-[180px]">
+            <Text span fz={14} fw={600}>
+              {t('Found {{name}} running on this device', { name: service.name })}
+            </Text>
+            <Text span fz={12} c="chatbox-tertiary">
+              {formatServiceAddress(service.defaultApiHost)} · {t('{{count}} models', { count: modelCount })}
+            </Text>
+          </div>
+          <Button
+            variant="default"
+            size="compact-sm"
+            onClick={() => setIgnored({ run, ids: [...ignoredIds, service.providerId] })}
+          >
+            {t('Ignore')}
+          </Button>
+          <Button
+            size="compact-sm"
+            loading={connecting === service.providerId}
+            onClick={async () => {
+              setConnecting(service.providerId)
+              try {
+                const snapshot = await connectDiscoveredService(service)
+                if (snapshot.status !== 'connected') {
+                  toastError(t("Can't connect to {{name}}. Make sure it's running.", { name: service.name }))
+                }
+              } finally {
+                setConnecting(null)
+              }
+            }}
+          >
+            {t('Connect')}
+          </Button>
+        </div>
+      ))}
+      {statuses.length === 0 && found.length === 0 && (
+        <div className="flex flex-wrap items-center gap-3 px-4 py-3.5 rounded-xl border border-solid border-chatbox-border-primary bg-chatbox-background-raised">
+          <div className="flex flex-col flex-1 min-w-[200px] gap-0.5">
+            <Text span fz={14} fw={500}>
+              {t('Ollama or LM Studio not connected')}
+            </Text>
+            <Text span fz={12} lh="18px" c="chatbox-tertiary">
+              {t('No running service found on default local ports. You can connect a local or LAN service manually.')}
+            </Text>
+          </div>
+          <ConnectServiceMenu variant="light" />
+        </div>
+      )}
       {statuses.map((status) => {
-        const { service, snapshot, apiHost, refresh, isChecking } = status
+        const { service, snapshot, apiHost, refresh, isChecking: serviceChecking } = status
         const chatModels = snapshot?.status === 'connected' ? snapshot.models.filter((m) => m.kind === 'chat') : []
         const meta =
           snapshot?.status === 'connected'
@@ -416,7 +546,7 @@ function ChatModelsPanel({ statuses, panelRef }: { statuses: ServiceStatus[]; pa
             actions={
               <>
                 {snapshot?.status === 'unreachable' ? (
-                  <Button variant="default" size="compact-xs" loading={isChecking} onClick={refresh}>
+                  <Button variant="default" size="compact-xs" loading={serviceChecking} onClick={refresh}>
                     {t('Reconnect')}
                   </Button>
                 ) : (
@@ -424,7 +554,7 @@ function ChatModelsPanel({ statuses, panelRef }: { statuses: ServiceStatus[]; pa
                     variant="default"
                     size="compact-xs"
                     px={6}
-                    loading={isChecking && !!snapshot}
+                    loading={serviceChecking && !!snapshot}
                     aria-label={t('Refresh {{name}} model list', { name: service.name })}
                     onClick={refresh}
                   >
@@ -472,18 +602,6 @@ function ChatModelsPanel({ statuses, panelRef }: { statuses: ServiceStatus[]; pa
           </SourceGroup>
         )
       })}
-      <div className="flex flex-wrap items-center gap-1.5 px-3 py-2 rounded-xl border border-dashed border-chatbox-border-primary">
-        <Text span fz={12} c="chatbox-tertiary">
-          {t('Source')}
-        </Text>
-        <Text span fz={13} fw={600} c="chatbox-secondary">
-          {t('Downloaded by Chatbox')}
-        </Text>
-        <StatusPill tone="neutral">{t('Coming later')}</StatusPill>
-        <Text span fz={12} c="chatbox-tertiary">
-          {t('Download and run chat models directly in Chatbox')}
-        </Text>
-      </div>
     </TypePanel>
   )
 }
@@ -509,70 +627,43 @@ function EmbeddingPanel({
   return (
     <TypePanel
       panelRef={panelRef}
-      icon={IconDatabase}
-      title={t('Knowledge search (Embedding)')}
+      title={t('Knowledge search')}
       description={t('Each knowledge base uses its own model; changing the model requires rebuilding the index.')}
     >
       <OnDeviceEmbeddingSource usage={usage} />
-      {sources.length ? (
-        sources.map(({ status, models }) => (
-          <SourceGroup
-            key={status.service.providerId}
-            name={status.service.name}
-            badges={<LocationPill location={getServiceLocation(status.apiHost)} />}
-            actions={<ProviderSettingsLink providerId={status.service.providerId} />}
-          >
-            {models.map((model) => {
-              const count = usage.get(`${status.service.providerId}:${model.modelId}`) ?? 0
-              return (
-                <ModelRow
-                  key={model.modelId}
-                  name={model.modelId}
-                  badges={count ? <StatusPill tone="success">{t('In use')}</StatusPill> : null}
-                  meta={[
-                    model.sizeBytes ? formatFileSize(model.sizeBytes) : t('Size unknown'),
-                    count ? t('Used by {{count}} knowledge bases', { count }) : t('Not used'),
-                  ].join(' · ')}
-                />
-              )
-            })}
-          </SourceGroup>
-        ))
-      ) : (
-        <Text fz={13} c="chatbox-secondary" className="px-1">
-          {t(
-            'Embedding models from connected Ollama and LM Studio appear here, and you can choose them for knowledge bases.'
-          )}
-        </Text>
-      )}
-      <Text fz={12} lh="18px" c="chatbox-tertiary" className="px-0.5">
-        {t(
-          "Ollama and LM Studio download and delete their own models. If the service isn't running, knowledge bases that use its models ask you to open it first."
-        )}
-      </Text>
+      {sources.map(({ status, models }) => (
+        <SourceGroup
+          key={status.service.providerId}
+          name={status.service.name}
+          badges={<LocationPill location={getServiceLocation(status.apiHost)} />}
+          actions={<ProviderSettingsLink providerId={status.service.providerId} />}
+        >
+          {models.map((model) => {
+            const count = usage.get(`${status.service.providerId}:${model.modelId}`) ?? 0
+            return (
+              <ModelRow
+                key={model.modelId}
+                name={model.modelId}
+                badges={count ? <StatusPill tone="success">{t('In use')}</StatusPill> : null}
+                meta={[
+                  model.sizeBytes ? formatFileSize(model.sizeBytes) : t('Size unknown'),
+                  count ? t('Used by {{count}} knowledge bases', { count }) : t('Not used'),
+                ].join(' · ')}
+              />
+            )
+          })}
+        </SourceGroup>
+      ))}
     </TypePanel>
   )
 }
 
-function LaterPanel() {
+function LaterBanner() {
   const { t } = useTranslation()
-  const titleId = useId()
   return (
-    <section
-      aria-labelledby={titleId}
-      className="flex flex-col gap-1.5 px-4 py-3.5 rounded-2xl border border-dashed border-chatbox-border-primary"
-    >
-      <Text id={titleId} component="h3" m={0} fz={14} fw={600} c="chatbox-secondary">
-        {t('Coming later')}
-      </Text>
-      {[t('Image text recognition (OCR): read text in images and scanned pages')].map((label) => (
-        <div key={label} className="flex items-center gap-2.5">
-          <Text span fz={13} c="chatbox-secondary" className="flex-1 min-w-0">
-            {label}
-          </Text>
-          <StatusPill tone="neutral">{t('Coming later')}</StatusPill>
-        </div>
-      ))}
-    </section>
+    <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-chatbox-background-gray-secondary text-xs leading-[18px] text-chatbox-tint-tertiary">
+      <ScalableIcon icon={IconSparkles} size={14} className="shrink-0" />
+      <span>{t('Planned next: download chat models directly in Chatbox · local image text recognition (OCR)')}</span>
+    </div>
   )
 }

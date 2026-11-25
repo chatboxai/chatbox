@@ -9,7 +9,7 @@ import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
 import { ON_DEVICE_EMBEDDING_STATUS_KEY, useOnDeviceEmbeddingStatus } from '@/packages/local-models/on-device-embedding'
 import { toastError } from '@/packages/toast'
 import platform from '@/platform'
-import { LocationPill, ModelRow, SourceGroup, StatusPill } from './LocalModelsParts'
+import { StandaloneModelCard, StatusPill } from './LocalModelsParts'
 
 /** The embedding model Chatbox downloads and runs, in the Embedding panel; absent where the platform cannot run it. */
 export function OnDeviceEmbeddingSource({ usage }: { usage: Map<string, number> }) {
@@ -90,9 +90,8 @@ export function OnDeviceEmbeddingSource({ usage }: { usage: Map<string, number> 
     : error ||
       (status.installed
         ? [size, usedBy ? t('Used by {{count}} knowledge bases', { count: usedBy }) : t('Not used')].join(' · ')
-        : t('Download {{size}} · About 100 languages · {{dimensions}} dimensions', {
+        : t('On-device offline · About 100 languages · {{size}}', {
             size,
-            dimensions: ON_DEVICE_EMBEDDING_MODEL.dimensions,
           }))
 
   const deleteButton = (
@@ -124,12 +123,16 @@ export function OnDeviceEmbeddingSource({ usage }: { usage: Map<string, number> 
   )
 
   return (
-    <SourceGroup
-      name={t('Downloaded by Chatbox')}
-      badges={<LocationPill location="local" />}
-      meta={t('Downloaded and managed by Chatbox')}
-    >
-      <ModelRow name={ON_DEVICE_EMBEDDING_MODEL.name} badges={pill} meta={meta} action={action} />
-    </SourceGroup>
+    <StandaloneModelCard
+      name={ON_DEVICE_EMBEDDING_MODEL.name}
+      badges={
+        <>
+          <StatusPill tone="neutral">{t('Built into Chatbox')}</StatusPill>
+          {pill}
+        </>
+      }
+      meta={meta}
+      action={action}
+    />
   )
 }

@@ -666,6 +666,7 @@
   "Copy reasoning content": "추론 내용 복사",
   "Correct recognition errors with AI": "AI로 인식 오류 교정",
   "Correcting transcript…": "인식 결과 교정 중…",
+  "Correction timed out. The original transcript was kept.": "교정 시간이 초과되어 원래 전사 내용을 유지했습니다.",
   "Cost": "비용",
   "Cost Priority: Compacts early to save tokens, may lose some context": "비용 우선: Token 절약을 위해 조기에 압축하며 일부 컨텍스트가 손실될 수 있음",
   "Could not claim the reward. Please try again.": "보상을 받을 수 없습니다. 다시 시도해 주세요.",

@@ -666,6 +666,7 @@
   "Copy reasoning content": "Kopier resonneringsinnhold",
   "Correct recognition errors with AI": "Rett gjenkjenningsfeil med KI",
   "Correcting transcript…": "Korrigerer transkripsjonen…",
+  "Correction timed out. The original transcript was kept.": "Korrigeringen tok for lang tid. Den opprinnelige transkripsjonen ble beholdt.",
   "Cost": "Kostnad",
   "Cost Priority: Compacts early to save tokens, may lose some context": "Kostnadsprioritet: Komprimerer tidlig for å spare Tokens, kan miste noe kontekst",
   "Could not claim the reward. Please try again.": "Kunne ikke hente belønningen. Prøv igjen.",

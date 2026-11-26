@@ -666,6 +666,7 @@
   "Copy reasoning content": "Akıl yürütme içeriğini kopyala",
   "Correct recognition errors with AI": "Tanıma hatalarını yapay zekâ ile düzelt",
   "Correcting transcript…": "Döküm düzeltiliyor…",
+  "Correction timed out. The original transcript was kept.": "Düzeltme zaman aşımına uğradı. Orijinal döküm korundu.",
   "Cost": "Maliyet",
   "Cost Priority: Compacts early to save tokens, may lose some context": "Maliyet Önceliği: Token tasarrufu için erken sıkıştırır, biraz bağlam kaybı olabilir",
   "Could not claim the reward. Please try again.": "Ödül alınamadı. Lütfen tekrar deneyin.",

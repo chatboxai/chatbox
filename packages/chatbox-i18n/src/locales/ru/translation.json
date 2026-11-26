@@ -666,6 +666,7 @@
   "Copy reasoning content": "Копировать содержание рассуждений",
   "Correct recognition errors with AI": "Исправлять ошибки распознавания с помощью ИИ",
   "Correcting transcript…": "Исправление расшифровки…",
+  "Correction timed out. The original transcript was kept.": "Время исправления истекло. Исходная расшифровка сохранена.",
   "Cost": "Стоимость",
   "Cost Priority: Compacts early to save tokens, may lose some context": "Приоритет стоимости: сжимает раньше для экономии Token, может привести к потере части контекста",
   "Could not claim the reward. Please try again.": "Не удалось получить награду. Повторите попытку.",

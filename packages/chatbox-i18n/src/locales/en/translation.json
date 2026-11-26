@@ -666,6 +666,7 @@
   "Copy reasoning content": "Copy reasoning content",
   "Correct recognition errors with AI": "Correct recognition errors with AI",
   "Correcting transcript…": "Correcting transcript…",
+  "Correction timed out. The original transcript was kept.": "Correction timed out. The original transcript was kept.",
   "Cost": "Cost",
   "Cost Priority: Compacts early to save tokens, may lose some context": "Cost Priority: Compacts early to save tokens, may lose some context",
   "Could not claim the reward. Please try again.": "Could not claim the reward. Please try again.",

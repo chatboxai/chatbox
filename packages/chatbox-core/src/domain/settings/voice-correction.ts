@@ -37,18 +37,31 @@ export function transcriptCorrectionMessages(text: string): Parameters<ModelInte
 /**
  * Asks the model to correct the transcript. Resolves with the transcript as recognized when the model fails, returns
  * nothing, finishes for any reason other than `stop`, takes longer than `timeoutMs`, or `signal` aborts. A response
- * from a model that reports no finish reason is accepted.
+ * from a model that reports no finish reason is accepted. `deadline` aborting ends the correction the way `timeoutMs`
+ * does, for a caller that shortens the wait while the correction runs. `onTimeout` is called once when either ends the
+ * correction; the transcript is kept even if it throws.
  */
 export async function correctTranscript(
   text: string,
   createModel: () => Promise<Pick<ModelInterface, 'chat'>> | Pick<ModelInterface, 'chat'>,
-  options: { signal: AbortSignal; timeoutMs: number }
+  options: { signal: AbortSignal; timeoutMs: number; onTimeout?: () => void; deadline?: AbortSignal }
 ): Promise<string> {
   if (options.signal.aborted) return text
   const controller = new AbortController()
   const abort = () => controller.abort()
-  const timer = setTimeout(abort, options.timeoutMs)
+  const timeOut = () => {
+    if (controller.signal.aborted) return
+    abort()
+    try {
+      options.onTimeout?.()
+    } catch {
+      // why: a failed notification must not hold back the transcript.
+    }
+  }
+  const timer = setTimeout(timeOut, options.timeoutMs)
   options.signal.addEventListener('abort', abort)
+  options.deadline?.addEventListener('abort', timeOut)
+  if (options.deadline?.aborted) timeOut()
   const aborted = new Promise<string>((resolve) => controller.signal.addEventListener('abort', () => resolve('')))
   const request = async () => {
     const model = await createModel()
@@ -69,5 +82,6 @@ export async function correctTranscript(
   } finally {
     clearTimeout(timer)
     options.signal.removeEventListener('abort', abort)
+    options.deadline?.removeEventListener('abort', timeOut)
   }
 }

@@ -666,6 +666,7 @@
   "Copy reasoning content": "Kopiera resonemang",
   "Correct recognition errors with AI": "Rätta igenkänningsfel med AI",
   "Correcting transcript…": "Korrigerar transkriptionen…",
+  "Correction timed out. The original transcript was kept.": "Korrigeringen tog för lång tid. Den ursprungliga transkriptionen behölls.",
   "Cost": "Kostnad",
   "Cost Priority: Compacts early to save tokens, may lose some context": "Kostnadsprioritet: Komprimerar tidigt för att spara Token, viss kontext kan gå förlorad",
   "Could not claim the reward. Please try again.": "Det gick inte att hämta belöningen. Försök igen.",

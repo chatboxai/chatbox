@@ -666,6 +666,7 @@
   "Copy reasoning content": "複製推理內容",
   "Correct recognition errors with AI": "用 AI 修正辨識錯誤",
   "Correcting transcript…": "正在最佳化辨識結果…",
+  "Correction timed out. The original transcript was kept.": "校對逾時，已保留原始轉寫。",
   "Cost": "成本",
   "Cost Priority: Compacts early to save tokens, may lose some context": "成本優先：較早壓縮以節省 Token，可能會遺失部分上下文",
   "Could not claim the reward. Please try again.": "獎勵領取失敗，請重試。",

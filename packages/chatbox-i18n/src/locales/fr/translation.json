@@ -666,6 +666,7 @@
   "Copy reasoning content": "Copier le contenu du raisonnement",
   "Correct recognition errors with AI": "Corriger les erreurs de reconnaissance avec l’IA",
   "Correcting transcript…": "Correction de la transcription…",
+  "Correction timed out. The original transcript was kept.": "La correction a expiré. La transcription d’origine a été conservée.",
   "Cost": "Coût",
   "Cost Priority: Compacts early to save tokens, may lose some context": "Priorité au coût : Compresse plus tôt pour économiser des Tokens, peut entraîner une perte de contexte",
   "Could not claim the reward. Please try again.": "Impossible d'obtenir la récompense. Veuillez réessayer.",

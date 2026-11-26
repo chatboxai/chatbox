@@ -73,6 +73,7 @@ vi.mock('@chatbox/core/domain/settings', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@chatbox/core/domain/settings')>()),
   SEND_TRANSCRIPT_WAIT_MS: 20,
   STOP_TRANSCRIPT_WAIT_MS: 40,
+  TRANSCRIPT_CORRECTION_TIMEOUT_MS: 50,
 }))
 vi.mock('@/packages/voice-input/recorder', () => ({ startRecording: mocks.startRecording }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
@@ -689,6 +690,41 @@ describe('transcript correction', () => {
     expect(onTranscript).toHaveBeenCalledTimes(1)
     expect(onTranscript).toHaveBeenCalledWith('你好世界', true, undefined)
     expect(requestSignal?.aborted).toBe(true)
+    expect(mocks.toast).toHaveBeenCalledTimes(1)
+    expect(mocks.toast).toHaveBeenCalledWith('Correction timed out. The original transcript was kept.')
+    await flush(80)
+    expect(mocks.toast).toHaveBeenCalledTimes(1)
+  })
+
+  it('says the correction timed out when sending before the correction starts', async () => {
+    mocks.settings.voiceInputCorrection = true
+    mocks.chat.mockImplementationOnce(() => new Promise(() => undefined))
+    await startListening()
+    await act(async () => voice.stopAndSend())
+    await act(async () => mocks.session.resolve('你好世界'))
+    await flush()
+    expect(voice.phase).toBe('correcting')
+
+    await flush(80)
+    expect(onTranscript).toHaveBeenCalledTimes(1)
+    expect(onTranscript).toHaveBeenCalledWith('你好世界', true, undefined)
+    expect(mocks.toast).toHaveBeenCalledTimes(1)
+    expect(mocks.toast).toHaveBeenCalledWith('Correction timed out. The original transcript was kept.')
+  })
+
+  it('keeps the transcript and says so when the correction times out', async () => {
+    mocks.settings.voiceInputCorrection = true
+    mocks.chat.mockImplementationOnce(() => new Promise(() => undefined))
+    await startListening()
+    await act(async () => voice.toggle())
+    await act(async () => mocks.session.resolve('你好世界'))
+    await flush()
+    expect(voice.phase).toBe('correcting')
+
+    await flush(80)
+    expect(onTranscript).toHaveBeenCalledWith('你好世界', false, undefined)
+    expect(mocks.toast).toHaveBeenCalledWith('Correction timed out. The original transcript was kept.')
+    expect(voice.phase).toBe('idle')
   })
 
   it('appends the transcript as recognized when the correction is skipped', async () => {
@@ -700,9 +736,10 @@ describe('transcript correction', () => {
     await flush()
 
     await act(async () => voice.cancel())
-    await flush()
+    await flush(80)
     expect(onTranscript).toHaveBeenCalledTimes(1)
     expect(onTranscript).toHaveBeenCalledWith('你好世界', false, undefined)
     expect(voice.phase).toBe('idle')
+    expect(mocks.toast).not.toHaveBeenCalled()
   })
 })

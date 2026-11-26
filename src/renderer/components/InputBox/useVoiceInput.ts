@@ -154,6 +154,8 @@ export function useVoiceInput(
   const deliveredRef = useRef<{ recognized: string; text: string }>()
   const abortRef = useRef<AbortController>()
   const correctionRef = useRef<AbortController>()
+  /** Aborted when sending stops waiting for the correction in progress, which then counts as timed out. */
+  const correctionDeadlineRef = useRef<AbortController>()
   const timerRef = useRef<ReturnType<typeof setInterval>>()
   // Bumped by every start, cancel and unmount; an async step whose generation is no longer current stops there.
   const opRef = useRef(0)
@@ -179,12 +181,16 @@ export function useVoiceInput(
       if (correction) {
         const controller = new AbortController()
         correctionRef.current = controller
+        const deadline = new AbortController()
+        correctionDeadlineRef.current = deadline
         // Shown while it is being corrected.
         setPartial(text)
         setPhase('correcting')
         text = await correctTranscript(text, () => createModel(correction), {
           signal: controller.signal,
+          deadline: deadline.signal,
           timeoutMs: sendOpRef.current === op ? SEND_TRANSCRIPT_WAIT_MS : TRANSCRIPT_CORRECTION_TIMEOUT_MS,
+          onTimeout: () => toastActions.add(t('Correction timed out. The original transcript was kept.')),
         })
       }
       const current = op === opRef.current
@@ -505,8 +511,8 @@ export function useVoiceInput(
     sendOpRef.current = op
     if (phase === 'recording') stop()
     if (phase === 'correcting') {
-      const correction = correctionRef.current
-      setTimeout(() => correction?.abort(), SEND_TRANSCRIPT_WAIT_MS)
+      const deadline = correctionDeadlineRef.current
+      setTimeout(() => deadline?.abort(), SEND_TRANSCRIPT_WAIT_MS)
     }
     const session = sessionRef.current
     if (!session) return

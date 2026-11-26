@@ -666,6 +666,7 @@
   "Copy reasoning content": "نسخ محتوى التفكير",
   "Correct recognition errors with AI": "تصحيح أخطاء التعرف بالذكاء الاصطناعي",
   "Correcting transcript…": "جارٍ تصحيح النص…",
+  "Correction timed out. The original transcript was kept.": "انتهت مهلة التصحيح. تم الاحتفاظ بالنص المنسوخ الأصلي.",
   "Cost": "التكلفة",
   "Cost Priority: Compacts early to save tokens, may lose some context": "أولوية التكلفة: يضغط مبكراً لتوفير Tokens، قد يؤدي لفقدان بعض السياق",
   "Could not claim the reward. Please try again.": "تعذر الحصول على المكافأة. يرجى المحاولة مرة أخرى.",

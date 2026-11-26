@@ -666,6 +666,7 @@
   "Copy reasoning content": "推論内容をコピー",
   "Correct recognition errors with AI": "AI で認識エラーを補正",
   "Correcting transcript…": "認識結果を補正中…",
+  "Correction timed out. The original transcript was kept.": "校正がタイムアウトしました。元の文字起こしを残しました。",
   "Cost": "コスト",
   "Cost Priority: Compacts early to save tokens, may lose some context": "コスト優先：Tokenを節約するために早期に圧縮しますが、一部のコンテキストが失われる可能性があります",
   "Could not claim the reward. Please try again.": "特典を受け取れませんでした。もう一度お試しください。",

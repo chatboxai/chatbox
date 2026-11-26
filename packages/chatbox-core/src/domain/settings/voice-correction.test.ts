@@ -94,10 +94,66 @@ describe('correctTranscript', () => {
         return new Promise<never>(() => undefined)
       }),
     }
+    const onTimeout = vi.fn()
     await expect(
-      correctTranscript('hello', () => model, { signal: new AbortController().signal, timeoutMs: 10 })
+      correctTranscript('hello', () => model, { signal: new AbortController().signal, timeoutMs: 10, onTimeout })
     ).resolves.toBe('hello')
     expect(requestSignal?.aborted).toBe(true)
+    expect(onTimeout).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports a timeout only when the time limit ends the correction', async () => {
+    const onTimeout = vi.fn()
+    await correctTranscript('hello', () => replying('Hello.'), { ...options(), onTimeout })
+    await correctTranscript('hello', () => Promise.reject(new Error('no key')), { ...options(), onTimeout })
+    const controller = new AbortController()
+    const pending = { chat: vi.fn(() => new Promise<never>(() => undefined)) }
+    const corrected = correctTranscript('hello', () => pending, {
+      signal: controller.signal,
+      timeoutMs: 60_000,
+      onTimeout,
+    })
+    controller.abort()
+    await corrected
+    expect(onTimeout).not.toHaveBeenCalled()
+  })
+
+  it('returns the transcript when the timeout notification throws', async () => {
+    let requestSignal: AbortSignal | undefined
+    const model = {
+      chat: vi.fn((_messages, options: { signal?: AbortSignal }) => {
+        requestSignal = options.signal
+        return new Promise<never>(() => undefined)
+      }),
+    }
+    const onTimeout = vi.fn(() => {
+      throw new Error('notification failed')
+    })
+    await expect(
+      correctTranscript('hello', () => model, { signal: new AbortController().signal, timeoutMs: 10, onTimeout })
+    ).resolves.toBe('hello')
+    expect(requestSignal?.aborted).toBe(true)
+    expect(onTimeout).toHaveBeenCalledTimes(1)
+  })
+
+  it('treats the deadline signal as a timeout and reports it once', async () => {
+    const onTimeout = vi.fn()
+    const deadline = new AbortController()
+    const pending = { chat: vi.fn(() => new Promise<never>(() => undefined)) }
+    const corrected = correctTranscript('hello', () => pending, {
+      signal: new AbortController().signal,
+      timeoutMs: 60_000,
+      onTimeout,
+      deadline: deadline.signal,
+    })
+    deadline.abort()
+    await expect(corrected).resolves.toBe('hello')
+    expect(onTimeout).toHaveBeenCalledTimes(1)
+
+    const late = new AbortController()
+    await correctTranscript('hello', () => replying('Hello.'), { ...options(), onTimeout, deadline: late.signal })
+    late.abort()
+    expect(onTimeout).toHaveBeenCalledTimes(1)
   })
 
   it('keeps the transcript as soon as the caller aborts, including before it starts', async () => {

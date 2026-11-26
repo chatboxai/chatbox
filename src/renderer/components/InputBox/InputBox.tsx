@@ -65,6 +65,7 @@ import { useIsSmallScreen } from '@/hooks/useScreenChange'
 import { useSessionControls } from '@/hooks/useSessionLockState'
 import { useSessionPresentation } from '@/hooks/useSessionPresentation'
 import { cn } from '@/lib/utils'
+import { navigateToSettings } from '@/modals/settings-navigation'
 import { isAutoCompactionEnabled, isCompactionInProgress, useContextTokens } from '@/packages/context-management'
 import { trackingEvent } from '@/packages/event'
 import {
@@ -135,6 +136,7 @@ import {
 } from './inputSurface'
 import { insertTranscript } from './insertTranscript'
 import { MessageInputField, type MessageInputFieldRef } from './MessageInputField'
+import { promptForMissingModel } from './missingModelPrompt'
 import PendingActionBar from './PendingActionBar'
 import { cleanupFile, markFileProcessing, onFileProcessed, storeFilePromise } from './preprocessState'
 import { QueuedMessagesBar } from './QueuedMessagesBar'
@@ -932,6 +934,9 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
     type SubmitOptions = { allowUnreadySessionAttachments?: boolean; steer?: boolean }
     type InsertFilesOptions = { source?: 'pasted-text' }
     const modelSelectorControllerRef = useRef<ModelSelectorController>(null)
+    const missingModelPromptOpenRef = useRef(false)
+    const missingModelPromptAbortRef = useRef<AbortController>()
+    useEffect(() => () => missingModelPromptAbortRef.current?.abort(), [currentSessionId])
     const handleSubmitRef = useRef<(needGenerating?: boolean, options?: SubmitOptions) => void>(() => {})
     const voiceSubmitArgsRef = useRef<[boolean, SubmitOptions]>([true, {}])
     const getPreviousHistoryInputRef = useRef(getPreviousHistoryInput)
@@ -976,8 +981,28 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
         } else if (generating && needGenerating && !queueEnabled) {
           void notifySessionLockBlocked('generating', t)
         } else if (submitAction === 'missing-model') {
-          toastActions.add(t('Please select a model'))
-          modelSelectorControllerRef.current?.open()
+          if (!missingModelPromptOpenRef.current) {
+            missingModelPromptOpenRef.current = true
+            const controller = new AbortController()
+            missingModelPromptAbortRef.current = controller
+            const isPromptCurrent = () => !controller.signal.aborted
+            try {
+              await promptForMissingModel({
+                providerCount: providers.length,
+                signal: controller.signal,
+                t: (key) => String(t(key)),
+                openProviders: () => {
+                  if (isPromptCurrent()) navigateToSettings('provider')
+                },
+                openModelSelector: () => {
+                  if (isPromptCurrent()) modelSelectorControllerRef.current?.open()
+                },
+              })
+            } finally {
+              if (missingModelPromptAbortRef.current === controller) missingModelPromptAbortRef.current = undefined
+              missingModelPromptOpenRef.current = false
+            }
+          }
         }
         return
       }

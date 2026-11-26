@@ -12,6 +12,7 @@ export interface ConfirmModalProps {
   cancelText?: string
   /** Runs inside the button click so browser APIs can retain the user gesture. */
   onConfirm?(): void
+  onAfterClose?(): void
   /** Style the confirm button as a destructive action. */
   danger?: boolean
   /** When set, show a "don't show again" checkbox and resolve an object on confirm. */
@@ -26,7 +27,17 @@ export type ConfirmModalResult = boolean | { confirmed: true; dontShowAgain: boo
  * `{ confirmed: true, dontShowAgain }`. Use via `await NiceModal.show('confirm', props)`.
  */
 const ConfirmModal = NiceModal.create(
-  ({ title, message, confirmText, cancelText, danger, dontShowAgainText, onConfirm, signal }: ConfirmModalProps) => {
+  ({
+    title,
+    message,
+    confirmText,
+    cancelText,
+    danger,
+    dontShowAgainText,
+    onConfirm,
+    onAfterClose,
+    signal,
+  }: ConfirmModalProps) => {
     const modal = useModal()
     const { t } = useTranslation()
     const [dontShowAgain, setDontShowAgain] = useState(false)
@@ -55,7 +66,13 @@ const ConfirmModal = NiceModal.create(
     }
 
     return (
-      <AdaptiveModal opened={modal.visible} onClose={() => close(false)} centered title={title}>
+      <AdaptiveModal
+        opened={modal.visible}
+        onClose={() => close(false)}
+        onExitTransitionEnd={onAfterClose}
+        centered
+        title={title}
+      >
         <Text size="sm" c="chatbox-secondary" style={{ whiteSpace: 'pre-wrap' }}>
           {message}
         </Text>

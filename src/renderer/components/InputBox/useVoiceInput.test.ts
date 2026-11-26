@@ -109,6 +109,7 @@ beforeEach(async () => {
   mocks.systemSpeech.prepare = undefined
   mocks.systemSpeech.kind = 'live'
   mocks.settings.voiceInputModel = undefined
+  mocks.settings.voiceInputLanguage = undefined
   // Correction is on by default; tests that cover it turn it on themselves.
   mocks.settings.voiceInputCorrection = false
   mocks.settings.threadNamingModel = undefined
@@ -218,6 +219,21 @@ describe('voice input with live system recognition', () => {
       'Finish downloading speech recognition for {{language}} in the system, then try voice input again.'
     )
     expect(voice.phase).toBe('idle')
+  })
+
+  it('downloads the language the prompt named even if the language setting changes meanwhile', async () => {
+    mocks.status = { ...mocks.status, engine: 'android-speech-recognizer', assetsInstalled: false }
+    mocks.systemSpeech.prepare = vi.fn(async () => undefined)
+    await act(async () => voice.toggle())
+    await flush()
+    expect(voice.phase).toBe('needs-assets')
+    expect(voice.assetsLocale).toBe('zh-CN')
+
+    mocks.settings.voiceInputLanguage = 'en-US'
+    await act(async () => voice.downloadAssets())
+    await flush()
+    expect(mocks.systemSpeech.prepare).toHaveBeenCalledWith('zh-CN', expect.any(Function))
+    expect(mocks.systemSpeech.getStatus).toHaveBeenLastCalledWith('zh-CN')
   })
 
   it('offers the cloud choice instead of uploading when the language is not supported', async () => {

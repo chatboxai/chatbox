@@ -54,6 +54,21 @@ describe('createMobileSystemSpeech', () => {
     expect(await speech.getStatus('en-US')).toMatchObject({ assetsInstalled: true })
   })
 
+  it('downloads and recognizes a language with the tag the recognition service reported', async () => {
+    mocks.plugin.getSupportedLocales.mockResolvedValueOnce({
+      available: true,
+      locales: ['cmn-Hans-CN', 'en-US'],
+      installedLocales: ['en-US'],
+    })
+    const speech = createMobileSystemSpeech()
+    expect(await speech.getStatus('zh-CN')).toMatchObject({ localeSupported: true, assetsInstalled: false })
+
+    await speech.prepare?.('zh-CN', vi.fn())
+    expect(mocks.plugin.downloadModel).toHaveBeenCalledWith({ locale: 'cmn-Hans-CN' })
+    await speech.listen({ locale: 'zh-CN', onPartial: vi.fn(), onLevel: vi.fn(), signal: new AbortController().signal })
+    expect(mocks.plugin.start).toHaveBeenCalledWith(expect.objectContaining({ locale: 'cmn-Hans-CN' }))
+  })
+
   it('offers language downloads on Android only', () => {
     expect(createMobileSystemSpeech().prepare).toBeTypeOf('function')
     mocks.platform = 'ios'

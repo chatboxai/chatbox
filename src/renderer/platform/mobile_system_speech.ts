@@ -45,22 +45,28 @@ function toSpeechError(error: unknown): SystemSpeechError {
 
 export function createMobileSystemSpeech(): LiveSystemSpeech {
   const android = Capacitor.getPlatform() === 'android'
+  /** The recognizer's own tag for each Chatbox locale, from the last status check; downloads and listening use it. */
+  const serviceLocales = new Map<string, string>()
+  const serviceLocale = (locale: string) => serviceLocales.get(locale) ?? locale
   return {
     kind: 'live',
 
     async getStatus(locale) {
       const report = await plugin.getSupportedLocales()
-      return systemSpeechStatusFromLocales(locale, {
+      const status = systemSpeechStatusFromLocales(locale, {
         engine: android ? 'android-speech-recognizer' : 'sf-speech-recognizer',
         ...report,
       })
+      if (status.serviceLocale) serviceLocales.set(locale, status.serviceLocale)
+      else serviceLocales.delete(locale)
+      return status
     },
 
     prepare: android
       ? async (locale, onProgress) => {
           const progress = await plugin.addListener('downloadProgress', (event) => onProgress(event.progress))
           try {
-            await plugin.downloadModel({ locale })
+            await plugin.downloadModel({ locale: serviceLocale(locale) })
           } catch (error) {
             throw toSpeechError(error)
           } finally {
@@ -105,7 +111,7 @@ export function createMobileSystemSpeech(): LiveSystemSpeech {
         return session
       }
       try {
-        await plugin.start({ id, locale })
+        await plugin.start({ id, locale: serviceLocale(locale) })
       } catch (error) {
         removeListeners()
         throw toSpeechError(error)

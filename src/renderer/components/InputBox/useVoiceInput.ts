@@ -432,7 +432,7 @@ export function useVoiceInput(
           setPhase('error')
           return
         }
-        setAssetsLocale(status.locale)
+        setAssetsLocale(status.locale ?? locale)
         setAssetsEngine(status.engine)
         setPhase('needs-assets')
         return
@@ -478,7 +478,8 @@ export function useVoiceInput(
     const systemSpeech = platform.systemSpeech
     if (!systemSpeech?.prepare) return
     const op = ++opRef.current
-    const locale = recognitionLanguage()
+    // why: the download must target the language the prompt named, not one chosen after it appeared.
+    const locale = assetsLocale ?? recognitionLanguage()
     setDownloadProgress(0)
     setPhase('downloading')
     try {
@@ -499,7 +500,7 @@ export function useVoiceInput(
       setError({ message: describeVoiceInputError(e).message })
       setPhase('error')
     }
-  }, [t])
+  }, [assetsLocale, t])
 
   const toggle = useCallback(() => {
     if (phase === 'recording') stop()

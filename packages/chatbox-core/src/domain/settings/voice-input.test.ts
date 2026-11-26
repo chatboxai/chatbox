@@ -227,6 +227,21 @@ describe('systemSpeechStatusFromLocales', () => {
     ).toMatchObject({ localeSupported: true, assetsInstalled: true })
   })
 
+  it('names the language with the tag the recognizer reported, for downloads and recognition', () => {
+    const report = { engine, available: true, locales: ['cmn-Hans-CN', 'en-US'], installedLocales: ['en-US'] }
+    expect(systemSpeechStatusFromLocales('zh-CN', report)).toMatchObject({
+      locale: 'zh-CN',
+      serviceLocale: 'cmn-Hans-CN',
+      localeSupported: true,
+      assetsInstalled: false,
+    })
+    expect(systemSpeechStatusFromLocales('en-US', report).serviceLocale).toBe('en-US')
+    expect(
+      systemSpeechStatusFromLocales('zh-CN', { engine, available: true, locales: [], installedLocales: [] })
+        .serviceLocale
+    ).toBeUndefined()
+  })
+
   it('checks the requested language rather than the device default', () => {
     const report = { engine, available: true, locales: ['en-US', 'zh-CN'], installedLocales: ['en-US'] }
     expect(systemSpeechStatusFromLocales('en-US', report).assetsInstalled).toBe(true)

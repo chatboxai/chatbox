@@ -99,6 +99,11 @@ export interface SystemSpeechStatus {
   engine: 'speech-transcriber' | 'sf-speech-recognizer' | 'android-speech-recognizer' | 'qwen3-asr' | null
   available: boolean
   locale?: string
+  /**
+   * The recognizer's own tag for `locale` (Android reports Mandarin as `cmn-Hans-CN`), to pass to its downloads and
+   * recognition. Unset when the recognizer did not report its languages.
+   */
+  serviceLocale?: string
   localeSupported: boolean
   /** False when the system still has to download the language's recognition assets. */
   assetsInstalled: boolean
@@ -197,12 +202,15 @@ export function systemSpeechStatusFromLocales(locale: string, report: SystemSpee
     return { engine: report.engine, available: false, localeSupported: false, assetsInstalled: false }
   }
   const unknown = report.locales.length === 0 && report.installedLocales.length === 0
-  const installed = unknown || findSpeechLocale(locale, report.installedLocales) !== undefined
-  const supported = installed || findSpeechLocale(locale, report.locales) !== undefined
+  const installedLocale = findSpeechLocale(locale, report.installedLocales)
+  const serviceLocale = installedLocale ?? findSpeechLocale(locale, report.locales)
+  const installed = unknown || installedLocale !== undefined
+  const supported = installed || serviceLocale !== undefined
   return {
     engine: report.engine,
     available: true,
     locale,
+    ...(serviceLocale ? { serviceLocale } : {}),
     localeSupported: supported,
     assetsInstalled: installed,
     ...(unknown ? { assetsUnverified: true } : {}),

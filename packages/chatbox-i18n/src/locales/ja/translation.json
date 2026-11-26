@@ -1958,6 +1958,8 @@
   "Suggestions": "候補",
   "Summarize earlier messages to reduce context usage. Your conversation history will remain available.": "以前のメッセージを要約し、コンテキストの使用量を減らします。会話履歴は引き続き閲覧できます。",
   "Summarize long conversations so they stay within the model's context window.": "長い会話を要約し、モデルのコンテキストウィンドウに収めます。",
+  "Summary generation was interrupted by an error. Please try again.": "エラーにより要約の生成が中断されました。もう一度お試しください。",
+  "Summary generation was interrupted by the provider’s content safety filter. Try again or switch to another model.": "プロバイダーのコンテンツ安全フィルターにより要約の生成が中断されました。もう一度お試しいただくか、別のモデルに切り替えてください。",
   "Support jpg or png file smaller than 5MB": "5MB未満のjpgまたはpngファイルをサポートしています",
   "Support jpg or png file smaller than 5MB. Overrides global background when set.": "5MB未満のjpgまたはpngファイルをサポートしています。設定するとグローバル背景を上書きします。",
   "Supported formats": "サポートされている形式",

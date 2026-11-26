@@ -1958,6 +1958,8 @@
   "Suggestions": "Предложения",
   "Summarize earlier messages to reduce context usage. Your conversation history will remain available.": "Создайте сводку предыдущих сообщений, чтобы уменьшить объём контекста. История разговора останется доступной.",
   "Summarize long conversations so they stay within the model's context window.": "Сжимать длинные разговоры, чтобы они умещались в контекстное окно модели.",
+  "Summary generation was interrupted by an error. Please try again.": "Генерация сводки прервана из-за ошибки. Попробуйте ещё раз.",
+  "Summary generation was interrupted by the provider’s content safety filter. Try again or switch to another model.": "Генерация сводки прервана фильтром безопасности контента провайдера. Попробуйте ещё раз или переключитесь на другую модель.",
   "Support jpg or png file smaller than 5MB": "Поддерживаются файлы jpg или png размером менее 5 МБ",
   "Support jpg or png file smaller than 5MB. Overrides global background when set.": "Поддерживаются файлы jpg или png размером менее 5 МБ. При установке переопределяет глобальный фон.",
   "Supported formats": "Поддерживаемые форматы",

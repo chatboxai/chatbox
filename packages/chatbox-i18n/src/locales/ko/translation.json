@@ -1958,6 +1958,8 @@
   "Suggestions": "제안",
   "Summarize earlier messages to reduce context usage. Your conversation history will remain available.": "이전 메시지를 요약하여 컨텍스트 사용량을 줄입니다. 대화 기록은 계속 확인할 수 있습니다.",
   "Summarize long conversations so they stay within the model's context window.": "긴 대화를 요약하여 모델의 컨텍스트 창 안에 유지합니다.",
+  "Summary generation was interrupted by an error. Please try again.": "오류로 인해 요약 생성이 중단되었습니다. 다시 시도해 주세요.",
+  "Summary generation was interrupted by the provider’s content safety filter. Try again or switch to another model.": "제공업체의 콘텐츠 안전 필터로 인해 요약 생성이 중단되었습니다. 다시 시도하거나 다른 모델로 전환해 주세요.",
   "Support jpg or png file smaller than 5MB": "5MB 미만의 jpg 또는 png 파일을 지원합니다",
   "Support jpg or png file smaller than 5MB. Overrides global background when set.": "5MB 미만의 jpg 또는 png 파일을 지원합니다. 설정 시 전역 배경보다 우선합니다.",
   "Supported formats": "지원되는 형식",

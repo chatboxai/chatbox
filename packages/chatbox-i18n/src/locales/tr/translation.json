@@ -1958,6 +1958,8 @@
   "Suggestions": "Öneriler",
   "Summarize earlier messages to reduce context usage. Your conversation history will remain available.": "Bağlam kullanımını azaltmak için önceki mesajları özetleyin. Konuşma geçmişiniz kullanılabilir kalacaktır.",
   "Summarize long conversations so they stay within the model's context window.": "Uzun sohbetleri modelin bağlam penceresine sığacak şekilde özetleyin.",
+  "Summary generation was interrupted by an error. Please try again.": "Özet oluşturma bir hata nedeniyle kesildi. Lütfen tekrar deneyin.",
+  "Summary generation was interrupted by the provider’s content safety filter. Try again or switch to another model.": "Özet oluşturma, sağlayıcının içerik güvenliği filtresi tarafından kesildi. Tekrar deneyin veya başka bir modele geçin.",
   "Support jpg or png file smaller than 5MB": "5MB'den küçük jpg veya png dosyalarını destekler",
   "Support jpg or png file smaller than 5MB. Overrides global background when set.": "5MB'den küçük jpg veya png dosyalarını destekler. Ayarlandığında genel arka planı geçersiz kılar.",
   "Supported formats": "Desteklenen biçimler",

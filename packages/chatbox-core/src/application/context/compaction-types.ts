@@ -1,4 +1,5 @@
 import type { CompactedAttachments } from '@shared/context/attachments'
+import { IncompleteGenerationError } from '@shared/models/errors'
 import type { Message } from '../../types'
 
 /** A tool boundary in the active generation, independent of the selected UI branch. */
@@ -76,4 +77,20 @@ export type CompactionServiceResult =
 
 export function compactionFailureError(failure: CompactionFailure): Error {
   return failure.cause instanceof Error ? failure.cause : new Error(failure.message)
+}
+
+/** The failure text shown to the user: a localized reason for the failures users can act on, else the failure message. */
+export function describeCompactionFailure(failure: CompactionFailure, t: (key: string) => string): string {
+  if (failure.code === 'too_long') return t('This conversation is too long to compress with the current model.')
+  if (failure.code === 'branch_conflict') {
+    return t(
+      'This conversation is too long to compress in one go, and another branch of it was already compressed below the point where it would be split. Switch to a model with a larger context window and try again.'
+    )
+  }
+  if (!(failure.cause instanceof IncompleteGenerationError)) return failure.message
+  return failure.cause.finishReason === 'content-filter'
+    ? t(
+        'Summary generation was interrupted by the provider’s content safety filter. Try again or switch to another model.'
+      )
+    : t('Summary generation was interrupted by an error. Please try again.')
 }

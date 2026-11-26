@@ -1958,6 +1958,8 @@
   "Suggestions": "اقتراحات",
   "Summarize earlier messages to reduce context usage. Your conversation history will remain available.": "لخّص الرسائل السابقة لتقليل استخدام السياق. سيظل سجل المحادثة متاحًا.",
   "Summarize long conversations so they stay within the model's context window.": "لخّص المحادثات الطويلة لتبقى ضمن نافذة سياق النموذج.",
+  "Summary generation was interrupted by an error. Please try again.": "توقف إنشاء الملخّص بسبب خطأ. يُرجى المحاولة مجددًا.",
+  "Summary generation was interrupted by the provider’s content safety filter. Try again or switch to another model.": "توقف إنشاء الملخّص بواسطة فلتر أمان المحتوى لدى المزوّد. حاول مجددًا أو بدّل إلى نموذج آخر.",
   "Support jpg or png file smaller than 5MB": "دعم ملفات jpg أو png بحجم أقل من 5 ميجابايت",
   "Support jpg or png file smaller than 5MB. Overrides global background when set.": "دعم ملفات jpg أو png بحجم أقل من 5 ميجابايت. يتجاوز الخلفية العامة عند تعيينه.",
   "Supported formats": "التنسيقات المدعومة",

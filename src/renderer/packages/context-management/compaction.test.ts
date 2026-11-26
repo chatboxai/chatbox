@@ -8,6 +8,7 @@ import { SessionEventBus, SessionService, SessionWriteCoordinator } from '@chatb
 import { hasPendingSessionGeneration, withSessionGenerationLock } from '@chatbox/core/generation'
 import { InMemorySessionRepository } from '@chatbox/core/testing'
 import { buildContext } from '@shared/context'
+import { IncompleteGenerationError } from '@shared/models/errors'
 import { estimateTokensForTokenizerType } from '@shared/token-estimation/tokenizer'
 import type { Message, Session } from '@shared/types'
 import { getDefaultStore } from 'jotai'
@@ -239,6 +240,24 @@ describe('runCompactionWithUIState', () => {
       error: 'Network error',
       retryPrompt: 'Keep exact paths.',
     })
+  })
+
+  it.each([
+    [
+      'content-filter',
+      'Summary generation was interrupted by the provider’s content safety filter. Try again or switch to another model.',
+    ],
+    ['error', 'Summary generation was interrupted by an error. Please try again.'],
+  ] as const)('keeps the conversation and explains a summary that stopped with %s', async (finishReason, message) => {
+    generateSummaryWithStreamMock.mockResolvedValueOnce({
+      success: false,
+      error: new IncompleteGenerationError(finishReason),
+    })
+
+    await runCompactionWithUIState('session-1', { kind: 'manual' })
+
+    expect(getCompactionUIState('session-1')).toMatchObject({ status: 'failed', error: message })
+    expect(commitSessionCompactionMock).not.toHaveBeenCalled()
   })
 
   it('keeps long-history compaction within the normal send window', async () => {

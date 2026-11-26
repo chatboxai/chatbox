@@ -138,6 +138,7 @@ export {
   type CompactionSessionPort,
   type CompactionSummaryPort,
   compactionFailureError,
+  describeCompactionFailure,
   findLastCompactionBoundaryMessage,
   type GenerationCompactionRequest,
   createSummaryModel,

@@ -1958,6 +1958,8 @@
   "Suggestions": "建议",
   "Summarize earlier messages to reduce context usage. Your conversation history will remain available.": "将较早的消息汇总为摘要，减少上下文占用。原始对话记录仍可查看。",
   "Summarize long conversations so they stay within the model's context window.": "压缩长对话，使其保持在模型的上下文窗口之内。",
+  "Summary generation was interrupted by an error. Please try again.": "摘要生成因错误而中断，请重试。",
+  "Summary generation was interrupted by the provider’s content safety filter. Try again or switch to another model.": "摘要生成因触发服务商的内容安全过滤而中断，请重试或切换其他模型。",
   "Support jpg or png file smaller than 5MB": "支持小于 5MB 的 jpg 或 png 文件",
   "Support jpg or png file smaller than 5MB. Overrides global background when set.": "支持小于 5MB 的 jpg 或 png 文件，设置后覆盖全局背景。",
   "Supported formats": "支持的格式",

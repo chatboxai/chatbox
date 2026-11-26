@@ -1958,6 +1958,8 @@
   "Suggestions": "Suggestions",
   "Summarize earlier messages to reduce context usage. Your conversation history will remain available.": "Résumez les anciens messages pour réduire le contexte utilisé. Votre historique de conversation restera accessible.",
   "Summarize long conversations so they stay within the model's context window.": "Résumez les longues conversations pour qu’elles tiennent dans la fenêtre de contexte du modèle.",
+  "Summary generation was interrupted by an error. Please try again.": "La génération du résumé a été interrompue par une erreur. Veuillez réessayer.",
+  "Summary generation was interrupted by the provider’s content safety filter. Try again or switch to another model.": "La génération du résumé a été interrompue par le filtre de sécurité du contenu du fournisseur. Réessayez ou passez à un autre modèle.",
   "Support jpg or png file smaller than 5MB": "Supporte les fichiers jpg ou png de moins de 5 Mo",
   "Support jpg or png file smaller than 5MB. Overrides global background when set.": "Prend en charge les fichiers jpg ou png inférieurs à 5 Mo. Remplace l'arrière-plan global lorsqu'il est défini.",
   "Supported formats": "Formats pris en charge",

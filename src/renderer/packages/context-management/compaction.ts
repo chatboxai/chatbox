@@ -1,9 +1,9 @@
 import {
-  type CompactionFailure,
   type CompactionRequest,
   type CompactionRunOptions,
   CompactionService,
   type CompactionServiceResult,
+  describeCompactionFailure,
   getRequestOverheadBeyond,
   isAutoCompactionEnabled,
   type RequestOverheadTokens,
@@ -287,7 +287,7 @@ async function compactWithUIState(
     case 'failed':
       setCompactionUIState(sessionId, {
         status: 'failed',
-        error: describeCompactionFailure(result.failure),
+        error: describeCompactionFailure(result.failure, (key) => t(key)),
         streamingText: '',
         summaryMessageId: null,
         retryPrompt: options.prompt,
@@ -305,17 +305,4 @@ async function compactWithUIState(
       break
   }
   return result
-}
-
-function describeCompactionFailure(failure: CompactionFailure): string {
-  switch (failure.code) {
-    case 'too_long':
-      return t('This conversation is too long to compress with the current model.')
-    case 'branch_conflict':
-      return t(
-        'This conversation is too long to compress in one go, and another branch of it was already compressed below the point where it would be split. Switch to a model with a larger context window and try again.'
-      )
-    default:
-      return failure.message
-  }
 }

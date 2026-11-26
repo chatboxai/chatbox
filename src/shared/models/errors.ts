@@ -77,6 +77,15 @@ export class ModelProviderNotFoundError extends BaseError {
   }
 }
 
+/** The provider ended a one-shot reply through its content filter or an error, so the partial output is unusable. */
+export class IncompleteGenerationError extends BaseError {
+  public finishReason: 'content-filter' | 'error'
+  constructor(finishReason: 'content-filter' | 'error') {
+    super(`Generation stopped early: ${finishReason}`)
+    this.finishReason = finishReason
+  }
+}
+
 export class OCRError extends BaseError {
   public code: number
   public ocrProvider: string

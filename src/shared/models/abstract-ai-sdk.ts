@@ -44,7 +44,7 @@ import {
   finalizeReasoningDuration,
 } from './content-part-accumulator'
 import { isExpectedGenerationError } from './error-classification'
-import { ApiError, BaseError, ChatboxAIAPIError, NetworkError } from './errors'
+import { ApiError, BaseError, ChatboxAIAPIError, IncompleteGenerationError, NetworkError } from './errors'
 import { toMessageUsage } from './message-usage'
 import { wrapOpenAICompatibleNonStreamingModel } from './openai-compatible-non-streaming'
 import { openAIResponsesToolStrictMiddleware } from './openai-responses-tool-strict'
@@ -304,8 +304,9 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
   }
 
   public async chat(messages: ModelMessage[], options: CallChatCompletionOptions): Promise<StreamTextResult> {
+    let result: StreamTextResult
     try {
-      return await this._callChatCompletion(messages, options)
+      result = await this._callChatCompletion(messages, options)
     } catch (e) {
       if (e instanceof ChatboxAIAPIError) {
         throw e
@@ -343,6 +344,10 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
       }
       throw e
     }
+    if (result.finishReason === 'content-filter' || result.finishReason === 'error') {
+      throw new IncompleteGenerationError(result.finishReason)
+    }
+    return result
   }
 
   public async *chatStream<T extends ToolSet>(

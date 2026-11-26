@@ -23,6 +23,7 @@ import { useTranslation } from 'react-i18next'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
 import {
   LocationPill,
+  ModelList,
   ModelRow,
   SourceGroup,
   StatusDot,
@@ -581,24 +582,31 @@ function ChatModelsPanel({ statuses, panelRef }: { statuses: ServiceStatus[]; pa
                 })}
               </Text>
             )}
-            {chatModels.map((model) => (
-              <ModelRow
-                key={model.modelId}
-                name={model.modelId}
-                badges={model.loaded ? <StatusPill tone="brand">{t('Loaded')}</StatusPill> : null}
-                meta={modelMeta(model, { sizeUnknown: t('Size unknown'), loadStateUnknown: t('Load state unknown') })}
-                action={
-                  <Button
-                    variant="light"
-                    size="compact-sm"
-                    loading={creating === `${service.providerId}:${model.modelId}`}
-                    onClick={() => startChat(service.providerId, model.modelId)}
-                  >
-                    {t('New chat')}
-                  </Button>
-                }
-              />
-            ))}
+            {chatModels.length > 0 && (
+              <ModelList>
+                {chatModels.map((model) => (
+                  <ModelRow
+                    key={model.modelId}
+                    name={model.modelId}
+                    badges={model.loaded ? <StatusPill tone="brand">{t('Loaded')}</StatusPill> : null}
+                    meta={modelMeta(model, {
+                      sizeUnknown: t('Size unknown'),
+                      loadStateUnknown: t('Load state unknown'),
+                    })}
+                    action={
+                      <Button
+                        variant="light"
+                        size="compact-sm"
+                        loading={creating === `${service.providerId}:${model.modelId}`}
+                        onClick={() => startChat(service.providerId, model.modelId)}
+                      >
+                        {t('New chat')}
+                      </Button>
+                    }
+                  />
+                ))}
+              </ModelList>
+            )}
           </SourceGroup>
         )
       })}
@@ -638,20 +646,22 @@ function EmbeddingPanel({
           badges={<LocationPill location={getServiceLocation(status.apiHost)} />}
           actions={<ProviderSettingsLink providerId={status.service.providerId} />}
         >
-          {models.map((model) => {
-            const count = usage.get(`${status.service.providerId}:${model.modelId}`) ?? 0
-            return (
-              <ModelRow
-                key={model.modelId}
-                name={model.modelId}
-                badges={count ? <StatusPill tone="success">{t('In use')}</StatusPill> : null}
-                meta={[
-                  model.sizeBytes ? formatFileSize(model.sizeBytes) : t('Size unknown'),
-                  count ? t('Used by {{count}} knowledge bases', { count }) : t('Not used'),
-                ].join(' · ')}
-              />
-            )
-          })}
+          <ModelList>
+            {models.map((model) => {
+              const count = usage.get(`${status.service.providerId}:${model.modelId}`) ?? 0
+              return (
+                <ModelRow
+                  key={model.modelId}
+                  name={model.modelId}
+                  badges={count ? <StatusPill tone="success">{t('In use')}</StatusPill> : null}
+                  meta={[
+                    model.sizeBytes ? formatFileSize(model.sizeBytes) : t('Size unknown'),
+                    count ? t('Used by {{count}} knowledge bases', { count }) : t('Not used'),
+                  ].join(' · ')}
+                />
+              )
+            })}
+          </ModelList>
         </SourceGroup>
       ))}
     </TypePanel>

@@ -67,17 +67,10 @@ export function TypePanel({
 }) {
   const titleId = useId()
   return (
-    <section
-      ref={panelRef}
-      aria-labelledby={titleId}
-      className="flex flex-col min-w-0 border border-solid border-chatbox-border-primary rounded-2xl bg-chatbox-background-primary overflow-hidden"
-    >
-      <div className="flex items-start gap-3 px-4 pt-4 pb-3">
-        <span className="flex items-center justify-center w-9 h-9 shrink-0 rounded-xl bg-chatbox-background-brand-secondary text-chatbox-tint-brand">
-          <ScalableIcon icon={icon} size={20} />
-        </span>
-        <div className="flex flex-col flex-1 min-w-0">
-          <Text id={titleId} component="h3" m={0} fz={16} fw={600} lh="24px">
+    <section ref={panelRef} aria-labelledby={titleId} className="flex flex-col gap-2.5 min-w-0">
+      <div className="flex items-end justify-between gap-3 px-0.5">
+        <div className="flex flex-col flex-1 min-w-0 gap-0.5">
+          <Text id={titleId} component="h3" m={0} fz={15} fw={600} lh="22px">
             {title}
           </Text>
           {description && (
@@ -161,6 +154,14 @@ export function SourceGroup({
       {children}
     </div>
   )
+}
+
+/**
+ * The models of one source. A long list scrolls within a fixed maximum height, about six rows, so a service with
+ * many models does not stretch the page.
+ */
+export function ModelList({ children }: { children: ReactNode }) {
+  return <div className="max-h-[360px] overflow-y-auto overscroll-contain">{children}</div>
 }
 
 /** Third level: one model within a source. */

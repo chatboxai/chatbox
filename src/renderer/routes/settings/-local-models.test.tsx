@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const systemSpeech = vi.hoisted(() => ({ kind: 'file' as const, getStatus: vi.fn(), prepare: vi.fn() }))
 const onDeviceEmbedding = vi.hoisted(() => ({ getStatus: vi.fn(), download: vi.fn(), delete: vi.fn() }))
 const embeddingUsage = vi.hoisted(() => ({ current: new Map<string, number>() }))
+const localStatuses = vi.hoisted(() => ({ current: [] as ServiceStatus[] }))
 vi.mock('@/platform', () => ({ default: { systemSpeech, onDeviceEmbedding, appLog: vi.fn(async () => {}) } }))
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
@@ -21,12 +22,14 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('@/stores/session', () => ({ createEmptyWithModel: vi.fn() }))
 vi.mock('@/packages/local-models/use-local-services', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/packages/local-models/use-local-services')>()),
-  useLocalServiceStatuses: () => [],
+  useLocalServiceStatuses: () => localStatuses.current,
   useKnowledgeBaseEmbeddingUsage: () => embeddingUsage.current,
   useLocalServiceDiscovery: () => ({ state: null, recheck: vi.fn(), run: 0 }),
 }))
 
 import { ON_DEVICE_EMBEDDING_MODEL_STRING } from '@shared/on-device-embedding'
+import { LOCAL_SERVICES } from '@/packages/local-models/services'
+import type { ServiceStatus } from '@/packages/local-models/use-local-services'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { settingsStore } from '@/stores/settingsStore'
 import { RouteComponent } from './local-models'
@@ -58,6 +61,7 @@ beforeEach(() => {
   onDeviceEmbedding.download.mockReset()
   onDeviceEmbedding.delete.mockReset()
   embeddingUsage.current = new Map()
+  localStatuses.current = []
 })
 
 afterEach(cleanup)
@@ -151,5 +155,49 @@ describe('Downloaded embedding model', () => {
       "This device doesn't support knowledge bases, so it can't use on-device knowledge search models."
     )
     expect(within(panel).queryByRole('button', { name: 'Download' })).toBeNull()
+  })
+})
+
+describe('Service model lists', () => {
+  function connectedOllama(chat: number, embedding: number): ServiceStatus {
+    const service = LOCAL_SERVICES[0]
+    return {
+      service,
+      apiHost: service.defaultApiHost,
+      isChecking: false,
+      refresh: vi.fn(),
+      snapshot: {
+        status: 'connected',
+        models: [
+          ...Array.from({ length: chat }, (_, index) => ({ modelId: `chat-${index}`, kind: 'chat' as const })),
+          ...Array.from({ length: embedding }, (_, index) => ({
+            modelId: `embed-${index}`,
+            kind: 'embedding' as const,
+          })),
+        ],
+      },
+    }
+  }
+
+  function scrollContainer(element: HTMLElement) {
+    let node: HTMLElement | null = element
+    while (node && !node.className.includes('overflow-y-auto')) node = node.parentElement
+    return node
+  }
+
+  it('lists every model of a service inside a scrollable list of limited height', () => {
+    localStatuses.current = [connectedOllama(40, 12)]
+    renderPage()
+
+    const chatPanel = screen.getByRole('region', { name: 'Chat models' })
+    const chatList = scrollContainer(within(chatPanel).getByText('chat-0'))
+    expect(chatList?.className).toMatch(/(^|\s)max-h-\[360px\](\s|$)/)
+    expect(within(chatList as HTMLElement).getByText('chat-39')).toBeTruthy()
+    expect(chatPanel.contains(chatList)).toBe(true)
+
+    const embeddingPanel = screen.getByRole('region', { name: 'Knowledge search' })
+    const embeddingList = scrollContainer(within(embeddingPanel).getByText('embed-0'))
+    expect(embeddingList?.className).toMatch(/(^|\s)max-h-\[360px\](\s|$)/)
+    expect(within(embeddingList as HTMLElement).getByText('embed-11')).toBeTruthy()
   })
 })

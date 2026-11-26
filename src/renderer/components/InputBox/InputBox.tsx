@@ -145,6 +145,7 @@ import TokenCountMenu from './TokenCountMenu'
 import { useModelToolCapabilities } from './useModelToolCapabilities'
 import { useReasoningControlState } from './useReasoningControlState'
 import { useThreadCreation } from './useThreadCreation'
+import { useVoiceInputOffered } from '@/packages/voice-input/useVoiceInputOffered'
 import { useVoiceInput, VOICE_INPUT_PLATFORMS } from './useVoiceInput'
 import { isMobileVoiceTakeover, MobileVoiceInputPanel, VoiceInputButton, VoiceInputPanel } from './VoiceInput'
 import { WebSearchUnavailableBanner } from './WebSearchUnavailableBanner'
@@ -305,6 +306,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
       ),
       model
     )
+    const voiceOffered = useVoiceInputOffered()
     const voiceDictating = voice.phase === 'recording' || voice.phase === 'transcribing' || voice.phase === 'correcting'
     // The rest of the composer stays mounted, so the draft and attachments survive the takeover.
     const voiceTakeover = platform.type === 'mobile' && isMobileVoiceTakeover(voice)
@@ -1765,7 +1767,9 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
                 onPaste={onPaste}
               />
 
-              {VOICE_INPUT_PLATFORMS.has(platform.type) && <VoiceInputButton voice={voice} disabled={inputReadOnly} />}
+              {VOICE_INPUT_PLATFORMS.has(platform.type) && voiceOffered && (
+                <VoiceInputButton voice={voice} disabled={inputReadOnly} />
+              )}
 
               <Tooltip
                 // `n` rather than `count`, so i18next does not engage plural resolution for a

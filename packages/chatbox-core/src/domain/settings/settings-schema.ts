@@ -529,8 +529,9 @@ export const SettingsSchema = GlobalSessionSettingsSchema.extend({
   // Unset means automatic: on-device recognition only, never a cloud service.
   voiceInputModel: DefaultModelSelectionSchema,
   voiceInputLanguage: z.string().optional().catch(undefined),
-  // Sends each transcript to the fast model (or the chat model) to fix recognition errors. On by default.
+  /** Sends each transcript to the fast model (or the chat model) to fix recognition errors. Off unless turned on. */
   voiceInputCorrection: z.boolean().optional().catch(undefined),
+  voiceInputCorrectionPrompt: z.string().optional().catch(undefined),
 
   // chatboxai
   licenseKey: z.string().optional(),

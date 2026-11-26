@@ -1,4 +1,4 @@
-import { MAX_VOICE_INPUT_SECONDS, VOICE_INPUT_LANGUAGES } from '@chatbox/core/domain/settings'
+import { hasPaidChatboxAIPlan, MAX_VOICE_INPUT_SECONDS, VOICE_INPUT_LANGUAGES } from '@chatbox/core/domain/settings'
 import { ActionIcon, Button, Flex, Loader, Text } from '@mantine/core'
 import {
   IconAlertCircle,
@@ -17,6 +17,7 @@ import { cn } from '@/lib/utils'
 import { navigateToSettings } from '@/modals/settings-navigation'
 import platform from '@/platform'
 import * as dom from '@/hooks/dom'
+import { useSettingsStore } from '@/stores/settingsStore'
 import { ScalableIcon } from '../common/ScalableIcon'
 import { openPrivacySettings, type VoiceInputController } from './useVoiceInput'
 
@@ -128,6 +129,7 @@ function PanelShell({ children, tone = 'default' }: { children: React.ReactNode;
 /** Status line above the input for recording, recognition, setup choices and errors. */
 export function VoiceInputPanel({ voice }: { voice: VoiceInputController }) {
   const { t } = useTranslation()
+  const chatboxAIPaid = useSettingsStore(hasPaidChatboxAIPlan)
 
   switch (voice.phase) {
     case 'recording':
@@ -175,9 +177,11 @@ export function VoiceInputPanel({ voice }: { voice: VoiceInputController }) {
                 })
               : t('This device does not support on-device speech recognition.')}
           </Text>
-          <Button size="compact-xs" variant="light" color="chatbox-brand" onClick={voice.chooseChatboxAI}>
-            {t('Use Chatbox AI (audio is uploaded for processing)')}
-          </Button>
+          {chatboxAIPaid && (
+            <Button size="compact-xs" variant="light" color="chatbox-brand" onClick={voice.chooseChatboxAI}>
+              {t('Use Chatbox AI (audio is uploaded for processing)')}
+            </Button>
+          )}
           <Button size="compact-xs" variant="default" onClick={chooseProvider}>
             {t('Choose another provider…')}
           </Button>

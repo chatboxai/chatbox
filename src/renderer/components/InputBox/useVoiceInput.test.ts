@@ -110,8 +110,8 @@ beforeEach(async () => {
   mocks.systemSpeech.kind = 'live'
   mocks.settings.voiceInputModel = undefined
   mocks.settings.voiceInputLanguage = undefined
-  // Correction is on by default; tests that cover it turn it on themselves.
   mocks.settings.voiceInputCorrection = false
+  mocks.settings.voiceInputCorrectionPrompt = undefined
   mocks.settings.threadNamingModel = undefined
   mocks.startRecording.mockResolvedValue({ stop: () => new Uint8Array([1]), cancel: vi.fn() })
   root = createRoot(document.createElement('div'))
@@ -407,6 +407,20 @@ describe('sending while dictating', () => {
     expect(mocks.toast).toHaveBeenCalledWith('No speech was recognized.')
   })
 
+  it('uses on-device recognition instead of a Chatbox AI choice saved before a downgrade', async () => {
+    mocks.settings.voiceInputModel = { provider: 'chatbox-ai', model: 'chatbox-asr-1' }
+    mocks.settings.licenseKey = 'key'
+    mocks.settings.licensePlanName = 'Chatbox AI Free'
+    try {
+      await startListening()
+      expect(mocks.systemSpeech.listen).toHaveBeenCalled()
+      expect(mocks.startRecording).not.toHaveBeenCalled()
+    } finally {
+      mocks.settings.licenseKey = undefined
+      mocks.settings.licensePlanName = undefined
+    }
+  })
+
   it('transcribes a cloud recording before sending it', async () => {
     mocks.settings.voiceInputModel = { provider: 'fish-audio', model: 'fish-audio/transcribe-1' }
     await startListening()
@@ -664,6 +678,21 @@ describe('transcript correction', () => {
     await flush()
     expect(onTranscript).toHaveBeenCalledWith('你好，世界。', false, undefined)
     expect(voice.phase).toBe('idle')
+  })
+
+  it('corrects with the saved correction prompt', async () => {
+    mocks.settings.voiceInputCorrection = true
+    mocks.settings.voiceInputCorrectionPrompt = 'Fix product names.'
+    mocks.settings.threadNamingModel = { provider: 'openai', model: 'gpt-4.1-mini' }
+    await startListening()
+    await act(async () => voice.toggle())
+    await act(async () => mocks.session.resolve('chat box'))
+    await flush()
+
+    expect(mocks.chat.mock.calls[0]?.[0]).toEqual([
+      { role: 'system', content: 'Fix product names.' },
+      { role: 'user', content: '<transcript>\nchat box\n</transcript>' },
+    ])
   })
 
   it('uses the chat model without a fast model and keeps the transcript when correction fails', async () => {

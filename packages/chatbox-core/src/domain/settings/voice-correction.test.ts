@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { mergeSettingsWithDefaults } from './merge-settings'
 import {
   correctTranscript,
+  resolveTranscriptCorrectionInstructions,
   resolveTranscriptCorrectionModel,
   TRANSCRIPT_CORRECTION_INSTRUCTIONS,
 } from './voice-correction'
@@ -14,9 +15,12 @@ function replying(text: string, finishReason: string | undefined = 'stop') {
 }
 
 describe('resolveTranscriptCorrectionModel', () => {
-  it('is on by default and stays off once turned off', () => {
-    expect(mergeSettingsWithDefaults({}).voiceInputCorrection).toBe(true)
-    expect(mergeSettingsWithDefaults({ voiceInputCorrection: false }).voiceInputCorrection).toBe(false)
+  it('is off by default and keeps a saved choice', () => {
+    expect(mergeSettingsWithDefaults({}).voiceInputCorrection).toBe(false)
+    expect(mergeSettingsWithDefaults({ voiceInputCorrection: true }).voiceInputCorrection).toBe(true)
+    expect(resolveTranscriptCorrectionModel(mergeSettingsWithDefaults({ threadNamingModel: FAST }), CHAT)).toBe(
+      undefined
+    )
     expect(resolveTranscriptCorrectionModel({ voiceInputCorrection: false, threadNamingModel: FAST }, CHAT)).toBe(
       undefined
     )
@@ -36,6 +40,24 @@ describe('resolveTranscriptCorrectionModel', () => {
   })
 })
 
+describe('resolveTranscriptCorrectionInstructions', () => {
+  it('uses the saved prompt, and the default prompt when none is saved or it is blank', () => {
+    expect(resolveTranscriptCorrectionInstructions({ voiceInputCorrectionPrompt: 'Fix product names.' })).toBe(
+      'Fix product names.'
+    )
+    expect(resolveTranscriptCorrectionInstructions({})).toBe(TRANSCRIPT_CORRECTION_INSTRUCTIONS)
+    expect(resolveTranscriptCorrectionInstructions({ voiceInputCorrectionPrompt: '  \n' })).toBe(
+      TRANSCRIPT_CORRECTION_INSTRUCTIONS
+    )
+  })
+
+  it('keeps a saved prompt through settings validation', () => {
+    expect(
+      mergeSettingsWithDefaults({ voiceInputCorrectionPrompt: 'Fix product names.' }).voiceInputCorrectionPrompt
+    ).toBe('Fix product names.')
+  })
+})
+
 describe('correctTranscript', () => {
   const options = () => ({ signal: new AbortController().signal, timeoutMs: 1000 })
 
@@ -46,6 +68,18 @@ describe('correctTranscript', () => {
       [
         { role: 'system', content: TRANSCRIPT_CORRECTION_INSTRUCTIONS },
         { role: 'user', content: '<transcript>\n今天天汽很好\n</transcript>' },
+      ],
+      { signal: expect.any(AbortSignal) }
+    )
+  })
+
+  it('sends the given instructions as the system message', async () => {
+    const model = replying('Chatbox')
+    await correctTranscript('chat box', () => model, { ...options(), instructions: 'Fix product names.' })
+    expect(model.chat).toHaveBeenCalledWith(
+      [
+        { role: 'system', content: 'Fix product names.' },
+        { role: 'user', content: '<transcript>\nchat box\n</transcript>' },
       ],
       { signal: expect.any(AbortSignal) }
     )

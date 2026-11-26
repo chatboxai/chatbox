@@ -55,6 +55,49 @@ export function isSystemVoiceInput(selection: VoiceInputSelection | undefined) {
   return selection?.provider === SYSTEM_VOICE_INPUT.provider
 }
 
+/** The license fields that tell whether the user has a paid Chatbox AI plan. */
+export interface ChatboxAIPlanSettings {
+  licenseKey?: string
+  licenseDetail?: { plan?: string; name?: string } | null
+  licensePlanName?: string
+}
+
+/**
+ * Whether an activated license is a paid Chatbox AI plan. The Free plan does not include Chatbox AI transcription.
+ * Licenses without a plan type are recognized by their plan name.
+ */
+export function hasPaidChatboxAIPlan(settings: ChatboxAIPlanSettings): boolean {
+  if (!settings.licenseKey?.trim()) return false
+  if (settings.licenseDetail?.plan) return settings.licenseDetail.plan !== 'free'
+  return (settings.licenseDetail?.name || settings.licensePlanName || '').toLowerCase() !== 'chatbox ai free'
+}
+
+/**
+ * The saved recognition choice as voice input uses it. Chatbox AI transcription needs a paid plan, so a Chatbox AI
+ * choice saved before a downgrade counts as Auto instead of uploading audio the service will refuse.
+ */
+export function effectiveVoiceInputSelection(
+  selection: VoiceInputSelection | undefined,
+  chatboxAIPaid: boolean
+): VoiceInputSelection | undefined {
+  return selection?.provider === CHATBOX_VOICE_INPUT.provider && !chatboxAIPaid ? undefined : selection
+}
+
+/**
+ * Whether the composer offers voice input. It is offered where on-device recognition exists, to paid Chatbox AI
+ * users, and to users who chose a transcription model of their own provider. `systemAvailable` is whether the
+ * device's on-device recognizer can take the recognition language, or undefined while it is still being checked.
+ */
+export function isVoiceInputOffered(options: {
+  systemAvailable: boolean | undefined
+  chatboxAIPaid: boolean
+  selection: VoiceInputSelection | undefined
+}): boolean {
+  if (options.systemAvailable || options.chatboxAIPaid) return true
+  const { selection } = options
+  return !!selection && !isSystemVoiceInput(selection) && selection.provider !== CHATBOX_VOICE_INPUT.provider
+}
+
 /**
  * Picks the engine for one recording. A chosen engine is used as is, even when it is unavailable, so a
  * failure is reported instead of silently switching. Automatic selection only uses on-device recognition;

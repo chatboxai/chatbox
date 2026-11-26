@@ -1,13 +1,17 @@
 import {
   CHATBOX_VOICE_INPUT,
   describeSystemSpeechUnsupported,
+  effectiveVoiceInputSelection,
   getSystemSpeechUnsupportedReason,
+  hasPaidChatboxAIPlan,
+  isSystemVoiceInput,
   SYSTEM_VOICE_INPUT,
   type SystemSpeechStatus,
+  TRANSCRIPT_CORRECTION_INSTRUCTIONS,
   VOICE_INPUT_LANGUAGES,
   type VoiceInputSelection,
 } from '@chatbox/core/domain/settings'
-import { Stack, Switch } from '@mantine/core'
+import { Button, Stack, Switch, Text, Textarea } from '@mantine/core'
 import type { ProviderInfo } from '@shared/types'
 import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
@@ -65,20 +69,29 @@ export function VoiceInputSlotSelector({ disabled }: { disabled?: boolean }) {
   const voiceInputModel = useSettingsStore((state) => state.voiceInputModel)
   const voiceInputLanguage = useSettingsStore((state) => state.voiceInputLanguage)
   const voiceInputCorrection = useSettingsStore((state) => state.voiceInputCorrection)
+  const voiceInputCorrectionPrompt = useSettingsStore((state) => state.voiceInputCorrectionPrompt)
+  const chatboxAIPaid = useSettingsStore(hasPaidChatboxAIPlan)
   const setSettings = useSettingsStore((state) => state.setSettings)
   const { providers } = useProviders()
   const { data: status } = useSystemSpeechStatus(voiceInputLanguage)
 
+  // why: free users are not offered recognition that cannot run here, nor Chatbox AI, which their plan lacks.
+  const systemHidden = !chatboxAIPaid && status !== undefined && !status.available
+  const selection = effectiveVoiceInputSelection(voiceInputModel, chatboxAIPaid)
   const options = [
     { value: AUTO, label: t('Auto (on-device only)') },
-    {
-      value: toValue(SYSTEM_VOICE_INPUT),
-      label: `${systemSpeechEngineLabel(status, t)} · ${systemSpeechStatusText(status, t)}`,
-    },
-    { value: toValue(CHATBOX_VOICE_INPUT), label: 'Chatbox AI' },
+    ...(systemHidden
+      ? []
+      : [
+          {
+            value: toValue(SYSTEM_VOICE_INPUT),
+            label: `${systemSpeechEngineLabel(status, t)} · ${systemSpeechStatusText(status, t)}`,
+          },
+        ]),
+    ...(chatboxAIPaid ? [{ value: toValue(CHATBOX_VOICE_INPUT), label: 'Chatbox AI' }] : []),
     ...transcriptionModelOptions(providers),
   ]
-  const value = toValue(voiceInputModel)
+  const value = systemHidden && isSystemVoiceInput(selection) ? AUTO : toValue(selection)
   if (!options.some((option) => option.value === value)) {
     options.push({ value, label: `${voiceInputModel?.provider} / ${voiceInputModel?.model}` })
   }
@@ -114,6 +127,35 @@ export function VoiceInputSlotSelector({ disabled }: { disabled?: boolean }) {
         disabled={disabled}
         onChange={(event) => setSettings({ voiceInputCorrection: event.currentTarget.checked })}
       />
+      {voiceInputCorrection && (
+        <div className="flex flex-col gap-1.5">
+          <Textarea
+            label={t('Correction prompt')}
+            value={voiceInputCorrectionPrompt ?? TRANSCRIPT_CORRECTION_INSTRUCTIONS}
+            autosize
+            minRows={3}
+            maxRows={10}
+            disabled={disabled}
+            onChange={(event) => setSettings({ voiceInputCorrectionPrompt: event.currentTarget.value })}
+          />
+          {voiceInputCorrectionPrompt === undefined ? (
+            <Text fz={12} c="chatbox-tertiary">
+              {t('Default')}
+            </Text>
+          ) : (
+            <Button
+              variant="subtle"
+              color="chatbox-gray"
+              size="compact-xs"
+              className="self-start"
+              disabled={disabled}
+              onClick={() => setSettings({ voiceInputCorrectionPrompt: undefined })}
+            >
+              {t('Reset to Default')}
+            </Button>
+          )}
+        </div>
+      )}
     </Stack>
   )
 }

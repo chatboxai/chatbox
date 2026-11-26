@@ -3,8 +3,11 @@ import {
   cloudLanguageHint,
   correctTranscript,
   describeVoiceInputError,
+  effectiveVoiceInputSelection,
+  hasPaidChatboxAIPlan,
   isSystemVoiceInput,
   MAX_VOICE_INPUT_SECONDS,
+  resolveTranscriptCorrectionInstructions,
   resolveTranscriptCorrectionModel,
   resolveVoiceInputEngine,
   resolveVoiceInputLanguage,
@@ -190,6 +193,7 @@ export function useVoiceInput(
           signal: controller.signal,
           deadline: deadline.signal,
           timeoutMs: sendOpRef.current === op ? SEND_TRANSCRIPT_WAIT_MS : TRANSCRIPT_CORRECTION_TIMEOUT_MS,
+          instructions: resolveTranscriptCorrectionInstructions(settingsStore.getState()),
           onTimeout: () => toastActions.add(t('Correction timed out. The original transcript was kept.')),
         })
       }
@@ -397,7 +401,8 @@ export function useVoiceInput(
     const op = ++opRef.current
     setError(undefined)
     setPhase('checking')
-    const { voiceInputModel } = settingsStore.getState()
+    const settings = settingsStore.getState()
+    const voiceInputModel = effectiveVoiceInputSelection(settings.voiceInputModel, hasPaidChatboxAIPlan(settings))
     const locale = recognitionLanguage()
     const systemSpeech = !voiceInputModel || isSystemVoiceInput(voiceInputModel) ? platform.systemSpeech : undefined
     const status: SystemSpeechStatus = systemSpeech ? await systemSpeech.getStatus(locale) : UNSUPPORTED_SYSTEM_SPEECH

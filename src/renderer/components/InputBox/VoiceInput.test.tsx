@@ -21,12 +21,20 @@ Object.defineProperty(window, 'matchMedia', {
 })
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
-vi.mock('@/platform', () => ({ default: { type: 'mobile', openLink: vi.fn() } }))
+vi.mock('@/platform', () => ({
+  default: {
+    type: 'mobile',
+    openLink: vi.fn(),
+    appLog: vi.fn(async () => undefined),
+    setStoreValue: vi.fn(async () => undefined),
+  },
+}))
 vi.mock('@/modals/settings-navigation', () => ({ navigateToSettings: vi.fn() }))
 vi.mock('./useVoiceInput', () => ({ openPrivacySettings: vi.fn() }))
 
 import type { VoiceInputController } from './useVoiceInput'
-import { isMobileVoiceTakeover, MobileVoiceInputPanel } from './VoiceInput'
+import { settingsStore } from '@/stores/settingsStore'
+import { isMobileVoiceTakeover, MobileVoiceInputPanel, VoiceInputPanel } from './VoiceInput'
 
 function controller(overrides: Partial<VoiceInputController>): VoiceInputController {
   return {
@@ -136,5 +144,35 @@ describe('isMobileVoiceTakeover', () => {
     expect(
       isMobileVoiceTakeover(controller({ phase: 'error', error: { message: 'denied', action: 'microphone-settings' } }))
     ).toBe(false)
+  })
+})
+
+describe('VoiceInputPanel choosing an engine', () => {
+  function renderChooser() {
+    render(
+      <MantineProvider>
+        <VoiceInputPanel voice={controller({ phase: 'choose-engine' })} />
+      </MantineProvider>
+    )
+  }
+
+  it('offers Chatbox AI to paid Chatbox AI users', () => {
+    settingsStore.getState().setSettings({ licenseKey: 'key', licensePlanName: 'Chatbox AI Pro' })
+    renderChooser()
+    expect(screen.getByRole('button', { name: 'Use Chatbox AI (audio is uploaded for processing)' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Choose another provider…' })).toBeTruthy()
+  })
+
+  it('only offers other providers to users without a paid Chatbox AI plan', () => {
+    for (const license of [
+      { licenseKey: undefined, licensePlanName: undefined },
+      { licenseKey: 'key', licensePlanName: 'Chatbox AI Free' },
+    ]) {
+      settingsStore.getState().setSettings(license)
+      renderChooser()
+      expect(screen.queryByRole('button', { name: 'Use Chatbox AI (audio is uploaded for processing)' })).toBeNull()
+      expect(screen.getByRole('button', { name: 'Choose another provider…' })).toBeTruthy()
+      cleanup()
+    }
   })
 })

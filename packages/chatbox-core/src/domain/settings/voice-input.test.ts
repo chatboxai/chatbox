@@ -6,8 +6,11 @@ import {
   cloudLanguageHint,
   describeSystemSpeechUnsupported,
   describeVoiceInputError,
+  effectiveVoiceInputSelection,
   findSpeechLocale,
   getSystemSpeechUnsupportedReason,
+  hasPaidChatboxAIPlan,
+  isVoiceInputOffered,
   resolveVoiceInputEngine,
   resolveVoiceInputLanguage,
   SYSTEM_VOICE_INPUT,
@@ -347,5 +350,63 @@ describe('getSystemSpeechUnsupportedReason', () => {
     expect(describeSystemSpeechUnsupported('android-on-device', t)).toContain('Android 13')
     expect(describeSystemSpeechUnsupported('service-unavailable', t)).toContain('Dictation')
     expect(describeSystemSpeechUnsupported('language', t)).toContain('Choose another one')
+  })
+})
+
+describe('hasPaidChatboxAIPlan', () => {
+  it('needs an activated license that is not the Free plan', () => {
+    expect(hasPaidChatboxAIPlan({})).toBe(false)
+    expect(hasPaidChatboxAIPlan({ licenseKey: '  ' })).toBe(false)
+    expect(hasPaidChatboxAIPlan({ licenseKey: 'key', licenseDetail: { plan: 'free', name: 'Chatbox AI Free' } })).toBe(
+      false
+    )
+    expect(hasPaidChatboxAIPlan({ licenseKey: 'key', licensePlanName: 'Chatbox AI Free' })).toBe(false)
+    expect(hasPaidChatboxAIPlan({ licenseKey: 'key', licenseDetail: { plan: 'lite', name: 'Chatbox AI Lite' } })).toBe(
+      true
+    )
+    expect(hasPaidChatboxAIPlan({ licenseKey: 'key', licenseDetail: { plan: 'pro', name: 'Chatbox AI Pro' } })).toBe(
+      true
+    )
+    expect(hasPaidChatboxAIPlan({ licenseKey: 'key', licensePlanName: 'Chatbox AI Pro' })).toBe(true)
+  })
+})
+
+describe('effectiveVoiceInputSelection', () => {
+  it('treats a saved Chatbox AI choice as Auto without a paid plan', () => {
+    const openai = { provider: 'openai', model: 'whisper-1' }
+    expect(effectiveVoiceInputSelection(CHATBOX_VOICE_INPUT, false)).toBeUndefined()
+    expect(effectiveVoiceInputSelection(CHATBOX_VOICE_INPUT, true)).toEqual(CHATBOX_VOICE_INPUT)
+    expect(effectiveVoiceInputSelection(SYSTEM_VOICE_INPUT, false)).toEqual(SYSTEM_VOICE_INPUT)
+    expect(effectiveVoiceInputSelection(openai, false)).toEqual(openai)
+    expect(effectiveVoiceInputSelection(undefined, true)).toBeUndefined()
+  })
+})
+
+describe('isVoiceInputOffered', () => {
+  const OPENAI = { provider: 'openai', model: 'whisper-1' }
+
+  it('is offered wherever on-device recognition is available', () => {
+    expect(isVoiceInputOffered({ systemAvailable: true, chatboxAIPaid: false, selection: undefined })).toBe(true)
+    expect(isVoiceInputOffered({ systemAvailable: true, chatboxAIPaid: false, selection: CHATBOX_VOICE_INPUT })).toBe(
+      true
+    )
+  })
+
+  it('is offered for cloud transcription to paid Chatbox AI users without on-device recognition', () => {
+    for (const selection of [undefined, SYSTEM_VOICE_INPUT, CHATBOX_VOICE_INPUT]) {
+      expect(isVoiceInputOffered({ systemAvailable: false, chatboxAIPaid: true, selection })).toBe(true)
+      expect(isVoiceInputOffered({ systemAvailable: undefined, chatboxAIPaid: true, selection })).toBe(true)
+    }
+  })
+
+  it('is hidden from free users without on-device recognition, including Android below 13', () => {
+    for (const selection of [undefined, SYSTEM_VOICE_INPUT, CHATBOX_VOICE_INPUT]) {
+      expect(isVoiceInputOffered({ systemAvailable: false, chatboxAIPaid: false, selection })).toBe(false)
+      expect(isVoiceInputOffered({ systemAvailable: undefined, chatboxAIPaid: false, selection })).toBe(false)
+    }
+  })
+
+  it('is offered to free users who chose a transcription model of their own provider', () => {
+    expect(isVoiceInputOffered({ systemAvailable: false, chatboxAIPaid: false, selection: OPENAI })).toBe(true)
   })
 })

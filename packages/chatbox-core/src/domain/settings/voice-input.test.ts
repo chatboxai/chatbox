@@ -101,6 +101,47 @@ describe('describeVoiceInputError', () => {
     })
   })
 
+  it('shows the detail of a free-tier restriction instead of the raw response', async () => {
+    const error = await chatboxError(450, {
+      error: {
+        code: 'free_tier_feature_restricted',
+        detail: 'This feature is not available on the free plan. Please upgrade your license to access this feature.',
+        request_id: 'request-1',
+        status: 450,
+        title: 'Feature Not Available',
+      },
+    })
+    expect(describeVoiceInputError(error, 'chatbox-ai')).toEqual({
+      message: 'This feature is not available on the free plan. Please upgrade your license to access this feature.',
+      chatboxPlan: true,
+    })
+  })
+
+  it('skips blank or non-text error fields when choosing the readable message', async () => {
+    const blankMessage = await chatboxError(450, {
+      error: { code: 'free_tier_feature_restricted', message: '  ', detail: 'Upgrade to use voice input.' },
+    })
+    expect(describeVoiceInputError(blankMessage, 'chatbox-ai')).toEqual({
+      message: 'Upgrade to use voice input.',
+      chatboxPlan: true,
+    })
+
+    const unusableDetail = await chatboxError(450, {
+      error: { code: 'free_tier_feature_restricted', detail: { reason: 'plan' } },
+      message: 'Voice input needs a paid plan.',
+    })
+    expect(describeVoiceInputError(unusableDetail, 'chatbox-ai')).toEqual({
+      message: 'Voice input needs a paid plan.',
+      chatboxPlan: true,
+    })
+
+    const emptyDetail = await chatboxError(450, {
+      error: { code: 'free_tier_feature_restricted', detail: '' },
+      message: 'Voice input needs a paid plan.',
+    })
+    expect(describeVoiceInputError(emptyDetail, 'chatbox-ai').message).toBe('Voice input needs a paid plan.')
+  })
+
   it('shows the service message for coded Chatbox AI errors such as exhausted quota', async () => {
     const error = await chatboxError(499, {
       error: { code: 'token_quota_exhausted', message: 'You have used up your monthly quota.' },

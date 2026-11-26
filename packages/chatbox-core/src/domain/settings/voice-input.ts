@@ -230,7 +230,8 @@ const CHATBOX_PLAN_STATUSES: ReadonlySet<number> = new Set([401, 403, 450])
 
 /**
  * Readable message for a failed transcription, and whether it is a Chatbox AI account problem that retrying will
- * not fix. Service errors carry their JSON body in `responseBody`, or in `message` for coded Chatbox AI errors.
+ * not fix. Service errors carry their JSON body in `responseBody`, or in `message` for coded Chatbox AI errors; Chatbox
+ * AI states the reason in `error.detail`.
  */
 export function describeVoiceInputError(error: unknown, provider?: string): { message: string; chatboxPlan: boolean } {
   const raw =
@@ -240,8 +241,10 @@ export function describeVoiceInputError(error: unknown, provider?: string): { me
   if (raw) {
     try {
       const body = JSON.parse(raw)
-      const serviceMessage = body?.error?.message ?? body?.message
-      if (typeof serviceMessage === 'string' && serviceMessage) message = serviceMessage
+      const serviceMessage = [body?.error?.message, body?.error?.detail, body?.message].find(
+        (candidate): candidate is string => typeof candidate === 'string' && candidate.trim() !== ''
+      )
+      if (serviceMessage) message = serviceMessage
     } catch {
       // Not JSON; keep the error message.
     }

@@ -1,6 +1,7 @@
 import type { EmbeddingModel } from 'ai'
 import { CohereClient } from 'cohere-ai'
 import { getProviderSettings } from '../../shared/models'
+import { AssetFeedRerankClient, isAssetFeedHost } from '../knowledge-base/assetfeed-rerank-client'
 import { DashScopeRerankClient, isDashScopeHost } from '../knowledge-base/dashscope-rerank-client'
 import { getChatboxAPIOrigin } from '../../shared/request/chatboxai_pool'
 import { parseKnowledgeBaseModelString } from '../../shared/utils/knowledge-base-model-parser'
@@ -104,12 +105,14 @@ export async function getSessionAttachmentRerankProvider(modelString?: string | 
           throw new Error(`Missing token for rerank provider: ${providerId}`)
         }
 
-        const client = isDashScopeHost(apiHost)
-          ? new DashScopeRerankClient({ apiHost, token })
-          : new CohereClient({
-              environment: apiHost,
-              token,
-            })
+        const client = isAssetFeedHost(apiHost)
+          ? new AssetFeedRerankClient({ apiHost, token })
+          : isDashScopeHost(apiHost)
+            ? new DashScopeRerankClient({ apiHost, token })
+            : new CohereClient({
+                environment: apiHost,
+                token,
+              })
         return { client, modelId }
       } catch (error) {
         log.error(`[MODEL] Failed to resolve session attachment rerank provider: ${modelString}`, error)

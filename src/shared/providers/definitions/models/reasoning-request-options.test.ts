@@ -3,7 +3,7 @@ import type { CallChatCompletionOptions } from '@shared/models/types'
 import { convertToModelMessages } from '@shared/services/model-message-converter'
 import { type Message, ModelProviderEnum, type ProviderModelInfo } from '@shared/types'
 import type { ModelDependencies } from '@shared/types/adapters'
-import { resolveReasoningReplayPolicy } from '@shared/utils/reasoning-control'
+import { getReasoningProviderOptions, resolveReasoningReplayPolicy } from '@shared/utils/reasoning-control'
 import type { SentryScope } from '@shared/utils/sentry_adapter'
 import { generateText } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
@@ -148,6 +148,59 @@ function createRecordingOllama(modelInfo = reasoningModel('qwen3.5:9b')) {
 }
 
 describe('reasoning request options', () => {
+  it.each(['gemini-2.5-flash', 'gemini-2.5-flash-lite'])(
+    'preserves sampling settings when disabling %s through built-in OpenAI',
+    async (modelId) => {
+      const modelInfo: ProviderModelInfo = {
+        ...reasoningModel(modelId),
+        providerId: ModelProviderEnum.OpenAI,
+        apiStyle: 'openai',
+      }
+      const requests: Record<string, unknown>[] = []
+      const openai = new OpenAI(
+        {
+          apiKey: 'test-key',
+          apiHost: 'https://example.com/v1',
+          model: modelInfo,
+          dalleStyle: 'vivid',
+          injectDefaultMetadata: false,
+          useProxy: false,
+          stream: false,
+          temperature: 0.7,
+          topP: 0.8,
+          customFetch: (_input, init) => {
+            requests.push(JSON.parse(String(init?.body)))
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({
+                  id: 'test',
+                  object: 'chat.completion',
+                  created: 1,
+                  model: modelId,
+                  choices: [{ index: 0, message: { role: 'assistant', content: 'Hello' }, finish_reason: 'stop' }],
+                  usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+                }),
+                { headers: { 'content-type': 'application/json' } }
+              )
+            )
+          },
+        },
+        createDependencies()
+      )
+
+      for (const level of ['low', 'off'] as const) {
+        await openai.chat([{ role: 'user', content: 'Hello' }], {
+          providerOptions: getReasoningProviderOptions(ModelProviderEnum.OpenAI, modelInfo, level),
+        })
+        expect(requests.at(-1)).toMatchObject({
+          reasoning_effort: level === 'off' ? 'none' : 'low',
+          temperature: 0.7,
+          top_p: 0.8,
+        })
+      }
+    }
+  )
+
   it('replays assistant reasoning alongside tool calls using the Ollama wire field', async () => {
     const { model, requests } = createRecordingOllama()
     const result = await model.exposeChatModel().doGenerate({

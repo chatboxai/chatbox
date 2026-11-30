@@ -7,6 +7,7 @@ import { ModelProviderEnum } from '../types'
 import {
   canDisableGoogleThinking,
   type GoogleThinkingLevel,
+  getGoogleOpenAIReasoningEfforts,
   getGoogleThinkingMode,
   getSupportedGoogleThinkingLevels,
 } from './google-thinking'
@@ -206,6 +207,8 @@ function getGptMajorVersion(modelId: string): number {
 }
 
 function supportsOpenAIThinkingDisable(modelId: string): boolean {
+  const geminiEfforts = getGoogleOpenAIReasoningEfforts(modelId)
+  if (geminiEfforts.length > 0) return geminiEfforts.includes('none')
   // New GPT generations inherit effort controls, but an accepted off value must be
   // established separately before offering minimal/none in the UI or request options.
   return (
@@ -269,6 +272,8 @@ export function normalizeClaudeReasoningOptions(
  * reject the minimal/none off values.
  */
 export function isOpenAIReasoningEffortSupported(modelId: string, effort: string): boolean {
+  const geminiEfforts = getGoogleOpenAIReasoningEfforts(modelId)
+  if (geminiEfforts.length > 0) return geminiEfforts.some((supported) => supported === effort)
   // 'max' is a DeepSeek-only effort; OpenAI models reject it. The DeepSeek
   // Responses path branches off before this check, so it is never affected.
   if (effort === 'max') return false
@@ -683,6 +688,9 @@ export function getReasoningControlCapabilities(
     if (mode === 'budget') return { supported: true, kind: 'budget' }
     if (mode === 'level') return { supported: true, kind: 'level' }
   }
+  if (effectiveProvider === ModelProviderEnum.OpenAI && getGoogleOpenAIReasoningEfforts(modelId).length > 0) {
+    return { supported: true, kind: 'openai-effort' }
+  }
   if (effectiveProvider === ModelProviderEnum.DeepSeek && isDeepSeekThinkingModel(model)) {
     return { supported: true, kind: isDeepSeekReasoningEffortModel(modelId) ? 'deepseek-effort' : 'toggle' }
   }
@@ -729,7 +737,10 @@ function getApiStyleDisabledReason(
   }
 
   if (getGoogleThinkingMode(modelId) !== 'none') {
-    if (effectiveProvider !== ModelProviderEnum.Gemini) {
+    if (
+      effectiveProvider !== ModelProviderEnum.Gemini &&
+      !(effectiveProvider === ModelProviderEnum.OpenAI && getGoogleOpenAIReasoningEfforts(modelId).length > 0)
+    ) {
       return 'requires-google-api-style'
     }
   }
@@ -828,6 +839,8 @@ function deriveReasoningControlLevel(
   }
   if (isOpenAIStyleEffectiveProvider(effectiveProvider)) {
     const effort = providerOptions?.openai?.reasoningEffort
+    if (effort && !isOpenAIReasoningEffortSupported(model?.modelId || '', effort)) return 'default'
+    if (effort === 'minimal' && getGoogleOpenAIReasoningEfforts(model?.modelId || '').length > 0) return 'low'
     return normalizeEffortToLevel(effort)
   }
   if (effectiveProvider === ModelProviderEnum.XAI) {
@@ -885,6 +898,20 @@ export function getReasoningControlOptions(
     ? [{ level: 'off', label: 'off' }]
     : []
 
+  const geminiEfforts =
+    getEffectiveProvider(provider, model) === ModelProviderEnum.OpenAI
+      ? getGoogleOpenAIReasoningEfforts(model?.modelId || '')
+      : []
+  if (geminiEfforts.length > 0) {
+    return [
+      { level: 'default', label: 'default' },
+      ...offOption,
+      ...(['low', 'medium', 'high'] as const)
+        .filter((level) => geminiEfforts.includes(level))
+        .map((level) => ({ level, label: level })),
+    ]
+  }
+
   if (capabilities.kind === 'toggle') {
     return [{ level: 'default', label: 'default' }, ...offOption, { level: 'high', label: 'on' }]
   }
@@ -908,23 +935,25 @@ export function getReasoningProviderOptions(
   if (!capabilities.supported) return previous
 
   const effectiveProvider = getEffectiveProvider(provider, model)
+  const geminiEfforts =
+    effectiveProvider === ModelProviderEnum.OpenAI ? getGoogleOpenAIReasoningEfforts(model?.modelId || '') : []
 
   // 'default' means "send no reasoning parameters": drop every reasoning namespace so the
   // provider's server-side default applies. Also the fallback for 'off' on models whose
   // thinking cannot be explicitly disabled.
   if (
     level === 'default' ||
-    (level === 'off' && !supportsExplicitDisable(capabilities.kind, effectiveProvider, model?.modelId || ''))
+    (level === 'off' && !supportsExplicitDisable(capabilities.kind, effectiveProvider, model?.modelId || '')) ||
+    (geminiEfforts.length > 0 && level !== 'off' && !geminiEfforts.some((effort) => effort === level))
   ) {
     return stripReasoningProviderOptions(previous)
   }
 
-  // ChatboxAI can change a DeepSeek model's apiStyle in the remote catalog.
-  // Drop the old protocol namespace before writing the new one so a persisted
-  // session never carries Anthropic/OpenAI/Responses controls simultaneously.
-  const next: ProviderOptions = isChatboxAIDeepSeekWithOfficialApiStyle(provider, model)
-    ? { ...(stripReasoningProviderOptions(previous) || {}) }
-    : { ...(previous || {}) }
+  const next: ProviderOptions =
+    isChatboxAIDeepSeekWithOfficialApiStyle(provider, model) ||
+    getGoogleOpenAIReasoningEfforts(model?.modelId || '').length > 0
+      ? { ...(stripReasoningProviderOptions(previous) || {}) }
+      : { ...(previous || {}) }
 
   if (level === 'off') {
     if (isChatboxAIDeepSeekWithOfficialApiStyle(provider, model)) {
@@ -944,7 +973,7 @@ export function getReasoningProviderOptions(
     } else if (isOpenAIStyleEffectiveProvider(effectiveProvider)) {
       next.openai = {
         reasoningEffort: getOpenAIReasoningEffort(model?.modelId || '', level),
-        forceReasoning: true,
+        ...(geminiEfforts.length === 0 ? { forceReasoning: true } : {}),
       }
     } else if (effectiveProvider === ModelProviderEnum.XAI) {
       next.openai = { reasoningEffort: 'none', forceReasoning: true }
@@ -1106,6 +1135,10 @@ export function getOpenAIReasoningEffort(
   modelId: string,
   level: Exclude<ReasoningControlLevel, 'default'>
 ): NonNullable<ProviderOptions['openai']>['reasoningEffort'] {
+  const geminiEfforts = getGoogleOpenAIReasoningEfforts(modelId)
+  if (geminiEfforts.length > 0) {
+    return geminiEfforts.find((effort) => effort === (level === 'off' ? 'none' : level))
+  }
   if (level === 'off') {
     return matchesAny(modelId, OPENAI_NONE_EFFORT_MODELS) ? 'none' : 'minimal'
   }

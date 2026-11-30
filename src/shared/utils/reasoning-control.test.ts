@@ -472,6 +472,126 @@ describe('reasoning-control', () => {
   })
 
   it.each([
+    [ModelProviderEnum.ChatboxAI, 'gemini-2.5-pro'],
+    [ModelProviderEnum.ChatboxAI, 'gemini-3-flash'],
+    [ModelProviderEnum.ChatboxAI, 'gemini-3.1-pro'],
+    [ModelProviderEnum.ChatboxAI, 'gemini-3.8-flash'],
+    [ModelProviderEnum.ChatboxAI, 'gemini-4-neon'],
+    [ModelProviderEnum.ChatboxAI, 'gemini-4-hydrogen'],
+    [ModelProviderEnum.ChatboxAI, 'gemini-4-carbon'],
+    [ModelProviderEnum.ChatboxAI, 'gemini-4-argon'],
+    ['custom-provider', 'google/gemini-3.8-flash'],
+    ['custom-provider', 'models/gemini-4-argon'],
+  ] as const)('supports Gemini effort over OpenAI through %s with %s', (provider, modelId) => {
+    const info = model(modelId, 'openai')
+    expect(getReasoningControlCapabilities(provider, info)).toEqual({ supported: true, kind: 'openai-effort' })
+    expect(getReasoningControlOptions(provider, info).map((option) => option.level)).toEqual([
+      'default',
+      'low',
+      'medium',
+      'high',
+    ])
+    for (const level of ['low', 'medium', 'high'] as const) {
+      const options = getReasoningProviderOptions(provider, info, level)
+      expect(options).toEqual({ openai: { reasoningEffort: level } })
+      expect(getReasoningControlLevel(provider, info, options)).toBe(level)
+    }
+    expect(getReasoningProviderOptions(provider, info, 'off')).toBeUndefined()
+  })
+
+  it.each(['gemini-2.5-flash', 'gemini-2.5-flash-lite'])('turns off %s through OpenAI with none', (modelId) => {
+    const info = model(modelId, 'openai')
+    expect(getReasoningControlOptions(ModelProviderEnum.ChatboxAI, info).map((option) => option.level)).toEqual([
+      'default',
+      'off',
+      'low',
+      'medium',
+      'high',
+    ])
+    const options = getReasoningProviderOptions(ModelProviderEnum.ChatboxAI, info, 'off')
+    expect(options?.openai?.reasoningEffort).toBe('none')
+    expect(getReasoningControlLevel(ModelProviderEnum.ChatboxAI, info, options)).toBe('off')
+  })
+
+  it('limits original Gemini 3 Pro OpenAI controls to low and high', () => {
+    const info = model('gemini-3-pro-preview', 'openai')
+    expect(getReasoningControlOptions(ModelProviderEnum.ChatboxAI, info).map((option) => option.level)).toEqual([
+      'default',
+      'low',
+      'high',
+    ])
+    expect(getReasoningProviderOptions(ModelProviderEnum.ChatboxAI, info, 'medium')).toBeUndefined()
+    expect(isOpenAIReasoningEffortSupported(info.modelId, 'medium')).toBe(false)
+  })
+
+  it.each([
+    ['gemini-2.5-flash', 'minimal', true, 'low'],
+    ['gemini-2.5-pro', 'none', false, 'default'],
+    ['gemini-3-flash', 'minimal', true, 'low'],
+    ['gemini-3.1-pro', 'minimal', false, 'default'],
+    ['gemini-4-argon', 'minimal', true, 'low'],
+    ['gemini-4-neon', 'xhigh', true, 'high'],
+    ['gemini-4-hydrogen', 'xhigh', true, 'high'],
+    ['gemini-4-carbon', 'xhigh', false, 'default'],
+    ['gemini-4-argon', 'none', false, 'default'],
+  ] as const)('validates and reads back %s effort %s', (modelId, reasoningEffort, supported, level) => {
+    expect(isOpenAIReasoningEffortSupported(modelId, reasoningEffort)).toBe(supported)
+    expect(
+      getReasoningControlLevel(ModelProviderEnum.ChatboxAI, model(modelId, 'openai'), {
+        openai: { reasoningEffort },
+      })
+    ).toBe(level)
+  })
+
+  it.each(['gemini-2.0-flash', 'gemini-2.5-flash-image', 'gemini-3.1-flash-image-preview', 'gemini-4-argon-image'])(
+    'does not offer OpenAI thinking controls for %s',
+    (modelId) => {
+      expect(getReasoningControlCapabilities(ModelProviderEnum.ChatboxAI, model(modelId, 'openai')).supported).toBe(
+        false
+      )
+    }
+  )
+
+  it.each(['gemini-2.5-flash', 'gemini-3.8-flash'])(
+    'replaces %s reasoning options when its catalog protocol changes',
+    (modelId) => {
+      const googleOptions = { google: { thinkingConfig: { thinkingLevel: 'high' as const, includeThoughts: true } } }
+      const openaiOptions = getReasoningProviderOptions(
+        ModelProviderEnum.ChatboxAI,
+        model(modelId, 'openai'),
+        'low',
+        googleOptions
+      )
+      expect(openaiOptions).toEqual({ openai: { reasoningEffort: 'low' } })
+      expect(
+        getReasoningProviderOptions(ModelProviderEnum.ChatboxAI, model(modelId, 'google'), 'medium', openaiOptions)
+      ).toEqual({
+        google: {
+          thinkingConfig:
+            modelId === 'gemini-2.5-flash'
+              ? { thinkingBudget: 8192, includeThoughts: true }
+              : { thinkingLevel: 'medium', includeThoughts: true },
+        },
+      })
+      expect(
+        getReasoningProviderOptions(ModelProviderEnum.ChatboxAI, model(modelId, 'openai'), 'default', googleOptions)
+      ).toBeUndefined()
+    }
+  )
+
+  it.each(['none', 'minimal', 'xhigh'] as const)(
+    'rejects unsupported Gemini 3.8 OpenAI effort %s',
+    (reasoningEffort) => {
+      const options = { openai: { reasoningEffort } }
+      expect(isOpenAIReasoningEffortSupported('gemini-3.8-flash', reasoningEffort)).toBe(false)
+      expect(normalizeOpenAIReasoningOptions('gemini-3.8-flash', options.openai)).toBeUndefined()
+      expect(getReasoningControlLevel(ModelProviderEnum.ChatboxAI, model('gemini-3.8-flash', 'openai'), options)).toBe(
+        'default'
+      )
+    }
+  )
+
+  it.each([
     [ModelProviderEnum.ChatboxAI, 'gemini-3.7-flash'],
     [ModelProviderEnum.ChatboxAI, 'gemini-3.8-flash'],
     [ModelProviderEnum.ChatboxAI, 'gemini-3.9-flash'],

@@ -84,3 +84,19 @@ describe('custom OpenAI DeepSeek reasoning requests', () => {
     expect(requests[0].reasoning_effort).toBe('high')
   })
 })
+
+describe('custom OpenAI Gemini reasoning requests', () => {
+  it.each([
+    ['gemini-2.5-flash', 'off', 'none'],
+    ['gemini-2.5-pro', 'low', 'low'],
+    ['gemini-3.1-pro', 'medium', 'medium'],
+    ['gemini-4-argon', 'high', 'high'],
+  ] as const)('sends %s %s as reasoning_effort %s', async (modelId, level, effort) => {
+    const { model, instance, requests } = recordingModel(modelId)
+    await instance.send({ providerOptions: getReasoningProviderOptions('custom-test', model, level) })
+    expect(requests[0].reasoning_effort).toBe(effort)
+    for (const key of ['google', 'thinkingConfig', 'forceReasoning', 'reasoningSummary', 'include']) {
+      expect(requests[0]).not.toHaveProperty(key)
+    }
+  })
+})

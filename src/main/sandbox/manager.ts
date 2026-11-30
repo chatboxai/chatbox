@@ -1120,6 +1120,8 @@ export async function execCode(params: {
       if (globalGitConfig) envOverrides.GIT_CONFIG_GLOBAL = globalGitConfig
     }
   }
+  // why: Python on Windows otherwise opens text files with the ANSI code page (cp936 on Chinese systems).
+  if (isWindows) envOverrides.PYTHONUTF8 = '1'
 
   // Resolve the program that reads the code from stdin.
   let cmd: string

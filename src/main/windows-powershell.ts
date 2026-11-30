@@ -15,6 +15,14 @@ const POWERSHELL_STDIN_BOOTSTRAP = [
   '[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)',
   '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
   '$OutputEncoding = [Console]::OutputEncoding',
+  // why: Windows PowerShell 5.1 reads BOM-less files with the ANSI code page and writes ANSI or
+  // UTF-16, so its file cmdlets (and `>` / `>>`, which use Out-File) default to UTF-8 here. 5.1
+  // has no BOM-less `-Encoding` name (`utf8NoBOM` is 7-only), so its writes carry a UTF-8 BOM;
+  // reads accept files with or without one. Explicit `-Encoding` arguments still win, except that
+  // Add-Content always appends to a file with a BOM in that BOM's encoding (e.g. UTF-16LE), so the
+  // fixed default only applies to new and BOM-less files.
+  // PowerShell 7 already defaults to BOM-less UTF-8 and is left unchanged.
+  "if ($PSVersionTable.PSVersion.Major -lt 6) { $PSDefaultParameterValues = @{ 'Get-Content:Encoding' = 'UTF8'; 'Set-Content:Encoding' = 'UTF8'; 'Add-Content:Encoding' = 'UTF8'; 'Out-File:Encoding' = 'UTF8' } }",
   '$chatboxSource = [Console]::In.ReadToEnd() + "`n`$global:chatboxSucceeded = `$?"',
   '$chatboxScript = [ScriptBlock]::Create($chatboxSource)',
   '$global:LASTEXITCODE = 0',

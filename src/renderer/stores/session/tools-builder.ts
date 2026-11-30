@@ -133,6 +133,9 @@ export interface BuildToolsResult {
   prepareStepMessages?: (messages: ModelMessage[]) => Promise<ModelMessage[]>
 }
 
+const WINDOWS_TEXT_ENCODING_GUIDANCE =
+  '- On Windows, treat text files as UTF-8 and prefer write_file and edit_file to create or change them. If PowerShell must read or write text, pass `-Encoding utf8` instead of relying on the system ANSI/GBK code page, and never "repair" garbled text by re-decoding it with another code page.\n'
+
 /**
  * Tell the model where its sandbox working directory is and how to address files there.
  * Without this, models default to phantom home paths like /home/user (a training-prior
@@ -158,7 +161,7 @@ function buildWorkingDirectoryInstruction(
   const windowsGuidance = `- On Windows, prefer PowerShell for terminal commands and native filesystem paths. PowerShell accepts native paths such as \`C:\\Users\\name\` and also starts in the working directory, so do not prepend \`Set-Location <working-directory>\`. Use Bash only for POSIX-specific scripts.
 - When using Bash on Windows, use Unix shell syntax and forward slashes; never paste a backslash path such as \`C:\\Users\\name\` into Bash. Git Bash accepts \`C:/Users/name/...\`, while WSL uses \`/mnt/c/Users/name/...\`. Because the active shell may differ, use relative paths for targets inside the working directory and structured file tools for host paths outside it.
 - In Bash, \`~\` and \`$HOME\` point to the working directory. In PowerShell, use relative paths or \`$PWD\`; do not assume \`$HOME\` is the working directory.
-`
+${WINDOWS_TEXT_ENCODING_GUIDANCE}`
   const shellPathGuidance =
     commandPlatform === 'win32'
       ? windowsGuidance
@@ -178,7 +181,8 @@ ${grantedDirsBlock}`
 
 function buildRunCommandFileProcessingInstruction(
   workingDir: string | null,
-  userWorkingDirectories?: string[]
+  userWorkingDirectories: string[] | undefined,
+  commandPlatform: string | undefined
 ): string {
   const formatPath = (filePath: string) => filePath.replace(/\\/g, '/')
   const directories = userWorkingDirectories?.length
@@ -188,7 +192,7 @@ function buildRunCommandFileProcessingInstruction(
 ## Working Directory & File Processing
 Sandbox working directory: ${workingDir ? formatPath(workingDir) : '(created when first needed)'}${directories}
 - Use read_file for sandbox files and explicitly provided absolute user paths; prefer write_file and edit_file for file changes.
-- Do not assume Python, extra packages, or package installation is available.
+${commandPlatform === 'win32' ? WINDOWS_TEXT_ENCODING_GUIDANCE : ''}- Do not assume Python, extra packages, or package installation is available.
 `
 }
 
@@ -269,7 +273,7 @@ Use run_command with workdir set to ${stagingDirectory ?? 'the internal sandbox 
 **user_exec** runs commands in the user's real environment with full system access. This is a privileged tool.
 In Work Mode, use user_exec when the user's task requires their real environment, including when a loaded skill instructs you to run a host command. It is not limited to skill-driven tasks.
 ${sandboxAvailable ? "Prefer code_execution (sandbox) for file processing, data analysis, downloading files, and other work that does not require the user's host environment.\n" : ''}Unless Full Access is enabled, every command is still subject to the host approval policy and may pause for user confirmation.
-On Windows, user_exec runs PowerShell commands; on macOS/Linux, it runs Bash commands. Write PowerShell syntax directly on Windows, and use newlines or semicolons instead of Bash-only operators such as && so the command also works with Windows PowerShell 5.1. Do not invoke PowerShell from Bash or paste a Windows path into Bash.
+On Windows, user_exec runs PowerShell commands; on macOS/Linux, it runs Bash commands. Write PowerShell syntax directly on Windows, and use newlines or semicolons instead of Bash-only operators such as && so the command also works with Windows PowerShell 5.1. When PowerShell reads or writes text files, use \`-Encoding utf8\` instead of relying on the system ANSI code page. Do not invoke PowerShell from Bash or paste a Windows path into Bash.
 ${userExecWorkingDirectory ? `user_exec already starts in the first user-granted working directory: ${userExecWorkingDirectory.replace(/\\/g, '/')}. Use relative paths there and do not prepend cd or Set-Location.\n` : 'Without a user-granted working directory, user_exec starts in the user home directory.\n'}
 ${agentFullAccess ? 'Full Access is enabled, so user_exec commands run without per-command approval.\n' : ''}`
   if (!sandboxAvailable) return instruction + installUnavailable
@@ -435,7 +439,11 @@ When you create a Git commit that includes code changes, append this exact trail
       instructions += buildWorkingDirectoryInstruction(sandboxWorkingDirectory, userWorkingDirectories, commandPlatform)
       instructions += codeExecToolSet.description
     } else {
-      instructions += buildRunCommandFileProcessingInstruction(sandboxWorkingDirectory, userWorkingDirectories)
+      instructions += buildRunCommandFileProcessingInstruction(
+        sandboxWorkingDirectory,
+        userWorkingDirectories,
+        commandPlatform
+      )
     }
   }
 

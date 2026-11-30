@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
+import { StringDecoder } from 'node:string_decoder'
 import type { RunCommandShell } from '@shared/types/command-execution'
 import type { UserExecApprovalSource } from '@shared/types/user-exec'
 import { consumeFailedCommandRetry } from '../command-execution-policy'
@@ -173,13 +174,21 @@ export async function executeUserExecCommand(params: UserExecParams): Promise<Us
     // cached value synchronously: an await here would delay spawn and open a window in which
     // cancellation cannot find the child.
     const loginShellPath = getLoginShellPathIfReady()
-    const spawnEnv = loginShellPath ? { ...process.env, PATH: loginShellPath } : process.env
+    const spawnEnv = isWindows
+      ? { ...process.env, PYTHONUTF8: '1' }
+      : loginShellPath
+        ? { ...process.env, PATH: loginShellPath }
+        : process.env
 
     return await new Promise((resolve) => {
       let stdout = ''
       let stderr = ''
       let stdoutBytes = 0
       let stderrBytes = 0
+      let stdoutPreviewBytes = 0
+      let stderrPreviewBytes = 0
+      const stdoutDecoder = new StringDecoder('utf8')
+      const stderrDecoder = new StringDecoder('utf8')
       let settled = false
       let cancelled = false
       let timedOut = false
@@ -333,8 +342,9 @@ export async function executeUserExecCommand(params: UserExecParams): Promise<Us
           outputLimitExceeded = true
           terminateProcessTree('SIGTERM')
         }
-        const remaining = maxOutputBytes - Buffer.byteLength(stdout)
-        if (remaining > 0) stdout += data.subarray(0, remaining).toString()
+        const preview = data.subarray(0, Math.max(0, maxOutputBytes - stdoutPreviewBytes))
+        stdoutPreviewBytes += preview.byteLength
+        if (preview.byteLength > 0) stdout += stdoutDecoder.write(preview)
       })
       stderrStream.on('data', (data: Buffer) => {
         stderrBytes += data.byteLength
@@ -350,10 +360,19 @@ export async function executeUserExecCommand(params: UserExecParams): Promise<Us
           outputLimitExceeded = true
           terminateProcessTree('SIGTERM')
         }
-        const remaining = maxOutputBytes - Buffer.byteLength(stderr)
-        if (remaining > 0) stderr += data.subarray(0, remaining).toString()
+        const preview = data.subarray(0, Math.max(0, maxOutputBytes - stderrPreviewBytes))
+        stderrPreviewBytes += preview.byteLength
+        if (preview.byteLength > 0) stderr += stderrDecoder.write(preview)
       })
+      /** A partial character left behind by preview truncation is dropped instead of flushed as U+FFFD. */
+      const flushDecoders = () => {
+        const stdoutTail = stdoutDecoder.end()
+        const stderrTail = stderrDecoder.end()
+        if (stdoutPreviewBytes === stdoutBytes) stdout += stdoutTail
+        if (stderrPreviewBytes === stderrBytes) stderr += stderrTail
+      }
       const resolveFromTermination = (code: number | null, signal: NodeJS.Signals | null) => {
+        flushDecoders()
         resolveOnce(
           cancelled
             ? { success: false, stdout, stderr, exitCode: 130, cancelled: true }
@@ -378,6 +397,7 @@ export async function executeUserExecCommand(params: UserExecParams): Promise<Us
       child.on('error', (error) => {
         if (forceKillHandle) clearTimeout(forceKillHandle)
         log.error('skills:user-exec spawn error', error)
+        flushDecoders()
         resolveOnce({ success: false, stdout, stderr: stderr || error.message, exitCode: null })
       })
       child.on('exit', (code, signal) => {

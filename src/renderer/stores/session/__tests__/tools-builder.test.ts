@@ -116,7 +116,9 @@ vi.mock('@/analytics/agent-mode', () => ({
 
 vi.mock('@/packages/mcp/controller', () => ({
   mcpController: {
-    getAvailableToolGroups: () => [{ server: 'test', tools: { echo: { execute: async () => ({}) } } }],
+    getAvailableToolGroups: () => [
+      { serverId: 'test', server: 'test', tools: { echo: { execute: async () => ({}) } } },
+    ],
   },
 }))
 
@@ -747,6 +749,7 @@ describe('buildToolsForSession', () => {
     expect(buildRunCommandToolMock).toHaveBeenCalledWith(expect.objectContaining({ platform: 'win32' }))
     expect(result.instructions).toContain('run command toolset')
     expect(result.instructions).toContain('Sandbox working directory: C:/sandbox/session-1')
+    expect(result.instructions).toContain('On Windows, treat text files as UTF-8')
     expect(result.instructions).not.toContain('Bash')
     expect(result.instructions).not.toContain('sandboxed environment for lightweight code execution')
   })
@@ -936,6 +939,11 @@ describe('buildToolsForSession', () => {
       'Git Bash accepts `C:/Users/name/...`, while WSL uses `/mnt/c/Users/name/...`'
     )
     expect(result.instructions).toContain('structured file tools for host paths outside it')
+    expect(result.instructions).toContain(
+      'On Windows, treat text files as UTF-8 and prefer write_file and edit_file to create or change them'
+    )
+    expect(result.instructions).toContain('pass `-Encoding utf8` instead of relying on the system ANSI/GBK code page')
+    expect(result.instructions).toContain('never "repair" garbled text by re-decoding it with another code page')
   })
 
   test('webBrowsing=true exposes parse_link when configured search provider supports it', async () => {
@@ -1814,6 +1822,9 @@ describe('user_exec tool', () => {
 
     expect(result.instructions).toContain('On Windows, user_exec runs PowerShell commands')
     expect(result.instructions).toContain('instead of Bash-only operators such as &&')
+    expect(result.instructions).toContain(
+      'When PowerShell reads or writes text files, use `-Encoding utf8` instead of relying on the system ANSI code page'
+    )
     expect(result.instructions).toContain('user_exec already starts in the first user-granted working directory')
     await result.tools.user_exec.execute({ command: 'git status' }, {
       toolCallId: 'tool-call-windows-cwd',
@@ -2062,6 +2073,7 @@ describe('buildToolsForSession script tool and sandbox guidance', () => {
     })
 
     expect(result.instructions.includes('On Windows, prefer PowerShell')).toBe(windows)
+    expect(result.instructions.includes('On Windows, treat text files as UTF-8')).toBe(windows)
     expect(result.instructions.includes('In Bash, `~` and `$HOME` point to the working directory')).toBe(bashHome)
   })
 })

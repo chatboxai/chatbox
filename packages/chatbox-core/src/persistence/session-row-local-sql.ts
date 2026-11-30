@@ -1,23 +1,23 @@
 import { v4 as uuid } from 'uuid'
 import type { SessionRowCommit, SessionRowsDiff } from '../ports/session-row-store'
+import { collectResourceEntries } from '../session/resource-library'
 import type { ThreadRow } from '../session/session-tree/types'
-import {
-  messageStatements,
-  threadStatement,
-  type SessionRowSqlDatabase,
-  type SessionRowSqlStatement,
-} from './session-row-sql'
-import { prepareThreadLinksWriteSet } from './thread-links-write-set'
-import { loadSqlThreadLinks, loadSqlMessageLink } from './session-row-relations-sql'
-import { ThreadLinksCache } from './thread-links-cache'
-import { rowExtra } from './session-row-projection-sql'
 import {
   publishResourceStatements,
   resourceStagingCleanupStatement,
   stageResourceStatements,
   unregisteredResources,
 } from './session-resource-library-sql'
-import { collectResourceEntries } from '../session/resource-library'
+import { rowExtra } from './session-row-projection-sql'
+import { loadSqlMessageLink, loadSqlThreadLinks } from './session-row-relations-sql'
+import {
+  messageStatements,
+  type SessionRowSqlDatabase,
+  type SessionRowSqlStatement,
+  threadStatement,
+} from './session-row-sql-encoding'
+import { ThreadLinksCache } from './thread-links-cache'
+import { prepareThreadLinksWriteSet } from './thread-links-write-set'
 
 const MESSAGE_COLUMNS =
   'session_id,message_id,thread_id,parent_message_id,active_child_id,siblingOrder,kind,status,created_at,updated_at,branch_id,payload_id,payload_utf8_length,row_metadata_json,message_json'

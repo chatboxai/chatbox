@@ -1,6 +1,6 @@
 import { canResumeImageGeneration } from '@chatbox/core/application/image-generation'
+import { ImageGenerationQueryKeys } from '@chatbox/react'
 import NiceModal from '@ebay/nice-modal-react'
-import { TestId } from '@shared/automation/testids'
 import {
   ActionIcon,
   Box,
@@ -15,7 +15,7 @@ import {
   Transition,
   UnstyledButton,
 } from '@mantine/core'
-import { useElementSize } from '@mantine/hooks'
+import { TestId } from '@shared/automation/testids'
 import type { ImageGeneration, ImageGenerationModel } from '@shared/types'
 import { ModelProviderEnum } from '@shared/types'
 import {
@@ -44,29 +44,27 @@ import {
 } from '@/components/InputBox/inputSurface'
 import Page from '@/components/layout/Page'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { useHomeWelcomeCardMode } from '@/hooks/useHomeWelcomeCardMode'
 import { type ImageModelGroup, useImageModelGroups } from '@/hooks/useImageModelGroups'
 import { useProviders } from '@/hooks/useProviders'
 import { useIsSmallScreen } from '@/hooks/useScreenChange'
-import useVersion from '@/hooks/useVersion'
 import { getLogger } from '@/lib/utils'
 import { resumeImageGenerationWithFollowUp } from '@/packages/chatbox-cli/image-task-follow-up'
 import imageFailurePlaceholder from '@/static/images/errors/img-fail-placeholder.png'
-import { useAuthInfoStore } from '@/stores/authInfoStore'
-import { cancelGeneration, createAndGenerate, retryGeneration } from '@/stores/imageGenerationActions'
 import {
+  cancelGeneration,
+  createAndGenerate,
   deleteRecord,
-  IMAGE_GEN_LIST_QUERY_KEY,
-  imageGenerationStore,
+  retryGeneration,
   useCurrentGeneratingId,
-  useCurrentRecordId,
   useImageGenerationHistory,
   useImageGenerationRecord,
-} from '@/stores/imageGenerationStore'
+} from '@/stores/imageGenerationActions'
+import { imageGenerationStore, useCurrentRecordId } from '@/stores/imageGenerationStore'
 import { lastUsedModelStore, useLastUsedModelStore } from '@/stores/lastUsedModelStore'
 import { queryClient } from '@/stores/queryClient'
 import { settingsStore, useSettingsStore } from '@/stores/settingsStore'
 import * as toastActions from '@/stores/toastActions'
-import { getHomeWelcomeCardMode } from '@/utils/homeWelcomeCard'
 import { HISTORY_PANEL_WIDTH } from './-components/constants'
 import { DinoDash } from './-components/DinoDash'
 import { EmptyState } from './-components/EmptyState'
@@ -114,7 +112,9 @@ interface InputToolbarProps {
   trailing: ReactNode
 }
 
-const ACTION_LABELS_MIN_TOOLBAR_REM = 26
+/** 30px toolbar pills, matching the chat composer's toolbar. */
+const TOOL_PILL_CLASS =
+  'flex h-[30px] items-center gap-1 rounded-md px-2 text-chatbox-tint-secondary transition-colors hover:bg-chatbox-background-secondary'
 
 function InputToolbar({
   isSmallScreen,
@@ -130,108 +130,69 @@ function InputToolbar({
   trailing,
 }: InputToolbarProps) {
   const { t } = useTranslation()
-  const { ref: toolbarRef, width: toolbarWidth } = useElementSize()
-  const rootFontSize = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
-  // Labelled upload and new-creation buttons only fit on one line when the toolbar is wide enough.
-  const showActionLabels = toolbarWidth / rootFontSize >= ACTION_LABELS_MIN_TOOLBAR_REM
+  const ratioLabel = selectedRatio === 'auto' ? t('Auto ratio') : selectedRatio
+
+  const modelPill = (
+    <UnstyledButton
+      onClick={isSmallScreen ? onModelDrawerOpen : undefined}
+      className={`${TOOL_PILL_CLASS} min-w-0 bg-chatbox-background-secondary`}
+    >
+      <IconSparkles size={16} className="flex-none" />
+      <Text size="sm" c="inherit" className="max-w-[96px] truncate sm:max-w-[160px]">
+        {modelDisplayName}
+      </Text>
+      <IconChevronDown size={14} className="flex-none text-chatbox-tint-tertiary" />
+    </UnstyledButton>
+  )
+
+  const ratioPill = (
+    <UnstyledButton onClick={isSmallScreen ? onRatioDrawerOpen : undefined} className={`${TOOL_PILL_CLASS} min-w-0`}>
+      <IconAspectRatio size={16} className="flex-none" />
+      <Text size="sm" c="inherit" className="truncate">
+        {ratioLabel}
+      </Text>
+      <IconChevronDown size={14} className="flex-none text-chatbox-tint-tertiary" />
+    </UnstyledButton>
+  )
 
   return (
-    <Flex ref={toolbarRef} align="center" gap={0} className="shrink-0 w-full" justify="space-between">
-      {/* Left Group: Model, Ratio, Reference */}
-      <Flex align="center" gap={0} className="min-w-0 overflow-hidden">
-        {/* Model Select */}
-        {isSmallScreen ? (
-          <UnstyledButton
-            onClick={onModelDrawerOpen}
-            className="flex min-w-0 items-center gap-1 overflow-hidden px-2 py-1 rounded-lg hover:bg-[var(--chatbox-background-tertiary)] transition-colors"
-          >
-            <IconSparkles size={16} className="shrink-0 text-[var(--chatbox-tint-secondary)]" />
-            <Text size="sm" className="min-w-0 text-[var(--chatbox-tint-secondary)] max-w-[120px] truncate">
-              {modelDisplayName}
-            </Text>
-            <IconChevronRight size={14} className="shrink-0 text-[var(--chatbox-tint-tertiary)] rotate-90" />
-          </UnstyledButton>
-        ) : (
-          <ImageModelSelect modelGroups={modelGroups} onSelect={onModelSelect}>
-            <UnstyledButton className="flex min-w-0 items-center gap-1 overflow-hidden px-2 py-1 rounded-lg hover:bg-[var(--chatbox-background-tertiary)] transition-colors">
-              <IconSparkles size={16} className="shrink-0 text-[var(--chatbox-tint-secondary)]" />
-              <Text size="sm" className="min-w-0 text-[var(--chatbox-tint-secondary)] max-w-[120px] truncate">
-                {modelDisplayName}
-              </Text>
-              <IconChevronRight size={14} className="shrink-0 text-[var(--chatbox-tint-tertiary)] rotate-90" />
-            </UnstyledButton>
-          </ImageModelSelect>
-        )}
+    <Flex align="center" gap={4} className="w-full shrink-0">
+      {isSmallScreen ? (
+        modelPill
+      ) : (
+        <ImageModelSelect modelGroups={modelGroups} onSelect={onModelSelect}>
+          {modelPill}
+        </ImageModelSelect>
+      )}
 
-        {/* Ratio Select */}
-        {isSmallScreen ? (
-          <UnstyledButton
-            onClick={onRatioDrawerOpen}
-            className="flex shrink-0 items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--chatbox-background-tertiary)] transition-colors"
-          >
-            <IconAspectRatio size={16} className="text-[var(--chatbox-tint-secondary)]" />
-            <Text size="sm" className="text-[var(--chatbox-tint-secondary)]">
-              {selectedRatio}
-            </Text>
-            <IconChevronRight size={14} className="text-[var(--chatbox-tint-tertiary)] rotate-90" />
-          </UnstyledButton>
-        ) : (
-          <Menu position="top" withinPortal shadow="md" radius="lg">
-            <Menu.Target>
-              <UnstyledButton className="flex shrink-0 items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--chatbox-background-tertiary)] transition-colors">
-                <IconAspectRatio size={16} className="text-[var(--chatbox-tint-secondary)]" />
-                <Text size="sm" className="text-[var(--chatbox-tint-secondary)]">
-                  {selectedRatio}
+      {isSmallScreen ? (
+        ratioPill
+      ) : (
+        <Menu position="top" withinPortal shadow="md" radius="lg">
+          <Menu.Target>{ratioPill}</Menu.Target>
+          <Menu.Dropdown className="!rounded-lg" style={{ minWidth: 100 }}>
+            {ratioOptions.map((ratio) => (
+              <Menu.Item key={ratio} onClick={() => onRatioSelect(ratio)} className="!rounded-lg">
+                <Text size="sm" fw={500} ta="center">
+                  {ratio === 'auto' ? t('Auto ratio') : ratio}
                 </Text>
-                <IconChevronRight size={14} className="text-[var(--chatbox-tint-tertiary)] rotate-90" />
-              </UnstyledButton>
-            </Menu.Target>
-            <Menu.Dropdown className="!rounded-lg" style={{ minWidth: 100 }}>
-              {ratioOptions.map((ratio) => (
-                <Menu.Item key={ratio} onClick={() => onRatioSelect(ratio)} className="!rounded-lg">
-                  <Text size="sm" fw={500} ta="center">
-                    {ratio}
-                  </Text>
-                </Menu.Item>
-              ))}
-            </Menu.Dropdown>
-          </Menu>
-        )}
+              </Menu.Item>
+            ))}
+          </Menu.Dropdown>
+        </Menu>
+      )}
 
-        {/* Reference Image Button */}
-        <UnstyledButton
-          onClick={onAddReference}
-          aria-label={t('Upload')}
-          title={t('Upload') || ''}
-          className="flex shrink-0 items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--chatbox-background-tertiary)] transition-colors"
-        >
-          <IconPhoto size={16} className="text-[var(--chatbox-tint-secondary)]" />
-          {showActionLabels && (
-            <Text size="sm" className="whitespace-nowrap text-[var(--chatbox-tint-secondary)]">
-              {t('Upload')}
-            </Text>
-          )}
-        </UnstyledButton>
-      </Flex>
-
-      {/* Right Group: New Creation */}
-      <Flex align="center" gap={4} className="shrink-0">
-        {/* New Creation Button */}
-        {isSmallScreen || !showActionLabels ? (
-          <ActionIcon variant="light" size="md" radius="lg" onClick={onNewCreation} aria-label={t('New Creation')}>
-            <IconPlus size={18} />
-          </ActionIcon>
-        ) : (
-          <Button
-            variant="light"
-            size="compact-md"
-            radius="lg"
-            fz="sm"
-            leftSection={<IconPlus size={16} />}
-            onClick={onNewCreation}
-          >
-            {t('New Creation')}
-          </Button>
+      <UnstyledButton
+        onClick={onAddReference}
+        aria-label={t('Add Reference Image')}
+        title={t('Add Reference Image') || ''}
+        className={`${TOOL_PILL_CLASS} flex-none`}
+      >
+        <IconPhotoPlus size={16} className="flex-none" />
+        {!isSmallScreen && (
+          <Text size="sm" c="inherit" className="whitespace-nowrap">
+            {t('Add Reference Image')}
+          </Text>
         )}
       </UnstyledButton>
 
@@ -249,21 +210,7 @@ function ImageCreatorPage() {
   const isSmallScreen = useIsSmallScreen()
   const { providers } = useProviders()
   const imageModelGroups = useImageModelGroups()
-  const hasLicense = useSettingsStore((s) => Boolean(s.licenseKey))
-  const hasExpiredLicense = useSettingsStore((s) => s.hasExpiredLicense)
-  const isLoggedIn = useAuthInfoStore((s) => Boolean(s.accessToken && s.refreshToken))
-  const { isExceeded, isExceededResolved } = useVersion()
-  const welcomeCardMode = useMemo(
-    () =>
-      getHomeWelcomeCardMode({
-        providerCount: providers.length,
-        isLoggedIn,
-        hasLicense,
-        hasExpiredLicense,
-        hideForStoreReview: isExceeded || !isExceededResolved,
-      }),
-    [providers.length, isLoggedIn, hasLicense, hasExpiredLicense, isExceeded, isExceededResolved]
-  )
+  const welcomeCardMode = useHomeWelcomeCardMode()
 
   const [prompt, setPrompt] = useState('')
   const {
@@ -467,7 +414,7 @@ function ImageCreatorPage() {
   const handleDelete = useCallback(async (id: string) => {
     try {
       await deleteRecord(id)
-      queryClient.invalidateQueries({ queryKey: [IMAGE_GEN_LIST_QUERY_KEY] })
+      queryClient.invalidateQueries({ queryKey: ImageGenerationQueryKeys.history })
     } catch (error) {
       log.error('Failed to delete record:', error)
     }

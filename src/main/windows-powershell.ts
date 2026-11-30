@@ -1,5 +1,5 @@
-import { spawnSync } from 'node:child_process'
 import path from 'node:path'
+import { commandSucceeds, findWindowsExecutables } from './windows-executables'
 
 export interface WindowsPowerShellResolution {
   kind: 'pwsh' | 'windows-powershell'
@@ -43,14 +43,6 @@ const POWERSHELL_PROBE_TIMEOUT = 10_000
 
 let cachedWindowsPowerShell: { cacheKey: string; resolution: WindowsPowerShellResolution } | undefined
 
-function commandSucceeds(cmd: string, args: string[], timeout = 3_000): boolean {
-  try {
-    return spawnSync(cmd, args, { stdio: 'ignore', windowsHide: true, timeout }).status === 0
-  } catch {
-    return false
-  }
-}
-
 function getWindowsPowerShellCacheKey(): string {
   return [
     process.env.CHATBOX_POWERSHELL_PATH,
@@ -76,31 +68,6 @@ function cacheWindowsPowerShell(
 /** Clear the successful PowerShell resolution cache. Primarily used by environment-sensitive tests. */
 export function resetWindowsPowerShellResolutionCache(): void {
   cachedWindowsPowerShell = undefined
-}
-
-function findWindowsExecutables(name: 'pwsh.exe' | 'powershell.exe'): string[] {
-  try {
-    const result = spawnSync('where.exe', [name], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      windowsHide: true,
-      timeout: 3_000,
-    })
-    if (result.status !== 0 || !result.stdout) return []
-
-    const cwd = path.win32.resolve(process.cwd()).toLowerCase()
-    return result.stdout
-      .split(/\r?\n/)
-      .map((candidate) => candidate.trim())
-      .filter(Boolean)
-      .filter((candidate) => {
-        const resolved = path.win32.resolve(candidate).toLowerCase()
-        const dir = path.win32.dirname(resolved)
-        return dir !== cwd && !dir.startsWith(`${cwd}\\`)
-      })
-  } catch {
-    return []
-  }
 }
 
 function getKnownPowerShellCandidates(): Array<{ kind: WindowsPowerShellResolution['kind']; cmd: string }> {

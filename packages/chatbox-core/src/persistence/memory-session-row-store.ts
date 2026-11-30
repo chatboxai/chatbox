@@ -49,6 +49,7 @@ import {
 } from '../session/resource-library'
 import type { MessageRow, MessageRowMetadata, MessageRowStatus, ThreadRow } from '../session/session-tree/types'
 import { throwIfAborted } from '../utils/abort'
+import { cloneValue } from '../utils/clone-value'
 import { applyMemoryRanges, projectMemoryRows } from './memory-session-row-mutations'
 import {
   assertBranchPreviewRevision,
@@ -83,21 +84,6 @@ interface SessionRowState {
 }
 
 type SessionRowCollections = Pick<SessionRowState, 'threads' | 'messages'>
-
-function cloneValue(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map((item) => cloneValue(item))
-  }
-  if (typeof value !== 'object' || value === null) {
-    return value
-  }
-  const source = value as Record<string, unknown>
-  const copy: Record<string, unknown> = {}
-  for (const key of Object.keys(source)) {
-    copy[key] = cloneValue(source[key])
-  }
-  return copy
-}
 
 function clone<Value>(value: Value): Value {
   return cloneValue(value) as Value

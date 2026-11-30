@@ -130,24 +130,3 @@ export function parseProviderFromJson(
     return undefined
   }
 }
-
-export function validateProviderConfig(config: unknown): ProviderConfig | undefined {
-  try {
-    if (config && typeof config === 'object' && 'isCustom' in config && config.isCustom === true) {
-      const parsed = CustomProviderConfigSchema.parse(config)
-      assertCustomProviderIdIsAvailable(parsed.id)
-      return parsed
-    }
-    const parsed = ProviderConfigSchema.parse(config)
-    if (!Object.values(ModelProviderEnum).includes(parsed.id as ModelProviderEnum)) {
-      assertCustomProviderIdIsAvailable(parsed.id)
-    }
-    return parsed
-  } catch (err) {
-    // In test environment, don't log expected errors
-    if (process.env.NODE_ENV !== 'test') {
-      console.error('Provider config validation failed:', err)
-    }
-    return undefined
-  }
-}

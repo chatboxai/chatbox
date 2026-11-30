@@ -6,7 +6,7 @@ import {
   workspaceInputPath,
   workspaceLibraryPath,
 } from '@shared/mobile-work/workspace-inputs'
-import { textToBase64 } from '@shared/mobile-work/workspace-path'
+import { textToBase64 } from '@shared/utils/base64'
 import { describe, expect, it, vi } from 'vitest'
 import { CapacitorWorkspace } from './CapacitorWorkspace'
 

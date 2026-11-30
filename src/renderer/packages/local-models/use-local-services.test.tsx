@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import type { ApiRequestOptions } from '@shared/types/adapters'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { ReactNode } from 'react'
 import { act, renderHook, waitFor } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -22,13 +22,12 @@ vi.mock('@/adapters/RendererModelDependencies', () => ({
   }),
 }))
 vi.mock('@/platform', () => ({ default: { type: 'desktop' } }))
-vi.mock('@/settings-runtime', async () => {
+vi.mock('@/stores/settingsStore', async () => {
   const { createStore } = await import('zustand/vanilla')
-  return { settingsStore: createStore(() => ({ providers: {} })) }
+  return { settingsStore: createStore(() => ({ providers: {} })), useSettingsStore: vi.fn() }
 })
-vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: vi.fn() }))
 
-import { settingsStore } from '@/settings-runtime'
+import { settingsStore } from '@/stores/settingsStore'
 import type { LocalServiceSnapshot } from './client'
 import { LOCAL_SERVICES } from './services'
 import {

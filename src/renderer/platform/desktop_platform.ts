@@ -22,14 +22,14 @@ import { IndexedDBSessionMetaStorage, type SessionMetaStorage } from '@/storage/
 import { IndexedDBSessionRowStore } from '@/storage/SessionRowStorage'
 import { rememberFileNativePath } from '@/utils/file-native-path'
 import { getOS } from '../packages/navigator'
+import DesktopExporter from './desktop_exporter'
+import { DesktopOnDeviceEmbedding } from './desktop_on_device_embedding'
+import { DesktopSystemSpeech } from './desktop_system_speech'
 import { DesktopBuiltInBrowser } from './desktop-built-in-browser'
+import { desktopResourceFiles } from './desktop-resource-files'
 import type { Exporter, Platform, PlatformType } from './interfaces'
 import DesktopKnowledgeBaseController from './knowledge-base/desktop-controller'
 import DesktopSessionAttachmentRagController from './session-attachment-rag/desktop-controller'
-import { DesktopOnDeviceEmbedding } from './desktop_on_device_embedding'
-import { DesktopSystemSpeech } from './desktop_system_speech'
-import DesktopExporter from './desktop_exporter'
-import { desktopResourceFiles } from './desktop-resource-files'
 import { parseTextFileLocally } from './web_platform_utils'
 
 const log = getLogger('desktop-platform')
@@ -89,9 +89,6 @@ export default class DesktopPlatform implements Platform {
   }
   public async isWindowFocused(): Promise<boolean> {
     return this.ipc.invoke('window:is-focused')
-  }
-  public onUpdateDownloaded(callback: () => void): () => void {
-    return this.ipc.onUpdateDownloaded(callback)
   }
   public onUpdaterChecking(callback: () => void): () => void {
     return this.ipc.onUpdaterChecking(callback)
@@ -354,11 +351,6 @@ export default class DesktopPlatform implements Platform {
     return this.ipc.invoke('parser:cancel-mineru-parse', filePath)
   }
 
-  public async parseUrl(url: string): Promise<{ key: string; title: string }> {
-    const json = await this.ipc.invoke('parseUrl', url)
-    return JSON.parse(json)
-  }
-
   public async isFullscreen() {
     return this.ipc.invoke('isFullscreen')
   }
@@ -463,14 +455,6 @@ export default class DesktopPlatform implements Platform {
       ...params,
       dirPath: params.path,
     })
-  }
-
-  public async sandboxFind(params: {
-    dirPath: string
-    pattern?: string
-    sessionId?: string
-  }): Promise<SandboxOperationResult> {
-    return this.ipc.invoke('sandbox:find', params)
   }
 
   public async sandboxKill(params?: { sessionId?: string; toolCallId?: string }) {

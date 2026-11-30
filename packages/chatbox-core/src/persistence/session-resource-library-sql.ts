@@ -7,7 +7,7 @@ import {
   type SessionResourceLibraryCommit,
   type SessionResourceLibraryRead,
 } from '../session/resource-library'
-import type { SessionRowSqlDatabase, SessionRowSqlStatement } from './session-row-sql'
+import type { SessionRowSqlDatabase, SessionRowSqlStatement } from './session-row-sql-encoding'
 
 /**
  * Additive tables: older builds ignore them, and every row publication they make

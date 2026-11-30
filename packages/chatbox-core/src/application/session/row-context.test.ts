@@ -3,7 +3,7 @@ import { describe, expect, test, vi } from 'vitest'
 import { selectContextMessages } from '@shared/context/builder'
 import { deriveMessageFacts, addSummaryRow, emptyThreadSummary } from '../../session/message-facts'
 import type { MessageRow, ThreadRow } from '../../session/session-tree/types'
-import { InMemorySessionRowStore } from '../../testing/InMemorySessionRowStore'
+import { InMemorySessionRowStore } from '../../persistence/memory-session-row-store'
 import type { Message } from '../../types'
 import { createRowTokenPlan, readRowContextSource, readRowTokenPage, readRowContextPlan } from './row-context'
 

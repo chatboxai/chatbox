@@ -1,6 +1,7 @@
 import { gzipSync, unzipSync, zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
-import { decodeBase64, type EncodedFile, encodeBase64 } from './files'
+import { bytesToBase64 } from '../../utils/base64'
+import { decodeBase64, type EncodedFile } from './files'
 import { runRequest } from './runtime'
 
 interface TarEntry {
@@ -65,7 +66,7 @@ function pax(records: Record<string, string>): Uint8Array {
 function run(code: string, files: Record<string, Uint8Array | string> = {}) {
   const encoded: Record<string, EncodedFile> = {}
   for (const [path, value] of Object.entries(files))
-    encoded[path] = { base64: encodeBase64(typeof value === 'string' ? encoder.encode(value) : value) }
+    encoded[path] = { base64: bytesToBase64(typeof value === 'string' ? encoder.encode(value) : value) }
   return runRequest({ id: 'archives', files: encoded, code }).then(({ result }) => result)
 }
 

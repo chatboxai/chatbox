@@ -201,7 +201,7 @@ async function migrateStorage() {
     needMigration = true
   }
 
-  const [oldConfigVersion, oldStorage] = await findNewestStorage(getOldVersionStorages())
+  const [oldConfigVersion, oldStorage] = await findNewestStorage(getOldVersionStorages(platform))
 
   if (!needMigration) {
     log.info(

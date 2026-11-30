@@ -25,7 +25,7 @@ import { ProviderIconImage } from '@/components/settings/provider/providerIcons'
 import GitHubInstallModal, { type DetectedSkill } from '@/components/settings/skills/GitHubInstallModal'
 import { SkillsSection } from '@/components/settings/skills/SkillsSection'
 import SkillsSpotlight, { skillsSpotlight } from '@/components/settings/skills/SkillsSpotlight'
-import type { MCPServerConfig } from '@/packages/mcp/types'
+import type { MCPServerConfig } from '@chatbox/core/mcp'
 import platform from '@/platform'
 import { settingsStore } from '@/stores/settingsStore'
 

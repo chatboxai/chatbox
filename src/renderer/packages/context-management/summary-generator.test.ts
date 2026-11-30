@@ -12,11 +12,10 @@ vi.mock('@/i18n/locales', () => ({ languageNameMap: { en: 'English' } }))
 vi.mock('@/packages/model-calls/message-utils', () => ({
   convertToModelMessages: vi.fn(async () => [{ role: 'user', content: 'Summarize' }]),
 }))
-vi.mock('@/packages/prompts', () => ({
-  summarizeConversation: vi.fn(() => [
-    { id: 'summary-prompt', role: 'user', contentParts: [{ type: 'text', text: 'Summarize' }] },
-  ]),
-}))
+vi.mock('@shared/prompts', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@shared/prompts')>()
+  return { ...actual, summarizeConversation: vi.fn(actual.summarizeConversation) }
+})
 vi.mock('@/stores/settingActions', () => ({ getRemoteConfig: vi.fn(() => ({})) }))
 vi.mock('@/stores/settingsStore', () => ({
   settingsStore: {
@@ -31,7 +30,7 @@ vi.mock('@/stores/settingsStore', () => ({
 }))
 vi.mock('@/utils/sentry', () => ({ reportError: vi.fn() }))
 
-import { summarizeConversation } from '@/packages/prompts'
+import { summarizeConversation } from '@shared/prompts'
 import { generateSummaryWithStream } from './summary-generator'
 
 describe('generateSummaryWithStream', () => {

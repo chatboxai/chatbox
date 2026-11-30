@@ -64,10 +64,10 @@ vi.mock('@/packages/mcp/controller', () => ({
 }))
 
 // Mock router
-vi.mock('@/router', () => ({
-  router: {
+vi.mock('@/navigation', () => ({
+  getRouter: () => ({
     navigate: vi.fn(),
-  },
+  }),
 }))
 
 // Mock tracking

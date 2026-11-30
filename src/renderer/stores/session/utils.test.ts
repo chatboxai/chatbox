@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 
+import { InMemorySessionRepository } from '@chatbox/core/testing'
 import { ChatboxAIAPIError, MESSAGE_ERROR_CODES, OCRError } from '@shared/models/errors'
 import type { Message, Session, SessionSettings, Settings } from '@shared/types'
-import { InMemorySessionRepository } from '@chatbox/core/testing'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { resolveMessageErrorPresentation } from '@/components/chat/message-error-presentation'
 

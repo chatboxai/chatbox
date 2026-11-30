@@ -1,3 +1,4 @@
+import type { Message, SessionHeader } from '@shared/types'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { generationRuntimeMock, sessionsMock, sessionQueryBridgeMock, clearQueueMock } = vi.hoisted(() => ({
@@ -8,7 +9,10 @@ const { generationRuntimeMock, sessionsMock, sessionQueryBridgeMock, clearQueueM
     requestAbort: vi.fn(),
   },
   sessionsMock: {
-    createSession: vi.fn(async (session: Omit<Session, 'id'>) => ({ ...session, id: 'created-1' })),
+    createSession: vi.fn(async (session: Omit<SessionHeader, 'id'> & { messages: readonly Message[] }) => ({
+      ...session,
+      id: 'created-1',
+    })),
     deleteSession: vi.fn().mockResolvedValue(undefined),
     deleteSessions: vi.fn().mockResolvedValue(undefined),
     listArchivedSessionsMeta: vi.fn().mockResolvedValue([]),
@@ -25,6 +29,7 @@ const { generationRuntimeMock, sessionsMock, sessionQueryBridgeMock, clearQueueM
 
 vi.mock('@/app/renderer-application', () => {
   return {
+    getMetaStorage: vi.fn(),
     rendererApplication: {
       generationRuntime: generationRuntimeMock,
       sessions: sessionsMock,
@@ -33,18 +38,23 @@ vi.mock('@/app/renderer-application', () => {
   }
 })
 vi.mock('@/platform', () => ({ default: { isDesktopLike: false } }))
-vi.mock('@/router', () => ({ router: { navigate: vi.fn() }, navigateToDynamicPath: vi.fn() }))
+vi.mock('@/navigation', () => ({
+  getRouter: () => ({ navigate: vi.fn() }),
+  getRouteSessionId: () => null,
+  navigateToDynamicPath: vi.fn(),
+}))
 vi.mock('@/storage/SessionMetaStorage', () => ({ sortSessionRecords: vi.fn((records: unknown) => records) }))
 vi.mock('../atoms', async () => ({ currentSessionIdAtom: (await import('jotai')).atom<string | null>(null) }))
 vi.mock('../scrollActions', () => ({ clearAutoScroll: vi.fn() }))
 vi.mock('../sessionActivityStore', () => ({ clearSessionActivity: vi.fn() }))
-vi.mock('../sessionHelpers', () => ({ getMetaStorage: vi.fn(), initEmptyChatSession: vi.fn() }))
+vi.mock('../sessionHelpers', () => ({ initEmptyChatSession: vi.fn() }))
 vi.mock('./message-queue', () => ({ clearQueue: clearQueueMock }))
 vi.mock('../uiStore', () => ({ uiStore: { getState: () => ({ collapsedSessionFolderIds: [] }) } }))
 
 import type { SessionMetaRecord } from '@shared/types'
-import { navigateToDynamicPath } from '@/router'
-import { getMetaStorage, initEmptyChatSession } from '../sessionHelpers'
+import { getMetaStorage } from '@/app/renderer-application'
+import { navigateToDynamicPath } from '@/navigation'
+import { initEmptyChatSession } from '../sessionHelpers'
 import { createEmptyWithModel, deleteAllArchivedSessions, deleteSession, deleteSessions, reorderSessions } from './crud'
 
 beforeEach(() => {

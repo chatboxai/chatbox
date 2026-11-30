@@ -322,6 +322,3 @@ function createAttachmentResolverFromAdapter(adapter: {
     },
   }
 }
-
-// Re-export for backward compatibility
-export { getSessionWebBrowsing } from './utils'

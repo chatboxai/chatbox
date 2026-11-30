@@ -46,6 +46,7 @@ const {
 vi.mock('@/app/renderer-application', () => {
   return {
     rendererApplication: {
+      settings: { getSettings: () => ({ defaultChatModel: { model: 'test-model' } }) },
       sessions: {
         getSessionHeader: getSessionHeaderMock,
         getSessionContextSource: getSessionContextSourceMock,
@@ -56,9 +57,6 @@ vi.mock('@/app/renderer-application', () => {
 })
 vi.mock('@/stores/session/session-settings', () => ({
   getSessionSettings: getSessionSettingsMock,
-}))
-vi.mock('@/settings-runtime', () => ({
-  settingsService: { getSettings: () => ({ defaultChatModel: { model: 'test-model' } }) },
 }))
 vi.mock('../token-estimation/row-history-service', () => ({
   rendererTokenEstimation: { estimate: estimateMock },
@@ -81,6 +79,8 @@ import {
   requestTargetedCompaction,
   runCompactionWithUIState,
 } from './compaction'
+import { resolveCompactionBudget } from './compaction-detector'
+
 let repository: InMemorySessionRepository
 let sessions: SessionService
 

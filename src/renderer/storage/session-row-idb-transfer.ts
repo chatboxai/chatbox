@@ -1,5 +1,3 @@
-import { invalidateIndexedDBResources } from './session-row-idb-resources'
-import { MESSAGE_TREE } from './session-row-idb-tree'
 import {
   type SessionRowCommit,
   SessionRowConflictError,
@@ -11,10 +9,11 @@ import type { MessageRow, ThreadRow } from '@chatbox/core/session/session-tree'
 import { deriveMessageFacts } from '@chatbox/core/session/session-tree'
 import { throwIfAborted } from '@chatbox/core/utils/abort'
 import { v4 as uuid } from 'uuid'
-import { readStoredMessage, messageMetadata } from './session-row-idb-messages'
+import { readStoredMessage } from './session-row-idb-messages'
 import {
   isRevisionHeadRow,
   SESSION_ROW_MESSAGE_STORE as MESSAGES,
+  messageMetadata,
   REVISION_HEAD_THREAD_ID,
   type RevisionHeadRow,
   ROW_STORES,
@@ -24,7 +23,8 @@ import {
   storedRevision,
   SESSION_ROW_THREAD_STORE as THREADS,
 } from './session-row-idb-records'
-import { putTranscriptMessage } from './session-row-idb-transcript'
+import { invalidateIndexedDBResources } from './session-row-idb-resources'
+import { MESSAGE_TREE, putTranscriptMessage } from './session-row-idb-tree'
 
 interface StageThread {
   stageId: string

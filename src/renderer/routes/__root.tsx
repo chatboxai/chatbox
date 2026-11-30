@@ -42,6 +42,7 @@ import DbSchemaGuardDialog from '@/components/DbSchemaGuardDialog'
 import { BackupTaskOverlay } from '@/components/settings/BackupTaskOverlay'
 import SettingsModal from '@/modals/Settings'
 import { navigateToSettings } from '@/modals/settings-navigation'
+import { getRouter, getSettingsSearchParam, navigateToDynamicPath } from '@/navigation'
 import { prefetchModelRegistry } from '@/packages/model-registry'
 import { getOS } from '@/packages/navigator'
 import * as remote from '@/packages/remote'
@@ -51,9 +52,9 @@ import PictureDialog from '@/pages/PictureDialog'
 import RemoteDialogWindow from '@/pages/RemoteDialogWindow'
 import SearchDialog from '@/pages/SearchDialog'
 import platform from '@/platform'
-import { getSettingsSearchParam, navigateToDynamicPath, router } from '@/router'
 import Sidebar from '@/Sidebar'
 import * as atoms from '@/stores/atoms'
+import { LAST_SESSION_ID_STORAGE_KEY } from '@/stores/atoms/sessionAtoms'
 import { getRendererDevLaunchOptions, isRendererCleanScreenshotMode } from '@/utils/dev-launch'
 
 const useSessionHeader = (sessionId: string | null) => rendererApplication.sessionHooks.useSessionHeader(sessionId)
@@ -237,7 +238,7 @@ function Root() {
 
       // Auto-navigate to guide for new users who need setup
       if (!isExceeded && !onboardingCompleted && needsSetup) {
-        router.navigate({ to: '/guide', replace: true })
+        getRouter().navigate({ to: '/guide', replace: true })
         return
       }
 
@@ -276,7 +277,7 @@ function Root() {
     const { startupPage } = settingsStore.getState()
     let sid = ''
     try {
-      sid = JSON.parse(localStorage.getItem('_currentSessionIdCachedAtom') || '""') as string
+      sid = JSON.parse(localStorage.getItem(LAST_SESSION_ID_STORAGE_KEY) || '""') as string
     } catch {
       sid = ''
     }
@@ -454,7 +455,7 @@ function Root() {
 export const Route = createRootRoute({
   component: () => {
     useI18nEffect()
-    premiumActions.useAutoValidate() // 每次启动都执行 license 检查，防止用户在lemonsqueezy管理页面中取消了当前设备的激活
+    premiumActions.useLicenseAutoValidation()
     useSystemLanguageWhenInit()
     useShortcut()
     const theme = useAppTheme()

@@ -1,13 +1,5 @@
 import log from 'electron-log/main'
-import path from 'path'
 import { getChatboxQaPaths, getChatboxQaTaskId } from './qa-runtime'
-
-export function resolveHtmlPath(htmlFileName: string) {
-  if (process.env.NODE_ENV === 'development') {
-    return process.env['ELECTRON_RENDERER_URL']
-  }
-  return `file://${path.resolve(__dirname, '../renderer/', htmlFileName)}`
-}
 
 export function sliceTextWithEllipsis(text: string, maxLength: number) {
   if (text.length <= maxLength) {

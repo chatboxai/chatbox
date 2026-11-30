@@ -34,32 +34,6 @@ export function isDirectImageSource(value: string): boolean {
   return isHttpImageSource(value) || value.startsWith('data:image/') || value.startsWith('blob:')
 }
 
-export function getBase64ImageSize(base64: string): Promise<{ width: number; height: number }> {
-  return new Promise((resolve, reject) => {
-    const img = new window.Image()
-    const cleanup = () => {
-      img.onload = null
-      img.onerror = null
-      // Drop the reference to large base64 strings early.
-      try {
-        img.src = ''
-      } catch {
-        // ignore
-      }
-    }
-    img.onload = () => {
-      const size = { width: img.width, height: img.height }
-      cleanup()
-      resolve(size)
-    }
-    img.onerror = (err) => {
-      cleanup()
-      reject(err)
-    }
-    img.src = base64
-  })
-}
-
 export const GENERATED_IMAGE_LOAD_TIMEOUT_MS = 30_000
 
 export function getImageSizeFromUrl(url: string, signal?: AbortSignal): Promise<{ width: number; height: number }> {

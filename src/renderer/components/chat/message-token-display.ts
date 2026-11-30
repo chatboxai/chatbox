@@ -1,5 +1,5 @@
+import { isSuccessfulAssistantReply } from '@chatbox/core/session/message-success'
 import type { Message } from '@shared/types'
-import { isSuccessfulAssistantReply } from '@/stores/session'
 
 function isPositiveTokenCount(value: number | undefined): value is number {
   return value !== undefined && Number.isFinite(value) && value > 0

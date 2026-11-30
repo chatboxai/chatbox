@@ -1,5 +1,5 @@
-import type { Message } from '@shared/types'
 import type { SessionService } from '@chatbox/core/application/session'
+import type { Message } from '@shared/types'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({ guard: vi.fn(), execute: vi.fn<SessionService['executeStructureCommand']>() }))
@@ -14,8 +14,10 @@ vi.mock('@/app/renderer-application', async () => {
 })
 vi.mock('./action-guard', () => ({ guardSessionAction: mocks.guard }))
 vi.mock('uuid', () => ({ v4: vi.fn(() => 'id') }))
-import { createSaveAndResendFork, deleteFork, switchForkTo } from './forks'
+
 import { rendererApplication } from '@/app/renderer-application'
+import { createSaveAndResendFork, deleteFork, switchForkTo } from './forks'
+
 const runtime = rendererApplication.generationRuntime
 const replacement: Message = { id: 'edited', role: 'user', contentParts: [{ type: 'text', text: 'edited' }] }
 

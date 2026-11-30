@@ -11,6 +11,7 @@ import type { Message, SessionHeader, SessionSettings, Settings } from '../../ty
 import { type CompactionBudget, estimateTokensBySampling, shouldCompactAtTokens } from '../token-estimation/math'
 import type { TokenEstimationModel } from '../token-estimation/TokenEstimationService'
 import { createCompactionPlan } from './compaction-plan'
+import { CompactionProgress } from './compaction-progress'
 import { getSummaryInputLimit, SummaryInputLimit, selectSummarySegment } from './compaction-segment'
 import { estimateSummaryInputTokens } from './compaction-summary'
 import type {
@@ -111,6 +112,8 @@ export interface CompactionServiceOptions {
   logger?: LoggerPort
   createId: () => string
   now?: () => number
+  /** Shared with host action guards; the service creates its own when omitted. */
+  progress?: CompactionProgress
 }
 
 export function isAutoCompactionEnabled(sessionSettings?: SessionSettings, globalSettings?: Settings): boolean {
@@ -140,7 +143,7 @@ function remember<T>(map: Map<string, T>, sessionId: string, value: T): void {
 }
 
 export class CompactionService {
-  private readonly ongoing = new Set<string>()
+  private readonly progress: CompactionProgress
   private readonly now: () => number
   private readonly requestOverhead = new Map<string, RequestOverheadTokens>()
   /** Request size a conversation compaction left; the next automatic one waits for growth past it. */
@@ -148,10 +151,16 @@ export class CompactionService {
 
   constructor(private readonly options: CompactionServiceOptions) {
     this.now = options.now ?? Date.now
+    this.progress = options.progress ?? new CompactionProgress()
   }
 
   isInProgress(sessionId: string): boolean {
-    return this.ongoing.has(sessionId)
+    return this.progress.has(sessionId)
+  }
+
+  /** Notifies `listener` whenever a session starts or finishes compacting. */
+  subscribeProgress(listener: () => void): () => void {
+    return this.progress.subscribe(listener)
   }
 
   /**
@@ -238,19 +247,19 @@ export class CompactionService {
     request: CompactionRequest,
     options: CompactionRunOptions = {}
   ): Promise<CompactionServiceResult> {
-    if (this.ongoing.has(sessionId)) {
+    if (this.progress.has(sessionId)) {
       return { status: 'skipped', reason: 'busy' }
     }
     if (options.abortSignal?.aborted) return { status: 'cancelled' }
     if (request.kind === 'automatic' && !(await this.needsCompaction(sessionId, request.pendingMessage))) {
       return { status: 'skipped', reason: 'not_needed' }
     }
-    if (this.ongoing.has(sessionId)) {
+    if (this.progress.has(sessionId)) {
       return { status: 'skipped', reason: 'busy' }
     }
 
     if (options.abortSignal?.aborted) return { status: 'cancelled' }
-    this.ongoing.add(sessionId)
+    this.progress.set(sessionId, true)
     try {
       options.onStart?.()
       const read = await this.options.sessions.getSessionHeader(sessionId)
@@ -258,23 +267,40 @@ export class CompactionService {
       const session = read.header
       const globalSettings = this.options.settings.getSettings()
       const sessionSettings = await this.options.sessions.getSessionSettings(sessionId, session)
-      const sourceRequest = {
-        sessionId,
-        expectedRevision: read.revision,
-        maxContextMessageCount: sessionSettings.maxContextMessageCount,
-        reserveCurrentInput: true,
-        // The commit is fenced on the whole causal path.
-        includePathMessageIds: true,
-        ...(request.kind === 'generation' ? { targetMessageId: request.targetMessageId } : {}),
-        ...(request.kind === 'targeted' ? { targetMessageId: request.targetMessageId, includeTarget: true } : {}),
+      if (!(sessionSettings.modelId ?? globalSettings.defaultChatModel?.model)) {
+        return { status: 'skipped', reason: 'no_model' }
       }
-      const source =
-        request.kind === 'targeted'
-          ? // A target deleted or moved since the user picked it cannot be read on its path.
-            await this.options.sessions.getSessionContextSource(sourceRequest).catch(() => undefined)
-          : await this.options.sessions.getSessionContextSource(sourceRequest)
-      if (source === undefined) return { status: 'skipped', reason: 'stale_path' }
-      if (!source) return this.failure('session_not_found', 'Session not found')
+      const prompt = options.prompt?.trim() || globalSettings.compactionPrompt
+      const budget = this.options.policy.getBudget({ header: session, sessionSettings, globalSettings })
+      const limit = new SummaryInputLimit(getSummaryInputLimit(budget, globalSettings.language, prompt))
+      const committedBoundaries = new Set<string>()
+      let revision = read.revision
+      let createdAt = 0
+      // A history longer than one summary request fits is compacted front segment by front segment:
+      // each segment's summary is committed after its last message, and the next segment starts from it.
+      for (let attempt = 1; ; attempt += 1) {
+        if (attempt > 1) {
+          const current = await this.options.sessions.getSessionHeader(sessionId)
+          if (!current) return this.failure('session_not_found', 'Session not found')
+          revision = current.revision
+        }
+        const sourceRequest = {
+          sessionId,
+          expectedRevision: revision,
+          maxContextMessageCount: sessionSettings.maxContextMessageCount,
+          reserveCurrentInput: true,
+          // The commit is fenced on the whole causal path.
+          includePathMessageIds: true,
+          ...(request.kind === 'generation' ? { targetMessageId: request.targetMessageId } : {}),
+          ...(request.kind === 'targeted' ? { targetMessageId: request.targetMessageId, includeTarget: true } : {}),
+        }
+        const source =
+          request.kind === 'targeted'
+            ? // A target deleted or moved since the user picked it cannot be read on its path.
+              await this.options.sessions.getSessionContextSource(sourceRequest).catch(() => undefined)
+            : await this.options.sessions.getSessionContextSource(sourceRequest)
+        if (source === undefined) return { status: 'skipped', reason: 'stale_path' }
+        if (!source) return this.failure('session_not_found', 'Session not found')
 
         const planned = await createCompactionPlan(source, request, (context, pendingMessage) =>
           this.options.policy.getCompactionContext(context, sessionSettings, pendingMessage)
@@ -390,7 +416,7 @@ export class CompactionService {
     } catch (error) {
       return this.failure('update_failed', error instanceof Error ? error.message : String(error), error)
     } finally {
-      this.ongoing.delete(sessionId)
+      this.progress.set(sessionId, false)
     }
   }
 

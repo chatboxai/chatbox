@@ -1,3 +1,4 @@
+import { sessionPromptContextSnapshotMatchesMemoryState } from '@chatbox/core/application/memory'
 import { SessionNotFoundError } from '@chatbox/core/application/session'
 import {
   GenerationService,
@@ -16,7 +17,6 @@ import { combineMemoryStateTokens } from '@shared/types/agent-persona'
 import {
   trackAgentModePauseAction,
   trackAgentModeSuggested,
-  trackWorkModeRunStart,
   trackWorkModeSuggestionDecision,
 } from '@/analytics/agent-mode'
 import { rendererApplication } from '@/app/renderer-application'
@@ -25,13 +25,11 @@ import { getLogger } from '@/lib/utils'
 import { captureAgentModeException } from '@/observability/agent-mode'
 import * as appleAppStore from '@/packages/apple_app_store'
 import { wakeBackgroundTaskFollowUps } from '@/packages/chatbox-cli/background-follow-up'
-import { resolveCompactionBudget } from '@/packages/context-management/compaction-detector'
-import { getConfiguredContextWindow, getEffectiveMaxOutputTokens } from '@/packages/context-management/context-pressure'
+import { resolveSessionCompactionBudget } from '@/packages/context-management/compaction-detector'
 import { prepareMobileMCPTools } from '@/packages/mcp/mobile-tools'
 import { buildPausedAgentMemoryTools } from '@/packages/model-calls/toolsets/agent-memory'
 import platform from '@/platform'
 import { createSandboxProvider } from '@/sandbox'
-import { settingsService } from '@/settings-runtime'
 import { StorageKeyGenerator } from '@/storage/StoreStorage'
 import { getCopilotMemorySelection } from '@/stores/copilotStore'
 import { markFirstSuccessfulChatCompleted } from '@/stores/firstSuccessfulChat'
@@ -50,7 +48,6 @@ import {
   splitStreamingMessage,
   updateStreamingCache,
 } from '@/stores/session/messages'
-import { sessionPromptContextSnapshotMatchesMemoryState } from '@/stores/session/prompt-context-snapshot'
 import { getSessionSettings } from '@/stores/session/session-settings'
 import { registerSteeringConsumer } from '@/stores/session/steering'
 import { buildToolsForSession } from '@/stores/session/tools-builder'
@@ -126,15 +123,20 @@ async function buildToolsForPausedToolCall(
     const { capacitorWorkMode, buildMobileWebTools, capacitorImageTools } = await import(
       '@/packages/mobile-work-mode/runtime'
     )
-    const mcp = await prepareMobileMCPTools({ enabled: true, model, settings: settingsService.getSettings(), signal })
+    const mcp = await prepareMobileMCPTools({
+      enabled: true,
+      model,
+      settings: rendererApplication.settings.getSettings(),
+      signal,
+    })
     const web = buildMobileWebTools(model, getSessionWebBrowsing(session.id, settings.provider))
     return (
       await capacitorWorkMode.createTools(
         {
           sessionId: session.id,
           capabilities: settings.localWorkCapabilities,
-          skillPreferences: settingsService.getSettings().mobileSkillPreferences,
-          ...workModelDisclosure(settings, settingsService.getSettings()),
+          skillPreferences: rendererApplication.settings.getSettings().mobileSkillPreferences,
+          ...workModelDisclosure(settings, rendererApplication.settings.getSettings()),
           signal,
         },
         {
@@ -143,7 +145,7 @@ async function buildToolsForPausedToolCall(
           ...mcp.tools,
           ...buildPausedAgentMemoryTools({
             targetMessage,
-            languageName: languageNameMap[settingsService.getSettings().language],
+            languageName: languageNameMap[rendererApplication.settings.getSettings().language],
           }).tools,
         },
         true
@@ -174,7 +176,7 @@ async function buildToolsForPausedToolCall(
     modelSupportToolUseForFile: model.isSupportToolUse('read-file'),
     maxContextMessageCount: settings.maxContextMessageCount,
     sandboxMode: canExecuteCode,
-    language: settingsService.getSettings().language,
+    language: rendererApplication.settings.getSettings().language,
   })
 
   const knowledgeBase = uiStore.getState().sessionKnowledgeBaseMap[session.id]
@@ -210,7 +212,7 @@ async function buildToolsForPausedToolCall(
 
 const dependencies: GenerationServiceDependencies<ModelDependencies> = {
   sessions,
-  settings: settingsService,
+  settings: rendererApplication.settings,
   models: {
     createModel(settings) {
       return currentModelFactory.createModel(settings)
@@ -236,7 +238,7 @@ const dependencies: GenerationServiceDependencies<ModelDependencies> = {
         void getCopilotMemorySelection(request.session.copilotId)
           .then((memorySelection) => {
             if (request.signal.aborted) return
-            const liveGlobalSettings = settingsService.getSettings()
+            const liveGlobalSettings = rendererApplication.settings.getSettings()
             const memoryScope = memorySelection.scope
             const memoryEnabled = memoryScope.type === 'copilot' || liveGlobalSettings.memoryEnabled !== false
             const memoryStateToken = combineMemoryStateTokens(
@@ -340,17 +342,7 @@ const dependencies: GenerationServiceDependencies<ModelDependencies> = {
     wake: (sessionId) => wakeQueuedUserMessages(sessionId),
   },
   compaction: {
-    getBudget(sessionSettings, globalSettings) {
-      const providerId = sessionSettings.provider ?? globalSettings.defaultChatModel?.provider
-      const modelId = sessionSettings.modelId ?? globalSettings.defaultChatModel?.model
-      if (!modelId) return null
-      return resolveCompactionBudget(
-        modelId,
-        { compactionThreshold: globalSettings.compactionThreshold },
-        getConfiguredContextWindow(globalSettings, providerId, modelId),
-        getEffectiveMaxOutputTokens(globalSettings, providerId, modelId, sessionSettings.maxTokens)
-      )
-    },
+    getBudget: resolveSessionCompactionBudget,
     recordRequestOverhead(sessionId, overhead) {
       void import('@/packages/context-management/compaction').then(({ recordRequestOverhead }) =>
         recordRequestOverhead(sessionId, overhead)
@@ -394,7 +386,6 @@ const dependencies: GenerationServiceDependencies<ModelDependencies> = {
       trackWorkModeSuggestionDecision({ ...context, mode: 'chat_mode' }, suggested, fileCount)
     },
     trackAgentModeSuggested: (context) => trackAgentModeSuggested(context),
-    trackWorkModeRunStart: (context) => trackWorkModeRunStart(context),
     trackPauseAction: (options) => trackAgentModePauseAction(options),
     captureException: (error, context) => captureAgentModeException(error, context),
   },

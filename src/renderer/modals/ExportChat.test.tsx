@@ -5,7 +5,8 @@ import { MantineProvider } from '@mantine/core'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { createStore, Provider } from 'jotai'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
-import { currentSessionIdAtom } from '@/stores/atoms'
+
+vi.mock('@/navigation', () => ({ useRouteSessionId: () => 'session-1' }))
 
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
@@ -56,7 +57,6 @@ NiceModal.register(modalId, ExportChat)
 
 function showExportModal(thread?: { sessionId: string; threadId: string }) {
   const store = createStore()
-  store.set(currentSessionIdAtom, 'session-1')
   render(
     <MantineProvider>
       <Provider store={store}>

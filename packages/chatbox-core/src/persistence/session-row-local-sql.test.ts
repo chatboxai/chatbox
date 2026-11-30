@@ -4,7 +4,7 @@ import { SessionRowWriteQueue } from '../application/session/SessionRowWriteQueu
 import type { SessionRowStorePort, SessionRowsDiff } from '../ports/session-row-store'
 import { relationFixture } from '../ports/testing/session-row-relations-contract'
 import type { MessageRow, MessageRowMetadata } from '../session/session-tree/types'
-import { InMemorySessionRowStore } from '../testing/InMemorySessionRowStore'
+import { InMemorySessionRowStore } from './memory-session-row-store'
 import type { Message } from '../types'
 import { InMemorySessionRecordStore } from './memory-session-record-store'
 import { type NodeSessionRowSqlDatabase, openNodeSessionRowDatabase } from './node-sqlite.test-support'

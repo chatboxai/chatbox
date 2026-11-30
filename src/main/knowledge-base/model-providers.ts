@@ -1,6 +1,6 @@
 import type { EmbeddingModel } from 'ai'
 import { CohereClient } from 'cohere-ai'
-import { getProviderSettings } from '../../shared/models'
+import { getProviderSettings } from '../../shared/providers'
 import { DashScopeRerankClient, isDashScopeHost } from './dashscope-rerank-client'
 import type { CallChatCompletionOptions, ModelInterface } from '../../shared/models/types'
 import { ON_DEVICE_PROVIDER_ID } from '../../shared/on-device-embedding'

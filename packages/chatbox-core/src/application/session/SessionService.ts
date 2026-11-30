@@ -1,42 +1,45 @@
-import type { SessionSearchWindowRequest, SessionSearchCandidatesRequest } from '../../ports/session-search-source'
-import type { SessionArtifactRequest } from '../../ports/session-artifact-source'
-import type { SessionCopyRequest } from '../../ports/session-row-repository'
-import type { SessionTokenCacheResult } from '../../ports/session-token-cache'
-import type { SessionConversationStateRequest } from '../../ports/session-row-repository'
-import type { SessionGenerationControlRequest } from '../../ports/session-row-repository'
-import type { SessionOpenPreparationRequest } from '../../ports/session-row-repository'
-import type { SessionTokenPlanRequest, SessionTokenPageRequest } from '../../ports/session-token-source'
-import type { SessionCommandWriteOptions, SessionCommandWriteResult } from './SessionWriteCoordinator'
-import { SessionNotFoundError, type SessionWriteCoordinator } from './SessionWriteCoordinator'
-import type {
-  SessionStructureOperation,
-  SessionStructureResult,
-  CurrentThreadIdentity,
-} from '../../ports/session-structure-command'
-import type { SessionCommand } from '../../ports/session-repository'
 import type {
   LoggerPort,
   SessionFolderStorePort,
-  SessionRepositoryPort,
-  SessionHeaderRead,
   SessionForkOptionsRequest,
+  SessionHeaderRead,
+  SessionRepositoryPort,
 } from '../../ports'
+import type { SessionArtifactRequest } from '../../ports/session-artifact-source'
 import type { SessionContextRequest } from '../../ports/session-context-source'
 import type { SessionMessageDerivedWriteResult } from '../../ports/session-message-source'
+import type { SessionCommand } from '../../ports/session-repository'
+import type {
+  SessionConversationStateRequest,
+  SessionCopyRequest,
+  SessionGenerationControlRequest,
+  SessionOpenPreparationRequest,
+} from '../../ports/session-row-repository'
 import type { SessionMessagesRequest, SessionThreadPageRequest } from '../../ports/session-row-store'
-import type { SessionTranscriptRequest, SessionThreadRequest } from '../../ports/session-transcript-source'
+import type { SessionSearchCandidatesRequest, SessionSearchWindowRequest } from '../../ports/session-search-source'
+import type {
+  CurrentThreadIdentity,
+  SessionStructureOperation,
+  SessionStructureResult,
+} from '../../ports/session-structure-command'
 import type { SessionTextTokenResult, SessionTextTokenWriteResult } from '../../ports/session-text-tokens'
+import type { SessionTokenCacheResult } from '../../ports/session-token-cache'
+import type { SessionTokenPageRequest, SessionTokenPlanRequest } from '../../ports/session-token-source'
+import type { SessionThreadRequest, SessionTranscriptRequest } from '../../ports/session-transcript-source'
 import type {
   Message,
-  SessionHeader,
   SessionFolder,
+  SessionHeader,
   SessionMetaPage,
   SessionMetaRecord,
   SessionSettings,
   Updater,
 } from '../../types'
-import type { SessionMessageDerivedPatch } from './message-derived-data'
+import { describeError } from '../../utils/describe-error'
 import type { MessageInsertOptions } from './message-command-types'
+import type { SessionMessageDerivedPatch } from './message-derived-data'
+import type { SessionCommandWriteOptions, SessionCommandWriteResult } from './SessionWriteCoordinator'
+import { SessionNotFoundError, type SessionWriteCoordinator } from './SessionWriteCoordinator'
 import type { SessionEventBus } from './session-events'
 import { createSessionMetaRecord } from './session-metadata'
 import { directoryFolderName, findDirectoryFolder, getSessionWorkingDirectory } from './working-directory-folders'
@@ -64,17 +67,6 @@ function createMemoryFolderStore(): SessionFolderStorePort {
       folders = next
       return Promise.resolve()
     },
-  }
-}
-
-function describeError(error: unknown): unknown {
-  if (!(error instanceof Error)) return error
-  const cause = 'cause' in error ? error.cause : undefined
-  return {
-    name: error.name,
-    message: error.message,
-    stack: error.stack,
-    ...(cause === undefined ? {} : { cause: describeError(cause) }),
   }
 }
 

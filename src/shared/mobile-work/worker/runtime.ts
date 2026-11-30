@@ -1,7 +1,8 @@
-import { isMobileSkillEnabled, type MobileSkillId, type MobileSkillPreferences } from '../skill-settings'
 import RELEASE_SYNC from '@jitl/quickjs-singlefile-browser-release-sync'
 import { newQuickJSWASMModuleFromVariant, type QuickJSDeferredPromise } from 'quickjs-emscripten-core'
-import { decodeBase64, encodeBase64, type EncodedFile, MAX_FILE_BYTES, WorkerFiles } from './files'
+import { bytesToBase64 } from '../../utils/base64'
+import { isMobileSkillEnabled, type MobileSkillId, type MobileSkillPreferences } from '../skill-settings'
+import { decodeBase64, type EncodedFile, MAX_FILE_BYTES, WorkerFiles } from './files'
 
 export interface WorkerRequest {
   id: string
@@ -80,7 +81,7 @@ export async function runRequest(request: WorkerRequest): Promise<WorkerResponse
         workspace.write(path, new TextEncoder().encode(value))
         return { path }
       },
-      'files.readBase64': (path) => encodeBase64(workspace.read(path)),
+      'files.readBase64': (path) => bytesToBase64(workspace.read(path)),
       'files.writeBase64': (path, value) => {
         workspace.write(path, decodeBase64(value))
         return { path }

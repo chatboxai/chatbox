@@ -25,7 +25,7 @@ import {
   READ_FILE_MAX_LINE_LENGTH,
   readFileSchema,
 } from '@shared/uploaded-file-tools'
-import { validatedToolSchema } from '@shared/validated-tool-schema'
+import { validatedToolSchema } from '@chatbox/core/mcp/schema'
 import type { ToolSet } from 'ai'
 import { getLogger } from '@/lib/utils'
 import platform from '@/platform'

@@ -52,7 +52,6 @@
     "./headless": "./src/headless/index.ts",
     "./io": "./src/io/index.ts",
     "./utils/task-yield": "./src/utils/task-yield.ts",
-    "./utils/progress": "./src/utils/progress.ts",
     "./utils/exclusive-operation": "./src/utils/exclusive-operation.ts",
     "./backup-v3": "./src/backup-v3/index.ts",
     "./backup-host": "./src/backup-host/index.ts",

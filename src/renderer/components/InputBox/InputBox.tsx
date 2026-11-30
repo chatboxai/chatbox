@@ -1,10 +1,9 @@
 import { MAX_CHAT_IMAGE_ATTACHMENTS } from '@chatbox/core/application/attachments'
-import { listPendingPauseInteractions } from '@chatbox/core/message-approval'
 import { getSubmitAvailability } from '@chatbox/core/session/action-gates'
 import { isActionAvailableInMode, resolveSessionMode } from '@chatbox/core/session/mode-policy'
 import NiceModal from '@ebay/nice-modal-react'
 import { autoUpdate, computePosition, flip, offset, shift, size } from '@floating-ui/dom'
-import { ActionIcon, Box, Button, Flex, Loader, Menu, Stack, Text, Textarea, UnstyledButton } from '@mantine/core'
+import { ActionIcon, Box, Button, Flex, Loader, Menu, Stack, Text, UnstyledButton } from '@mantine/core'
 import { useViewportSize } from '@mantine/hooks'
 import { TestId } from '@shared/automation/testids'
 import {
@@ -32,7 +31,7 @@ import {
 } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useAtom, useAtomValue } from 'jotai'
+import { useAtom } from 'jotai'
 import { pick } from 'lodash'
 import type React from 'react'
 import {
@@ -66,7 +65,7 @@ import { useSessionControls } from '@/hooks/useSessionLockState'
 import { useSessionPresentation } from '@/hooks/useSessionPresentation'
 import { cn } from '@/lib/utils'
 import { navigateToSettings } from '@/modals/settings-navigation'
-import { isAutoCompactionEnabled, isCompactionInProgress, useContextTokens } from '@/packages/context-management'
+import { isAutoCompactionEnabled, useContextTokens, useIsCompactionInProgress } from '@/packages/context-management'
 import { trackingEvent } from '@/packages/event'
 import {
   isLocalWorkAttachment,
@@ -78,12 +77,13 @@ import * as picUtils from '@/packages/pic_utils'
 import { skillsController, subscribeSkillsChanged } from '@/packages/skills/controller'
 import { seedExactDraftTokens } from '@/packages/token-estimation'
 import { resolveTokenSandboxMode } from '@/packages/token-estimation/policy'
+import { useVoiceInputOffered } from '@/packages/voice-input/useVoiceInputOffered'
 import platform from '@/platform'
 import { StorageKeyGenerator } from '@/storage/StoreStorage'
 import * as atoms from '@/stores/atoms'
-import { resolveWebBrowsingMode } from '@/stores/session'
 import { useSessionAgentMode } from '@/stores/session/agent-mode'
 import { useSessionSettings } from '@/stores/session/session-settings'
+import { resolveWebBrowsingMode } from '@/stores/session/web-browsing'
 import { settingsStore, useSettingsStore } from '@/stores/settingsStore'
 import { useUIStore } from '@/stores/uiStore'
 import { confirmModelSwitchIfNeeded } from '@/utils/prompt-cache-confirm'
@@ -148,7 +148,6 @@ import TokenCountMenu from './TokenCountMenu'
 import { useModelToolCapabilities } from './useModelToolCapabilities'
 import { useReasoningControlState } from './useReasoningControlState'
 import { useThreadCreation } from './useThreadCreation'
-import { useVoiceInputOffered } from '@/packages/voice-input/useVoiceInputOffered'
 import { useVoiceInput, VOICE_INPUT_PLATFORMS } from './useVoiceInput'
 import { isMobileVoiceTakeover, MobileVoiceInputPanel, VoiceInputButton, VoiceInputPanel } from './VoiceInput'
 import { WebSearchUnavailableBanner } from './WebSearchUnavailableBanner'
@@ -494,7 +493,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
       ),
     })
 
-    const { knowledgeBase, setKnowledgeBase } = useKnowledgeBase({ isNewSession })
+    const { knowledgeBase, setKnowledgeBase } = useKnowledgeBase({ isNewSession, sessionId })
 
     // Agent mode value for conditional toolbar rendering
     const agentModeEntry = useSessionAgentMode(currentSessionId || 'new')
@@ -800,7 +799,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
     const isContextCalculating = contextPending || tokensContextCalculating
 
     const globalAutoCompaction = useSettingsStore((state) => state.autoCompaction)
-    const [isCompacting, setIsCompacting] = useState(false)
+    const isCompacting = useIsCompactionInProgress(isNewSession ? undefined : currentSessionId)
 
     // The session-level share of the submit gate comes from the shared
     // availability model; the remaining flags are renderer-local draft state.
@@ -870,19 +869,6 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
       if (contextPending || !effectiveContextWindow || effectiveContextWindow <= 0) return null
       return Math.round((totalTokens / effectiveContextWindow) * 100)
     }, [totalTokens, effectiveContextWindow, contextPending])
-
-    useEffect(() => {
-      if (!currentSessionId || isNewSession) {
-        setIsCompacting(false)
-        return
-      }
-      const checkCompacting = () => {
-        setIsCompacting(isCompactionInProgress(currentSessionId))
-      }
-      checkCompacting()
-      const interval = setInterval(checkCompacting, 1000)
-      return () => clearInterval(interval)
-    }, [currentSessionId, isNewSession])
 
     const handleAutoCompactionChange = useCallback(
       async (enabled: boolean) => {

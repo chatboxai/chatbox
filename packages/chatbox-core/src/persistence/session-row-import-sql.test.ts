@@ -1,14 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { type NodeSessionRowSqlDatabase, openNodeSessionRowDatabase } from './node-sqlite.test-support'
-import { contextSnapshot } from './session-context-read.test-support'
-import { SqlSessionRowStore, type SessionRowSqlStatement } from './session-row-sql'
-import { transferColumns } from './session-row-transfer-sql'
 import type { SessionRowSnapshot } from '../ports/session-row-store'
 import type {
   SessionRowImportIssue,
   SessionRowImportIssueHandler,
   SessionRowImportWriter,
 } from '../ports/session-row-transfer'
+import { type NodeSessionRowSqlDatabase, openNodeSessionRowDatabase } from './node-sqlite.test-support'
+import { contextSnapshot } from './session-context-read.test-support'
+import { SqlSessionRowStore } from './session-row-sql'
+import type { SessionRowSqlStatement } from './session-row-sql-encoding'
+import { transferColumns } from './session-row-transfer-sql'
 
 const databases: NodeSessionRowSqlDatabase[] = []
 afterEach(() => {

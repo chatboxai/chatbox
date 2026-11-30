@@ -1,10 +1,9 @@
 import { CapacitorSQLite, SQLiteConnection, type SQLiteDBConnection } from '@capacitor-community/sqlite'
 import localforage from 'localforage'
 import { v4 as uuidv4 } from 'uuid'
-import { StorageKey } from '@/storage'
+import { StorageKey } from '@/storage/storage-key'
 import { reportError } from '@/utils/sentry'
-import platform from '.'
-import type { Storage } from './interfaces'
+import type { Platform, Storage } from './interfaces'
 
 const DIAGNOSTIC_KEY_SUFFIXES = ['_tokenMap', '_parserType'] as const
 
@@ -774,7 +773,7 @@ export class IndexedDBStorage implements Storage {
 export function getOldVersionStorages(): Storage[] {
   if (platform.type === 'desktop') {
     return [new DesktopFileStorage()]
-  } else if (platform.type === 'mobile') {
+  } else if (host.type === 'mobile') {
     return [new IndexedDBStorage(), new MobileSQLiteStorage(), new LocalStorage()]
   }
   return [new LocalStorage()]

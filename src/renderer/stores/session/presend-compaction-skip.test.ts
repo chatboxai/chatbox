@@ -20,7 +20,6 @@ const mocks = vi.hoisted(() => {
     insertMessages: vi.fn(),
     generate: vi.fn(),
     compaction: vi.fn(),
-    guardBackupWrite: vi.fn(),
     notifySessionLockBlocked: vi.fn(),
     platform: { type: 'mobile', isDesktopLike: false },
     settings: { provider: 'chatbox-ai', modelId: 'deepseek-v4-flash' },
@@ -42,12 +41,11 @@ vi.mock('@/app/renderer-application', async () => {
   }
 })
 vi.mock('@/platform', () => ({ default: mocks.platform }))
-vi.mock('@/app/backup-operation-guard', () => ({ guardBackupWrite: mocks.guardBackupWrite }))
 vi.mock('@/utils/session-lock-copy', () => ({ notifySessionLockBlocked: mocks.notifySessionLockBlocked }))
 vi.mock('@/lib/utils', () => ({ getLogger: () => ({ error: vi.fn(), warn: vi.fn() }) }))
 vi.mock('@/adapters', () => ({ createModel: vi.fn().mockResolvedValue({}) }))
 vi.mock('@/packages/context-management', () => ({ runCompactionWithUIState: mocks.compaction }))
-vi.mock('@/packages/model-setting-utils', () => ({ getModelDisplayName: vi.fn() }))
+vi.mock('@/packages/model-setting-utils', () => ({ getMessageProviderName: vi.fn(), getModelDisplayName: vi.fn() }))
 vi.mock('@/packages/token', () => ({ estimateTokensFromMessages: vi.fn().mockReturnValue(1) }))
 vi.mock('@/utils/sentry', () => ({ reportError: vi.fn() }))
 vi.mock('./session-settings', () => ({
@@ -65,13 +63,13 @@ vi.mock('./utils', () => ({ getSessionWebBrowsing: () => false }))
 vi.mock('./action-guard', () => ({ guardSessionAction: vi.fn().mockResolvedValue(true) }))
 
 import { resetSessionGenerationLocksForTests } from '@chatbox/core/generation'
-import { submitNewUserMessage, submitNewUserMessageUnlocked } from './messages'
 import {
   enqueueUserMessage,
   flushMessageQueueForTests,
   messageQueueStore,
   resetMessageQueueForTests,
 } from './message-queue'
+import { submitNewUserMessage, submitNewUserMessageUnlocked } from './messages'
 
 const session: Session = { id: 's', name: 'Conversation', type: 'chat', messages: [] }
 const user = (): Message => ({ id: 'user', role: 'user', contentParts: [{ type: 'text', text: 'Hello' }] })
@@ -81,27 +79,20 @@ beforeEach(() => {
   mocks.platform.type = 'desktop'
   mocks.getSession.mockResolvedValue(session)
   mocks.insertMessage.mockResolvedValue(undefined)
-  mocks.guardBackupWrite.mockResolvedValue(true)
 })
 
-// `busy` and `backup_busy` skip the measurement, so the request may not fit the window.
+// `busy` skips the measurement, so the request may not fit the window.
 describe('pre-send compaction skipped by busy work', () => {
-  it.each(['busy', 'backup_busy'] as const)(
-    'does not start generation when compaction is skipped: %s',
-    async (reason) => {
-      mocks.compaction.mockResolvedValue({ status: 'skipped', reason })
-      const onUserMessageReady = vi.fn()
-      await submitNewUserMessage('s', { newUserMsg: user(), needGenerating: true, onUserMessageReady })
-      expect(mocks.compaction).toHaveBeenCalledWith('s', expect.objectContaining({ kind: 'automatic' }))
-      expect(mocks.generate, `generation started after compaction was skipped (${reason})`).not.toHaveBeenCalled()
-      expect(onUserMessageReady).not.toHaveBeenCalled()
-      expect(mocks.insertMessage).not.toHaveBeenCalled()
-      // The entry guard runs once before the send; the notice adds a second call for backup_busy.
-      if (reason === 'busy')
-        expect(mocks.notifySessionLockBlocked).toHaveBeenCalledWith('compaction', expect.anything())
-      else expect(mocks.guardBackupWrite).toHaveBeenCalledTimes(2)
-    }
-  )
+  it.each(['busy'] as const)('does not start generation when compaction is skipped: %s', async (reason) => {
+    mocks.compaction.mockResolvedValue({ status: 'skipped', reason })
+    const onUserMessageReady = vi.fn()
+    await submitNewUserMessage('s', { newUserMsg: user(), needGenerating: true, onUserMessageReady })
+    expect(mocks.compaction).toHaveBeenCalledWith('s', expect.objectContaining({ kind: 'automatic' }))
+    expect(mocks.generate, `generation started after compaction was skipped (${reason})`).not.toHaveBeenCalled()
+    expect(onUserMessageReady).not.toHaveBeenCalled()
+    expect(mocks.insertMessage).not.toHaveBeenCalled()
+    expect(mocks.notifySessionLockBlocked).toHaveBeenCalledWith('compaction', expect.anything())
+  })
 
   it('a measured not_needed skip still sends', async () => {
     mocks.compaction.mockResolvedValue({ status: 'skipped', reason: 'not_needed' })
@@ -115,26 +106,22 @@ describe('pre-send compaction skipped by busy work', () => {
     expect(mocks.generate).not.toHaveBeenCalled()
   })
 
-  it.each(['busy', 'backup_busy'] as const)(
-    'keeps a queued message queued when compaction is skipped: %s',
-    async (reason) => {
-      vi.useFakeTimers()
-      try {
-        resetMessageQueueForTests()
-        resetSessionGenerationLocksForTests()
-        mocks.compaction.mockResolvedValue({ status: 'skipped', reason })
-        enqueueUserMessage('s', user())
-        await flushMessageQueueForTests()
-        expect(mocks.generate).not.toHaveBeenCalled()
-        const queue = messageQueueStore.getState().queues.s
-        expect(queue?.map((item) => item.id)).toEqual(['user'])
-        expect(queue?.[0]?.inFlight).toBeFalsy()
-        expect(mocks.notifySessionLockBlocked).not.toHaveBeenCalled()
-        expect(mocks.guardBackupWrite).not.toHaveBeenCalled()
-      } finally {
-        resetMessageQueueForTests()
-        vi.useRealTimers()
-      }
+  it.each(['busy'] as const)('keeps a queued message queued when compaction is skipped: %s', async (reason) => {
+    vi.useFakeTimers()
+    try {
+      resetMessageQueueForTests()
+      resetSessionGenerationLocksForTests()
+      mocks.compaction.mockResolvedValue({ status: 'skipped', reason })
+      enqueueUserMessage('s', user())
+      await flushMessageQueueForTests()
+      expect(mocks.generate).not.toHaveBeenCalled()
+      const queue = messageQueueStore.getState().queues.s
+      expect(queue?.map((item) => item.id)).toEqual(['user'])
+      expect(queue?.[0]?.inFlight).toBeFalsy()
+      expect(mocks.notifySessionLockBlocked).not.toHaveBeenCalled()
+    } finally {
+      resetMessageQueueForTests()
+      vi.useRealTimers()
     }
-  )
+  })
 })

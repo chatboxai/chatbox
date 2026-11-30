@@ -2,13 +2,12 @@
 
 import { startChatboxAPIOriginProbing } from '@shared/request/chatboxai_pool'
 import type { Settings } from '@shared/types'
-import { getDefaultStore } from 'jotai'
 import localforage from 'localforage'
 import i18n from '@/i18n'
 import { getLogger } from '@/lib/utils'
+import { getRouter, getRouteSessionId } from '@/navigation'
 import { sessionStartupRecovery } from '@/packages/session-startup-recovery'
 import platform from '@/platform'
-import { router } from '@/router'
 import { initSessionPresentationBindings } from '@/session-bootstrap'
 import { initGoogleAnalyticsTracking } from '@/setup/ga_init'
 import { initJkTracking } from '@/setup/jk_analytics_init'
@@ -16,7 +15,6 @@ import { initPlausibleTracking } from '@/setup/plausible_init'
 import { initSentry } from '@/setup/sentry_init'
 import { initSessionAttachmentRagMaintenance } from '@/setup/session_attachment_rag_maintenance'
 import { type SessionMigrationTrickleHandle, startSessionMigrationTrickle } from '@/setup/session-migration-trickle'
-import { currentSessionIdAtom } from '@/stores/atoms/sessionAtoms'
 import { initLastUsedModelStore } from '@/stores/lastUsedModelStore'
 import * as migration from '@/stores/migration'
 import { getMigrationErrorContext } from '@/stores/migration-error'
@@ -38,7 +36,7 @@ let stopStartupStorageCleanup: (() => void) | null = null
 
 /** Foreground row reads, commands and generation take priority over background migration. */
 function isSessionWorkInFlight(): boolean {
-  const currentSessionId = getDefaultStore().get(currentSessionIdAtom)
+  const currentSessionId = getRouteSessionId()
   return (
     sessionRepository.hasForegroundSessionWork() || (currentSessionId !== null && isSessionGenerating(currentSessionId))
   )
@@ -71,7 +69,7 @@ export async function initializeRenderer(): Promise<void> {
   await initSentry()
   void initGoogleAnalyticsTracking()
   void initPlausibleTracking((onResolved) => {
-    router.subscribe('onResolved', ({ hrefChanged }) => onResolved(hrefChanged))
+    getRouter().subscribe('onResolved', ({ hrefChanged }) => onResolved(hrefChanged))
   })
   void initJkTracking()
 

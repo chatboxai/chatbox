@@ -3,10 +3,11 @@ import {
   getToolOutputBudget,
   type ToolOutputBudget,
 } from '@chatbox/core/generation/tool-output-budget'
+import { validatedToolSchema } from '@chatbox/core/mcp/schema'
+import { throwAbortErrorIfAborted } from '@chatbox/core/utils/abort'
 import type { SandboxProvider } from '@shared/sandbox-provider'
 import type { CommandApprovalMode, RunCommandShell } from '@shared/types/command-execution'
 import type { UserExecApprovalSource } from '@shared/types/user-exec'
-import { validatedToolSchema } from '@shared/validated-tool-schema'
 import type { ToolSet } from 'ai'
 import { trackAgentModeFullAccessBypass } from '@/analytics/agent-mode'
 import { skillsController } from '@/packages/skills/controller'
@@ -128,10 +129,6 @@ function compactCommandOutput(
   }
 }
 
-function throwIfAborted(signal?: AbortSignal): void {
-  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-}
-
 export function buildRunCommandTool(context: RunCommandContext): { tool: ToolSet[string]; description: string } {
   const isWindows = context.platform === 'win32'
   const shell: RunCommandShell = isWindows ? 'powershell' : 'bash'
@@ -250,7 +247,7 @@ ${executionGuidance}
           } catch {
             // A runtime startup failure is recoverable through the normal host approval path below.
           }
-          throwIfAborted(toolOptions.abortSignal)
+          throwAbortErrorIfAborted(toolOptions.abortSignal)
           if (sandboxReady) {
             const status = await sandboxProvider?.getStatus().catch(() => undefined)
             sandboxWorkingDirectory = status?.workingDirectory ?? undefined
@@ -357,7 +354,7 @@ ${executionGuidance}
         if (!alreadyApproved && fullAccess) {
           trackAgentModeFullAccessBypass({ tool: 'run_command' })
         }
-        throwIfAborted(toolOptions.abortSignal)
+        throwAbortErrorIfAborted(toolOptions.abortSignal)
         hostExecutionStarted = true
         const cancel = () => {
           void skillsController.cancelUserExec({ sessionId: context.sessionId, toolCallId: toolOptions.toolCallId })

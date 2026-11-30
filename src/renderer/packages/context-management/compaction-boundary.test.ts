@@ -1,7 +1,7 @@
-import type { Message } from '@shared/types'
-import { describe, expect, it } from 'vitest'
 import { findLastCompactionBoundaryMessage } from '@chatbox/core/application/context'
 import { selectContextMessages } from '@shared/context'
+import type { Message } from '@shared/types'
+import { describe, expect, it } from 'vitest'
 
 function message(id: string, overrides: Partial<Message> = {}): Message {
   return {

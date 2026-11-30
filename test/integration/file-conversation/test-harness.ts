@@ -225,7 +225,7 @@ export class FileConversationTestRunner {
       const dependencies = await this.context.createModelDependencies()
 
       // 动态导入模型相关模块（避免在模块加载时就初始化 platform）
-      const { getModel } = await import('../../../src/shared/models')
+      const { getModel } = await import('../../../src/shared/providers')
       const { streamText } = await import('../../../src/renderer/packages/model-calls/stream-text')
       const { genMessageContext } = await import('../../../src/renderer/stores/session/generation')
 
@@ -574,7 +574,7 @@ export async function runConversationTest(options: RunConversationTestOptions): 
     const config = await testPlatform.getConfig()
 
     // 动态导入模型相关模块
-    const { getModel } = await import('../../../src/shared/models')
+    const { getModel } = await import('../../../src/shared/providers')
     const { streamText } = await import('../../../src/renderer/packages/model-calls/stream-text')
     const { genMessageContext } = await import('../../../src/renderer/stores/session/generation')
 

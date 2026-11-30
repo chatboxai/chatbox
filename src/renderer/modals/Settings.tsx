@@ -17,7 +17,7 @@ import { ScalableIcon } from '@/components/common/ScalableIcon'
 import SettingsKnowledgeBaseRouteComponent from '@/components/knowledge-base/KnowledgeBase'
 import { Modal } from '@/components/layout/Overlay'
 import useNeedRoomForWinControls from '@/hooks/useNeedRoomForWinControls'
-import { getSettingsSearchParam, navigateToDynamicPath, router } from '@/router'
+import { getRouter, getSettingsSearchParam, navigateToDynamicPath } from '@/navigation'
 import { RouteComponent as SettingsAboutRouteComponent } from '@/routes/settings/about'
 import { RouteComponent as SettingsAdvancedRouteComponent } from '@/routes/settings/advanced'
 import { RouteComponent as SettingsAgentRouteComponent } from '@/routes/settings/agent'
@@ -249,9 +249,9 @@ export const SettingsModal: FC<SettingsModalProps> = (props) => {
   }, [settingsPath])
 
   const onClose = useCallback(() => {
-    const { settings: _closed, ...otherSearch } = router.state.location.search as Record<string, unknown>
+    const { settings: _closed, ...otherSearch } = getRouter().state.location.search as Record<string, unknown>
     navigateToDynamicPath({
-      to: router.state.location.pathname,
+      to: getRouter().state.location.pathname,
       search: otherSearch,
     })
   }, [])

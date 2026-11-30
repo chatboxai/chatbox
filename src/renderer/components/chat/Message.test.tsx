@@ -4,13 +4,12 @@ import {
   ASSISTANT_CONTENT_MAX_WIDTH,
   getConversationContentClassName,
   getConversationRowLayout,
+  getForkControlsInset,
   isErrorOnlyMessage,
   isUserMessageOnRight,
 } from './message-layout'
 import { getMessageRoleClass } from './message-role-class'
 import { getMessageTokenDisplay } from './message-token-display'
-
-vi.mock('@/stores/session', async () => vi.importActual('@/stores/session/message-success'))
 
 function assistantMessage(overrides: Partial<Message> = {}): Message {
   return {
@@ -88,6 +87,9 @@ describe('Conversation row layout', () => {
         expect(hidden.assistantFarSideSpace).toBe(shown.assistantFarSideSpace)
         expect(hidden.assistantContentMaxWidth).toBe(shown.assistantContentMaxWidth)
         expect(hidden.spansColumn).toBe(shown.spansColumn)
+        expect(getForkControlsInset('assistant', hidden, false, 'classic')).toEqual(
+          getForkControlsInset('assistant', shown, true, 'classic')
+        )
       }
     }
   })
@@ -116,32 +118,80 @@ describe('Conversation row layout', () => {
   })
 })
 
+describe('Fork controls inset', () => {
+  test('lines bubble-layout reply controls up with the bubble, past the avatar column', () => {
+    expect(getForkControlsInset('assistant', getConversationRowLayout(false, true, 'bubble'), true, 'bubble')).toEqual({
+      paddingLeft: 38,
+      paddingRight: 64,
+      maxWidth: ASSISTANT_CONTENT_MAX_WIDTH,
+    })
+    expect(getForkControlsInset('assistant', getConversationRowLayout(true, true, 'bubble'), true, 'bubble')).toEqual({
+      paddingLeft: 32,
+      paddingRight: 0,
+      maxWidth: ASSISTANT_CONTENT_MAX_WIDTH,
+    })
+    expect(getForkControlsInset('assistant', getConversationRowLayout(true, false, 'bubble'), false, 'bubble')).toEqual(
+      { paddingLeft: 0, paddingRight: 0, maxWidth: ASSISTANT_CONTENT_MAX_WIDTH }
+    )
+  })
+
+  test('lines classic reply controls up with the reply edge below the avatar', () => {
+    expect(
+      getForkControlsInset('assistant', getConversationRowLayout(false, true, 'classic'), true, 'classic')
+    ).toEqual({ paddingLeft: 0, paddingRight: 0, maxWidth: ASSISTANT_CONTENT_MAX_WIDTH })
+  })
+
+  test('lines reply controls up with a reply spanning the full-width column', () => {
+    expect(
+      getForkControlsInset('assistant', getConversationRowLayout(false, true, 'bubble', true), true, 'bubble')
+    ).toEqual({
+      paddingLeft: 38,
+      paddingRight: 0,
+      maxWidth: undefined,
+    })
+    expect(getForkControlsInset('user', getConversationRowLayout(false, true, 'bubble', true), true, 'bubble')).toEqual(
+      {
+        paddingLeft: 0,
+        paddingRight: 38,
+      }
+    )
+  })
+
+  test('lines version controls up with the right edge of a bubble-layout user bubble', () => {
+    expect(getForkControlsInset('user', getConversationRowLayout(false, true, 'bubble'), true, 'bubble')).toEqual({
+      paddingLeft: 64,
+      paddingRight: 38,
+    })
+    expect(getForkControlsInset('user', getConversationRowLayout(true, true, 'bubble'), true, 'bubble')).toEqual({
+      paddingLeft: 0,
+      paddingRight: 32,
+    })
+    expect(getForkControlsInset('user', getConversationRowLayout(true, false, 'bubble'), false, 'bubble')).toEqual({
+      paddingLeft: 0,
+      paddingRight: 0,
+    })
+  })
+
+  test('lines version controls up with the left edge of a classic user bubble beside its avatar', () => {
+    expect(getForkControlsInset('user', getConversationRowLayout(false, true, 'classic'), true, 'classic')).toEqual({
+      paddingLeft: 38,
+      paddingRight: 64,
+    })
+    expect(getForkControlsInset('user', getConversationRowLayout(true, true, 'classic'), true, 'classic')).toEqual({
+      paddingLeft: 32,
+      paddingRight: 0,
+    })
+    expect(getForkControlsInset('user', getConversationRowLayout(true, false, 'classic'), false, 'classic')).toEqual({
+      paddingLeft: 0,
+      paddingRight: 0,
+    })
+  })
+})
+
 describe('User message side', () => {
   test('keeps the user avatar on the left in classic and on the right in bubble', () => {
     expect(isUserMessageOnRight('classic')).toBe(false)
     expect(isUserMessageOnRight('bubble')).toBe(true)
-  })
-})
-
-describe('Fork controls inset', () => {
-  test('lines reply controls up with the reply content, past the avatar column', () => {
-    expect(getForkControlsInset('assistant', getConversationRowLayout(false, true), true)).toEqual({
-      paddingLeft: 48,
-      paddingRight: 64,
-      maxWidth: ASSISTANT_CONTENT_MAX_WIDTH,
-    })
-    expect(getForkControlsInset('assistant', getConversationRowLayout(true, true), true).paddingLeft).toBe(40)
-  })
-
-  test('lines version controls up with the right edge of the user bubble', () => {
-    expect(getForkControlsInset('user', getConversationRowLayout(false, true), true)).toEqual({
-      paddingLeft: 64,
-      paddingRight: 48,
-    })
-    expect(getForkControlsInset('user', getConversationRowLayout(true, false), false)).toEqual({
-      paddingLeft: 44,
-      paddingRight: 0,
-    })
   })
 })
 

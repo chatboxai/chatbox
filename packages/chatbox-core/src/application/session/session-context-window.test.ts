@@ -2,7 +2,7 @@ import { afterEach } from 'vitest'
 import { type NodeSessionRowSqlDatabase, openNodeSessionRowDatabase } from '../../persistence/node-sqlite.test-support'
 import { SqlSessionRowStore } from '../../persistence/session-row-sql'
 import { describeSessionContextWindowContract } from '../../ports/testing/session-context-window-contract'
-import { InMemorySessionRowStore } from '../../testing/InMemorySessionRowStore'
+import { InMemorySessionRowStore } from '../../persistence/memory-session-row-store'
 
 const databases: NodeSessionRowSqlDatabase[] = []
 afterEach(() => {

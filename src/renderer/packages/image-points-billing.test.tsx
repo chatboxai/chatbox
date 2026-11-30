@@ -14,7 +14,9 @@ const mocks = vi.hoisted(() => ({
   state: { licenseKey: 'license-a', language: 'en' },
   setState: vi.fn(),
   subscribe: vi.fn((_listener: (state: { licenseKey: string }) => void) => vi.fn()),
+  addToast: vi.fn(),
 }))
+vi.mock('@/stores/toastActions', () => ({ add: mocks.addToast }))
 vi.mock('@ebay/nice-modal-react', () => ({ default: { show: mocks.show, resolve: mocks.resolve, hide: mocks.hide } }))
 vi.mock('@/components/common/Link', () => ({ default: () => null }))
 vi.mock('@/i18n', () => ({ default: { t: (key: string) => key, language: 'zh-Hans' } }))
@@ -38,6 +40,7 @@ import {
   hasImagePointsConsent,
   imagePointsChargeNeeded,
   imagePointsConsentKey,
+  refreshImageLicense,
   withImagePointsApproval,
 } from './image-points-billing'
 
@@ -337,6 +340,9 @@ describe('image points authorization', () => {
       await withImagePointsApproval(workParams, 'license-a', true, () => runWork())
       expect(localStorage.length).toBe(0)
       expect(mocks.show).not.toHaveBeenCalled()
+      expect(mocks.addToast).toHaveBeenCalledWith(
+        'Could not save your preference. Permission applies only to this generation.'
+      )
       await expect(runWork()).rejects.toThrow('image creator')
     } finally {
       setItem.mockRestore()
@@ -351,4 +357,11 @@ describe('image points authorization', () => {
     await expect(authorizeImagePoints(params, controller.signal, true)).rejects.toMatchObject({ name: 'AbortError' })
     expect(mocks.show).not.toHaveBeenCalled()
   })
+})
+
+it('mirrors a refreshed licence detail and plan name into settings', async () => {
+  const refreshed = detail({ name: 'Chatbox AI Pro' })
+  mocks.detail.mockResolvedValueOnce({ data: refreshed })
+  await expect(refreshImageLicense('license-a')).resolves.toBe(refreshed)
+  expect(mocks.setState).toHaveBeenCalledWith({ licenseDetail: refreshed, licensePlanName: 'Chatbox AI Pro' })
 })

@@ -5,6 +5,10 @@ import { buildAgentPersonaPrompt, buildMemoriesSection } from '@shared/agent-per
 import { buildContext, flattenToolCallPartsToText, selectMessagesBeforeTarget } from '@shared/context'
 import type { AttachmentPolicy } from '@shared/context/attachments'
 import type { AttachmentResolver } from '@shared/context/types'
+import {
+  hasAcceptedCallbackBackgroundTask,
+  hasAcceptedCallbackBackgroundTaskResult,
+} from '@shared/image-background-task-result'
 import { ChatboxAIAPIError, OCRError } from '@shared/models/errors'
 import type { ChatStreamOptions, ModelInterface } from '@shared/models/types'
 import { extractStreamErrorMessage } from '@shared/models/utils/stream-error-message'
@@ -36,10 +40,6 @@ import {
 import type { ToolSet } from 'ai'
 import { t } from 'i18next'
 import { getLogger } from '@/lib/utils'
-import {
-  hasAcceptedCallbackBackgroundTask,
-  hasAcceptedCallbackBackgroundTaskResult,
-} from '@/packages/chatbox-cli/background-task-result'
 import {
   buildModelSystemPrompt,
   convertToModelMessages,

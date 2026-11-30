@@ -58,7 +58,6 @@ import { rendererApplication } from '@/app/renderer-application'
 import {
   clearPendingQueuedMessages,
   clearQueue,
-  readConversationAnchorId,
   enqueueCompactionRequest,
   enqueueUserMessage,
   flushMessageQueueForTests,
@@ -68,6 +67,7 @@ import {
   messageQueueStore,
   pauseQueue,
   type QueuedUserMessage,
+  readConversationAnchorId,
   releaseInFlightQueuedMessage,
   removeQueuedMessage,
   requestSteerFirstQueuedMessage,

@@ -82,6 +82,7 @@ vi.mock('@/components/session/SessionRecoveryDetails', () => ({ SessionRecoveryD
 vi.mock('@/components/session/SessionSheet', () => ({ SessionSheet: () => null }))
 vi.mock('@/components/session/SessionSidePanel', () => ({ closeSessionPanel: vi.fn(), SessionSidePanel: () => null }))
 vi.mock('@/hooks/useGenerationStop', () => ({ useGenerationStop: () => ({}) }))
+vi.mock('@/hooks/useHomeWelcomeCardMode', () => ({ useHomeWelcomeCardMode: () => 'none' }))
 vi.mock('@/hooks/useProviders', () => ({ useProviders: () => ({ providers: [] }) }))
 vi.mock('@/hooks/useScreenChange', () => ({ useIsSmallScreen: () => true }))
 vi.mock('@/hooks/useSessionPresentation', () => ({

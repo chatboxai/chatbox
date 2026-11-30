@@ -19,7 +19,7 @@ import {
   threadStatement,
   validateMessageRow,
   validateThreadRow,
-} from './session-row-sql'
+} from './session-row-sql-encoding'
 import { sqlTextSlices } from './session-row-sql-text'
 import { stageSqlRow, transferColumns } from './session-row-transfer-sql'
 

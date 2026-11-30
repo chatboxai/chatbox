@@ -9,6 +9,7 @@ import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
 import { FORCE_ENABLE_DEV_PAGES } from '@/dev/devToolsConfig'
 import useNeedRoomForWinControls from '@/hooks/useNeedRoomForWinControls'
 import { useIsSmallScreen, useSidebarWidth } from '@/hooks/useScreenChange'
+import { navigateToSettings } from '@/modals/settings-navigation'
 import platform from '@/platform'
 import icon from '@/static/icon.png'
 import { useUIStore } from '@/stores/uiStore'
@@ -101,7 +102,6 @@ export function TitleBarContent({ children }: { children: ReactNode }) {
   return slot ? createPortal(children, slot) : null
 }
 
-/** Settings navigation goes through the router, which imports every page; loading it on demand keeps this layout module out of that cycle. */
 function openAboutSettings() {
-  void import('@/modals/settings-navigation').then(({ navigateToSettings }) => navigateToSettings('/about'))
+  navigateToSettings('/about')
 }

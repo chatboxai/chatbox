@@ -82,8 +82,3 @@ export async function deleteFork(sessionId: string, forkMessageId: string) {
     if (result.applied) void cleanupSessionAttachments(sessionId)
   })
 }
-
-/** Expand all fork branches into the current message list. @deprecated */
-export function expandFork(sessionId: string, forkMessageId: string) {
-  return forkService.expand(sessionId, forkMessageId)
-}

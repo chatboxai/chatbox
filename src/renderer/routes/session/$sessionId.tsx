@@ -1,5 +1,5 @@
 import { resolveSessionMode } from '@chatbox/core/session/mode-policy'
-import { Box, Button, Loader } from '@mantine/core'
+import { Box, Button } from '@mantine/core'
 import type { ModelProvider } from '@shared/types'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -20,7 +20,7 @@ import { SessionRecoveryDetails } from '@/components/session/SessionRecoveryDeta
 import { SessionSheet } from '@/components/session/SessionSheet'
 import { closeSessionPanel, SessionSidePanel } from '@/components/session/SessionSidePanel'
 import { useGenerationStop } from '@/hooks/useGenerationStop'
-import { useProviders } from '@/hooks/useProviders'
+import { useHomeWelcomeCardMode } from '@/hooks/useHomeWelcomeCardMode'
 import { useIsSmallScreen } from '@/hooks/useScreenChange'
 import { useSessionPresentation, useSessionTranscript } from '@/hooks/useSessionPresentation'
 import useVersion from '@/hooks/useVersion'
@@ -35,7 +35,6 @@ import {
 } from '@/packages/session-startup-recovery'
 import platform from '@/platform'
 import { showSessionArchiveUndo } from '@/presentation/session/session-archive-notification'
-import { useAuthInfoStore } from '@/stores/authInfoStore'
 import { applyChatboxLicenseDefaultModelToSession } from '@/stores/defaultChatModel'
 import { lastUsedModelStore } from '@/stores/lastUsedModelStore'
 import { useSessionAgentMode } from '@/stores/session/agent-mode'
@@ -47,7 +46,6 @@ import { clearSessionActivity, setOnScreenSession } from '@/stores/sessionActivi
 import { useSettingsStore } from '@/stores/settingsStore'
 import { add as addToast } from '@/stores/toastActions'
 import { uiStore, useUIStore } from '@/stores/uiStore'
-import { getHomeWelcomeCardMode } from '@/utils/homeWelcomeCard'
 
 export const Route = createFileRoute('/session/$sessionId')({
   component: SessionRouteWithErrorBoundary,
@@ -100,9 +98,7 @@ function RouteComponent() {
   useEffect(() => {
     if (searchTarget) clearSessionSearchTarget(searchTarget)
   }, [searchTarget])
-  const { providers } = useProviders()
   const licenseKey = useSettingsStore((s) => s.licenseKey)
-  const hasLicense = Boolean(licenseKey)
   const licenseDetail = useSettingsStore((s) => s.licenseDetail)
   const licensePlanName = useSettingsStore((s) => s.licensePlanName)
   const hasExpiredLicense = useSettingsStore((s) => s.hasExpiredLicense)

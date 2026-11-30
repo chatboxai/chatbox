@@ -7,7 +7,7 @@ import {
   uploadedFilePath,
   uploadedFileSearchSchema,
 } from '@shared/uploaded-file-tools'
-import { validatedToolSchema } from '@shared/validated-tool-schema'
+import { validatedToolSchema } from '@chatbox/core/mcp/schema'
 import { fitLines, getToolOutputBudget } from '@chatbox/core/generation/tool-output-budget'
 import type { ToolSet } from 'ai'
 import platform from '@/platform'

@@ -50,8 +50,6 @@ export const onboardingStore = createStore<OnboardingState & OnboardingActions>(
 export const useOnboardingStore = <T>(selector: (state: OnboardingState & OnboardingActions) => T): T =>
   useStore(onboardingStore, selector)
 
-export const useOnboardingCompleted = () => useOnboardingStore((s) => s.completed)
-
 // Initialize onboarding store and wait for hydration to complete
 let _initOnboardingStorePromise: Promise<OnboardingState> | undefined
 export const initOnboardingStore = async () => {

@@ -1,5 +1,16 @@
-import { describe, expect, it } from 'vitest'
-import { createNewChatButtonToolPart, createSuggestedQuestionsToolPart, shouldGuideEnterCompleted } from './utils'
+import { describe, expect, it, vi } from 'vitest'
+
+const settingsState = vi.hoisted(() => ({ current: {} as Record<string, unknown> }))
+vi.mock('@/stores/settingsStore', () => ({ settingsStore: { getState: () => settingsState.current } }))
+vi.mock('@/platform', () => ({ default: { type: 'desktop' } }))
+
+import { ModelProviderEnum } from '@shared/types'
+import {
+  checkHasValidConfig,
+  createNewChatButtonToolPart,
+  createSuggestedQuestionsToolPart,
+  shouldGuideEnterCompleted,
+} from './utils'
 
 describe('createSuggestedQuestionsToolPart', () => {
   it('creates a result tool part for suggested questions', () => {
@@ -61,5 +72,21 @@ describe('shouldGuideEnterCompleted', () => {
     expect(shouldGuideEnterCompleted({ onboardingCompleted: false, isLoggedIn: false, hasValidConfig: false })).toBe(
       false
     )
+  })
+})
+
+describe('checkHasValidConfig', () => {
+  const withModel = { models: [{ modelId: 'model' }] }
+  it.each([
+    ['a licence', { licenseKey: 'key' }, true],
+    ['an API key', { providers: { [ModelProviderEnum.OpenAI]: { apiKey: 'sk' } } }, true],
+    ['Ollama with a model', { providers: { [ModelProviderEnum.Ollama]: withModel } }, true],
+    ['LM Studio with a model', { providers: { [ModelProviderEnum.LMStudio]: withModel } }, true],
+    ['Bedrock credentials', { providers: { [ModelProviderEnum.Bedrock]: { accessKey: 'ak', secretKey: 'sk' } } }, true],
+    ['Ollama without models', { providers: { [ModelProviderEnum.Ollama]: { models: [] } } }, false],
+    ['nothing', {}, false],
+  ])('recognises %s the same way the root route does', (_label, settings, expected) => {
+    settingsState.current = settings
+    expect(checkHasValidConfig()).toBe(expected)
   })
 })

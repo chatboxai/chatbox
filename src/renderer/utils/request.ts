@@ -1,6 +1,6 @@
 import { isBackgroundStreamRequest } from '@shared/utils/background-stream'
-import platform from '@/platform'
 import { backgroundStreamPrototypeEnabled } from '@/native/background-stream'
+import platform from '@/platform'
 import { ApiError, BaseError, NetworkError } from '../../shared/models/errors'
 import { isLocalHost } from '../../shared/utils/network_utils'
 import { desktopDirectRequestFromWindow } from './desktop-direct-request'
@@ -106,14 +106,4 @@ export const apiRequest = {
   async get(url: string, headers: Record<string, string>, options?: Partial<RequestOptions>) {
     return doRequest(url, { ...options, method: 'GET', headers })
   },
-}
-
-export async function fetchWithProxy(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  return doRequest(input.toString(), {
-    method: init?.method || 'GET',
-    headers: init?.headers,
-    body: init?.body,
-    signal: init?.signal || undefined,
-    useProxy: true,
-  })
 }

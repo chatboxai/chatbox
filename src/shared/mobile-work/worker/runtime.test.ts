@@ -1,7 +1,8 @@
 import { unzipSync, zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
+import { bytesToBase64 } from '../../utils/base64'
 import { checkSpreadsheetArchive } from './documents'
-import { decodeBase64, encodeBase64 } from './files'
+import { decodeBase64 } from './files'
 import { runRequest } from './runtime'
 
 describe('local work mode worker', () => {
@@ -9,7 +10,7 @@ describe('local work mode worker', () => {
     const bytes = new Uint8Array(8 * 1024 * 1024)
     bytes[0] = 255
     bytes[bytes.length - 1] = 128
-    const decoded = decodeBase64(encodeBase64(bytes))
+    const decoded = decodeBase64(bytesToBase64(bytes))
     expect(decoded.length).toBe(bytes.length)
     expect(decoded[0]).toBe(255)
     expect(decoded[decoded.length - 1]).toBe(128)
@@ -23,7 +24,7 @@ describe('local work mode worker', () => {
     const result = await runRequest({
       skillPreferences: { spreadsheets: true, presentations: true },
       id: 'files',
-      files: { 'input/example.txt': { base64: encodeBase64(new TextEncoder().encode('hello')) } },
+      files: { 'input/example.txt': { base64: bytesToBase64(new TextEncoder().encode('hello')) } },
       code: `
         console.log(typeof fetch, typeof process, typeof require, typeof window, typeof __call);
         await files.writeText('output/example.txt', (await files.readText('input/example.txt')).toUpperCase());
@@ -39,7 +40,7 @@ describe('local work mode worker', () => {
   it('extracts an uploaded zip into a writable directory', async () => {
     const archive = zipSync({ 'data/a.txt': new TextEncoder().encode('alpha'), 'empty/': new Uint8Array() })
     const run = (code: string) =>
-      runRequest({ id: 'unzip', files: { 'input/site.zip': { base64: encodeBase64(archive) } }, code })
+      runRequest({ id: 'unzip', files: { 'input/site.zip': { base64: bytesToBase64(archive) } }, code })
 
     const result = await run(
       `console.log(JSON.stringify(await files.unzip('input/site.zip', 'output/site'))); console.log(await files.readText('output/site/data/a.txt'))`
@@ -55,7 +56,7 @@ describe('local work mode worker', () => {
     const archive = zipSync({ './hello.txt': text, '100%.txt': text, '__MACOSX/._hello.txt': text })
     const result = await runRequest({
       id: 'unzip-names',
-      files: { 'input/names.zip': { base64: encodeBase64(archive) } },
+      files: { 'input/names.zip': { base64: bytesToBase64(archive) } },
       code: `console.log(JSON.stringify(await files.unzip('input/names.zip', 'output')))`,
     })
     expect(result.result.error).toBeUndefined()
@@ -79,7 +80,7 @@ describe('local work mode worker', () => {
     forgedView.setUint32(forged.length - 22 + 12, record.length * 3, true)
     const result = await runRequest({
       id: 'unzip-forged',
-      files: { 'input/forged.zip': { base64: encodeBase64(forged) } },
+      files: { 'input/forged.zip': { base64: bytesToBase64(forged) } },
       code: `await files.unzip('input/forged.zip', 'output')`,
     })
     expect(result.result.error).toMatch(/exceeds 20 MiB/)
@@ -92,7 +93,7 @@ describe('local work mode worker', () => {
   ])('rejects zip archives with %s', async (_, entries, error) => {
     const result = await runRequest({
       id: 'unzip-bad',
-      files: { 'input/bad.zip': { base64: encodeBase64(zipSync(entries)) } },
+      files: { 'input/bad.zip': { base64: bytesToBase64(zipSync(entries)) } },
       code: `await files.unzip('input/bad.zip', 'output')`,
     })
     expect(result.result.error).toMatch(error)

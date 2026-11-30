@@ -2,7 +2,7 @@ import type { Message } from '@shared/types'
 import { useSyncExternalStore } from 'react'
 import { createStore, useStore } from 'zustand'
 import { rendererApplication } from '@/app/renderer-application'
-import { isSuccessfulAssistantReply } from './session/message-success'
+import { isSuccessfulAssistantReply } from '@chatbox/core/session/message-success'
 
 const generationRuntimeStore = rendererApplication.generationRuntime
 

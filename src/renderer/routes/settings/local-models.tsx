@@ -47,7 +47,7 @@ import {
 import { toastError } from '@/packages/toast'
 import { useSystemSpeechStatus } from '@/packages/voice-input/useSystemSpeechStatus'
 import platform from '@/platform'
-import { createEmptyWithModel } from '@/stores/session'
+import { createEmptyWithModel } from '@/stores/session/crud'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { systemSpeechStatusText } from './-voiceInputSlot'
 
@@ -204,7 +204,7 @@ function Overview({
   return (
     <nav
       aria-label={String(t('Overview'))}
-      className="grid grid-cols-2 sm:grid-cols-4 border border-solid border-chatbox-border-primary rounded-2xl overflow-hidden bg-chatbox-background-primary"
+      className="grid grid-cols-1 sm:grid-cols-3 border border-solid border-chatbox-border-primary rounded-2xl overflow-hidden bg-chatbox-background-raised"
     >
       {tiles.map((tile) => {
         const content = (
@@ -277,109 +277,6 @@ function ConnectServiceMenu({ variant = 'default' }: { variant?: 'default' | 'li
         ))}
       </Menu.Dropdown>
     </Menu>
-  )
-}
-
-function DiscoveryStatus({ statuses }: { statuses: ServiceStatus[] }) {
-  const { t, i18n } = useTranslation()
-  const providers = useSettingsStore((state) => state.providers) ?? {}
-  const { state, recheck, run } = useLocalServiceDiscovery(providers)
-  const [ignored, setIgnored] = useState<{ run: number; ids: string[] }>({ run: 0, ids: [] })
-  const [connecting, setConnecting] = useState<string | null>(null)
-  const ignoredIds = ignored.run === run ? ignored.ids : []
-
-  if (!state || state.phase === 'checking') {
-    const checking = state && LOCAL_SERVICES.find((service) => service.providerId === state.checkingProviderId)
-    return (
-      <div
-        role="status"
-        className="flex items-center gap-2 px-3 py-2 rounded-lg bg-chatbox-background-gray-secondary text-xs leading-[18px] text-chatbox-tint-secondary"
-      >
-        <Loader size={12} />
-        <span className="flex-1 min-w-0">
-          {checking
-            ? t('Checking for local services… Checking {{name}} ({{address}})', {
-                name: checking.name,
-                address: formatServiceAddress(checking.defaultApiHost),
-              })
-            : t('Checking for local services…')}
-        </span>
-      </div>
-    )
-  }
-
-  // A service connected from this card (or elsewhere) stops being offered.
-  const found = state.found.filter(
-    ({ service }) => !ignoredIds.includes(service.providerId) && !isServiceConfigured(providers[service.providerId])
-  )
-  const connectedNames = statuses
-    .filter(({ snapshot }) => snapshot?.status === 'connected')
-    .map(({ service }) => service.name)
-
-  return (
-    <>
-      {found.map(({ service, modelCount }) => (
-        <div
-          key={service.providerId}
-          className="flex flex-wrap items-center gap-2.5 px-3.5 py-3 rounded-xl border border-solid border-chatbox-tint-brand bg-chatbox-background-primary"
-        >
-          <div className="flex flex-col flex-1 min-w-[180px]">
-            <Text span fz={14} fw={600}>
-              {t('Found {{name}} running on this device', { name: service.name })}
-            </Text>
-            <Text span fz={12} c="chatbox-tertiary">
-              {formatServiceAddress(service.defaultApiHost)} · {t('{{count}} models', { count: modelCount })}
-            </Text>
-          </div>
-          <Button
-            variant="default"
-            size="compact-sm"
-            onClick={() => setIgnored({ run, ids: [...ignoredIds, service.providerId] })}
-          >
-            {t('Ignore')}
-          </Button>
-          <Button
-            size="compact-sm"
-            loading={connecting === service.providerId}
-            onClick={async () => {
-              setConnecting(service.providerId)
-              try {
-                const snapshot = await connectDiscoveredService(service)
-                if (snapshot.status !== 'connected') {
-                  toastError(t("Can't connect to {{name}}. Make sure it's running.", { name: service.name }))
-                }
-              } finally {
-                setConnecting(null)
-              }
-            }}
-          >
-            {t('Connect')}
-          </Button>
-        </div>
-      ))}
-      <div
-        role="status"
-        className="flex items-center gap-2 px-3 py-2 rounded-lg bg-chatbox-background-gray-secondary text-xs leading-[18px] text-chatbox-tint-secondary"
-      >
-        {statuses.length || found.length ? (
-          <ScalableIcon icon={IconCircleCheck} size={14} className="text-chatbox-tint-success shrink-0" />
-        ) : null}
-        <span className="flex-1 min-w-0">
-          {statuses.length || found.length
-            ? connectedNames.length
-              ? t('Checked local services: {{names}} connected, no other services found', {
-                  names: new Intl.ListFormat(i18n.language, { type: 'conjunction' }).format(connectedNames),
-                })
-              : t('Checked local services: no other services found')
-            : t(
-                'No Ollama or LM Studio found on this device. You can connect a service on this device or your network manually.'
-              )}
-        </span>
-        <UnstyledButton className="text-xs text-chatbox-tint-brand whitespace-nowrap" onClick={recheck}>
-          {t('Check again')}
-        </UnstyledButton>
-      </div>
-    </>
   )
 }
 

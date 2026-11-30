@@ -1,4 +1,4 @@
-const DEFAULT_CHATBOX_API_ORIGIN = 'https://api.chatboxai.app'
+export const DEFAULT_CHATBOX_API_ORIGIN = 'https://api.chatboxai.app'
 
 type ChatboxAPIOriginEnvironment = Readonly<Record<string, string | undefined>>
 
@@ -9,6 +9,11 @@ export function getChatboxAPIOrigin(environment: ChatboxAPIOriginEnvironment = p
   if (environment.USE_BETA_API) return 'https://api-beta.chatboxai.app'
   if (environment.USE_NEWDB_API) return 'https://beta-new-db.chatboxai.app'
   return dynamicChatboxAPIOrigin
+}
+
+/** Normalizes an injected origin override, falling back to the production Chatbox API origin. */
+export function resolveChatboxAPIOrigin(override: string | undefined): string {
+  return (override?.trim() || DEFAULT_CHATBOX_API_ORIGIN).replace(/\/+$/, '')
 }
 
 export function setDynamicChatboxAPIOrigin(origin: string): void {

@@ -5,7 +5,8 @@ import type { SessionRowSnapshot } from '../ports/session-row-store'
 import type { MessageRowMetadata } from '../session/session-tree/types'
 import { type NodeSessionRowSqlDatabase, openNodeSessionRowDatabase } from './node-sqlite.test-support'
 import { contextSession, contextSnapshot } from './session-context-read.test-support'
-import { type SessionRowSqlBindValue, SqlSessionRowStore } from './session-row-sql'
+import { SqlSessionRowStore } from './session-row-sql'
+import type { SessionRowSqlBindValue } from './session-row-sql-encoding'
 
 const databases: NodeSessionRowSqlDatabase[] = []
 const encoder = new TextEncoder()

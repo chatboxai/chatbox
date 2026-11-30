@@ -10,16 +10,15 @@ import {
 } from '@shared/mobile-work/workspace-inputs'
 import { WorkspaceLifecycle } from '@shared/mobile-work/workspace-lifecycle'
 import {
-  base64ToText,
   MAX_WORKSPACE_BYTES,
   MAX_WORKSPACE_FILES,
   sessionDirectoryName,
-  textToBase64,
   validateWorkspaceFiles,
   type WorkspaceFiles,
   workspacePath,
 } from '@shared/mobile-work/workspace-path'
 import type { LocalWorkspacePort, WorkspaceSeedResult } from '@shared/mobile-work/workspace-port'
+import { base64ToText, textToBase64 } from '@shared/utils/base64'
 import { type WorkArtifact, workArtifactMimeType } from '@shared/work-artifacts'
 
 export { WorkspaceAttachmentCapacityError } from '@shared/mobile-work/workspace-inputs'

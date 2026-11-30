@@ -1,7 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRefreshChatboxAIModelsOnLicenseChange } from '@/hooks/useChatboxAIModels'
-import { getLicenseDetailRealtime, type LicenseDetailError } from '@/packages/remote'
+import { licenseDetailQueryOptions } from '@/packages/chatbox-account-queries'
+import type { LicenseDetailError } from '@/packages/remote'
 import * as premiumActions from '@/stores/premiumActions'
 import { settingsStore } from '@/stores/settingsStore'
 
@@ -34,7 +35,7 @@ export function useLicenseActivation({ settings, onActivationSuccess }: UseLicen
   const [activateError, setActivateError] = useState<string | undefined>()
 
   // 只有当是 manual 方式激活时才认为"已激活"，避免登录&手动使用同一个 license 时 UI 显示错误
-  const autoValidated = premiumActions.useAutoValidate()
+  const autoValidated = premiumActions.useHasValidatedLicense()
   // 兼容旧版本：如果没有 licenseActivationMethod 但有 licenseKey，也认为是 manual 模式
   const activated =
     autoValidated &&
@@ -42,11 +43,7 @@ export function useLicenseActivation({ settings, onActivationSuccess }: UseLicen
       (!(settings as any).licenseActivationMethod && !!(settings as any).licenseKey))
 
   const { data: licenseDetailResponse, error: queryError } = useQuery({
-    queryKey: ['license-detail', memorizedManualLicenseKey],
-    queryFn: async () => {
-      const res = await getLicenseDetailRealtime({ licenseKey: memorizedManualLicenseKey })
-      return res
-    },
+    ...licenseDetailQueryOptions(memorizedManualLicenseKey),
     enabled: !!memorizedManualLicenseKey && activated,
   })
 

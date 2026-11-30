@@ -1,5 +1,7 @@
 import type { PausedMemoryContext } from '@chatbox/core/application/memory'
 import { exposeMCPTools } from '@chatbox/core/mcp'
+import { validatedToolSchema } from '@chatbox/core/mcp/schema'
+import { throwAbortErrorIfAborted } from '@chatbox/core/utils/abort'
 import type { ModelInterface } from '@shared/models/types'
 import type { SandboxSeedAttachment } from '@shared/sandbox/attachment-path'
 import type { SandboxProvider } from '@shared/sandbox-provider'
@@ -10,7 +12,6 @@ import type { MemoryScope } from '@shared/types/agent-persona'
 import { resolveCommandApprovalMode } from '@shared/types/command-execution'
 import type { UserExecApprovalSource } from '@shared/types/user-exec'
 import { getMessageText } from '@shared/utils/message'
-import { validatedToolSchema } from '@shared/validated-tool-schema'
 import type { ModelMessage, ToolSet } from 'ai'
 import { trackAgentModeFullAccessBypass } from '@/analytics/agent-mode'
 import { languageNameMap } from '@/i18n/locales'
@@ -571,7 +572,6 @@ When you create a Git commit that includes code changes, append this exact trail
   const builtInBrowserToolSet =
     includeAgentTools && browserSessionId
       ? getBuiltInBrowserToolSet(platform.builtInBrowser?.forSession(browserSessionId), {
-          sessionId: browserSessionId,
           hasParseLink: includeParseLinkTool,
           imageResults,
           fileAccess: {
@@ -901,7 +901,7 @@ function buildUserExecTool(options: BuildToolsOptions): ToolSet[string] {
         if (!alreadyApproved && agentFullAccess) {
           trackAgentModeFullAccessBypass({ tool: 'user_exec' })
         }
-        throwIfAborted(toolOptions.abortSignal)
+        throwAbortErrorIfAborted(toolOptions.abortSignal)
         hostExecutionStarted = true
         const cancelHostExecution = () => {
           void skillsController.cancelUserExec({ sessionId, toolCallId: toolOptions.toolCallId })
@@ -945,8 +945,4 @@ function buildUserExecTool(options: BuildToolsOptions): ToolSet[string] {
     },
     toModelOutput: toTextModelOutput(formatUserExecOutput),
   }
-}
-
-function throwIfAborted(signal?: AbortSignal): void {
-  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
 }

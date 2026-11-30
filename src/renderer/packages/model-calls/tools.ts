@@ -1,6 +1,6 @@
 import type { Message } from '@shared/types'
 import { last } from 'lodash'
-import * as promptFormat from '@/packages/prompts'
+import * as promptFormat from '@shared/prompts'
 import platform from '@/platform'
 import * as settingActions from '@/stores/settingActions'
 import type { ModelInterface } from '../../../shared/models/types'

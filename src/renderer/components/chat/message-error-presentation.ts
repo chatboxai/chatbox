@@ -1,4 +1,4 @@
-import { ChatboxAIAPIError, isContextLengthError, MESSAGE_ERROR_CODES } from '@shared/models/errors'
+import { classifyMessageError, type MessageErrorKind } from '@shared/models/message-error-kind'
 import type { ChatboxAIPlanType, Message } from '@shared/types'
 
 export type QuotaCardKind =
@@ -31,9 +31,6 @@ export type MessageErrorPresentation = MessageErrorDetails &
     | { kind: 'known-chatbox-api'; errorCode: number }
     | { kind: 'unknown' }
   )
-
-const LEGACY_OCR_QUOTA_ERROR_CODE = MESSAGE_ERROR_CODES.FILE_PREPROCESS_FAILED
-const LEGACY_FREE_OCR_QUOTA_ERROR_CODE = MESSAGE_ERROR_CODES.FILE_STORAGE_QUOTA_EXCEEDED
 
 function isHtmlContent(text: string): boolean {
   const trimmed = text.trimStart().toLowerCase()
@@ -77,29 +74,11 @@ function resolveHttpStatusCode(msg: Message): number | undefined {
   return match ? Number.parseInt(match[1], 10) : undefined
 }
 
-function resolveQuotaCardKind(msg: Message): QuotaCardKind | undefined {
-  switch (msg.errorCode) {
-    case MESSAGE_ERROR_CODES.CHATBOX_AI_QUOTA_EXHAUSTED:
-      return 'quota-exhausted'
-    case MESSAGE_ERROR_CODES.CHATBOX_AI_FREE_QUOTA_EXHAUSTED:
-      return 'free-quota-exhausted'
-    case MESSAGE_ERROR_CODES.CHATBOX_AI_OCR_QUOTA_EXHAUSTED:
-      return 'ocr-quota-exhausted'
-    case MESSAGE_ERROR_CODES.CHATBOX_AI_FREE_OCR_QUOTA_EXHAUSTED:
-      return 'free-ocr-quota-exhausted'
-    // Older builds may have persisted OCR quota errors with codes already owned
-    // by file preprocessing. The cause code is the stable discriminator; file
-    // errors do not carry it and continue through the generic Chatbox error path.
-    case LEGACY_OCR_QUOTA_ERROR_CODE:
-      return msg.errorExtra?.causeErrorCode === MESSAGE_ERROR_CODES.CHATBOX_AI_QUOTA_EXHAUSTED
-        ? 'ocr-quota-exhausted'
-        : undefined
-    case LEGACY_FREE_OCR_QUOTA_ERROR_CODE:
-      return msg.errorExtra?.causeErrorCode === MESSAGE_ERROR_CODES.CHATBOX_AI_FREE_QUOTA_EXHAUSTED
-        ? 'free-ocr-quota-exhausted'
-        : undefined
-  }
-  return undefined
+const QUOTA_CARD_KINDS: Partial<Record<MessageErrorKind, QuotaCardKind>> = {
+  quota: 'quota-exhausted',
+  'quota-free': 'free-quota-exhausted',
+  'quota-ocr': 'ocr-quota-exhausted',
+  'quota-ocr-free': 'free-ocr-quota-exhausted',
 }
 
 export function resolveQuotaCardAction(cardKind: QuotaCardKind, licensePlan?: ChatboxAIPlanType): QuotaCardAction {
@@ -115,7 +94,8 @@ export function resolveMessageErrorPresentation(
     errorMessage: resolveErrorMessage(msg),
     requestId: resolveRequestId(msg),
   }
-  const cardKind = resolveQuotaCardKind(msg)
+  const kind = classifyMessageError(msg, details.errorMessage)
+  const cardKind = QUOTA_CARD_KINDS[kind]
   if (cardKind) {
     return {
       ...details,
@@ -124,42 +104,33 @@ export function resolveMessageErrorPresentation(
       action: resolveQuotaCardAction(cardKind, options.licensePlan),
     }
   }
-
-  if (msg.errorCode === MESSAGE_ERROR_CODES.CHATBOX_AI_FREE_AGENT_MODE_QUOTA_EXHAUSTED) {
-    return { ...details, kind: 'agent-mode-reward' }
-  }
-  if (isContextLengthError(msg.error) || isContextLengthError(details.errorMessage)) {
-    return { ...details, kind: 'context-limit' }
-  }
-  if (msg.errorCode === MESSAGE_ERROR_CODES.OCR_FAILED || msg.error?.startsWith('OCR Error')) {
-    const provider = msg.errorExtra?.aiProvider
-    return { ...details, kind: 'ocr-failed', provider: typeof provider === 'string' ? provider : 'AI Provider' }
-  }
-  if (msg.errorCode === 10001 || msg.error?.startsWith('API Error')) {
-    return {
-      ...details,
-      kind: 'api',
-      providerId: msg.aiProvider,
-      httpStatusCode: resolveHttpStatusCode(msg),
+  switch (kind) {
+    case 'agent-mode-reward':
+      return { ...details, kind: 'agent-mode-reward' }
+    case 'context-limit':
+      return { ...details, kind: 'context-limit' }
+    case 'ocr-failed': {
+      const provider = msg.errorExtra?.aiProvider
+      return { ...details, kind: 'ocr-failed', provider: typeof provider === 'string' ? provider : 'AI Provider' }
     }
-  }
-  if (msg.errorCode === 10002 || msg.error?.startsWith('Network Error')) {
-    const host = msg.errorExtra?.host
-    return {
-      ...details,
-      kind: 'network',
-      host: typeof host === 'string' ? host : 'AI Provider',
-      providerId: msg.aiProvider,
+    case 'api':
+      return { ...details, kind: 'api', providerId: msg.aiProvider, httpStatusCode: resolveHttpStatusCode(msg) }
+    case 'network': {
+      const host = msg.errorExtra?.host
+      return {
+        ...details,
+        kind: 'network',
+        host: typeof host === 'string' ? host : 'AI Provider',
+        providerId: msg.aiProvider,
+      }
     }
+    case 'paint-not-supported':
+      return { ...details, kind: 'paint-not-supported', providerId: msg.aiProvider }
+    case 'provider-missing':
+      return { ...details, kind: 'provider-missing' }
+    case 'known-chatbox-api':
+      return { ...details, kind: 'known-chatbox-api', errorCode: msg.errorCode ?? 0 }
+    default:
+      return { ...details, kind: 'unknown' }
   }
-  if (msg.errorCode === 10003) {
-    return { ...details, kind: 'paint-not-supported', providerId: msg.aiProvider }
-  }
-  if (msg.errorCode === MESSAGE_ERROR_CODES.MODEL_PROVIDER_NOT_FOUND) {
-    return { ...details, kind: 'provider-missing' }
-  }
-  if (msg.errorCode && ChatboxAIAPIError.getDetail(msg.errorCode)) {
-    return { ...details, kind: 'known-chatbox-api', errorCode: msg.errorCode }
-  }
-  return { ...details, kind: 'unknown' }
 }

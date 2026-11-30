@@ -2,6 +2,7 @@
 // references at top level. Must run before any module that loads pdfjs, so keep
 // this as the very first import. See pdfjs-globals.ts for details.
 import './pdfjs-globals'
+import { isDebugBuild } from './build-flags'
 
 // Validate QA profile and task isolation before any Electron module can touch userData.
 import { CHATBOX_QA_PREFLIGHT } from './qa-preflight'
@@ -48,6 +49,7 @@ import type { FileEditRequest } from '../shared/file-edits'
 import { KNOWN_LOCAL_PARSER_ERROR_CODES } from '../shared/file-parse-errors'
 import { startChatboxAPIOriginProbing } from '../shared/request/chatboxai_pool'
 import { VIEW_IMAGE_MAX_READ_BYTES } from '../shared/tools/view-image'
+import { setErrorScopeTags } from '../shared/utils/sentry_policy'
 import { flushSentry, sentry } from './adapters/sentry'
 import { registerAgentPersonaHandlers } from './agent-persona/ipc-handlers'
 import * as analystic from './analystic-node'
@@ -152,12 +154,7 @@ function reportMainProcessError(
   }
 ) {
   sentry.withScope((scope) => {
-    scope.setTag('component', context.domain)
-    scope.setTag('operation', context.operation)
-    scope.setTag('error_domain', context.domain)
-    scope.setTag('error_operation', context.operation)
-    scope.setTag('error_handled', String(context.handled))
-    scope.setTag('error_priority', context.priority)
+    setErrorScopeTags(scope, context)
     for (const [key, value] of Object.entries(context.extras ?? {})) {
       scope.setExtra(key, value)
     }
@@ -454,7 +451,7 @@ if (process.env.NODE_ENV === 'production') {
   sourceMapSupport.install()
 }
 
-const isDebug = process.env.NODE_ENV === 'development' || process.env.DEBUG_PROD === 'true'
+const isDebug = isDebugBuild()
 
 if (isDebug) {
   electronDebug()
@@ -924,9 +921,6 @@ ipcMain.handle('getPlatform', () => {
 ipcMain.handle('getArch', () => {
   return process.arch
 })
-ipcMain.handle('getHostname', () => {
-  return os.hostname()
-})
 ipcMain.handle('getDeviceName', () => {
   if (process.platform === 'darwin') {
     try {
@@ -1166,14 +1160,6 @@ ipcMain.handle('fs:write', async (_event, params: { filePath: string; content: s
 })
 
 ipcMain.handle('fs:edit', async (_event, params: FileEditRequest) => editTextFile(params))
-
-ipcMain.handle('parseUrl', async (event, url: string) => {
-  // const result = await readability(url, { maxLength: 1000 })
-  // const key = 'parseUrl-' + uuidv4()
-  // await setStoreBlob(key, result.text)
-  // return JSON.stringify({ key, title: result.title })
-  return JSON.stringify({ key: '', title: '' })
-})
 
 ipcMain.handle('isFullscreen', () => {
   return mainWindow?.isFullScreen() || false

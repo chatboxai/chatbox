@@ -1,11 +1,11 @@
 export type { ManualCompactionOptions, ManualCompactionOutcome, TargetedCompactionOutcome } from './compaction'
 export {
   isAutoCompactionEnabled,
-  isCompactionInProgress,
   requestManualCompaction,
   requestTargetedCompaction,
   runCompactionWithUIState,
 } from './compaction'
+export { isCompactionInProgress, useIsCompactionInProgress } from './compaction-progress'
 export { getConfiguredContextWindow } from './context-pressure'
 export type {
   UseContextTokensOptions,

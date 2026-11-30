@@ -9,7 +9,6 @@ import {
   effectiveVoiceInputSelection,
   findSpeechLocale,
   getSystemSpeechUnsupportedReason,
-  hasPaidChatboxAIPlan,
   isVoiceInputOffered,
   resolveVoiceInputEngine,
   resolveVoiceInputLanguage,
@@ -350,24 +349,6 @@ describe('getSystemSpeechUnsupportedReason', () => {
     expect(describeSystemSpeechUnsupported('android-on-device', t)).toContain('Android 13')
     expect(describeSystemSpeechUnsupported('service-unavailable', t)).toContain('Dictation')
     expect(describeSystemSpeechUnsupported('language', t)).toContain('Choose another one')
-  })
-})
-
-describe('hasPaidChatboxAIPlan', () => {
-  it('needs an activated license that is not the Free plan', () => {
-    expect(hasPaidChatboxAIPlan({})).toBe(false)
-    expect(hasPaidChatboxAIPlan({ licenseKey: '  ' })).toBe(false)
-    expect(hasPaidChatboxAIPlan({ licenseKey: 'key', licenseDetail: { plan: 'free', name: 'Chatbox AI Free' } })).toBe(
-      false
-    )
-    expect(hasPaidChatboxAIPlan({ licenseKey: 'key', licensePlanName: 'Chatbox AI Free' })).toBe(false)
-    expect(hasPaidChatboxAIPlan({ licenseKey: 'key', licenseDetail: { plan: 'lite', name: 'Chatbox AI Lite' } })).toBe(
-      true
-    )
-    expect(hasPaidChatboxAIPlan({ licenseKey: 'key', licenseDetail: { plan: 'pro', name: 'Chatbox AI Pro' } })).toBe(
-      true
-    )
-    expect(hasPaidChatboxAIPlan({ licenseKey: 'key', licensePlanName: 'Chatbox AI Pro' })).toBe(true)
   })
 })
 

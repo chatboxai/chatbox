@@ -55,23 +55,6 @@ export function isSystemVoiceInput(selection: VoiceInputSelection | undefined) {
   return selection?.provider === SYSTEM_VOICE_INPUT.provider
 }
 
-/** The license fields that tell whether the user has a paid Chatbox AI plan. */
-export interface ChatboxAIPlanSettings {
-  licenseKey?: string
-  licenseDetail?: { plan?: string; name?: string } | null
-  licensePlanName?: string
-}
-
-/**
- * Whether an activated license is a paid Chatbox AI plan. The Free plan does not include Chatbox AI transcription.
- * Licenses without a plan type are recognized by their plan name.
- */
-export function hasPaidChatboxAIPlan(settings: ChatboxAIPlanSettings): boolean {
-  if (!settings.licenseKey?.trim()) return false
-  if (settings.licenseDetail?.plan) return settings.licenseDetail.plan !== 'free'
-  return (settings.licenseDetail?.name || settings.licensePlanName || '').toLowerCase() !== 'chatbox ai free'
-}
-
 /**
  * The saved recognition choice as voice input uses it. Chatbox AI transcription needs a paid plan, so a Chatbox AI
  * choice saved before a downgrade counts as Auto instead of uploading audio the service will refuse.

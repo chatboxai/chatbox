@@ -48,14 +48,3 @@ export function validateWorkspaceFiles(files: WorkspaceFiles): void {
     if (bytes > MAX_WORKSPACE_BYTES) throw new Error('Workspace exceeds the 20 MB execution limit')
   }
 }
-
-export function textToBase64(text: string): string {
-  const bytes = new TextEncoder().encode(text)
-  let binary = ''
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  return btoa(binary)
-}
-
-export function base64ToText(base64: string): string {
-  return new TextDecoder().decode(Uint8Array.from(atob(base64), (character) => character.charCodeAt(0)))
-}

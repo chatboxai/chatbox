@@ -4,7 +4,7 @@ import type {
   SessionRowSqlBindValue,
   SessionRowSqlDatabase,
   SessionRowSqlStatement,
-} from './session-row-sql'
+} from './session-row-sql-encoding'
 
 /** Test support: the SQL behavior of a build without the session resource library. */
 export const LIBRARY_SQL = /session_resource/i

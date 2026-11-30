@@ -1,6 +1,7 @@
 import { InMemoryBlobStorage } from '@chatbox/core/testing'
 import { describe, expect, it, vi } from 'vitest'
 import { collectCompactedAttachments, describeCompactedAttachments } from '../context/attachments'
+import { textToBase64 } from '../utils/base64'
 import {
   type AttachmentMessage,
   collectWorkspaceInputs,
@@ -10,7 +11,7 @@ import {
   workspaceInputPath,
   workspaceLibraryPath,
 } from './workspace-inputs'
-import { MAX_WORKSPACE_BYTES, MAX_WORKSPACE_FILE_BYTES, MAX_WORKSPACE_FILES, textToBase64 } from './workspace-path'
+import { MAX_WORKSPACE_BYTES, MAX_WORKSPACE_FILE_BYTES, MAX_WORKSPACE_FILES } from './workspace-path'
 
 it('preflights streamed attachment facts and new-message images without conversation text', async () => {
   const blobs = new InMemoryBlobStorage()

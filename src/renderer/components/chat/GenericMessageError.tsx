@@ -1,3 +1,4 @@
+import { selectIsSignedIn } from '@chatbox/react/stores'
 import { ActionIcon, Button, Flex, Loader, Text } from '@mantine/core'
 import { Link } from '@mui/material'
 import { TestId } from '@shared/automation/testids'
@@ -259,7 +260,7 @@ export function GenericMessageError(props: {
   const customProviderName = useSettingsStore(
     (state) => state.customProviders?.find((provider) => provider.id === providerId)?.name
   )
-  const isLoggedIn = useAuthInfoStore((state) => !!state.accessToken && !!state.refreshToken)
+  const isLoggedIn = useAuthInfoStore(selectIsSignedIn)
   const isConfiguredApiError =
     (presentation.kind === 'api' || presentation.kind === 'network') &&
     !!providerId &&

@@ -1,11 +1,12 @@
-import { storageRowFixture } from '../ports/testing/session-row-fixtures'
 import { afterEach, describe, expect, it } from 'vitest'
 import { readRowContextSource } from '../application/session/row-context'
 import type { SessionRowSnapshot } from '../ports/session-row-store'
+import { storageRowFixture } from '../ports/testing/session-row-fixtures'
 import type { Session } from '../types/session'
 import { type NodeSessionRowSqlDatabase, openNodeSessionRowDatabase } from './node-sqlite.test-support'
 import { contextSnapshot as contextFactsSnapshot } from './session-context-read.test-support'
-import { type SessionRowSqlBindValue, SqlSessionRowStore } from './session-row-sql'
+import { SqlSessionRowStore } from './session-row-sql'
+import type { SessionRowSqlBindValue } from './session-row-sql-encoding'
 
 const databases: NodeSessionRowSqlDatabase[] = []
 const encoder = new TextEncoder()

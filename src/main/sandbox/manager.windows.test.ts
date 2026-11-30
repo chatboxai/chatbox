@@ -28,7 +28,6 @@ import {
   checkAvailability,
   editFile,
   execCode,
-  findFiles,
   getStatus,
   initSandbox,
   listDir,
@@ -360,10 +359,6 @@ console.log(JSON.stringify(payload))
     const listResult = await listDir(path.dirname(relativePath), sessionId)
     expect(listResult).toMatchObject({ success: true })
     expect(listResult.content).toContain('报告.txt')
-
-    const findResult = await findFiles('.', '*.txt', sessionId)
-    expect(findResult).toMatchObject({ success: true })
-    expect(findResult.content).toContain('报告.txt')
   })
 
   test('reads large files without corrupting the structured result', async () => {

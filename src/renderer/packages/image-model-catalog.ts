@@ -16,7 +16,6 @@ import {
 } from '@shared/types'
 import { queryOptions } from '@tanstack/react-query'
 import { getLogger } from '@/lib/utils'
-import type { RemoteModelInfo } from '@/packages/remote'
 import platform from '@/platform'
 import { queryClient } from '@/stores/queryClient'
 import { settingsStore } from '@/stores/settingsStore'
@@ -31,15 +30,6 @@ export interface AvailableImageModel {
   modelId: string
   nickname: string
   capabilities?: ImageModelCapabilities
-}
-
-export function remoteImageModelToOption(model: RemoteModelInfo): ImageModelOption {
-  return {
-    modelId: model.modelId,
-    displayName: model.modelName || model.modelId,
-    ...(model.description ? { description: model.description } : {}),
-    ...(model.points_per_image !== undefined ? { pointsPerImage: model.points_per_image } : {}),
-  }
 }
 
 export { manualImageModelToOption, mergeImageModels } from '@chatbox/core/application/image-generation'

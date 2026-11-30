@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_COMPACTION_THRESHOLD, OUTPUT_RESERVE_TOKENS } from '@chatbox/core/application/token-estimation/math'
 import { FALLBACK_CONTEXT_WINDOW_TOKENS } from '@shared/model-registry/context-window'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { resolveCompactionBudget } from './compaction-detector'
 
 /** Usable window when the reply limit is unknown: the reservation is capped at a quarter of the window. */
@@ -40,7 +40,7 @@ describe('compaction-detector', () => {
 
     it('returns the fallback-window threshold for unknown model', () => {
       const availableWindow = usableWindow(FALLBACK_CONTEXT_WINDOW_TOKENS)
-      const result = getCompactionThresholdTokens('unknown-model')
+      const result = resolveCompactionBudget('openai', 'unknown-model')?.thresholdTokens
       expect(result).toBe(Math.floor(availableWindow * DEFAULT_COMPACTION_THRESHOLD))
     })
 
@@ -57,10 +57,10 @@ describe('compaction-detector', () => {
     })
 
     it('reserves the reply limit instead of a fixed share of a small window', () => {
-      expect(getCompactionThresholdTokens('local-9b', undefined, 16_384, 2_048)).toBe(
+      expect(resolveCompactionBudget('ollama', 'local-9b', undefined, 16_384, 2_048)?.thresholdTokens).toBe(
         Math.floor((16_384 - 2_048) * DEFAULT_COMPACTION_THRESHOLD)
       )
-      expect(getCompactionThresholdTokens('local-9b', undefined, 16_384)).toBe(
+      expect(resolveCompactionBudget('ollama', 'local-9b', undefined, 16_384)?.thresholdTokens).toBe(
         Math.floor((16_384 - 4_096) * DEFAULT_COMPACTION_THRESHOLD)
       )
     })

@@ -1,12 +1,12 @@
 import type { BlobStoragePort, Message } from '@chatbox/core'
+import { textToBase64 } from '../utils/base64'
 import {
   MAX_WORKSPACE_BYTES,
   MAX_WORKSPACE_FILES,
   sessionDirectoryName,
-  textToBase64,
   validateWorkspaceFiles,
-  workspaceSegment,
   type WorkspaceFiles,
+  workspaceSegment,
 } from './workspace-path'
 
 export class WorkspaceAttachmentCapacityError extends Error {

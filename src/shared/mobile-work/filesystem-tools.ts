@@ -1,9 +1,10 @@
 import { fitTextHead, getToolOutputBudget } from '@chatbox/core/generation/tool-output-budget'
-import { tool, type ToolSet } from 'ai'
+import { type ToolSet, tool } from 'ai'
 import { z } from 'zod'
+import { textToBase64 } from '../utils/base64'
 import { throwIfWorkAborted } from './abort'
+import { workspacePath } from './workspace-path'
 import type { LocalWorkspacePort } from './workspace-port'
-import { textToBase64, workspacePath } from './workspace-path'
 
 const directory = (path: string) => (path === '.' || path === '' ? '' : `${workspacePath(path.replace(/\/$/, ''))}/`)
 const listInput = z.object({ path: z.string().max(240).default('.') }).strict()

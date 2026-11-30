@@ -19,7 +19,7 @@ vi.mock('@tanstack/react-router', () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a>,
   useNavigate: () => vi.fn(),
 }))
-vi.mock('@/stores/session', () => ({ createEmptyWithModel: vi.fn() }))
+vi.mock('@/stores/session/crud', () => ({ createEmptyWithModel: vi.fn() }))
 vi.mock('@/packages/local-models/use-local-services', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/packages/local-models/use-local-services')>()),
   useLocalServiceStatuses: () => localStatuses.current,
@@ -28,9 +28,9 @@ vi.mock('@/packages/local-models/use-local-services', async (importOriginal) => 
 }))
 
 import { ON_DEVICE_EMBEDDING_MODEL_STRING } from '@shared/on-device-embedding'
+import { TooltipProvider } from '@/components/ui/tooltip'
 import { LOCAL_SERVICES } from '@/packages/local-models/services'
 import type { ServiceStatus } from '@/packages/local-models/use-local-services'
-import { TooltipProvider } from '@/components/ui/tooltip'
 import { settingsStore } from '@/stores/settingsStore'
 import { RouteComponent } from './local-models'
 

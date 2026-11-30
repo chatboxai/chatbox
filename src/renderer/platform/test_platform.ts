@@ -70,11 +70,6 @@ export class InMemoryStorage implements Storage {
 class TestExporter implements Exporter {
   private exports: Map<string, any> = new Map()
 
-  async exportBlob(filename: string, blob: Blob, encoding?: 'utf8' | 'ascii' | 'utf16'): Promise<void> {
-    const text = await blob.text()
-    this.exports.set(filename, text)
-  }
-
   async exportTextFile(filename: string, content: string): Promise<void> {
     this.exports.set(filename, content)
   }
@@ -224,10 +219,6 @@ export default class TestPlatform implements Platform {
 
   public async isWindowFocused(): Promise<boolean> {
     return true
-  }
-
-  public onUpdateDownloaded(callback: () => void): () => void {
-    return () => {}
   }
 
   public async openLink(url: string): Promise<void> {

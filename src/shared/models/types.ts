@@ -1,14 +1,13 @@
 import type { JSONValue, ModelMessage, PrepareStepFunction, TextStreamPart, ToolSet } from 'ai'
-import {
-  type MessageContentParts,
-  type MessageStatus,
-  type ProviderModelInfo,
-  type ProviderOptions,
-  ProviderOptionsSchema,
-  type StreamTextResult,
-  type ToolUseScope,
-} from 'src/shared/types'
-import { z } from 'zod'
+import type {
+  MessageContentParts,
+  MessageStatus,
+  ProviderModelInfo,
+  ProviderOptions,
+  StreamTextResult,
+  ToolUseScope,
+} from '../types'
+import type { TranscribeOptions } from './transcription'
 
 export interface ModelInterface {
   name: string
@@ -68,15 +67,6 @@ export interface ResolvedChatRequest {
   tools: ToolSet
   stream: boolean
 }
-
-export const CallChatCompletionOptionsSchema = z.object({
-  sessionId: z.string().optional(),
-  agentMode: z.boolean().optional(),
-  signal: z.instanceof(AbortSignal).optional(),
-  onResultChange: z.custom<OnResultChange>().optional(),
-  tools: z.custom<ToolSet>().optional(),
-  providerOptions: ProviderOptionsSchema.optional(),
-})
 
 export interface CallChatCompletionOptions<Tools extends ToolSet = ToolSet> {
   sessionId?: string

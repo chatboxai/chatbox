@@ -2,7 +2,7 @@ import { afterEach, it } from 'vitest'
 import { type NodeSessionRowSqlDatabase, openNodeSessionRowDatabase } from '../../persistence/node-sqlite.test-support'
 import { SqlSessionRowStore } from '../../persistence/session-row-sql'
 import { runContextWindowBenchmark } from '../../ports/testing/session-context-window-bench'
-import { InMemorySessionRowStore } from '../../testing/InMemorySessionRowStore'
+import { InMemorySessionRowStore } from '../../persistence/memory-session-row-store'
 
 /** Opt-in: `CONTEXT_WINDOW_BENCH=/path/out.jsonl vitest run <this file>`. */
 const output = process.env.CONTEXT_WINDOW_BENCH

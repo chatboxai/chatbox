@@ -1,16 +1,12 @@
-import { deriveMessageFacts } from '@chatbox/core/session/session-tree'
-import { loadTreeLinks } from './session-row-idb-links'
-import { MESSAGE_TREE, encodeTreeMetadata, readTreeMessage, type TreeMetadata } from './session-row-idb-tree'
-import { v4 as uuid } from 'uuid'
 import {
-  readBranchMessagesPage,
-  validateBranchMessagesRequest,
-  readTranscriptPage,
-  transcriptThread,
   assertTranscriptRevision,
-  validateTranscriptRequest,
-  type TranscriptMessageMetadata,
+  readBranchMessagesPage,
+  readTranscriptPage,
   type SessionTranscriptReader,
+  type TranscriptMessageMetadata,
+  transcriptThread,
+  validateBranchMessagesRequest,
+  validateTranscriptRequest,
 } from '@chatbox/core/persistence'
 import type {
   SessionBranchMessagesRequest,
@@ -23,28 +19,18 @@ import type {
 } from '@chatbox/core/ports'
 import { SessionRowConflictError } from '@chatbox/core/ports'
 import type { MessageRow, ThreadRow } from '@chatbox/core/session/session-tree'
+import { loadTreeLinks } from './session-row-idb-links'
 import { readStoredMessage, type StoredMessageRow } from './session-row-idb-messages'
 import {
+  isRevisionHeadRow,
   REVISION_HEAD_THREAD_ID,
+  type RevisionHeadRow,
   ROW_STORES,
   SESSION_ROW_MESSAGE_STORE,
   SESSION_ROW_THREAD_STORE,
   THREAD_ORDER_INDEX,
-  isRevisionHeadRow,
-  type RevisionHeadRow,
 } from './session-row-idb-records'
-
-export function putTranscriptMessage(tx: IDBTransaction, row: StoredMessageRow, payloadBytes?: number): void {
-  const { message, ...metadata } = row
-  tx.objectStore(MESSAGE_TREE).put(
-    encodeTreeMetadata({
-      ...metadata,
-      facts: metadata.facts ?? deriveMessageFacts(message),
-      tokenPayloadId: uuid(),
-      payloadBytes: payloadBytes ?? new TextEncoder().encode(JSON.stringify(message)).length,
-    })
-  )
-}
+import { MESSAGE_TREE, readTreeMessage, type TreeMetadata } from './session-row-idb-tree'
 
 export function requestValue<T>(request: IDBRequest): Promise<T> {
   return new Promise((resolve, reject) => {

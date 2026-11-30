@@ -35,6 +35,7 @@ import {
 } from '../types'
 import type { ModelDependencies } from '../types/adapters'
 import { getReasoningControlCapabilities, stripReasoningProviderOptions } from '../utils/reasoning-control'
+import { setErrorScopeTags } from '../utils/sentry_policy'
 import { withCacheReadUsage } from './cache-read-usage'
 import { normalizeCompletedResponse } from './completed-response-normalizer'
 import {
@@ -331,12 +332,7 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
         const providerId = this.options.model.providerId
         const providerTag = providerId?.startsWith('custom-provider-') ? 'custom' : providerId || 'unknown'
         this.dependencies.sentry.withScope((scope) => {
-          scope.setTag('component', 'ai-provider')
-          scope.setTag('operation', 'chat_completion')
-          scope.setTag('error_domain', 'ai-provider')
-          scope.setTag('error_operation', 'chat_completion')
-          scope.setTag('error_priority', 'high')
-          scope.setTag('error_handled', 'true')
+          setErrorScopeTags(scope, { domain: 'ai-provider', operation: 'chat_completion', priority: 'high' })
           scope.setTag('provider_name', providerTag)
           scope.setExtra('messageCount', messages.length)
           this.dependencies.sentry.captureException(e)

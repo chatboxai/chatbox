@@ -2,12 +2,12 @@ import { buildCompactionHandoff, buildContext, selectContextMessages } from '@sh
 import { sandboxAttachmentIdentity, sandboxAttachmentRelPath } from '@shared/sandbox/attachment-path'
 import { uploadedFilePath, uploadedFileToolHint } from '@shared/uploaded-file-tools'
 import { describe, expect, test, vi } from 'vitest'
+import { InMemorySessionRecordStore } from '../../persistence/memory-session-record-store'
+import { InMemorySessionRowStore } from '../../persistence/memory-session-row-store'
 import type { LoggerPort, SessionHeaderRead } from '../../ports'
 import type { SessionContextSource } from '../../ports/session-context-source'
 import { decodeSessionTree } from '../../session/session-tree/decode'
 import { verifySessionTreeRoundTrip } from '../../session/session-tree/verify'
-import { InMemorySessionRecordStore } from '../../testing/InMemorySessionRecordStore'
-import { InMemorySessionRowStore } from '../../testing/InMemorySessionRowStore'
 import type { Message, MessageFile, Session, SessionSettings, Settings } from '../../types'
 import { convertLegacyTreeToRowFormat } from '../session/compatibility/row-format'
 import { RowBackedSessionRepository } from '../session/RowBackedSessionRepository'
@@ -20,6 +20,7 @@ import {
   type CompactionSummaryPort,
   getRequestOverheadBeyond,
 } from './CompactionService'
+import { CompactionProgress } from './compaction-progress'
 
 /** A 16K window: 4K reply reservation, 12K usable, compaction above 9.2K. */
 const budget = getCompactionBudget(16_384)!
@@ -35,6 +36,7 @@ function createHarness(
     beforeUpdate?: (session: Session) => Session
     logger?: LoggerPort
     messages?: Message[]
+    progress?: CompactionProgress
     maxContextMessageCount?: number
     sessionSettings?: SessionSettings
   } = {}
@@ -99,6 +101,7 @@ function createHarness(
   })
   let summarySequence = 0
   const service = new CompactionService({
+    progress: options.progress,
     sessions: {
       getSessionHeader: getSession,
       async getSessionContextSource(request) {
@@ -1030,4 +1033,24 @@ describe('history too long for one summary request', () => {
     expect(harness.generate).toHaveBeenCalledOnce()
     expect(harness.session.compactionPoints).toBeUndefined()
   })
+})
+
+test('notifies progress subscribers when compaction starts and finishes', async () => {
+  const harness = createHarness()
+  const states: boolean[] = []
+  const unsubscribe = harness.service.subscribeProgress(() => states.push(harness.service.isInProgress('session-1')))
+  await harness.service.run('session-1', { kind: 'manual' })
+  expect(states).toEqual([true, false])
+  unsubscribe()
+  await harness.service.run('session-1', { kind: 'manual' })
+  expect(states).toEqual([true, false])
+})
+
+test('records progress in a host-provided progress instance', async () => {
+  const progress = new CompactionProgress()
+  const harness = createHarness({ progress })
+  const seen: boolean[] = []
+  progress.subscribe(() => seen.push(progress.has('session-1')))
+  await harness.service.run('session-1', { kind: 'manual' })
+  expect(seen).toEqual([true, false])
 })

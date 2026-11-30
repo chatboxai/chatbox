@@ -164,7 +164,6 @@ export interface Platform extends Storage {
    * This is a product-level visibility/focus signal, not a strict DOM document focus guarantee.
    */
   isWindowFocused(): Promise<boolean>
-  onUpdateDownloaded(callback: () => void): () => void
   onUpdaterChecking?(callback: () => void): () => void
   onUpdaterAvailable?(callback: (data: { version: string }) => void): () => void
   onUpdaterNotAvailable?(callback: () => void): () => void
@@ -248,8 +247,6 @@ export interface Platform extends Storage {
   // Cancel MinerU parsing task (Desktop only)
   cancelMineruParse?(filePath: string): Promise<{ success: boolean; error?: string }>
 
-  // parseUrl(url: string): Promise<{ key: string, title: string }>
-
   isFullscreen(): Promise<boolean>
   setFullscreen(enabled: boolean): Promise<void>
   installUpdate(): Promise<void>
@@ -301,7 +298,6 @@ export interface Platform extends Storage {
     include?: string
     sessionId?: string
   }): Promise<SandboxOperationResult>
-  sandboxFind?(params: { dirPath: string; pattern?: string; sessionId?: string }): Promise<SandboxOperationResult>
   sandboxKill?(params?: { sessionId?: string; toolCallId?: string }): Promise<{ killed: boolean }>
   sandboxReset?(params?: { sessionId?: string }): Promise<{ success: boolean; error?: string }>
   sandboxStatus?(params?: {
@@ -394,7 +390,6 @@ export interface StreamingExportResult {
 }
 
 export interface Exporter {
-  exportBlob: (filename: string, blob: Blob, encoding?: 'utf8' | 'ascii' | 'utf16') => Promise<void>
   exportTextFile: (filename: string, content: string) => Promise<void>
   exportImageFile: (basename: string, base64: string) => Promise<void>
   exportByUrl: (filename: string, url: string) => Promise<void>

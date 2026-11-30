@@ -10,6 +10,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactElement } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 import i18n from '@/i18n'
+import { chatboxAccountQueryKeys } from '@/packages/chatbox-account-queries'
 import { settingsStore } from '@/stores/settingsStore'
 import { act, fireEvent, render as renderWithProviders, screen, waitFor } from '@/test-utils'
 import MessageErrTips from './MessageErrTips'
@@ -45,6 +46,7 @@ vi.mock('@/platform', () => ({
     type: 'desktop',
     isDesktopLike: true,
     openLink: platformMocks.openLink,
+    setStoreValue: vi.fn(async () => undefined),
   },
 }))
 
@@ -502,9 +504,13 @@ test('refreshes persisted quota and shares a fresh query across error cards', as
 
 test('refetches quota when an error is shown after the cache becomes stale', async () => {
   settingsStore.setState({ licenseKey: 'license-a', licenseDetail: availableLicenseDetail })
-  queryClient.setQueryData(['chatbox-ai-error-quota', 'license-a'], availableLicenseDetail, {
-    updatedAt: Date.now() - 61000,
-  })
+  queryClient.setQueryData(
+    chatboxAccountQueryKeys.licenseDetail('license-a'),
+    { data: availableLicenseDetail },
+    {
+      updatedAt: Date.now() - 61000,
+    }
+  )
   remoteMocks.getLicenseDetailRealtime.mockResolvedValue({ data: proPlusLicenseDetail })
   renderCustomError()
   await waitFor(() => expect(remoteMocks.getLicenseDetailRealtime).toHaveBeenCalledOnce())
@@ -526,7 +532,7 @@ test('hides quota on logout and does not reuse it for another license', async ()
     expect(remoteMocks.getLicenseDetailRealtime).toHaveBeenLastCalledWith({ licenseKey: 'license-b' })
   )
   await waitFor(() =>
-    expect(queryClient.getQueryState(['chatbox-ai-error-quota', 'license-b'])?.status).toBe('success')
+    expect(queryClient.getQueryState(chatboxAccountQueryKeys.licenseDetail('license-b'))?.status).toBe('success')
   )
   expect(screen.queryByText(/Switch to a model under/)).toBeNull()
 })
@@ -615,7 +621,7 @@ test('does not advertise quota when the server rejects the license', async () =>
   })
   renderCustomError()
   await waitFor(() =>
-    expect(queryClient.getQueryState(['chatbox-ai-error-quota', 'license-a'])?.status).toBe('success')
+    expect(queryClient.getQueryState(chatboxAccountQueryKeys.licenseDetail('license-a'))?.status).toBe('success')
   )
   expect(screen.queryByText(/Switch to a model under/)).toBeNull()
 })
@@ -669,11 +675,19 @@ test.each([
 
 test('hides cached quota if a refresh fails', async () => {
   settingsStore.setState({ licenseKey: 'license-a' })
-  queryClient.setQueryData(['chatbox-ai-error-quota', 'license-a'], availableLicenseDetail, {
-    updatedAt: Date.now() - 61000,
-  })
+  queryClient.setQueryData(
+    chatboxAccountQueryKeys.licenseDetail('license-a'),
+    { data: availableLicenseDetail },
+    {
+      updatedAt: Date.now() - 61000,
+    }
+  )
   remoteMocks.getLicenseDetailRealtime.mockRejectedValue(new Error('offline'))
   renderCustomError()
-  await waitFor(() => expect(queryClient.getQueryState(['chatbox-ai-error-quota', 'license-a'])?.status).toBe('error'))
+  await waitFor(
+    () => expect(queryClient.getQueryState(chatboxAccountQueryKeys.licenseDetail('license-a'))?.status).toBe('error'),
+    { timeout: 5_000 }
+  )
+  expect(remoteMocks.getLicenseDetailRealtime).toHaveBeenCalledTimes(2)
   await waitFor(() => expect(screen.queryByText(/Switch to a model under/)).toBeNull())
 })

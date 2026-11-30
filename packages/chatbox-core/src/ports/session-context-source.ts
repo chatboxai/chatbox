@@ -1,7 +1,7 @@
 import type { SessionResourceLibraryView } from '../session/resource-library'
 import type { MessageRow, ThreadRow } from '../session/session-tree/types'
 import type { CompactionPoint, Message } from '../types/session'
-import type { SessionHeader } from './session-read-model'
+import type { SessionHeader } from '../types/session'
 import type { SessionRowCommit } from './session-row-store'
 import type { SessionTextTokenRead } from './session-text-tokens'
 

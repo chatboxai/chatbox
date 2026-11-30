@@ -1,3 +1,4 @@
+import { bytesToBase64 } from '../../utils/base64'
 export interface EncodedFile {
   base64: string
 }
@@ -14,14 +15,6 @@ export function workspacePath(value: unknown): string {
   if (parts.some((part) => part === '' || part === '.' || part === '..'))
     throw new Error('Path must stay inside the workspace')
   return value
-}
-
-export function encodeBase64(bytes: Uint8Array): string {
-  let binary = ''
-  for (let offset = 0; offset < bytes.length; offset += 8192) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192))
-  }
-  return btoa(binary)
 }
 
 export function decodeBase64(value: unknown): Uint8Array {
@@ -104,7 +97,7 @@ export class WorkerFiles {
 
   serialize(): { files: Record<string, EncodedFile>; deleted: string[] } {
     return {
-      files: Object.fromEntries([...this.changed].map((path) => [path, { base64: encodeBase64(this.read(path)) }])),
+      files: Object.fromEntries([...this.changed].map((path) => [path, { base64: bytesToBase64(this.read(path)) }])),
       deleted: [...this.deleted],
     }
   }

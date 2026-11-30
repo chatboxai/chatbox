@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildChatboxAIGroupViews } from '@/components/ModelSelectorV2/chatboxCatalog'
 import {
-  checkLoginStatus,
   getChatboxAIModelList,
   getModelManifest,
   getUserProfile,
@@ -9,7 +8,6 @@ import {
   listLicensesByUser,
   loginOrSignupWithEmailCode,
   refreshAccessToken,
-  requestLoginTicketId,
   sendEmailLoginCode,
   uploadAndCreateUserFile,
   uploadAndParseUserFile,
@@ -57,7 +55,7 @@ const image = {
 }
 
 function respond(data: unknown) {
-  afetch.mockResolvedValue({ json: async () => ({ success: true, data }) })
+  afetch.mockResolvedValue({ ok: true, headers: new Headers(), json: async () => ({ success: true, data }) })
 }
 
 describe('remote model catalog compatibility', () => {
@@ -128,7 +126,11 @@ describe('remote model catalog compatibility', () => {
 
 describe('account API origin', () => {
   beforeEach(() => {
-    afetch.mockReset().mockResolvedValue({ json: async () => ({ data: {} }), headers: { get: () => 'token' } })
+    afetch.mockReset().mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: { access_token: 'access', refresh_token: 'refresh' } }),
+      headers: { get: () => 'token' },
+    })
   })
 
   it('passes the email-code abort signal to the request', async () => {
@@ -138,14 +140,12 @@ describe('account API origin', () => {
   })
 
   it.each([
-    ['/api/auth/request_login_ticket', () => requestLoginTicketId()],
     ['/api/auth/send_email_login_code', () => sendEmailLoginCode({ email: 'user@example.test' })],
     [
       '/api/auth/login_or_signup_with_email_code',
       () => loginOrSignupWithEmailCode({ email: 'user@example.test', code: '1' }),
     ],
     ['/api/auth/web_auth_token/generate', () => getWebAuthToken()],
-    ['/api/auth/login_status', () => checkLoginStatus('ticket')],
     ['/api/auth/token_refresh', () => refreshAccessToken({ refreshToken: 'refresh' })],
     ['/api/user/profile', () => getUserProfile()],
     ['/api/license/list_by_user', () => listLicensesByUser()],
@@ -201,5 +201,60 @@ describe('cloud file parsing transport', () => {
     )
     expect(key).toBe('parseFile-report.doc_fixture.msword.txt')
     expect(setBlob).toHaveBeenCalledWith(key, 'Parsed text')
+  })
+})
+
+describe('refreshAccessToken', () => {
+  beforeEach(() => afetch.mockReset())
+
+  function refreshResponse(accessToken: string, refreshToken: string) {
+    const headers = new Headers({ 'x-chatbox-access-token': accessToken, 'x-chatbox-refresh-token': refreshToken })
+    return { ok: true, headers, json: async () => ({ data: { result: 'ok' } }) }
+  }
+
+  it('shares one in-flight refresh per refresh token', async () => {
+    let resolve: (value: unknown) => void = () => undefined
+    afetch.mockReturnValueOnce(
+      new Promise((done) => {
+        resolve = done
+      })
+    )
+
+    const first = refreshAccessToken({ refreshToken: 'refresh-a' })
+    const second = refreshAccessToken({ refreshToken: 'refresh-a' })
+    resolve(refreshResponse('access-b', 'refresh-b'))
+
+    await expect(Promise.all([first, second])).resolves.toEqual([
+      { accessToken: 'access-b', refreshToken: 'refresh-b' },
+      { accessToken: 'access-b', refreshToken: 'refresh-b' },
+    ])
+    expect(afetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('starts a new refresh once the previous one settled', async () => {
+    afetch
+      .mockResolvedValueOnce(refreshResponse('access-b', 'refresh-b'))
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockResolvedValueOnce(refreshResponse('access-c', 'refresh-c'))
+
+    await refreshAccessToken({ refreshToken: 'refresh-a' })
+    await expect(refreshAccessToken({ refreshToken: 'refresh-a' })).rejects.toThrow('network down')
+    await expect(refreshAccessToken({ refreshToken: 'refresh-a' })).resolves.toEqual({
+      accessToken: 'access-c',
+      refreshToken: 'refresh-c',
+    })
+    expect(afetch).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('account requests', () => {
+  beforeEach(() => afetch.mockReset())
+
+  it('keeps the transport error, so callers can classify Chatbox API failures', async () => {
+    const transportError = new Error('invalid_code')
+    afetch.mockRejectedValueOnce(transportError)
+
+    await expect(loginOrSignupWithEmailCode({ email: 'user@example.test', code: '1' })).rejects.toBe(transportError)
+    expect(afetch.mock.calls[0][2]).toEqual({ parseChatboxRemoteError: true, retry: 1 })
   })
 })

@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from 'vitest'
 import type { SessionContextRequest } from '../../ports/session-context-source'
-import { InMemorySessionRowStore } from '../../testing/InMemorySessionRowStore'
+import { InMemorySessionRowStore } from '../../persistence/memory-session-row-store'
 import { createRowTokenPlan, readRowContextSource } from './row-context'
 import { comparableContextSource, contextTree, fullWalkStore, seededRandom } from './row-context-path.test-support'
 import { readRowPromptCacheDecision } from './row-prompt-cache'

@@ -18,8 +18,6 @@ vi.mock('@capacitor-community/sqlite', () => ({
     return { closeConnection: native.closeConnection, createConnection: native.createConnection }
   }),
 }))
-vi.mock('.', () => ({ default: { isDesktopLike: false, type: 'mobile' } }))
-vi.mock('@/storage', () => ({ StorageKey: {} }))
 vi.mock('@/utils/sentry', () => ({ reportError: vi.fn() }))
 
 function deferred() {
@@ -105,7 +103,9 @@ describe('mobile KV connection ownership', () => {
     const { MobileSQLiteStorage, getOldVersionStorages } = await import('./storages')
     const platform = new MobileSQLiteStorage()
     await platform.setStoreValue('configVersion', 13)
-    const migrationStorage = getOldVersionStorages().find((storage) => storage.getStorageType() === 'MOBILE_SQLITE')
+    const migrationStorage = getOldVersionStorages({ isDesktopLike: false, type: 'mobile' }).find(
+      (storage) => storage.getStorageType() === 'MOBILE_SQLITE'
+    )
     if (!migrationStorage) throw new Error('Missing mobile migration storage')
 
     const [keys, configVersion] = await Promise.all([
@@ -124,7 +124,9 @@ describe('mobile KV connection ownership', () => {
     const { MobileSQLiteStorage, getOldVersionStorages } = await import('./storages')
     const platform = new MobileSQLiteStorage()
     await platform.getAllStoreKeys()
-    const migrationStorage = getOldVersionStorages().find((storage) => storage.getStorageType() === 'MOBILE_SQLITE')
+    const migrationStorage = getOldVersionStorages({ isDesktopLike: false, type: 'mobile' }).find(
+      (storage) => storage.getStorageType() === 'MOBILE_SQLITE'
+    )
     if (!migrationStorage) throw new Error('Missing mobile migration storage')
     const entered = deferred()
     const writing = deferred()

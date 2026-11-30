@@ -5,10 +5,8 @@ import {
   type ToolOutputBudget,
 } from '@chatbox/core/generation/tool-output-budget'
 import {
-  BUILT_IN_BROWSER_LOAD_FAILED,
   BUILT_IN_BROWSER_MAX_TABS,
   BUILT_IN_BROWSER_MAX_UPLOAD_FILES,
-  BUILT_IN_BROWSER_PAGE_CRASHED,
   BUILT_IN_BROWSER_TOOL_NAME,
   type BuiltInBrowserCommand,
   type BuiltInBrowserDownload,
@@ -23,13 +21,9 @@ import { TASK_SANDBOX_EXTRA_WRITE_PATHS } from '@shared/task-sandbox'
 import { VIEW_IMAGE_MAX_NORMALIZED_LENGTH } from '@shared/tools/view-image-batch'
 import type { AppActionApprovalDetails } from '@shared/types'
 import { formatFileSize } from '@shared/utils'
-import { validatedToolSchema } from '@shared/validated-tool-schema'
+import { validatedToolSchema } from '@chatbox/core/mcp/schema'
 import type { ToolSet } from 'ai'
-import {
-  trackAgentModeFullAccessBypass,
-  trackBuiltInBrowserPageOpen,
-  trackBuiltInBrowserPageResult,
-} from '@/analytics/agent-mode'
+import { trackAgentModeFullAccessBypass } from '@/analytics/agent-mode'
 import { requestAppActionApproval } from '@/packages/app-action-approval'
 import type { BuiltInBrowser } from '@/platform/interfaces'
 import { BUILT_IN_BROWSER_SKILL_NAME } from './built-in-browser-skill'
@@ -189,26 +183,6 @@ async function fileScopeOf(
     ...(isWindowsRenderer() ? [] : TASK_SANDBOX_EXTRA_WRITE_PATHS),
   ]
   return { workingDirectory, roots }
-}
-
-/** Pages on this computer: local files and loopback servers, including a bare host such as `localhost:3000`. */
-function isLocalPageUrl(raw: string): boolean {
-  const value = raw.trim()
-  // Same scheme detection as the main process: `localhost:3000` is a host and port, not a scheme.
-  const hasScheme = /^[a-z][a-z\d+.-]*:/i.test(value) && !/^[^/:]+:\d+(\/|$)/.test(value)
-  try {
-    const url = new URL(hasScheme ? value : `http://${value}`)
-    if (url.protocol === 'file:') return true
-    return /^https?:$/.test(url.protocol) && /^(localhost|127\.\d+\.\d+\.\d+|0\.0\.0\.0|\[::1\])$/i.test(url.hostname)
-  } catch {
-    return false
-  }
-}
-
-/** The main-frame load of the page failed or its renderer crashed; other errors leave the page undecided. */
-function isPageFailure(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error)
-  return message.includes(BUILT_IN_BROWSER_LOAD_FAILED) || message.includes(BUILT_IN_BROWSER_PAGE_CRASHED)
 }
 
 function siteOf(url: string): string {
@@ -478,24 +452,10 @@ async function uploadFiles(
  */
 export function getBuiltInBrowserToolSet(
   builtInBrowser: BuiltInBrowser | undefined,
-  options: { sessionId: string; hasParseLink: boolean; imageResults?: ImageToolResults; fileAccess?: BrowserFileAccess }
+  options: { hasParseLink: boolean; imageResults?: ImageToolResults; fileAccess?: BrowserFileAccess }
 ): { tools: ToolSet } | null {
   if (!builtInBrowser) return null
-  const { sessionId, imageResults, fileAccess } = options
-  /** Runs a command that opens `url`, reporting the opening and how a local page ends. */
-  const openPage = async <T>(url: string | undefined, open: () => Promise<T>): Promise<T> => {
-    if (!url) return open()
-    trackBuiltInBrowserPageOpen(sessionId)
-    const local = isLocalPageUrl(url)
-    try {
-      const result = await open()
-      if (local) trackBuiltInBrowserPageResult(sessionId, 'success')
-      return result
-    } catch (error) {
-      if (local && isPageFailure(error)) trackBuiltInBrowserPageResult(sessionId, 'failed')
-      throw error
-    }
-  }
+  const { imageResults, fileAccess } = options
   const commands: BuiltInBrowserCommand[] = imageResults
     ? ['read', 'snapshot', 'run', 'upload', 'screenshot']
     : ['read', 'snapshot', 'run', 'upload']
@@ -582,15 +542,16 @@ export function getBuiltInBrowserToolSet(
       }
       const budget = getToolOutputBudget(toolOptions)
       if (input.command === 'snapshot') {
-        return openPage(input.url, () => snapshotPage(builtInBrowser, input, budget, abortSignal))
+        return snapshotPage(builtInBrowser, input, budget, abortSignal)
       }
       if (input.command !== 'screenshot') {
-        return openPage(input.url, () => readPage(builtInBrowser, input, budget, abortSignal))
+        return readPage(builtInBrowser, input, budget, abortSignal)
       }
       if (!imageResults) return { error: 'Screenshots are not available for this model.' }
       imageResults.reserve(messages)
-      const page = await openPage(input.url, () =>
-        builtInBrowser.request({ kind: 'screenshot', url: input.url, ...tabTarget(input) }, { signal: abortSignal })
+      const page = await builtInBrowser.request(
+        { kind: 'screenshot', url: input.url, ...tabTarget(input) },
+        { signal: abortSignal }
       )
       const { screenshot } = page
       const dataUrl = `data:${screenshot.mediaType};base64,${screenshot.base64Data}`

@@ -42,7 +42,7 @@ import type {
   SessionContextSource,
 } from '../ports/session-context-source'
 import type { SessionMessagesSource } from '../ports/session-message-source'
-import type { SessionHeader } from '../ports/session-read-model'
+import type { SessionHeader } from '../types/session'
 import { type SessionMessagesRequest, SessionRowConflictError } from '../ports/session-row-store'
 import { contextPathFacts } from '../session/context-path-facts'
 import type { SessionResourceLibraryView } from '../session/resource-library'
@@ -334,13 +334,6 @@ export interface GenerationAnalyticsPort extends AnalyticsPort {
     fileCount: number
   ): void
   trackAgentModeSuggested(context: { hasFiles: boolean; fileCount: number }): void
-  /** A Work Mode reply was accepted; the host keeps one report per session. */
-  trackWorkModeRunStart(context: {
-    sessionId: string
-    provider?: ModelProvider
-    model?: string
-    fileCount: number
-  }): void
   trackPauseAction(options: {
     type: 'approval' | 'tool_limit'
     action: 'approve' | 'deny' | 'timeout' | 'continue' | 'stop' | 'disable_session' | 'disable_global'
@@ -779,14 +772,6 @@ export class GenerationService<TContext> {
       })
       if (!options?.appendToMessage) {
         infoParts.push(...prepared.infoParts)
-      }
-      if (agentModeSupported && agentModeValue === 'on') {
-        analytics.trackWorkModeRunStart({
-          sessionId,
-          provider: settings.provider,
-          model: settings.modelId,
-          fileCount: lastUserMessage?.files?.length ?? 0,
-        })
       }
 
       const chatOptions = { ...prepared.chatOptions }
@@ -1661,7 +1646,7 @@ export class GenerationService<TContext> {
         }))
 
         throwIfAborted(retryRuntime.abortController.signal)
-        const result = await executableTool.execute(part.args, {
+        const result = await executableTool.execute(call.args, {
           abortSignal: retryRuntime.abortController.signal,
           toolCallId,
           messages: await toolCallExecutionHistory(source.candidateMessages, retryMessage, toolCallId),

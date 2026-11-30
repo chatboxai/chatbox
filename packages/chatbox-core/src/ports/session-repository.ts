@@ -3,7 +3,7 @@ import type { SessionStructureOperation, SessionStructureResult } from './sessio
 import type { SessionRowCommit, SessionRowsDiff } from './session-row-store'
 import type { Message, SessionFolder, SessionMetaPage, SessionMetaRecord } from '../types/session'
 import type { Updater } from '../types'
-import type { SessionHeader } from './session-read-model'
+import type { SessionHeader } from '../types/session'
 
 export type SessionRepositoryOperation =
   | 'initialize'

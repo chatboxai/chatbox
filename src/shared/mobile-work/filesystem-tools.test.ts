@@ -1,8 +1,9 @@
-import { describe, expect, it, vi } from 'vitest'
 import { textTokenCounter } from '@chatbox/core/generation'
 import { attachToolOutputBudget, DEFAULT_TOOL_OUTPUT_BUDGET } from '@chatbox/core/generation/tool-output-budget'
+import { describe, expect, it, vi } from 'vitest'
+import { textToBase64 } from '../utils/base64'
 import { buildLocalFilesystemTools } from './filesystem-tools'
-import { textToBase64, type WorkspaceFiles } from './workspace-path'
+import type { WorkspaceFiles } from './workspace-path'
 
 function fixture() {
   const files: WorkspaceFiles = Object.fromEntries(

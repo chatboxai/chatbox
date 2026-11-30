@@ -13,7 +13,7 @@ import {
   withoutResourceLibrary,
 } from '../../ports/testing/session-resource-library-compat-contract'
 import { file, message } from '../../ports/testing/session-resource-library-contract'
-import { InMemorySessionRowStore } from '../../testing/InMemorySessionRowStore'
+import { InMemorySessionRowStore } from '../../persistence/memory-session-row-store'
 import { RowBackedSessionRepository } from './RowBackedSessionRepository'
 import { SessionRowWriteQueue } from './SessionRowWriteQueue'
 

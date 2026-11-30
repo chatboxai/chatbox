@@ -5,9 +5,8 @@ import type { MessageToolCallPart } from '@shared/types'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { useBlobMock, niceModalShowMock, platformMock, trackWorkArtifactActionMock } = vi.hoisted(() => ({
+const { useBlobMock, niceModalShowMock, platformMock } = vi.hoisted(() => ({
   useBlobMock: vi.fn(),
-  trackWorkArtifactActionMock: vi.fn(),
   niceModalShowMock: vi.fn(),
   platformMock: {
     sandboxReadFileBase64: vi.fn(),
@@ -34,15 +33,13 @@ vi.mock('@/components/common/ChatboxAIErrorMessage', () => ({
 
 vi.mock('@/hooks/useBlob', () => ({ useBlob: useBlobMock }))
 
-vi.mock('@/analytics/agent-mode', () => ({ trackWorkArtifactAction: trackWorkArtifactActionMock }))
-
 vi.mock('@ebay/nice-modal-react', () => ({
   default: { show: niceModalShowMock },
 }))
 
 vi.mock('@/platform', () => ({ default: platformMock }))
 
-vi.mock('@/stores/imageGenerationStore', () => ({
+vi.mock('@/stores/imageGenerationActions', () => ({
   useCurrentGeneratingId: () => null,
   useImageGenerationRecord: () => ({ data: undefined, isFetched: true }),
   useImageGenerationRecords: () => [],
@@ -142,7 +139,6 @@ describe('text file preview for create_download', () => {
         content: '# Hello\n\nWorld',
       })
     })
-    expect(trackWorkArtifactActionMock).not.toHaveBeenCalled()
   })
 
   it('shows an error when the file cannot be read', async () => {
@@ -190,16 +186,5 @@ describe('text file preview for create_download', () => {
         })
       )
     })
-    expect(trackWorkArtifactActionMock).toHaveBeenCalledWith('s1', 'preview', 'artifact_card')
-  })
-
-  it('reports saving an HTML file but not other files', () => {
-    renderDownload('/tmp/chatbox-sandbox/session-1/page.html')
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    cleanup()
-    renderDownload(SANDBOX_PATH)
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-
-    expect(trackWorkArtifactActionMock.mock.calls).toEqual([['s1', 'save_share', 'artifact_card']])
   })
 })

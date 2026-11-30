@@ -1,5 +1,6 @@
-import type { SentryAdapter } from '../utils/sentry_adapter'
 import type { OAuthCredentials } from '../oauth/types'
+import type { PlatformType } from '../platform'
+import type { SentryAdapter } from '../utils/sentry_adapter'
 
 /** Minimal cross-host shape used when a signal is only forwarded or inspected. */
 export interface AbortSignalLike {
@@ -36,12 +37,16 @@ export interface RequestAdapter {
   apiRequest(options: ApiRequestOptions): Promise<Response>
 }
 
+export interface ModelRemoteConfig {
+  setting_chatboxai_first?: boolean
+}
+
 export interface ModelDependencies {
   request: RequestAdapter
   storage: StorageAdapter
   sentry: SentryAdapter
-  getRemoteConfig(): any
+  getRemoteConfig(): ModelRemoteConfig | Promise<ModelRemoteConfig>
   oauth?: OAuthAdapter
   /** Current platform type, used for OAuth auth resolution */
-  platformType?: 'desktop' | 'web' | 'mobile'
+  platformType?: PlatformType
 }

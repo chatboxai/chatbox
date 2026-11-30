@@ -1,6 +1,4 @@
 import type { FileEditRequest, FileEditResult } from '@shared/file-edits'
-/** biome-ignore-all lint/suspicious/noExplicitAny: <any> */
-
 import type { SessionRowStorePort } from '@chatbox/core/ports'
 import type { AnalyticsEventParams } from '@shared/analytics'
 import type { ElectronIPC } from '@shared/electron-types'
@@ -154,7 +152,7 @@ export default class DesktopPlatform implements Platform {
     return key === 'configs' || key === 'settings' || key === 'configVersion'
   }
 
-  public async setStoreValue(key: string, value: any) {
+  public async setStoreValue(key: string, value: unknown) {
     // 为什么序列化成 JSON？
     // 因为 IndexedDB 作为底层驱动时，可以直接存储对象，但是如果对象中包含函数或引用，将会直接报错
     let valueJson: string
@@ -191,8 +189,8 @@ export default class DesktopPlatform implements Platform {
       return await store.removeItem(key)
     }
   }
-  public async getAllStoreValues(): Promise<{ [key: string]: any }> {
-    const ret: { [key: string]: any } = {}
+  public async getAllStoreValues(): Promise<{ [key: string]: unknown }> {
+    const ret: { [key: string]: unknown } = {}
     await store.iterate((json, key) => {
       const value = typeof json === 'string' ? JSON.parse(json) : null
       ret[key] = value
@@ -210,7 +208,7 @@ export default class DesktopPlatform implements Platform {
     const ipcKeys: string[] = await this.ipc.invoke('getAllStoreKeys')
     return [...keys, ...ipcKeys]
   }
-  public async setAllStoreValues(data: { [key: string]: any }): Promise<void> {
+  public async setAllStoreValues(data: { [key: string]: unknown }): Promise<void> {
     for (const [key, value] of Object.entries(data)) {
       await this.setStoreValue(key, value)
     }

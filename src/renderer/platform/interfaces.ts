@@ -1,7 +1,5 @@
 import type { FileEditRequest, FileEditResult } from '@shared/file-edits'
 
-/** biome-ignore-all lint/suspicious/noExplicitAny: <any> */
-
 import type { SystemSpeechStatus } from '@chatbox/core/domain/settings'
 import type { SessionRowStorePort } from '@chatbox/core/ports'
 import type { LocalMemoryScanResult } from '@shared/agent-persona/memory-import'
@@ -37,12 +35,12 @@ export interface Storage {
   /** Removes several keys at once; the batch is atomic where the backend supports transactions. */
   delStoreValues?(keys: string[]): Promise<void>
   getStorageType(): string
-  setStoreValue(key: string, value: any): Promise<void>
-  getStoreValue(key: string): Promise<any>
+  setStoreValue(key: string, value: unknown): Promise<void>
+  getStoreValue(key: string): Promise<unknown>
   delStoreValue(key: string): Promise<void>
-  getAllStoreValues(): Promise<{ [key: string]: any }>
+  getAllStoreValues(): Promise<{ [key: string]: unknown }>
   getAllStoreKeys(): Promise<string[]>
-  setAllStoreValues(data: { [key: string]: any }): Promise<void>
+  setAllStoreValues(data: { [key: string]: unknown }): Promise<void>
 }
 
 /** One tab of a conversation's built-in browser, as the side panel drives it. */

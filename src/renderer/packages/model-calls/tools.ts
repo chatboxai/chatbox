@@ -13,9 +13,7 @@ import { generateText } from '.'
  * @param result The model response result containing content parts
  * @returns The parsed search action object or null if none found
  */
-function extractSearchActionFromResult<T = any>(result: {
-  contentParts: Array<{ type: string; text?: string }>
-}): T | null {
+function extractSearchActionFromResult<T>(result: { contentParts: Array<{ type: string; text?: string }> }): T | null {
   const regex = /{(?:[^{}]|{(?:[^{}]|{[^{}]*})*})*}/g
   const textPart = result.contentParts.find((part) => part.type === 'text')
 

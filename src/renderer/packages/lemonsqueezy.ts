@@ -19,7 +19,7 @@ type ActivateResponse =
         activation_limit: number
         activation_usage: number
         created_at: string
-        expires_at: any
+        expires_at: string | null
       }
     }
 

@@ -40,7 +40,7 @@ export function getLogger(logId: string) {
   // logger.transports.console.format = '{h}:{i}:{s}.{ms} › [{logId}] › {text}'
   // return logger
   return {
-    log(level: string, ...args: any[]) {
+    log(level: string, ...args: unknown[]) {
       const store = getDefaultStore()
       const now = dayjs().format('HH:mm:ss.SSS')
       const message = args.map((arg) => serializeArg(arg)).join(' ')
@@ -51,16 +51,16 @@ export function getLogger(logId: string) {
           console.error('Failed to send log to main process', e)
         })
     },
-    info(...args: any[]) {
+    info(...args: unknown[]) {
       this.log('info', ...args)
     },
-    warn(...args: any[]) {
+    warn(...args: unknown[]) {
       this.log('warn', ...args)
     },
-    error(...args: any[]) {
+    error(...args: unknown[]) {
       this.log('error', ...args)
     },
-    debug(...args: any[]) {
+    debug(...args: unknown[]) {
       console.debug('debug', ...args)
     },
   }

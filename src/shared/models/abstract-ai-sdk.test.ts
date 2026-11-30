@@ -358,6 +358,32 @@ describe('AbstractAISDKModel chat finish reasons', () => {
   })
 })
 
+describe('AbstractAISDKModel unsupported image errors', () => {
+  it.each([
+    { source: 'value', chatboxAIFirst: true, code: 20013 },
+    { source: 'value', chatboxAIFirst: false, code: 20014 },
+    { source: 'promise', chatboxAIFirst: true, code: 20013 },
+    { source: 'promise', chatboxAIFirst: false, code: 20014 },
+  ])('uses remote config returned as a $source when chatboxAIFirst is $chatboxAIFirst', async (testCase) => {
+    const config = { setting_chatboxai_first: testCase.chatboxAIFirst }
+    const model = new TestModel(
+      { model: { modelId: 'test-model', type: 'chat' } },
+      {
+        ...createDependencies(),
+        getRemoteConfig: () => (testCase.source === 'promise' ? Promise.resolve(config) : config),
+      }
+    )
+    aiMocks.streamText.mockImplementationOnce(() => {
+      throw new ApiError('Invalid content type. image_url is only supported by certain models.')
+    })
+
+    const result = model.chat([], {})
+
+    await expect(result).rejects.toBeInstanceOf(ChatboxAIAPIError)
+    await expect(result).rejects.toMatchObject({ code: testCase.code })
+  })
+})
+
 describe('AbstractAISDKModel chatStream closure', () => {
   beforeEach(() => {
     vi.clearAllMocks()

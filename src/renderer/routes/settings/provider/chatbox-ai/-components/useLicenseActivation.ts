@@ -8,7 +8,7 @@ import { settingsStore } from '@/stores/settingsStore'
 
 interface Settings {
   licenseKey?: string
-  licenseInstances?: Record<string, any>
+  licenseInstances?: Record<string, string>
   memorizedManualLicenseKey?: string
   licenseActivationMethod?: 'login' | 'manual'
 }
@@ -39,8 +39,7 @@ export function useLicenseActivation({ settings, onActivationSuccess }: UseLicen
   // 兼容旧版本：如果没有 licenseActivationMethod 但有 licenseKey，也认为是 manual 模式
   const activated =
     autoValidated &&
-    ((settings as any).licenseActivationMethod === 'manual' ||
-      (!(settings as any).licenseActivationMethod && !!(settings as any).licenseKey))
+    (settings.licenseActivationMethod === 'manual' || (!settings.licenseActivationMethod && !!settings.licenseKey))
 
   const { data: licenseDetailResponse, error: queryError } = useQuery({
     ...licenseDetailQueryOptions(memorizedManualLicenseKey),
@@ -48,9 +47,12 @@ export function useLicenseActivation({ settings, onActivationSuccess }: UseLicen
   })
 
   const licenseDetail = licenseDetailResponse?.data
+  const queryErrorBody = queryError as
+    | (Error & { data?: { error?: LicenseDetailError }; error?: LicenseDetailError })
+    | null
   // 合并两种错误来源：1) API 返回 200 但带有 error 字段  2) API 返回 4xx/5xx 被 ofetch 抛出
   const licenseDetailError: LicenseDetailError | undefined =
-    licenseDetailResponse?.error || (queryError as any)?.data?.error || (queryError as any)?.error
+    licenseDetailResponse?.error || queryErrorBody?.data?.error || queryErrorBody?.error
 
   useRefreshChatboxAIModelsOnLicenseChange(memorizedManualLicenseKey, licenseDetailError ? undefined : licenseDetail)
 

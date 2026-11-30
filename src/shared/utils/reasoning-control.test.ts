@@ -73,6 +73,19 @@ describe('reasoning-control', () => {
     expect(normalizeOpenAIReasoningOptions(modelId, { reasoningEffort: 'none' })).toBeUndefined()
   })
 
+  it.each(['gpt-6-sol', 'gpt-6-luna', 'gpt-6.1-terra', 'openai/gpt-6-sol', 'gpt-6-luna-2026-09-22'])(
+    'allows disabling reasoning for supported GPT-6 variant %s',
+    (modelId) => {
+      const info = model(modelId, 'openai')
+      const provider = ModelProviderEnum.OpenAI
+      expect(getReasoningControlOptions(provider, info).map((option) => option.level)).toContain('off')
+      const options = getReasoningProviderOptions(provider, info, 'off')
+      expect(options?.openai?.reasoningEffort).toBe('none')
+      expect(normalizeOpenAIReasoningOptions(modelId, options?.openai)).toEqual(options?.openai)
+      expect(getReasoningControlLevel(provider, info, options)).toBe('off')
+    }
+  )
+
   it('disables Astra controls for an incompatible API style', () => {
     expect(getReasoningControlCapabilities('my-proxy', model('gpt-6-astra', 'anthropic'))).toEqual({
       supported: false,
@@ -81,20 +94,28 @@ describe('reasoning-control', () => {
     })
   })
 
-  it.each(['gpt-6', 'gpt-6-astra', 'gpt-6.1', 'gpt-6-mini', 'openai/gpt-6-astra', 'gpt-7', 'GPT-10.2-mini'])(
-    'offers effort controls for GPT generation model %s',
-    (modelId) => {
-      const info = model(modelId, 'openai-responses')
-      expect(getReasoningControlCapabilities(ModelProviderEnum.OpenAIResponses, info).supported).toBe(true)
-      expect(getReasoningControlCapabilities(ModelProviderEnum.OpenRouter, info).supported).toBe(true)
-      expect(
-        getReasoningProviderOptions(ModelProviderEnum.OpenAIResponses, info, 'medium')?.openai?.reasoningEffort
-      ).toBe('medium')
-      expect(
-        getReasoningControlOptions(ModelProviderEnum.OpenAIResponses, info).some((option) => option.level === 'off')
-      ).toBe(false)
-    }
-  )
+  it.each([
+    'gpt-6',
+    'gpt-6-astra',
+    'gpt-6.1',
+    'gpt-6-mini',
+    'gpt-6.1-sol',
+    'gpt-6.2-sol',
+    'gpt-6-sol-pro',
+    'openai/gpt-6-astra',
+    'gpt-7',
+    'GPT-10.2-mini',
+  ])('offers effort controls for GPT generation model %s', (modelId) => {
+    const info = model(modelId, 'openai-responses')
+    expect(getReasoningControlCapabilities(ModelProviderEnum.OpenAIResponses, info).supported).toBe(true)
+    expect(getReasoningControlCapabilities(ModelProviderEnum.OpenRouter, info).supported).toBe(true)
+    expect(
+      getReasoningProviderOptions(ModelProviderEnum.OpenAIResponses, info, 'medium')?.openai?.reasoningEffort
+    ).toBe('medium')
+    expect(
+      getReasoningControlOptions(ModelProviderEnum.OpenAIResponses, info).some((option) => option.level === 'off')
+    ).toBe(false)
+  })
 
   it.each(['gpt-4.1', 'gpt-4o', 'gpt-6-chat-latest', 'openai/gpt-6.1-chat', 'gpt-10-chat', 'gpt-6astra'])(
     'does not infer effort support for %s',

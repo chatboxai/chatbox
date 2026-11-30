@@ -151,9 +151,12 @@ const GPT_NON_REASONING_CHAT_MODELS = [/(?:^|\/)gpt-\d+[\w.-]*[.-]chat(?:[.-]|$)
 // o1-preview and o1-mini predate the reasoning_effort parameter — the API rejects it
 // for them entirely, so they must not get effort controls at all.
 const OPENAI_NO_EFFORT_PARAM_MODELS = [/(?:^|\/)o1-(?:preview|mini)(?:[.-]|$)/i]
-// gpt-5.1 and later accept reasoning_effort: 'none'; the original gpt-5 only goes
-// down to 'minimal'. Match any dotted gpt-5.x so future versions default to 'none'.
-const OPENAI_NONE_EFFORT_MODELS = [/(?:^|\/)gpt-5\.[1-9]\d*(?:[.-]|$)/i]
+/** GPT-6 variants with documented support for reasoning_effort: none. */
+const GPT6_NONE_EFFORT_MODELS = [
+  /(?:^|\/)gpt-6-(?:sol|luna)(?:-\d{4}-\d{2}-\d{2})?$/i,
+  /(?:^|\/)gpt-6\.1-terra(?:-\d{4}-\d{2}-\d{2})?$/i,
+]
+const OPENAI_NONE_EFFORT_MODELS = [/(?:^|\/)gpt-5\.[1-9]\d*(?:[.-]|$)/i, ...GPT6_NONE_EFFORT_MODELS]
 const CLAUDE_EFFORT_MODELS = [/(?:^|\/)claude-opus-4-5(?:[.-]|$)/i]
 const CLAUDE_ADAPTIVE_EFFORT_MODELS = [/(?:^|\/)claude-opus-4-(?:7|8)(?:[.-]|$)/i, /(?:^|\/)claude-opus-5(?:[.-]|$)/i]
 const CLAUDE_BUDGET_MODELS = [
@@ -205,7 +208,10 @@ function getGptMajorVersion(modelId: string): number {
 function supportsOpenAIThinkingDisable(modelId: string): boolean {
   // New GPT generations inherit effort controls, but an accepted off value must be
   // established separately before offering minimal/none in the UI or request options.
-  return getGptMajorVersion(modelId) <= 5 && !matchesAny(modelId, OPENAI_NO_DISABLE_MODELS)
+  return (
+    (getGptMajorVersion(modelId) <= 5 || matchesAny(modelId, GPT6_NONE_EFFORT_MODELS)) &&
+    !matchesAny(modelId, OPENAI_NO_DISABLE_MODELS)
+  )
 }
 
 function isGptEffortModel(modelId: string): boolean {

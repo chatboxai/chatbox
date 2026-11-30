@@ -12,7 +12,6 @@ export const mistralAIProvider = defineProvider({
     'mistral-medium-3-5',
     'mistral-small-2603',
     'mistral-large-2512',
-    'pixtral-large-latest',
     'codestral-latest',
     'mistral-embed',
   ],
@@ -44,11 +43,6 @@ export const mistralAIProvider = defineProvider({
         modelId: 'mistral-large-2512',
         nickname: 'Mistral Large 3',
         contextWindow: 256_000,
-        capabilities: ['vision', 'tool_use'],
-      },
-      {
-        modelId: 'pixtral-large-latest',
-        contextWindow: 128_000,
         capabilities: ['vision', 'tool_use'],
       },
       {

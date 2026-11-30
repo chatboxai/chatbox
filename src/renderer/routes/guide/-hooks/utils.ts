@@ -2,6 +2,7 @@
  * Utility functions for Guide Session
  */
 
+import { ModelProviderEnum } from '@shared/types'
 import { settingsStore } from '@/stores/settingsStore'
 import type { GuideToolPart } from './types'
 
@@ -36,7 +37,10 @@ export function checkHasValidConfig(): boolean {
     if (
       keys.some(
         (key) =>
-          (key === 'Ollama' || key === 'LM Studio' || key.startsWith('custom-provider')) &&
+          (key === 'Ollama' ||
+            key === 'LM Studio' ||
+            key === ModelProviderEnum.RapidMLX ||
+            key.startsWith('custom-provider')) &&
           providers[key].models?.length
       )
     ) {

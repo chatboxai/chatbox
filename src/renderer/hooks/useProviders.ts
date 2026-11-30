@@ -34,7 +34,10 @@ export const useProviders = () => {
               (providerSettings?.apiKey ||
                 isUsingOAuth(providerSettings || {}, platform.type) ||
                 (p.id === ModelProviderEnum.Bedrock && providerSettings?.accessKey && providerSettings?.secretKey))) ||
-            ((p.isCustom || p.id === ModelProviderEnum.Ollama || p.id === ModelProviderEnum.LMStudio) &&
+            ((p.isCustom ||
+              p.id === ModelProviderEnum.Ollama ||
+              p.id === ModelProviderEnum.LMStudio ||
+              p.id === ModelProviderEnum.RapidMLX) &&
               providerSettings?.models?.length)
           ) {
             const baseModels = providerSettings?.models || p.defaultSettings?.models || []

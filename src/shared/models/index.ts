@@ -25,6 +25,7 @@ export const aiProviderNameHash: Record<ModelProviderEnum, string> = {
   [ModelProviderEnum.VolcEngine]: 'VolcEngine API',
   [ModelProviderEnum.MistralAI]: 'MistralAI',
   [ModelProviderEnum.LMStudio]: 'LM Studio API',
+  [ModelProviderEnum.RapidMLX]: 'Rapid-MLX API',
   [ModelProviderEnum.Perplexity]: 'Perplexity API',
   [ModelProviderEnum.XAI]: 'xAI API',
   [ModelProviderEnum.OpenRouter]: 'OpenRouter API',
@@ -74,6 +75,11 @@ export const AIModelProviderMenuOptionList = [
   {
     value: ModelProviderEnum.LMStudio,
     label: aiProviderNameHash[ModelProviderEnum.LMStudio],
+    disabled: false,
+  },
+  {
+    value: ModelProviderEnum.RapidMLX,
+    label: aiProviderNameHash[ModelProviderEnum.RapidMLX],
     disabled: false,
   },
   {

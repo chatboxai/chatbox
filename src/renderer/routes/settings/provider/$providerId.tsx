@@ -88,6 +88,7 @@ const BUILTIN_API_HOST_PROVIDERS = new Set<string>([
   ModelProviderEnum.MoonshotCN,
   ModelProviderEnum.Ollama,
   ModelProviderEnum.LMStudio,
+  ModelProviderEnum.RapidMLX,
   ModelProviderEnum.VercelAIGateway,
   ModelProviderEnum.OpenCodeGo,
   ModelProviderEnum.OpenCodeZen,
@@ -488,6 +489,7 @@ function ProviderSettings({ providerId }: { providerId: string }) {
     ![
       ModelProviderEnum.Ollama,
       ModelProviderEnum.LMStudio,
+      ModelProviderEnum.RapidMLX,
       ModelProviderEnum.Bedrock,
       '',
     ].includes(baseInfo.id)

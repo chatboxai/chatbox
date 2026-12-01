@@ -15,6 +15,7 @@ export type {
   SessionThreadOperation,
   SessionStructureResult,
   CurrentThreadIdentity,
+  MessageRemovalScope,
 } from './session-structure-command'
 export type { SessionRecordStorePort, StoredSessionRecord } from './session-record-store'
 export {

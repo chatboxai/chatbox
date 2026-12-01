@@ -30,6 +30,8 @@ describe('automation test ID contract', () => {
         TestId.message.threadLabel,
         TestId.message.actionMenu,
         TestId.message.actionDeleteConfirm,
+        TestId.message.actionDeleteFollowingConfirm,
+        TestId.message.deleteScopeDialog,
         TestId.message.forkGroup,
         TestId.message.forkPrevious,
         TestId.message.forkCounter,

@@ -6,6 +6,7 @@ import ArtifactPreview from './ArtifactPreview'
 import ClearSessionList from './ClearSessionList'
 import ConfirmModal from './ConfirmModal'
 import ContentViewer from './ContentViewer'
+import DeleteMessageScope from './DeleteMessageScope'
 import ExportChat from './ExportChat'
 import FileParseError from './FileParseError'
 import JsonViewer from './JsonViewer'
@@ -35,6 +36,7 @@ NiceModal.register('session-folder-create', SessionFolderCreate)
 NiceModal.register('session-folder-name', SessionFolderName)
 NiceModal.register('session-folder-move', SessionFolderMove)
 NiceModal.register('confirm', ConfirmModal)
+NiceModal.register('delete-message-scope', DeleteMessageScope)
 NiceModal.register('missing-model-confirm', ConfirmModal)
 NiceModal.register('image-points-confirm', ConfirmModal)
 NiceModal.register('export-chat', ExportChat)

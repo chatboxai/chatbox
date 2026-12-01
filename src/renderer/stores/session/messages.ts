@@ -6,6 +6,7 @@ import {
   snapshotStreamingMessage,
 } from '@chatbox/core/application/session'
 import { finishAbortedGeneration, withSessionGenerationLock } from '@chatbox/core/generation'
+import type { MessageRemovalScope } from '@chatbox/core/ports'
 import { SessionActionBlockedError } from '@chatbox/core/session/action-gates'
 import { isExpectedGenerationError } from '@shared/models/error-classification'
 import { BaseError, ChatboxAIAPIError } from '@shared/models/errors'
@@ -248,13 +249,18 @@ export async function persistStreamingMessage(
  * @param sessionId
  * @param messageId
  */
-export async function removeMessage(sessionId: string, messageId: string) {
+export async function removeMessage(sessionId: string, messageId: string, scope: MessageRemovalScope = 'message') {
   let cleanup: Promise<void> | undefined
   const onCommitted = (result: import('@chatbox/core/ports').SessionStructureResult) => {
     if (!result.applied) return
     if (result.cancelMessageIds.includes(messageId) || rendererApplication.generationRuntime.get(sessionId, messageId))
       rendererApplication.generationRuntime.discard(sessionId, messageId, 'message-deleted')
     clearMessageGenerationStopOperation(sessionId, messageId)
+    for (const cancelledId of result.cancelMessageIds) {
+      if (cancelledId === messageId) continue
+      rendererApplication.generationRuntime.discard(sessionId, cancelledId, 'message-deleted')
+      clearMessageGenerationStopOperation(sessionId, cancelledId)
+    }
     cleanup = cleanupSessionAttachments(sessionId, messageId)
   }
   try {
@@ -263,7 +269,9 @@ export async function removeMessage(sessionId: string, messageId: string) {
       {
         action: 'message-remove',
         messageId,
+        scope,
         replacementPivotId: createMessage('system', '').id,
+        activeGenerationMessageIds: [...rendererApplication.generationRuntime.getActiveMessageIds(sessionId)],
         guard: {
           action: 'delete-summary',
           compactionRunning: isCompactionInProgress(sessionId),
@@ -298,7 +306,6 @@ export async function submitNewUserMessage(
       return
     }
     const notSent = await submitNewUserMessageUnlocked(sessionId, params)
-    if (notSent === 'backup_busy') await guardBackupWrite()
     if (notSent === 'busy') await notifySessionLockBlocked('compaction', t)
   }).catch((error: unknown) => {
     if (error instanceof SessionNotFoundError) return
@@ -354,10 +361,7 @@ export async function submitNewUserMessageUnlocked(
       throw compactionFailureError(compactionResult.failure)
     }
     // Busy work skipped the measurement, so the request may not fit. The message is not sent.
-    if (
-      compactionResult.status === 'skipped' &&
-      (compactionResult.reason === 'backup_busy' || compactionResult.reason === 'busy')
-    ) {
+    if (compactionResult.status === 'skipped' && compactionResult.reason === 'busy') {
       return compactionResult.reason
     }
   }

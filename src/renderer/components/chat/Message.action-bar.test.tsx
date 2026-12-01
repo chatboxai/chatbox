@@ -152,6 +152,7 @@ interface RenderOptions {
   readOnly?: boolean
   sessionLocks?: SessionLockState
   sessionType?: 'chat' | 'picture'
+  atForkPoint?: boolean
 }
 
 function renderMessage(msg: MessageType, buttonGroup: MessageButtonGroup = 'auto', options: RenderOptions = {}) {
@@ -167,6 +168,7 @@ function renderMessage(msg: MessageType, buttonGroup: MessageButtonGroup = 'auto
           compactHereAvailable={options.compactHereAvailable}
           readOnly={options.readOnly}
           sessionLocks={options.sessionLocks}
+          atForkPoint={options.atForkPoint}
         />
       </TooltipProvider>
     </MantineProvider>
@@ -298,7 +300,42 @@ describe.each(['bubble', 'classic'] as const)('small-screen message action bar i
       expect(within(menu).getByTestId(id)).toBeTruthy()
     }
     fireEvent.click(within(menu).getByTestId(TestId.message.actionDelete))
-    await vi.waitFor(() => expect(h.removeMessage).toHaveBeenCalledWith('session', 'assistant-message'))
+    await vi.waitFor(() => expect(h.removeMessage).toHaveBeenCalledWith('session', 'assistant-message', 'message'))
+  })
+
+  test('delete outside a fork point keeps the single confirmation and asks no scope', async () => {
+    renderMessage(reply())
+    const menu = openMoreMenu()
+    fireEvent.click(within(menu).getByTestId(TestId.message.actionDelete))
+    await vi.waitFor(() => expect(h.removeMessage).toHaveBeenCalledWith('session', 'assistant-message', 'message'))
+    expect(h.showModal).not.toHaveBeenCalledWith('delete-message-scope')
+  })
+
+  test.each([
+    ['message', 'message'],
+    ['subtree', 'subtree'],
+  ] as const)(
+    'at a fork point, Delete opens the scope confirmation and the %s choice deletes with it',
+    async (choice, scope) => {
+      h.showModal.mockResolvedValueOnce(choice)
+      renderMessage(reply(), 'auto', { atForkPoint: true })
+      const menu = openMoreMenu()
+      fireEvent.click(within(menu).getByTestId(TestId.message.actionDelete))
+      expect(h.showModal).toHaveBeenCalledExactlyOnceWith('delete-message-scope')
+      await vi.waitFor(() =>
+        expect(h.removeMessage).toHaveBeenCalledExactlyOnceWith('session', 'assistant-message', scope)
+      )
+    }
+  )
+
+  test('cancelling the fork-point scope confirmation deletes nothing', async () => {
+    h.showModal.mockResolvedValueOnce(null)
+    renderMessage(reply(), 'auto', { atForkPoint: true })
+    const menu = openMoreMenu()
+    fireEvent.click(within(menu).getByTestId(TestId.message.actionDelete))
+    await vi.waitFor(() => expect(h.showModal).toHaveBeenCalledWith('delete-message-scope'))
+    await Promise.resolve()
+    expect(h.removeMessage).not.toHaveBeenCalled()
   })
 
   test('a user message shows Edit and Copy, and More offers Edit and delete', async () => {
@@ -317,7 +354,7 @@ describe.each(['bubble', 'classic'] as const)('small-screen message action bar i
     renderMessage(reply({ contentParts: [], finishReason: 'canceled' }))
     const menu = openMoreMenu()
     fireEvent.click(within(menu).getByTestId(TestId.message.actionDelete))
-    await vi.waitFor(() => expect(h.removeMessage).toHaveBeenCalledWith('session', 'assistant-message'))
+    await vi.waitFor(() => expect(h.removeMessage).toHaveBeenCalledWith('session', 'assistant-message', 'message'))
   })
 
   test('long-pressing a message opens no menu', () => {

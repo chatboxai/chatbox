@@ -153,10 +153,20 @@ vi.mock('../ActionMenu', () => ({
 }))
 vi.mock('../common/ErrorBoundary', () => ({ ErrorBoundary: ({ children }: { children: ReactNode }) => children }))
 vi.mock('./Message', () => ({
-  default: ({ msg, readOnly, forkSwitcher }: { msg: Body; readOnly?: boolean; forkSwitcher?: ReactNode }) => {
+  default: ({
+    msg,
+    readOnly,
+    forkSwitcher,
+    atForkPoint,
+  }: {
+    msg: Body
+    readOnly?: boolean
+    forkSwitcher?: ReactNode
+    atForkPoint?: boolean
+  }) => {
     h.bodyModes.push({ id: msg.id, readOnly })
     return (
-      <div data-testid={`message-${msg.id}`}>
+      <div data-testid={`message-${msg.id}`} data-at-fork-point={String(Boolean(atForkPoint))}>
         {forkSwitcher}
         {msg.role}
       </div>

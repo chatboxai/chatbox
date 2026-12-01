@@ -7,11 +7,11 @@ import {
 } from '@chatbox/core/domain/settings'
 import { MantineProvider } from '@mantine/core'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-  systemSpeech: { kind: 'file' as const, getStatus: vi.fn() },
+  systemSpeech: { kind: 'file' as const, getStatus: vi.fn(), prepare: vi.fn() },
   isSmallScreen: false,
 }))
 vi.mock('@/platform', () => ({
@@ -52,9 +52,9 @@ beforeEach(() => {
 
 afterEach(cleanup)
 
-function renderSelector() {
+function renderSelector(queryClient = new QueryClient()) {
   render(
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={queryClient}>
         <MantineProvider>
           <VoiceInputSlotSelector />
         </MantineProvider>
@@ -161,6 +161,122 @@ describe('VoiceInputSlotSelector', () => {
     )
 
     expect(settingsStore.getState().voiceInputModel).toEqual(SYSTEM_VOICE_INPUT)
+  })
+
+  describe('language resources on macOS', () => {
+    const NEEDS_DOWNLOAD = {
+      engine: 'speech-transcriber',
+      available: true,
+      locale: 'zh-CN',
+      localeSupported: true,
+      assetsInstalled: false,
+    }
+
+    it('downloads the language from the settings page, showing progress and then ready', async () => {
+      settingsStore.getState().setSettings({ voiceInputModel: SYSTEM_VOICE_INPUT })
+      mocks.systemSpeech.getStatus.mockResolvedValue(NEEDS_DOWNLOAD)
+      let report: (progress: number) => void = () => undefined
+      let finish: () => void = () => undefined
+      mocks.systemSpeech.prepare.mockImplementation((_locale: string, onProgress: (progress: number) => void) => {
+        report = onProgress
+        return new Promise<void>((resolve) => {
+          finish = resolve
+        })
+      })
+      renderSelector()
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Download' }))
+      expect(mocks.systemSpeech.prepare).toHaveBeenCalledWith('zh-CN', expect.any(Function))
+      expect(await screen.findByText('Downloading')).toBeTruthy()
+      act(() => report(0.42))
+      expect(screen.getByText('Downloading… {{percent}}%')).toBeTruthy()
+
+      mocks.systemSpeech.getStatus.mockResolvedValue({ ...NEEDS_DOWNLOAD, assetsInstalled: true })
+      await act(async () => finish())
+      expect(await screen.findByText('Ready')).toBeTruthy()
+      expect(screen.queryByRole('button', { name: 'Download' })).toBeNull()
+    })
+
+    it('shows why a download failed and retries it', async () => {
+      settingsStore.getState().setSettings({ voiceInputModel: undefined })
+      mocks.systemSpeech.getStatus.mockResolvedValue(NEEDS_DOWNLOAD)
+      mocks.systemSpeech.prepare.mockReset()
+      mocks.systemSpeech.prepare.mockRejectedValueOnce(new Error('The network connection was lost.'))
+      renderSelector()
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Download' }))
+      expect(await screen.findByText('The network connection was lost.')).toBeTruthy()
+      mocks.systemSpeech.prepare.mockResolvedValueOnce(undefined)
+      fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+      await waitFor(() => expect(mocks.systemSpeech.prepare).toHaveBeenCalledTimes(2))
+    })
+
+    it('keeps the status of the selected language when a download of another language is still running or fails', async () => {
+      const READY_JA = { ...NEEDS_DOWNLOAD, locale: 'ja-JP', assetsInstalled: true }
+      settingsStore.getState().setSettings({ voiceInputModel: SYSTEM_VOICE_INPUT, voiceInputLanguage: 'zh-CN' })
+      mocks.systemSpeech.getStatus.mockImplementation(async (locale: string) =>
+        locale === 'ja-JP' ? READY_JA : NEEDS_DOWNLOAD
+      )
+      const queryClient = new QueryClient()
+      queryClient.setQueryData([SYSTEM_SPEECH_STATUS_KEY, 'zh-CN'], NEEDS_DOWNLOAD)
+      queryClient.setQueryData([SYSTEM_SPEECH_STATUS_KEY, 'ja-JP'], READY_JA)
+      let failDownload: (error: Error) => void = () => undefined
+      mocks.systemSpeech.prepare.mockReset()
+      mocks.systemSpeech.prepare.mockImplementation(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            failDownload = reject
+          })
+      )
+      renderSelector(queryClient)
+
+      fireEvent.click(await screen.findByRole('button', { name: 'Download' }))
+      expect(mocks.systemSpeech.prepare).toHaveBeenCalledWith('zh-CN', expect.any(Function))
+      expect(await screen.findByText('Downloading')).toBeTruthy()
+
+      act(() => settingsStore.getState().setSettings({ voiceInputLanguage: 'ja-JP' }))
+      expect(await screen.findByText('Ready')).toBeTruthy()
+      expect(screen.queryByText('Downloading')).toBeNull()
+
+      await act(async () => failDownload(new Error('The network connection was lost.')))
+      expect(screen.getByText('Ready')).toBeTruthy()
+      expect(screen.queryByText('The network connection was lost.')).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+      expect(mocks.systemSpeech.prepare).toHaveBeenCalledTimes(1)
+    })
+
+    it('says when this Mac does not support the recognition language', async () => {
+      settingsStore.getState().setSettings({ voiceInputModel: undefined })
+      mocks.systemSpeech.getStatus.mockResolvedValue({
+        engine: null,
+        available: false,
+        localeSupported: false,
+        assetsInstalled: false,
+      })
+      renderSelector()
+
+      expect(await screen.findByText("This language isn't supported on this device")).toBeTruthy()
+      expect(screen.queryByRole('button', { name: 'Download' })).toBeNull()
+    })
+
+    it('shows no language status for a cloud engine or Qwen3-ASR', async () => {
+      mocks.systemSpeech.getStatus.mockResolvedValue(NEEDS_DOWNLOAD)
+      renderSelector()
+      await waitFor(() => expect(mocks.systemSpeech.getStatus).toHaveBeenCalled())
+      expect(screen.queryByRole('button', { name: 'Download' })).toBeNull()
+      cleanup()
+
+      settingsStore.getState().setSettings({ voiceInputModel: SYSTEM_VOICE_INPUT })
+      mocks.systemSpeech.getStatus.mockResolvedValue({ ...NEEDS_DOWNLOAD, engine: 'qwen3-asr' })
+      renderSelector()
+      await screen.findByRole('textbox', { name: 'Speech recognition' })
+      await waitFor(() =>
+        expect((screen.getByRole('textbox', { name: 'Speech recognition' }) as HTMLInputElement).value).toContain(
+          'Qwen3-ASR'
+        )
+      )
+      expect(screen.queryByRole('button', { name: 'Download' })).toBeNull()
+    })
   })
 
   it('shows Chatbox AI as disabled with the plan note in the mobile drawer too', async () => {

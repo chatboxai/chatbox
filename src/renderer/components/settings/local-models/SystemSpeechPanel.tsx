@@ -9,8 +9,9 @@ import {
 import { Button, Text } from '@mantine/core'
 import { useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { type Ref, useCallback, useEffect, useState } from 'react'
+import { type Ref, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useSystemSpeechDownload } from '@/packages/voice-input/useSystemSpeechDownload'
 import { SYSTEM_SPEECH_STATUS_KEY, useSystemSpeechStatus } from '@/packages/voice-input/useSystemSpeechStatus'
 import platform from '@/platform'
 import { systemSpeechDownloadText } from '@/routes/settings/-voiceInputSlot'
@@ -40,8 +41,7 @@ function SystemSpeechPanelContent({ panelRef }: { panelRef?: Ref<HTMLElement> })
   const language = useSettingsStore((state) => resolveVoiceInputLanguage(state.voiceInputLanguage, state.language))
   const setSettings = useSettingsStore((state) => state.setSettings)
   const { data: status, isFetchedAfterMount } = useSystemSpeechStatus(language)
-  const [progress, setProgress] = useState<number>()
-  const [error, setError] = useState<string>()
+  const { progress, error, download } = useSystemSpeechDownload(language)
 
   const usable = Boolean(status?.available && status.localeSupported)
   const reason = status && getSystemSpeechUnsupportedReason(status)
@@ -51,22 +51,6 @@ function SystemSpeechPanelContent({ panelRef }: { panelRef?: Ref<HTMLElement> })
     VOICE_INPUT_LANGUAGES.find((item) => item.value === (language ?? status?.locale))?.label ??
     status?.locale ??
     t('Follow Chatbox language')
-
-  const download = useCallback(
-    async (from = 0) => {
-      setError(undefined)
-      setProgress(from)
-      try {
-        await platform.systemSpeech?.prepare?.(language, setProgress)
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e))
-      } finally {
-        await queryClient.invalidateQueries({ queryKey: [SYSTEM_SPEECH_STATUS_KEY] })
-        setProgress(undefined)
-      }
-    },
-    [language, queryClient]
-  )
 
   // A download keeps running in the main process after this page closes, so reopening it checks for one and follows
   // its progress; preparing again joins that download. Only a status fetched after opening tells whether it still runs.

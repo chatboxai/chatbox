@@ -13,10 +13,10 @@ import { type ReactNode, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { FALLBACK_UPGRADE_URL } from '@/components/ModelSelectorV2/constants'
 import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
+import * as dom from '@/hooks/dom'
 import { cn } from '@/lib/utils'
 import { navigateToSettings } from '@/modals/settings-navigation'
 import platform from '@/platform'
-import * as dom from '@/hooks/dom'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { ScalableIcon } from '../common/ScalableIcon'
 import { openPrivacySettings, type VoiceInputController } from './useVoiceInput'
@@ -316,10 +316,12 @@ function PanelButton({
  */
 export function MobileVoiceInputPanel({
   voice,
+  draft,
   hasDraft,
   onSend,
 }: {
   voice: VoiceInputController
+  draft: string
   hasDraft: boolean
   onSend: () => void
 }) {
@@ -374,7 +376,17 @@ export function MobileVoiceInputPanel({
   }
 
   return (
-    <div className="flex h-[86px] flex-col">
+    <div className="flex min-h-[86px] flex-col">
+      {draft.trim() && (
+        <Text
+          data-testid="voice-input-draft"
+          size="sm"
+          c="chatbox-secondary"
+          className="mb-1 max-h-[60px] overflow-y-auto whitespace-pre-wrap break-words px-1 leading-5"
+        >
+          {draft}
+        </Text>
+      )}
       {/* Anchored to the bottom, so the newest text stays visible and older lines clip at the top. */}
       <div
         role={phase === 'error' ? 'alert' : 'status'}

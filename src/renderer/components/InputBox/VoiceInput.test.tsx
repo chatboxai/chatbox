@@ -32,8 +32,8 @@ vi.mock('@/platform', () => ({
 vi.mock('@/modals/settings-navigation', () => ({ navigateToSettings: vi.fn() }))
 vi.mock('./useVoiceInput', () => ({ openPrivacySettings: vi.fn() }))
 
-import type { VoiceInputController } from './useVoiceInput'
 import { settingsStore } from '@/stores/settingsStore'
+import type { VoiceInputController } from './useVoiceInput'
 import { isMobileVoiceTakeover, MobileVoiceInputPanel, VoiceInputPanel } from './VoiceInput'
 
 function controller(overrides: Partial<VoiceInputController>): VoiceInputController {
@@ -59,11 +59,11 @@ function controller(overrides: Partial<VoiceInputController>): VoiceInputControl
   }
 }
 
-function renderPanel(voice: VoiceInputController, hasDraft = false) {
+function renderPanel(voice: VoiceInputController, hasDraft = false, draft = '') {
   const onSend = vi.fn()
   render(
     <MantineProvider>
-      <MobileVoiceInputPanel voice={voice} hasDraft={hasDraft} onSend={onSend} />
+      <MobileVoiceInputPanel voice={voice} draft={draft} hasDraft={hasDraft} onSend={onSend} />
     </MantineProvider>
   )
   return onSend
@@ -115,6 +115,25 @@ describe('MobileVoiceInputPanel', () => {
     renderPanel(controller({ phase: 'transcribing', partial: '' }))
 
     expect(screen.getByRole('button', { name: 'Send message' }).hasAttribute('disabled')).toBe(false)
+  })
+
+  it('keeps the typed draft visible above the live text while recognizing and correcting', () => {
+    renderPanel(controller({ phase: 'transcribing', partial: '周五同步给市场部' }), true, '帮我整理会议纪要')
+
+    const draft = screen.getByTestId('voice-input-draft')
+    expect(draft.textContent).toBe('帮我整理会议纪要')
+    const live = screen.getByText('周五同步给市场部')
+    expect(draft.compareDocumentPosition(live) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    cleanup()
+
+    renderPanel(controller({ phase: 'correcting', partial: undefined }), true, '帮我整理会议纪要')
+    expect(screen.getByTestId('voice-input-draft').textContent).toBe('帮我整理会议纪要')
+    expect(screen.getByText('Correcting transcript…')).toBeTruthy()
+  })
+
+  it('shows no draft area when the draft is blank', () => {
+    renderPanel(controller({ phase: 'transcribing', partial: undefined }), false, '  \n ')
+    expect(screen.queryByTestId('voice-input-draft')).toBeNull()
   })
 
   it('reports a failure with the kept text, retries it, and sends the draft after closing it', () => {

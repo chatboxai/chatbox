@@ -295,6 +295,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
         (text: string, send: boolean, replaces?: string) => {
           const next = insertTranscript(messageInputFieldRef.current, draftKey, text, replaces)
           if (next === undefined) return
+          latestInputRef.current = next
           if (send) {
             setVoiceSubmit(next)
             return
@@ -1758,6 +1759,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
             {voiceTakeover ? (
               <MobileVoiceInputPanel
                 voice={voice}
+                draft={latestInputRef.current}
                 hasDraft={Boolean(hasTextContent || attachments?.length || pictureKeys?.length)}
                 onSend={() => handleSubmit()}
               />

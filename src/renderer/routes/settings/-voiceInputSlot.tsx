@@ -5,19 +5,23 @@ import {
   getSystemSpeechUnsupportedReason,
   hasPaidChatboxAIPlan,
   isSystemVoiceInput,
+  resolveVoiceInputLanguage,
   SYSTEM_VOICE_INPUT,
   type SystemSpeechStatus,
   TRANSCRIPT_CORRECTION_INSTRUCTIONS,
   VOICE_INPUT_LANGUAGES,
   type VoiceInputSelection,
 } from '@chatbox/core/domain/settings'
-import { Button, CheckIcon, Flex, Stack, Switch, Text, Textarea } from '@mantine/core'
+import { Button, CheckIcon, Flex, Loader, Stack, Switch, Text, Textarea } from '@mantine/core'
 import type { ProviderInfo } from '@shared/types'
 import type { TFunction } from 'i18next'
+import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AdaptiveSelect } from '@/components/AdaptiveSelect'
 import { useProviders } from '@/hooks/useProviders'
+import { useSystemSpeechDownload } from '@/packages/voice-input/useSystemSpeechDownload'
 import { useSystemSpeechStatus } from '@/packages/voice-input/useSystemSpeechStatus'
+import platform from '@/platform'
 import { useSettingsStore } from '@/stores/settingsStore'
 
 const AUTO = 'auto'
@@ -63,6 +67,67 @@ export function transcriptionModelOptions(providers: ProviderInfo[]) {
   )
 }
 
+function SystemSpeechLanguageStatus({ status }: { status: SystemSpeechStatus }) {
+  const { t } = useTranslation()
+  const locale = useSettingsStore((state) => resolveVoiceInputLanguage(state.voiceInputLanguage, state.language))
+  const { progress, error, download } = useSystemSpeechDownload(locale)
+  const reason = getSystemSpeechUnsupportedReason(status)
+
+  let content: ReactNode
+  if (progress !== undefined) {
+    content = (
+      <>
+        <Loader size={12} />
+        <Text fz={12} c="chatbox-secondary">
+          {progress > 0 ? t('Downloading… {{percent}}%', { percent: Math.round(progress * 100) }) : t('Downloading')}
+        </Text>
+      </>
+    )
+  } else if (error) {
+    content = (
+      <>
+        <Text fz={12} c="chatbox-error">
+          {error}
+        </Text>
+        <Button size="compact-xs" variant="default" onClick={() => void download()}>
+          {t('Retry')}
+        </Button>
+      </>
+    )
+  } else if (reason) {
+    content = (
+      <Text fz={12} c="chatbox-tertiary">
+        {reason === 'language'
+          ? t("This language isn't supported on this device")
+          : describeSystemSpeechUnsupported(reason, t)}
+      </Text>
+    )
+  } else if (!status.assetsInstalled) {
+    content = (
+      <>
+        <Text fz={12} c="chatbox-secondary">
+          {systemSpeechDownloadText(status, t)}
+        </Text>
+        <Button size="compact-xs" variant="light" onClick={() => void download()}>
+          {t('Download')}
+        </Button>
+      </>
+    )
+  } else {
+    content = (
+      <Text fz={12} c="chatbox-success">
+        {t('Ready')}
+      </Text>
+    )
+  }
+
+  return (
+    <Flex align="center" gap={8} wrap="wrap" className="min-h-7" role="status" aria-live="polite">
+      {content}
+    </Flex>
+  )
+}
+
 /** Engine and language pickers for the speech recognition slot. Automatic never sends audio to a cloud service. */
 export function VoiceInputSlotSelector({ disabled }: { disabled?: boolean }) {
   const { t } = useTranslation()
@@ -93,6 +158,12 @@ export function VoiceInputSlotSelector({ disabled }: { disabled?: boolean }) {
     ...transcriptionModelOptions(providers),
   ]
   const value = hideUnavailableSystemRecognition && isSystemVoiceInput(selection) ? AUTO : toValue(selection)
+  const showsLanguageStatus =
+    platform.systemSpeech?.kind === 'file' &&
+    status !== undefined &&
+    status.engine !== 'qwen3-asr' &&
+    status.unsupportedReason !== 'platform' &&
+    (selection === undefined || isSystemVoiceInput(selection))
   if (!options.some((option) => option.value === value)) {
     options.push({ value, label: `${voiceInputModel?.provider} / ${voiceInputModel?.model}` })
   }
@@ -140,6 +211,7 @@ export function VoiceInputSlotSelector({ disabled }: { disabled?: boolean }) {
         onChange={(next) => next && setSettings({ voiceInputLanguage: next === FOLLOW_CHATBOX ? undefined : next })}
         w="100%"
       />
+      {showsLanguageStatus && <SystemSpeechLanguageStatus status={status} />}
       <Switch
         label={t('Correct recognition errors with AI')}
         description={t(

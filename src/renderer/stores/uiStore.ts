@@ -108,6 +108,7 @@ export const uiStore = createStore(
         newSessionWorkingDirectoriesDefault: undefined as string[] | undefined,
         pictureShow: null as {
           picture: MessagePicture
+          notice?: string
           extraButtons?: {
             onClick: () => void
             icon: React.ReactNode

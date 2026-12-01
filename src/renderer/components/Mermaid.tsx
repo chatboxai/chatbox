@@ -9,15 +9,18 @@ import { JK_EVENTS, JK_PAGE_NAMES } from '@/analytics/jk-events'
 import { cn } from '@/lib/utils'
 import { copyToClipboard } from '@/packages/navigator'
 import * as picUtils from '@/packages/pic_utils'
+import { getMinStripScale } from '@/packages/strip-image-layout'
 import platform from '@/platform'
 import { useUIStore } from '@/stores/uiStore'
 import * as toastActions from '../stores/toastActions'
 import './mermaid-diagram.css'
 
+const MIN_LEGIBLE_RASTER_SCALE = 0.5
+
 export function MessageMermaid(props: { source: string; generating?: boolean }) {
   const { source, generating } = props
 
-  const [svgCode, setSvgCode] = useState('')
+  const [diagram, setDiagram] = useState({ svg: '', width: 0, height: 0 })
   const [renderError, setRenderError] = useState<string | null>(null)
   useEffect(() => {
     if (generating) {
@@ -26,14 +29,14 @@ export function MessageMermaid(props: { source: string; generating?: boolean }) 
 
     let cancelled = false
     setRenderError(null)
-    setSvgCode('')
+    setDiagram({ svg: '', width: 0, height: 0 })
     void (async () => {
       try {
-        const svg = await mermaidCodeToSvgCode(source)
+        const result = await renderMermaid(source)
         if (cancelled) {
           return
         }
-        setSvgCode(svg)
+        setDiagram(result)
       } catch (error) {
         if (cancelled) {
           return
@@ -71,7 +74,12 @@ export function MessageMermaid(props: { source: string; generating?: boolean }) 
 
   return (
     // <SVGPreview xmlCode={svgCode} />
-    <MermaidSVGPreviewDangerous svgCode={svgCode} mermaidCode={source} />
+    <MermaidSVGPreviewDangerous
+      svgCode={diagram.svg}
+      width={diagram.width}
+      height={diagram.height}
+      mermaidCode={source}
+    />
   )
 }
 
@@ -110,11 +118,13 @@ export function Loading() {
  */
 export function MermaidSVGPreviewDangerous(props: {
   svgCode: string
+  width: number
+  height: number
   mermaidCode: string
   className?: string
   generating?: boolean
 }) {
-  const { svgCode, mermaidCode, className, generating } = props
+  const { svgCode, width, height, mermaidCode, className, generating } = props
   const { t } = useTranslation()
   const setPictureShow = useUIStore((s) => s.setPictureShow)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -130,13 +140,26 @@ export function MermaidSVGPreviewDangerous(props: {
         if (!svg) {
           return
         }
-        const exportSvgCode = picUtils.serializeStyledSvg(svg, getComputedStyle(svg).getPropertyValue('--pele-bg'))
-        const base64 = picUtils.svgCodeToBase64(exportSvgCode)
-        const pngBase64 = await picUtils.svgToPngBase64(base64)
+        let pngBase64: string
+        try {
+          const exportSvgCode = picUtils.serializeStyledSvg(svg, getComputedStyle(svg).getPropertyValue('--pele-bg'))
+          pngBase64 = await picUtils.svgToPngBase64(picUtils.svgCodeToBase64(exportSvgCode))
+        } catch (error) {
+          console.error('Failed to open Mermaid diagram preview:', error)
+          toastActions.add(t('Unable to open the diagram preview. The diagram may be too large.'))
+          return
+        }
+        const rasterScale = picUtils.calculateSvgRasterSize(width, height).width / width
         setPictureShow({
           picture: {
             url: pngBase64,
           },
+          notice:
+            rasterScale < MIN_LEGIBLE_RASTER_SCALE
+              ? t(
+                  'This diagram is too large to show at full size. Text may be hard to read in the preview and the saved image.'
+                ) || undefined
+              : undefined,
           extraButtons: [
             {
               onClick: () => {
@@ -150,7 +173,13 @@ export function MermaidSVGPreviewDangerous(props: {
       }}
     >
       {/* 这里直接注入了 svg 代码 */}
-      <div ref={containerRef} dangerouslySetInnerHTML={{ __html: svgCode }} />
+      <div className="overflow-x-auto">
+        <div
+          ref={containerRef}
+          style={{ minWidth: width * getMinStripScale({ width, height }) }}
+          dangerouslySetInnerHTML={{ __html: svgCode }}
+        />
+      </div>
     </div>
   )
 }
@@ -260,9 +289,9 @@ export function SVGPreview(props: { xmlCode: string; className?: string; generat
   )
 }
 
-async function mermaidCodeToSvgCode(source: string) {
+async function renderMermaid(source: string) {
   const { renderAsync } = await import('pele/lazy')
-  const result = await renderAsync(source, {
+  return renderAsync(source, {
     // 图表来自模型输出：不发出外链和图片请求
     links: false,
     images: false,
@@ -271,5 +300,4 @@ async function mermaidCodeToSvgCode(source: string) {
     // 用界面字体测量文字宽度，节点尺寸才和实际显示的字体一致
     fontFamily: getComputedStyle(document.body).fontFamily,
   })
-  return result.svg
 }

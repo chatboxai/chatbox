@@ -142,6 +142,7 @@ export interface SvgRasterizeOptions {
  * the smallest limit keeps exports working on every supported device.
  */
 export const MAX_CANVAS_AREA = 4096 * 4096
+const CHROMIUM_MAX_CANVAS_SIDE = 65_535
 
 export function calculateSvgRasterSize(
   sourceWidth: number,
@@ -151,7 +152,7 @@ export function calculateSvgRasterSize(
   if (!Number.isFinite(sourceWidth) || !Number.isFinite(sourceHeight) || sourceWidth <= 0 || sourceHeight <= 0) {
     throw new Error('SVG has invalid dimensions')
   }
-  const maxOutputDimension = options.maxOutputDimension ?? Number.POSITIVE_INFINITY
+  const maxOutputDimension = options.maxOutputDimension ?? CHROMIUM_MAX_CANVAS_SIDE
   const maxOutputArea = options.maxOutputArea ?? MAX_CANVAS_AREA
   if (
     Number.isNaN(maxOutputDimension) ||

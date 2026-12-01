@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import NiceModal from '@ebay/nice-modal-react'
 import { MantineProvider } from '@mantine/core'
 import type { SessionHeader } from '@shared/types'
 import { getDefaultStore } from 'jotai'
@@ -9,7 +10,9 @@ import { currentSessionIdAtom } from '@/stores/atoms'
 import { fireEvent, render } from '@/test-utils'
 import ThreadHistoryList from './ThreadHistoryList'
 
-const actionMenuItemsLog = vi.hoisted(() => [] as Array<Array<{ text?: string; divider?: boolean }>>)
+type MenuItem = { text?: string; divider?: boolean; onClick?: () => void }
+
+const actionMenuItemsLog = vi.hoisted(() => [] as MenuItem[][])
 const viewThreadMock = vi.hoisted(() => vi.fn())
 
 vi.mock('@/app/renderer-application', () => ({
@@ -66,7 +69,7 @@ vi.mock('@/stores/session/threads', () => ({
 }))
 
 vi.mock('../ActionMenu', () => ({
-  default: ({ children, items }: { children: ReactNode; items: Array<{ text?: string; divider?: boolean }> }) => {
+  default: ({ children, items }: { children: ReactNode; items: MenuItem[] }) => {
     actionMenuItemsLog.push(items)
     return <>{children}</>
   },
@@ -78,6 +81,7 @@ vi.mock('../common/ScalableIcon', () => ({
 
 describe('ThreadHistoryList in work mode', () => {
   beforeEach(() => {
+    vi.restoreAllMocks()
     actionMenuItemsLog.length = 0
     viewThreadMock.mockClear()
     Object.defineProperty(window, 'matchMedia', {
@@ -106,6 +110,7 @@ describe('ThreadHistoryList in work mode', () => {
   })
 
   test('keeps stored threads navigable without switch or delete actions', () => {
+    const showModal = vi.spyOn(NiceModal, 'show').mockResolvedValue(undefined)
     const session: SessionHeader = {
       id: 'session-1',
       type: 'chat',
@@ -127,5 +132,9 @@ describe('ThreadHistoryList in work mode', () => {
     expect(threadActions).toContain('Edit Thread Name')
     expect(threadActions).not.toContain('Switch')
     expect(threadActions).not.toContain('Delete')
+    actionMenuItemsLog[0]?.find((item) => item.text === 'Export Chat')?.onClick?.()
+    expect(showModal).toHaveBeenCalledWith('export-chat', {
+      thread: { sessionId: 'session-1', threadId: 'archived-thread' },
+    })
   })
 })

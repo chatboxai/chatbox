@@ -33,6 +33,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { useTranslation } from 'react-i18next'
 import { JK_PAGE_NAMES } from '@/analytics/jk-events'
 import { ChatboxWelcomeCard } from '@/components/common/ChatboxWelcomeCard'
+import errorNoticeClasses from '@/components/common/ErrorNotice.module.css'
 import { ICON_SIZE, ICON_STROKE_WIDTH, IconButton } from '@/components/common/IconButton'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
 import { ImageModelSelect } from '@/components/ImageModelSelect'
@@ -49,6 +50,7 @@ import { useIsSmallScreen } from '@/hooks/useScreenChange'
 import useVersion from '@/hooks/useVersion'
 import { getLogger } from '@/lib/utils'
 import { resumeImageGenerationWithFollowUp } from '@/packages/chatbox-cli/image-task-follow-up'
+import imageFailurePlaceholder from '@/static/images/errors/img-fail-placeholder.png'
 import { useAuthInfoStore } from '@/stores/authInfoStore'
 import { cancelGeneration, createAndGenerate, retryGeneration } from '@/stores/imageGenerationActions'
 import {
@@ -545,6 +547,12 @@ function ImageCreatorPage() {
 
               {currentRecord && (
                 <Stack gap="lg" className="animate-in fade-in duration-300">
+                  {currentRecord.status === 'error' && currentRecord.generatedImages.length === 0 && (
+                    <div className={errorNoticeClasses.placeholder}>
+                      <img src={imageFailurePlaceholder} alt="" />
+                    </div>
+                  )}
+
                   {currentRecord.status === 'error' && (
                     <ImageGenerationErrorTips
                       record={currentRecord}

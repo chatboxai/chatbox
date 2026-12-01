@@ -11,7 +11,7 @@ import {
   VOICE_INPUT_LANGUAGES,
   type VoiceInputSelection,
 } from '@chatbox/core/domain/settings'
-import { Button, Stack, Switch, Text, Textarea } from '@mantine/core'
+import { Button, CheckIcon, Flex, Stack, Switch, Text, Textarea } from '@mantine/core'
 import type { ProviderInfo } from '@shared/types'
 import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
@@ -75,12 +75,13 @@ export function VoiceInputSlotSelector({ disabled }: { disabled?: boolean }) {
   const { providers } = useProviders()
   const { data: status } = useSystemSpeechStatus(voiceInputLanguage)
 
-  // why: free users are not offered recognition that cannot run here, nor Chatbox AI, which their plan lacks.
-  const systemHidden = !chatboxAIPaid && status !== undefined && !status.available
-  const selection = effectiveVoiceInputSelection(voiceInputModel, chatboxAIPaid)
-  const options = [
+  const chatboxAIAllowed = chatboxAIPaid
+  const hideUnavailableSystemRecognition = !chatboxAIAllowed && status !== undefined && !status.available
+  const selection = effectiveVoiceInputSelection(voiceInputModel, chatboxAIAllowed)
+  const chatboxOptionValue = toValue(CHATBOX_VOICE_INPUT)
+  const options: { value: string; label: string; disabled?: boolean }[] = [
     { value: AUTO, label: t('Auto (on-device only)') },
-    ...(systemHidden
+    ...(hideUnavailableSystemRecognition
       ? []
       : [
           {
@@ -88,10 +89,10 @@ export function VoiceInputSlotSelector({ disabled }: { disabled?: boolean }) {
             label: `${systemSpeechEngineLabel(status, t)} · ${systemSpeechStatusText(status, t)}`,
           },
         ]),
-    ...(chatboxAIPaid ? [{ value: toValue(CHATBOX_VOICE_INPUT), label: 'Chatbox AI' }] : []),
+    { value: chatboxOptionValue, label: 'Chatbox AI', disabled: !chatboxAIPaid },
     ...transcriptionModelOptions(providers),
   ]
-  const value = systemHidden && isSystemVoiceInput(selection) ? AUTO : toValue(selection)
+  const value = hideUnavailableSystemRecognition && isSystemVoiceInput(selection) ? AUTO : toValue(selection)
   if (!options.some((option) => option.value === value)) {
     options.push({ value, label: `${voiceInputModel?.provider} / ${voiceInputModel?.model}` })
   }
@@ -105,7 +106,28 @@ export function VoiceInputSlotSelector({ disabled }: { disabled?: boolean }) {
         value={value}
         disabled={disabled}
         allowDeselect={false}
-        onChange={(next) => next && setSettings({ voiceInputModel: fromValue(next) })}
+        renderOption={({ option, checked }) => (
+          <Flex align="center" gap={8} className="min-w-0">
+            {checked && <CheckIcon size={12} className="opacity-40 shrink-0" />}
+            {option.value === chatboxOptionValue && option.disabled ? (
+              <Stack gap={2} className="min-w-0">
+                <Text size="sm" lh={1.35}>
+                  {option.label}
+                </Text>
+                <Text size="xs" lh={1.35}>
+                  {t('Requires Lite or higher plan')}
+                </Text>
+              </Stack>
+            ) : (
+              <span>{option.label}</span>
+            )}
+          </Flex>
+        )}
+        onChange={(next) => {
+          if (!next) return
+          if (options.find((option) => option.value === next)?.disabled) return
+          setSettings({ voiceInputModel: fromValue(next) })
+        }}
         w="100%"
       />
       <AdaptiveSelect

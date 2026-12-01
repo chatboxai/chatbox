@@ -1,6 +1,12 @@
 /** biome-ignore-all lint/style/noNonNullAssertion: auto-text fallbacks are always defined for these selectors */
 
-import { isSystemVoiceInput, resolveVoiceInputLanguage, UNSUPPORTED_SYSTEM_SPEECH } from '@chatbox/core/domain/settings'
+import {
+  effectiveVoiceInputSelection,
+  hasPaidChatboxAIPlan,
+  isSystemVoiceInput,
+  resolveVoiceInputLanguage,
+  UNSUPPORTED_SYSTEM_SPEECH,
+} from '@chatbox/core/domain/settings'
 import NiceModal from '@ebay/nice-modal-react'
 import { Anchor, Button, Flex, Stack, Text, Title } from '@mantine/core'
 import { TestId } from '@shared/automation/testids'
@@ -791,7 +797,7 @@ function sourceForSlot(
         : 'Uses local parsing where supported, with Chatbox cloud parsing as a fallback.'
   if (slotId === 'search') return 'Search requests are sent to the selected service.'
   if (slotId === 'asr') {
-    const voiceInputModel = settings.voiceInputModel
+    const voiceInputModel = effectiveVoiceInputSelection(settings.voiceInputModel, hasPaidChatboxAIPlan(settings))
     if (!voiceInputModel)
       return 'Automatic uses on-device recognition only. Audio is never uploaded unless you choose a cloud service.'
     if (isSystemVoiceInput(voiceInputModel)) return 'On-device model'

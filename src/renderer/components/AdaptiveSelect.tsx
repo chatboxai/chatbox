@@ -33,6 +33,7 @@ export function AdaptiveSelect(props: AdaptiveSelectProps) {
             {props.data?.map((item) => {
               let label: string = ''
               let value: string = ''
+              let itemDisabled = false
 
               if (typeof item === 'string') {
                 value = item
@@ -40,20 +41,36 @@ export function AdaptiveSelect(props: AdaptiveSelectProps) {
               } else if (typeof item === 'object' && 'value' in item && 'label' in item) {
                 value = item.value
                 label = item.label
+                itemDisabled = Boolean(item.disabled)
               }
 
               if (!value || !label) return null
 
+              const option = { value, label, disabled: itemDisabled }
+              const content = props.renderOption
+                ? props.renderOption({ option, checked: props.value === value })
+                : label
+              const button = (
+                <Button
+                  key={value}
+                  variant="transparent"
+                  color="chatbox-primary"
+                  disabled={itemDisabled}
+                  h={props.renderOption ? 'auto' : undefined}
+                  py={props.renderOption ? 6 : undefined}
+                  className={itemDisabled ? 'flex-none !bg-transparent opacity-40' : 'flex-none'}
+                  styles={props.renderOption ? { label: { whiteSpace: 'normal', textAlign: 'left' } } : undefined}
+                  onClick={itemDisabled ? undefined : () => props.onChange?.(value)}
+                >
+                  {content}
+                </Button>
+              )
+
+              if (itemDisabled) return button
+
               return (
                 <Drawer.Close key={value} asChild>
-                  <Button
-                    variant="transparent"
-                    color="chatbox-primary"
-                    className="flex-none"
-                    onClick={() => props.onChange?.(value)}
-                  >
-                    {label}
-                  </Button>
+                  {button}
                 </Drawer.Close>
               )
             })}

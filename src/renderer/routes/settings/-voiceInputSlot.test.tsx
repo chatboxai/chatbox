@@ -10,18 +10,26 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const systemSpeech = vi.hoisted(() => ({ kind: 'file' as const, getStatus: vi.fn() }))
+const mocks = vi.hoisted(() => ({
+  systemSpeech: { kind: 'file' as const, getStatus: vi.fn() },
+  isSmallScreen: false,
+}))
 vi.mock('@/platform', () => ({
-  default: { systemSpeech, appLog: vi.fn(async () => undefined), setStoreValue: vi.fn(async () => undefined) },
+  default: {
+    systemSpeech: mocks.systemSpeech,
+    appLog: vi.fn(async () => undefined),
+    setStoreValue: vi.fn(async () => undefined),
+  },
 }))
 vi.mock('@/hooks/useProviders', () => ({ useProviders: () => ({ providers: [] }) }))
-vi.mock('@/hooks/useScreenChange', () => ({ useIsSmallScreen: () => false }))
+vi.mock('@/hooks/useScreenChange', () => ({ useIsSmallScreen: () => mocks.isSmallScreen }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
 import { settingsStore } from '@/stores/settingsStore'
 import { VoiceInputSlotSelector } from './-voiceInputSlot'
 
 beforeEach(() => {
+  mocks.isSmallScreen = false
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -46,34 +54,49 @@ afterEach(cleanup)
 
 function renderSelector() {
   render(
-    <QueryClientProvider client={new QueryClient()}>
-      <MantineProvider>
-        <VoiceInputSlotSelector />
-      </MantineProvider>
-    </QueryClientProvider>
+      <QueryClientProvider client={new QueryClient()}>
+        <MantineProvider>
+          <VoiceInputSlotSelector />
+        </MantineProvider>
+      </QueryClientProvider>
   )
 }
 
 const UNSUPPORTED = { engine: null, available: false, localeSupported: false, assetsInstalled: false }
 
 describe('VoiceInputSlotSelector', () => {
-  it('lists Chatbox AI only for paid Chatbox AI users', async () => {
-    systemSpeech.getStatus.mockResolvedValue(UNSUPPORTED)
+  it('enables Chatbox AI for paid users and disables it with a plan note for logged-out or free users', async () => {
+    mocks.systemSpeech.getStatus.mockResolvedValue(UNSUPPORTED)
     settingsStore.getState().setSettings({ voiceInputModel: undefined })
     renderSelector()
     fireEvent.click(screen.getByRole('textbox', { name: 'Speech recognition' }))
-    expect(await screen.findByRole('option', { name: 'Chatbox AI' })).toBeTruthy()
+    const paidOption = await screen.findByRole('option', { name: 'Chatbox AI' })
+    expect(paidOption.hasAttribute('data-combobox-disabled')).toBe(false)
+    expect(screen.queryByText('Requires Lite or higher plan')).toBeNull()
+    fireEvent.click(paidOption)
+    expect(settingsStore.getState().voiceInputModel).toEqual(CHATBOX_VOICE_INPUT)
     cleanup()
 
-    settingsStore.getState().setSettings({ licensePlanName: 'Chatbox AI Free' })
-    renderSelector()
-    fireEvent.click(screen.getByRole('textbox', { name: 'Speech recognition' }))
-    await screen.findByRole('option', { name: 'Auto (on-device only)' })
-    expect(screen.queryByRole('option', { name: 'Chatbox AI' })).toBeNull()
+    for (const account of [
+      { licenseKey: undefined, licensePlanName: undefined },
+      { licenseKey: 'key', licensePlanName: 'Chatbox AI Free' },
+    ]) {
+      settingsStore.getState().setSettings({ ...account, voiceInputModel: undefined })
+      renderSelector()
+      fireEvent.click(screen.getByRole('textbox', { name: 'Speech recognition' }))
+      await screen.findByRole('option', { name: 'Auto (on-device only)' })
+      const disabledOption = await screen.findByRole('option', { name: /Chatbox AI/ })
+      expect(disabledOption.getAttribute('data-combobox-disabled')).toBe('true')
+      expect(disabledOption.textContent).toContain('Requires Lite or higher plan')
+      fireEvent.click(disabledOption)
+      expect(settingsStore.getState().voiceInputModel).toBeUndefined()
+      cleanup()
+    }
   })
 
+
   it('shows a Chatbox AI choice saved before a downgrade as Auto', async () => {
-    systemSpeech.getStatus.mockResolvedValue(UNSUPPORTED)
+    mocks.systemSpeech.getStatus.mockResolvedValue(UNSUPPORTED)
     settingsStore.getState().setSettings({ voiceInputModel: CHATBOX_VOICE_INPUT, licensePlanName: 'Chatbox AI Free' })
     renderSelector()
     const picker = screen.getByRole('textbox', { name: 'Speech recognition' }) as HTMLInputElement
@@ -81,18 +104,20 @@ describe('VoiceInputSlotSelector', () => {
     fireEvent.click(picker)
     await screen.findByRole('option', { name: 'Auto (on-device only)' })
     expect(screen.queryByRole('option', { name: /chatbox-ai/i })).toBeNull()
-    expect(screen.queryByRole('option', { name: 'Chatbox AI' })).toBeNull()
+    const disabledOption = await screen.findByRole('option', { name: /Chatbox AI/ })
+    expect(disabledOption.getAttribute('data-combobox-disabled')).toBe('true')
   })
 
   it('hides system recognition from free users on a device without it', async () => {
-    systemSpeech.getStatus.mockResolvedValue(UNSUPPORTED)
+    mocks.systemSpeech.getStatus.mockResolvedValue(UNSUPPORTED)
     settingsStore.getState().setSettings({ voiceInputModel: SYSTEM_VOICE_INPUT, licensePlanName: 'Chatbox AI Free' })
     renderSelector()
     const picker = screen.getByRole('textbox', { name: 'Speech recognition' }) as HTMLInputElement
     await waitFor(() => expect(picker.value).toBe('Auto (on-device only)'))
     fireEvent.click(picker)
     await screen.findByRole('option', { name: 'Auto (on-device only)' })
-    expect(screen.queryAllByRole('option').map((option) => option.textContent)).toEqual(['Auto (on-device only)'])
+    expect(screen.queryAllByRole('option')).toHaveLength(2)
+    expect(screen.queryByRole('option', { name: /System speech recognition|Qwen3-ASR/ })).toBeNull()
     cleanup()
 
     settingsStore.getState().setSettings({ licensePlanName: 'Chatbox AI Pro' })
@@ -103,7 +128,7 @@ describe('VoiceInputSlotSelector', () => {
   })
 
   it('keeps correction off by default and edits its prompt once it is turned on', () => {
-    systemSpeech.getStatus.mockResolvedValue(UNSUPPORTED)
+    mocks.systemSpeech.getStatus.mockResolvedValue(UNSUPPORTED)
     renderSelector()
     expect(screen.queryByRole('textbox', { name: 'Correction prompt' })).toBeNull()
 
@@ -121,20 +146,14 @@ describe('VoiceInputSlotSelector', () => {
   })
 
   it('switches from Chatbox AI to Qwen3-ASR while its model still needs downloading', async () => {
-    systemSpeech.getStatus.mockResolvedValue({
+    mocks.systemSpeech.getStatus.mockResolvedValue({
       engine: 'qwen3-asr',
       available: true,
       locale: 'zh-CN',
       localeSupported: true,
       assetsInstalled: false,
     })
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <MantineProvider>
-          <VoiceInputSlotSelector />
-        </MantineProvider>
-      </QueryClientProvider>
-    )
+    renderSelector()
 
     fireEvent.click(screen.getByRole('textbox', { name: 'Speech recognition' }))
     fireEvent.click(
@@ -142,5 +161,23 @@ describe('VoiceInputSlotSelector', () => {
     )
 
     expect(settingsStore.getState().voiceInputModel).toEqual(SYSTEM_VOICE_INPUT)
+  })
+
+  it('shows Chatbox AI as disabled with the plan note in the mobile drawer too', async () => {
+    mocks.isSmallScreen = true
+    mocks.systemSpeech.getStatus.mockResolvedValue(UNSUPPORTED)
+    settingsStore.getState().setSettings({
+      licenseKey: undefined,
+      licensePlanName: undefined,
+      voiceInputModel: undefined,
+    })
+    renderSelector()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Speech recognition' }))
+    const disabledButton = (await screen.findByRole('button', { name: /Chatbox AI/ })) as HTMLButtonElement
+    expect(disabledButton.disabled).toBe(true)
+    expect(disabledButton.textContent).toContain('Requires Lite or higher plan')
+    fireEvent.click(disabledButton)
+    expect(settingsStore.getState().voiceInputModel).toBeUndefined()
   })
 })

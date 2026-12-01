@@ -104,7 +104,7 @@ export async function projectSelectedPaths(
   if (roots.length) throw new Error('Invalid selected row root')
   const path = `WITH RECURSIVE path(message_id,thread_id,expected_parent,depth) AS (
     SELECT t.root_message_id,t.thread_id,NULL,0 FROM ${threads} t WHERE t.mutation_id=? AND t.session_id=? AND t.root_message_id IS NOT NULL
-    UNION ALL SELECT m.active_child_id,p.thread_id,m.message_id,p.depth+1 FROM path p JOIN ${messages} m ON m.mutation_id=? AND m.session_id=? AND m.message_id=p.message_id WHERE m.active_child_id IS NOT NULL LIMIT ?
+    UNION ALL SELECT m.active_child_id,p.thread_id,m.message_id,p.depth+1 FROM path p CROSS JOIN ${messages} m ON m.mutation_id=? AND m.session_id=? AND m.message_id=p.message_id WHERE m.active_child_id IS NOT NULL LIMIT ?
   )`
   const pathArgs = [...args, ...args, messageCount + 1]
   const invalid = await database.query(

@@ -16,28 +16,23 @@ vi.mock('@ebay/nice-modal-react', () => ({ default: { show: vi.fn() } }))
 vi.mock('@/components/layout/Page', () => ({ default: ({ children }: { children: ReactNode }) => children }))
 vi.mock('@/components/common/ChatboxWelcomeCard', () => ({ ChatboxWelcomeCard: () => null }))
 vi.mock('@/components/ImageModelSelect', () => ({ ImageModelSelect: () => null }))
+vi.mock('@/hooks/useHomeWelcomeCardMode', () => ({ useHomeWelcomeCardMode: () => 'none' }))
 vi.mock('@/hooks/useImageModelGroups', () => ({ useImageModelGroups: () => [] }))
 vi.mock('@/hooks/useProviders', () => ({ useProviders: () => ({ providers: [] }) }))
 vi.mock('@/hooks/useScreenChange', () => ({ useIsSmallScreen: () => false }))
 vi.mock('@/packages/chatbox-cli/image-task-follow-up', () => ({ resumeImageGenerationWithFollowUp: vi.fn() }))
-vi.mock('@/platform', () => ({ default: { type: 'desktop' } }))
 vi.mock('@/stores/imageGenerationActions', () => ({
   cancelGeneration: vi.fn(),
   createAndGenerate: vi.fn(),
   deleteRecord: vi.fn(),
   retryGeneration: vi.fn(),
-}))
-vi.mock('@/stores/imageGenerationStore', () => ({
-  imageGenerationStore: { getState: vi.fn() },
-  IMAGE_GEN_LIST_QUERY_KEY: 'image-generation-history',
-  useCurrentRecordId: () => 'record',
-  deleteRecord: vi.fn(),
   useCurrentGeneratingId: () => null,
   useImageGenerationHistory: () => ({ data: undefined }),
   useImageGenerationRecord: () => ({ data: state.record }),
 }))
-vi.mock('@/stores/authInfoStore', () => ({
-  useAuthInfoStore: (selector: (value: object) => unknown) => selector({}),
+vi.mock('@/stores/imageGenerationStore', () => ({
+  imageGenerationStore: { getState: vi.fn() },
+  useCurrentRecordId: () => 'record',
 }))
 vi.mock('@/stores/lastUsedModelStore', () => ({
   lastUsedModelStore: { getState: vi.fn() },
@@ -49,7 +44,6 @@ vi.mock('@/stores/settingsStore', () => ({
   useSettingsStore: (selector: (value: object) => unknown) => selector({}),
 }))
 vi.mock('@/stores/toastActions', () => ({ add: vi.fn() }))
-vi.mock('@/utils/homeWelcomeCard', () => ({ getHomeWelcomeCardMode: () => 'none' }))
 vi.mock('./-components/DinoDash', () => ({ DinoDash: () => null }))
 vi.mock('./-components/EmptyState', () => ({ EmptyState: () => null }))
 vi.mock('./-components/GeneratedImagesGallery', () => ({ GeneratedImagesGallery: () => <div>gallery</div> }))

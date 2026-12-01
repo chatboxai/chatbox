@@ -6,7 +6,7 @@ import path from 'node:path'
 import { MantineProvider } from '@mantine/core'
 import postcss from 'postcss'
 import type { ReactNode } from 'react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@/test-utils'
 import type { StreamHighlighter } from '../packages/shiki'
 
@@ -168,6 +168,27 @@ describe('Markdown code wrapping', () => {
   it('respects hidden code actions', () => {
     render(content('```js\nconst first = 1\n```', false, true))
     expect(screen.queryByRole('button', { name: 'Auto wrap' })).toBeNull()
+  })
+})
+
+describe('Markdown code block language', () => {
+  it.each([
+    ['c++', 'c++', 'C++'],
+    ['C#', 'C#', 'C#'],
+    ['f#', 'f#', 'F#'],
+    ['ts{1,3}', 'ts', 'TS'],
+    ['python:main.py', 'python', 'PYTHON'],
+  ])('resolves the %s fence to %s with label %s', (fence, language, label) => {
+    render(
+      <MantineProvider>
+        <BlockCodeCollapsedStateProvider>
+          <Markdown>{`\`\`\`${fence}\nanswer = 42\n\`\`\``}</Markdown>
+        </BlockCodeCollapsedStateProvider>
+      </MantineProvider>
+    )
+
+    expect(highlightSync).toHaveBeenCalledWith('answer = 42\n', language, expect.any(String))
+    expect(screen.getByText(label)).toBeTruthy()
   })
 })
 

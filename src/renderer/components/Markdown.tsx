@@ -1,5 +1,4 @@
 import { sanitizeUrl } from '@braintree/sanitize-url'
-import { useTheme } from '@mui/material'
 import katex from 'katex'
 import type { Code, Root } from 'mdast'
 import type { Math as MathNode } from 'mdast-util-math'
@@ -69,7 +68,15 @@ import { visit } from 'unist-util-visit'
 import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
 import { useCopied } from '@/hooks/useCopied'
 import { uiStore, useUIStore } from '@/stores/uiStore'
-import { highlight, highlightSync, preloadLanguage, type ShikiTheme } from '../packages/shiki'
+import {
+  canStreamHighlight,
+  createStreamHighlighter,
+  highlight,
+  highlightSync,
+  preloadLanguage,
+  type ShikiTheme,
+  type StreamHighlighter,
+} from '../packages/shiki'
 import { ScalableIcon } from './common/ScalableIcon'
 import { ImageViewer, ImageViewerItem } from './ImageViewer'
 import IconDart from './icons/Dart'
@@ -300,7 +307,7 @@ function Markdown(props: {
                     e.stopPropagation()
                     if (href?.startsWith('#')) {
                       e.preventDefault()
-                      scrollToInPageTarget(e.currentTarget, href.slice(1))
+                      scrollToNearestFragmentTarget(e.currentTarget, href.slice(1))
                     }
                   }}
                 >
@@ -337,13 +344,7 @@ function Markdown(props: {
 
 export default memo(Markdown)
 
-/**
- * GFM footnote references, their back-references and other `#id` links point inside the
- * rendered reply. Opened like external links, they reach the OS as `.../index.html#id`,
- * which nothing can open. Scroll to the target instead. Each reply numbers its footnotes
- * from 1, so the same id can exist in several messages: use the match nearest the link.
- */
-function scrollToInPageTarget(link: HTMLElement, fragment: string) {
+function scrollToNearestFragmentTarget(link: HTMLElement, fragment: string) {
   const id = decodeFragment(fragment)
   if (!id) return
   const matches = Array.from(link.ownerDocument.querySelectorAll('[id]')).filter((element) => element.id === id)
@@ -444,7 +445,7 @@ export const CodeRenderer = memo(
       onCodeCopy,
       onPreviewWebpage,
     } = props
-    const language = /language-(\w+)/.exec(className || '')?.[1] || 'text'
+    const language = /language-([\w+#]+)/.exec(className || '')?.[1] || 'text'
     if (!String(children).includes('\n')) {
       return <InlineCode className={className}>{children}</InlineCode>
     }
@@ -638,7 +639,9 @@ const CodeIcons: { [key: string]: ElementType<IconProps> } = {
   GO: IconBrandGolang,
   GOLANG: IconBrandGolang,
   CPP: IconBrandCpp,
+  'C++': IconBrandCpp,
   CSHARP: IconBrandCSharp,
+  'C#': IconBrandCSharp,
   RUST: IconBrandRust,
   BASH: IconBrandPowershell,
   SHELL: IconBrandPowershell,

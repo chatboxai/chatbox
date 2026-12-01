@@ -325,14 +325,14 @@ export const vercelAIGatewayProvider = defineProvider({
         nickname: 'Qwen 3.7 Max',
         capabilities: ['tool_use', 'reasoning'],
         contextWindow: 991_000,
-        maxOutput: 131_072,
+        maxOutput: 64_000,
       },
       {
         modelId: 'alibaba/qwen3.7-plus',
         nickname: 'Qwen 3.7 Plus',
         capabilities: ['tool_use', 'reasoning', 'vision'],
         contextWindow: 1_000_000,
-        maxOutput: 131_072,
+        maxOutput: 64_000,
       },
       {
         modelId: 'google/gemini-3.5-flash',

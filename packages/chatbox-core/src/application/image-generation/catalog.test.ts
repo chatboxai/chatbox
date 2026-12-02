@@ -3,6 +3,7 @@ import { ModelProviderEnum, ModelProviderType } from '@shared/types'
 import { describe, expect, it } from 'vitest'
 import {
   buildImageModelGroups,
+  filterImageModelGroups,
   getConfiguredImageProviders,
   getImageModelRatioOptions,
   type ImageModelProvider,
@@ -11,6 +12,7 @@ import {
   parseImageModelManifestResponse,
   resolveImageModelSelection,
   resolveImageRatioSelection,
+  supportsImageModelPurpose,
   supportsImageReferenceInput,
 } from './catalog'
 
@@ -25,6 +27,65 @@ const providers: ImageModelProvider[] = [
 const capabilities = { aspectRatio: { values: ['16:9'] }, inputReferences: { min: 1, max: 2 } }
 
 describe('shared image catalog', () => {
+  it('defaults old image models to generation only and respects each explicit checkbox', () => {
+    expect(supportsImageModelPurpose({}, 'generation')).toBe(true)
+    expect(supportsImageModelPurpose({}, 'editing')).toBe(false)
+    const groups = [
+      {
+        providerId: 'custom',
+        label: 'Local',
+        models: [
+          { modelId: 'legacy', displayName: 'Legacy' },
+          { modelId: 'generation', displayName: 'Generate', imageGeneration: true, imageEditing: false },
+          { modelId: 'editing', displayName: 'Edit', imageGeneration: false, imageEditing: true },
+          { modelId: 'both', displayName: 'Both', imageGeneration: true, imageEditing: true },
+          { modelId: 'neither', displayName: 'Neither', imageGeneration: false, imageEditing: false },
+        ],
+      },
+    ]
+    expect(filterImageModelGroups(groups, 'generation')[0].models.map((model) => model.modelId)).toEqual([
+      'legacy',
+      'generation',
+      'both',
+    ])
+    expect(filterImageModelGroups(groups, 'editing')[0].models.map((model) => model.modelId)).toEqual([
+      'editing',
+      'both',
+    ])
+    expect(resolveImageModelSelection(groups, 'custom', 'editing', 'generation')?.model).toBe('legacy')
+    expect(resolveImageModelSelection(groups, 'custom', 'generation', 'editing')?.model).toBe('editing')
+    expect(groups[0].models).toHaveLength(5)
+    expect(
+      resolveImageModelSelection(
+        [{ providerId: 'custom', label: 'Local', models: [groups[0].models[0]] }],
+        'custom',
+        'legacy',
+        'editing'
+      )
+    ).toBeNull()
+  })
+
+  it('preserves checkbox settings on manual models and applies overrides to remote image models', () => {
+    const settings = defaultSettings()
+    settings.providers = {
+      'chatbox-ai': { models: [{ modelId: 'remote', type: 'image', imageGeneration: false, imageEditing: true }] },
+    }
+    const groups = buildImageModelGroups({
+      providers,
+      settings,
+      platform: 'desktop',
+      remoteModels: { 'chatbox-ai': [{ modelId: 'remote', displayName: 'Remote', capabilities }] },
+    })
+    expect(filterImageModelGroups(groups, 'generation')).toEqual([])
+    expect(filterImageModelGroups(groups, 'editing')[0].models[0]).toMatchObject({
+      imageGeneration: false,
+      imageEditing: true,
+      capabilities,
+    })
+    expect(
+      manualImageModelToOption({ modelId: 'custom', type: 'image', imageGeneration: true, imageEditing: false })
+    ).toMatchObject({ imageGeneration: true, imageEditing: false })
+  })
   it('preserves per-image points without rounding and ignores invalid prices', () => {
     const models = parseImageModelManifestResponse({
       data: {

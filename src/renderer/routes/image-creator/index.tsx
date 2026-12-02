@@ -270,9 +270,13 @@ export function ImageCreatorPage() {
     picture?.provider ?? ModelProviderEnum.ChatboxAI,
     picture?.modelId ?? ''
   )
-  const editingSelection = pictureEditing
-    ? resolveImageModelSelection(imageModelGroups, pictureEditing.provider, pictureEditing.modelId)
-    : generationSelection
+  const preferredEditingModel = pictureEditing ?? picture
+  const editingSelection = resolveImageModelSelection(
+    imageModelGroups,
+    preferredEditingModel?.provider ?? '',
+    preferredEditingModel?.modelId ?? '',
+    'editing'
+  )
   const [selectedRatio, setSelectedRatio] = useState<string>('auto')
   const [showModelDrawer, setShowModelDrawer] = useState(false)
   const [showRatioDrawer, setShowRatioDrawer] = useState(false)
@@ -378,7 +382,9 @@ export function ImageCreatorPage() {
       const submittedPrompt = quickPrompt ?? prompt
       if (!submittedPrompt.trim() || isCurrentlyGenerating || isRecordLoading) return
       if (!selectedModel) {
-        toastActions.add(t('Please select a model'))
+        toastActions.add(
+          t(isEditing ? 'Enable Image Editing for an Image model in Model Provider settings.' : 'Please select a model')
+        )
         return
       }
 
@@ -428,6 +434,7 @@ export function ImageCreatorPage() {
       selectedRatio,
       isCurrentlyGenerating,
       isRecordLoading,
+      isEditing,
       t,
     ]
   )
@@ -661,6 +668,11 @@ export function ImageCreatorPage() {
                   </Flex>
 
                   {/* Toolbar Row */}
+                  {isEditing && !selectedModel && (
+                    <Text size="xs" c="dimmed">
+                      {t('Enable Image Editing for an Image model in Model Provider settings.')}
+                    </Text>
+                  )}
                   <InputToolbar
                     isSmallScreen={isSmallScreen}
                     modelGroups={imageModelGroups}

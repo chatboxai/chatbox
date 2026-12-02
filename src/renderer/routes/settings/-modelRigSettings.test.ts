@@ -291,6 +291,27 @@ describe('model configuration availability', () => {
 })
 
 describe('helper model connections', () => {
+  test('requires the matching checkbox for image configuration checks', async () => {
+    const model = { modelId: 'image', displayName: 'Image', imageEditing: false }
+    const deps = {
+      settings: settings(),
+      picture: { provider: 'openai', modelId: 'image' },
+      imageModelGroups: [{ providerId: 'openai', label: 'OpenAI', models: [model] }],
+      configuredProviderIds: new Set(['openai']),
+      hasLicense: false,
+      isDesktopLike: true,
+      pingChat: () => Promise.resolve(),
+      testMineru: () => Promise.resolve(true),
+      searchWeb: () => Promise.resolve(),
+    }
+    expect((await runSlotTest('image', deps)).status).toBe('ok')
+    expect(await runSlotTest('image-editing', deps)).toMatchObject({
+      status: 'fail',
+      fix: 'Enable Image Editing for an Image model in Model Provider settings.',
+    })
+    model.imageEditing = true
+    expect((await runSlotTest('image-editing', deps)).status).toBe('ok')
+  })
   test('checks the editing provider separately from the generation provider', async () => {
     const deps = {
       settings: settings(),

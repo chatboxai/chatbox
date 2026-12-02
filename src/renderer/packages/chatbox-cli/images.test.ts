@@ -141,7 +141,7 @@ describe('Chatbox CLI image commands', () => {
       return Promise.resolve()
     })
     getAvailableImageModelsMock.mockResolvedValue([
-      { provider: 'chatbox-ai', modelId: 'manifest-image', nickname: 'Manifest Image' },
+      { provider: 'chatbox-ai', modelId: 'manifest-image', nickname: 'Manifest Image', imageEditing: true },
     ])
     getSessionMock.mockResolvedValue(null)
   })

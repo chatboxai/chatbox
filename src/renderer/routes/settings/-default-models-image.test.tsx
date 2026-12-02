@@ -9,7 +9,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
   models: undefined as unknown as LastUsedModelStore,
-  settings: { providers: {}, customProviders: [], extension: {}, setSettings: vi.fn() },
+  chatbox: false,
+  settings: {
+    providers: {},
+    customProviders: [],
+    extension: {},
+    licenseKey: undefined as string | undefined,
+    setSettings: vi.fn(),
+  },
 }))
 vi.mock('@/stores/lastUsedModelStore', async () => {
   const { createLastUsedModelStore, useLastUsedModelStore } = await import('@chatbox/react/stores')
@@ -37,25 +44,48 @@ vi.mock('@/hooks/useImageModelGroups', () => ({
       label: 'Local',
       models: [
         { modelId: 'generate', displayName: 'Generation Model' },
-        { modelId: 'edit', displayName: 'Editing Model' },
+        { modelId: 'edit', displayName: 'Editing Model', imageGeneration: false, imageEditing: true },
       ],
     },
+    ...(mocks.chatbox
+      ? [
+          {
+            providerId: 'chatbox-ai',
+            label: 'Chatbox AI',
+            models: [
+              { modelId: 'chatbox-editor', displayName: 'Editor', imageGeneration: false, imageEditing: true },
+              { modelId: 'chatbox-generator', displayName: 'Generator', imageGeneration: true, imageEditing: false },
+            ],
+          },
+        ]
+      : []),
   ],
+}))
+vi.mock('@ebay/nice-modal-react', () => ({
+  default: {
+    show: (_name: string, options: { onConfirm: () => void }) => {
+      options.onConfirm()
+      return Promise.resolve()
+    },
+  },
 }))
 vi.mock('@/components/ImageModelSelect', () => ({
   ImageModelSelect: ({
     children,
     selectedModel,
     onSelect,
+    purpose,
   }: {
     children: ReactNode
     selectedModel?: ImageGenerationModel
     onSelect: (provider: string, model: string) => void
+    purpose: string
   }) => (
     <button
       type="button"
       aria-label="Choose image model"
       data-model={selectedModel?.modelId}
+      data-purpose={purpose}
       onClick={() => onSelect('custom', 'edit')}
     >
       {children}
@@ -82,6 +112,8 @@ import { RouteComponent } from './default-models'
 
 describe('Default image models', () => {
   beforeEach(() => {
+    mocks.chatbox = false
+    mocks.settings.licenseKey = undefined
     mocks.models.setState({ picture: { provider: 'custom', modelId: 'generate' }, pictureEditing: undefined })
     vi.stubGlobal(
       'matchMedia',
@@ -99,8 +131,12 @@ describe('Default image models', () => {
     const generation = screen.getByText('Image generation').closest('.rounded-xl') as HTMLElement
     const editing = screen.getByText('Image Editing').closest('.rounded-xl') as HTMLElement
     expect(generation.compareDocumentPosition(editing) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(within(editing).getByRole('button', { name: 'Choose image model' }).getAttribute('data-model')).toBe(
-      'generate'
+    expect(within(editing).getByRole('button', { name: 'Choose image model' }).getAttribute('data-model')).toBe('edit')
+    expect(within(editing).getByRole('button', { name: 'Choose image model' }).getAttribute('data-purpose')).toBe(
+      'editing'
+    )
+    expect(within(generation).getByRole('button', { name: 'Choose image model' }).getAttribute('data-purpose')).toBe(
+      'generation'
     )
     fireEvent.click(within(editing).getByRole('button', { name: 'Choose image model' }))
     expect(mocks.models.getState().pictureEditing).toEqual({ provider: 'custom', modelId: 'edit' })
@@ -109,5 +145,18 @@ describe('Default image models', () => {
     expect(within(generation).getByRole('button', { name: 'Choose image model' }).getAttribute('data-model')).toBe(
       'generate'
     )
+  })
+
+  it('resets generation and editing selections to models with the corresponding checkbox enabled', () => {
+    mocks.chatbox = true
+    mocks.settings.licenseKey = 'test-license'
+    render(
+      <MantineProvider>
+        <RouteComponent />
+      </MantineProvider>
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Reset selections' }))
+    expect(mocks.models.getState().picture).toEqual({ provider: 'chatbox-ai', modelId: 'chatbox-generator' })
+    expect(mocks.models.getState().pictureEditing).toEqual({ provider: 'chatbox-ai', modelId: 'chatbox-editor' })
   })
 })

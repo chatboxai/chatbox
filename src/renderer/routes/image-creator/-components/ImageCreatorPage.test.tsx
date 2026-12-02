@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   count: 0,
   models: undefined as unknown as LastUsedModelStore,
   references: [] as string[],
+  editingEnabled: true,
 }))
 
 vi.mock('@/stores/imageGenerationStore', async () => {
@@ -72,8 +73,13 @@ vi.mock('@/hooks/useImageModelGroups', () => ({
       providerId: 'custom',
       label: 'Local',
       models: [
-        { modelId: 'gpt-image-1', displayName: 'Image Model' },
-        { modelId: 'edit-model', displayName: 'Editing Model' },
+        { modelId: 'gpt-image-1', displayName: 'Image Model', imageEditing: mocks.editingEnabled },
+        {
+          modelId: 'edit-model',
+          displayName: 'Editing Model',
+          imageGeneration: false,
+          imageEditing: mocks.editingEnabled,
+        },
       ],
     },
   ],
@@ -164,6 +170,7 @@ describe('Image Creator conversation workflow', () => {
   beforeEach(() => {
     mocks.count = 0
     mocks.references = []
+    mocks.editingEnabled = true
     mocks.models.setState({ picture: { provider: 'custom', modelId: 'gpt-image-1' }, pictureEditing: undefined })
     mocks.store.setState({ currentRecordId: null, records: [] })
     mocks.generate.mockReset().mockImplementation(async (params, options) => {
@@ -269,6 +276,21 @@ describe('Image Creator conversation workflow', () => {
       model: { provider: 'custom', modelId: 'edit-model' },
       referenceImages: ['uploaded-image'],
     })
+  })
+
+  it('does not use a generation-only model for follow-up edits', async () => {
+    mocks.editingEnabled = false
+    render(
+      <MantineProvider>
+        <ImageCreatorPage />
+      </MantineProvider>
+    )
+    await send('Original image')
+    expect(screen.getByText('Enable Image Editing for an Image model in Model Provider settings.')).not.toBeNull()
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Make it blue' } })
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Enter' })
+    expect(mocks.generate).toHaveBeenCalledOnce()
+    expect((screen.getByRole('button', { name: 'Edit Image' }) as HTMLButtonElement).disabled).toBe(true)
   })
 
   it('deletes an entire chat while retaining other chats', async () => {

@@ -1,3 +1,4 @@
+import { filterImageModelGroups } from '@chatbox/core/application/image-generation'
 import { ActionIcon, Box, Flex, Stack, Text, UnstyledButton } from '@mantine/core'
 import type { ImageGeneration } from '@shared/types'
 import { IconCheck, IconInfoCircle, IconPlus, IconServer } from '@tabler/icons-react'
@@ -128,11 +129,15 @@ export function MobileModelDrawer({
   const { t } = useTranslation()
   const [detail, setDetail] = useState<DetailModel | null>(null)
   const detailTriggerRef = useRef<HTMLButtonElement | null>(null)
-  const modelSections: {
+  const sectionsToDisplay: {
     purpose?: ImageModelPurpose
     label?: string
     selectedModel?: { provider: string; modelId: string }
   }[] = sections?.length ? sections : [{ selectedModel: { provider: selectedProvider, modelId: selectedModel } }]
+  const modelSections = sectionsToDisplay.map((section) => ({
+    ...section,
+    modelGroups: filterImageModelGroups(modelGroups, section.purpose ?? 'generation'),
+  }))
 
   return (
     <Drawer.Root open={open} onOpenChange={onOpenChange} noBodyStyles>
@@ -166,7 +171,12 @@ export function MobileModelDrawer({
                       {section.label}
                     </Text>
                   )}
-                  {modelGroups.map((group, groupIndex) => (
+                  {section.modelGroups.length === 0 && (
+                    <Text size="sm" c="dimmed" px="sm">
+                      {t('No models available')}
+                    </Text>
+                  )}
+                  {section.modelGroups.map((group, groupIndex) => (
                     <Stack key={group.providerId} gap={2}>
                       <Flex align="center" gap={6} px="sm">
                         {group.isCustom ? (
@@ -233,7 +243,7 @@ export function MobileModelDrawer({
                           </Flex>
                         )
                       })}
-                      {groupIndex < modelGroups.length - 1 && (
+                      {groupIndex < section.modelGroups.length - 1 && (
                         <div className="h-px bg-[var(--chatbox-border-primary)] mx-2 mt-2" />
                       )}
                     </Stack>

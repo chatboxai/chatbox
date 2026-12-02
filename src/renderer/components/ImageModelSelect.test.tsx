@@ -140,8 +140,11 @@ describe('image model details', () => {
       {
         ...modelGroups[0],
         models: [
-          { modelId: 'generate', displayName: 'Generation model' },
-          { modelId: 'edit', displayName: 'Editing model' },
+          { modelId: 'generate', displayName: 'Generation model', imageGeneration: true, imageEditing: false },
+          { modelId: 'edit', displayName: 'Editing model', imageGeneration: false, imageEditing: true },
+          { modelId: 'both', displayName: 'Both model', imageGeneration: true, imageEditing: true },
+          { modelId: 'legacy', displayName: 'Legacy model' },
+          { modelId: 'disabled', displayName: 'Disabled model', imageGeneration: false, imageEditing: false },
         ],
       },
     ]
@@ -172,11 +175,18 @@ describe('image model details', () => {
     expect(screen.getByText('Image Editing')).not.toBeNull()
     expect(document.querySelectorAll('[aria-label="Selected"]')).toHaveLength(2)
     const options = screen.getAllByRole('option')
-    expect(options).toHaveLength(4)
+    expect(options).toHaveLength(5)
+    expect(options.map((option) => option.textContent)).toEqual([
+      'Generation model',
+      'Both model',
+      'Legacy model',
+      'Editing model',
+      'Both model',
+    ])
     expect(options[0].querySelector('[aria-label="Selected"]')).not.toBeNull()
     expect(options[3].querySelector('[aria-label="Selected"]')).not.toBeNull()
-    fireEvent.click(options[2])
-    expect(onSelect).toHaveBeenCalledExactlyOnceWith(ModelProviderEnum.Gemini, 'generate', 'editing')
+    fireEvent.click(options[4])
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(ModelProviderEnum.Gemini, 'both', 'editing')
   })
   it.each(['click', 'keyboard'])('opens a controlled model list with $0', async (method) => {
     const user = userEvent.setup()

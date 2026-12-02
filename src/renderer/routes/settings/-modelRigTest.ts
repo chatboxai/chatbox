@@ -1,3 +1,8 @@
+import {
+  type ImageModelGroup,
+  type ImageModelPurpose,
+  resolveImageModelSelection,
+} from '@chatbox/core/application/image-generation'
 import { resolveNativeWebSearchApiKey } from '@shared/services/native-web-search'
 import type { Settings } from '@shared/types'
 import { ModelProviderEnum } from '@shared/types'
@@ -18,6 +23,7 @@ export type ModelRigTestDeps = {
   configuredProviderIds: ReadonlySet<string>
   picture?: PictureRef
   pictureEditing?: PictureRef
+  imageModelGroups?: ImageModelGroup[]
   hasLicense: boolean
   isDesktopLike: boolean
   pingChat: (provider: string, modelId: string, vision?: boolean) => Promise<void>
@@ -60,9 +66,9 @@ export async function runSlotTest(slotId: ModelRigSlotId, deps: ModelRigTestDeps
       case 'search':
         return await testSearchSlot(deps)
       case 'image':
-        return testImageSlot(deps, deps.picture)
+        return testImageSlot(deps, deps.picture, 'generation')
       case 'image-editing':
-        return testImageSlot(deps, deps.pictureEditing ?? deps.picture)
+        return testImageSlot(deps, deps.pictureEditing ?? deps.picture, 'editing')
     }
   } catch (error) {
     const described = describeError(error)
@@ -172,7 +178,25 @@ async function testSearchSlot(deps: ModelRigTestDeps): Promise<SlotTestResult> {
   return ok(latencyMs)
 }
 
-function testImageSlot(deps: ModelRigTestDeps, picture?: PictureRef): SlotTestResult {
+function testImageSlot(
+  deps: ModelRigTestDeps,
+  picture: PictureRef | undefined,
+  purpose: ImageModelPurpose
+): SlotTestResult {
+  if (deps.imageModelGroups) {
+    const selected = resolveImageModelSelection(
+      deps.imageModelGroups,
+      picture?.provider ?? '',
+      picture?.modelId ?? '',
+      purpose
+    )
+    if (!selected)
+      return fail(
+        `No image ${purpose} model is enabled`,
+        `Enable Image ${purpose === 'editing' ? 'Editing' : 'Generation'} for an Image model in Model Provider settings.`
+      )
+    picture = { provider: selected.provider, modelId: selected.model }
+  }
   if (!picture || isChatboxProviderSafe(picture.provider)) {
     if (!deps.hasLicense) {
       return fail('Chatbox AI is not activated', 'Activate Chatbox AI, or pick an image model from another provider.')

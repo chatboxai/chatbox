@@ -1,3 +1,4 @@
+import { filterImageModelGroups, type ImageModelPurpose } from '@chatbox/core/application/image-generation'
 import { ActionIcon, Combobox, type ComboboxProps, Flex, HoverCard, Text, useCombobox } from '@mantine/core'
 import type { ImageGenerationModel, ModelProvider } from '@shared/types'
 import { IconCheck, IconInfoCircle, IconServer } from '@tabler/icons-react'
@@ -28,7 +29,7 @@ function ProviderGroupLabel({ providerId, name, isCustom }: { providerId: string
   )
 }
 
-export type ImageModelPurpose = 'generation' | 'editing'
+export type { ImageModelPurpose } from '@chatbox/core/application/image-generation'
 
 export interface ImageModelSelectSection {
   purpose: ImageModelPurpose
@@ -44,11 +45,25 @@ export type ImageModelSelectProps = PropsWithChildren<
     onSelect?: (provider: ModelProvider, model: string, purpose?: ImageModelPurpose) => void
     selectedModel?: ImageGenerationModel
     sections?: ImageModelSelectSection[]
+    purpose?: ImageModelPurpose
   } & ComboboxProps
 >
 
 export const ImageModelSelect = forwardRef<HTMLButtonElement, ImageModelSelectProps>(
-  ({ modelGroups, opened, onChange, onSelect, selectedModel, sections, children, ...comboboxProps }, ref) => {
+  (
+    {
+      modelGroups,
+      opened,
+      onChange,
+      onSelect,
+      selectedModel,
+      sections,
+      purpose = 'generation',
+      children,
+      ...comboboxProps
+    },
+    ref
+  ) => {
     const { t } = useTranslation()
     const selectorId = useId()
     const isMobile = useIsSmallScreen()
@@ -58,8 +73,12 @@ export const ImageModelSelect = forwardRef<HTMLButtonElement, ImageModelSelectPr
     const [detailResetKey, setDetailResetKey] = useState(0)
     const openingDetailRef = useRef(false)
     const modalContent = isMobile ? targetNode?.closest<HTMLElement>('.mantine-Modal-content') : null
-    const modelSections: { purpose?: ImageModelPurpose; label?: string; selectedModel?: ImageGenerationModel }[] =
+    const sectionsToDisplay: { purpose?: ImageModelPurpose; label?: string; selectedModel?: ImageGenerationModel }[] =
       sections?.length ? sections : [{ selectedModel }]
+    const modelSections = sectionsToDisplay.map((section) => ({
+      ...section,
+      modelGroups: filterImageModelGroups(modelGroups, section.purpose ?? purpose),
+    }))
 
     const combobox = useCombobox({
       opened,
@@ -129,7 +148,12 @@ export const ImageModelSelect = forwardRef<HTMLButtonElement, ImageModelSelectPr
                       {section.label}
                     </Text>
                   )}
-                  {modelGroups.map((group) => (
+                  {section.modelGroups.length === 0 && (
+                    <Text size="sm" c="dimmed" px="sm" py="xs">
+                      {t('No models available')}
+                    </Text>
+                  )}
+                  {section.modelGroups.map((group) => (
                     <div key={group.providerId}>
                       <ProviderGroupLabel providerId={group.providerId} name={group.label} isCustom={group.isCustom} />
                       {group.models.map((model) => {

@@ -43,8 +43,9 @@ describe('mobile image model selection', () => {
               label: 'Local',
               isCustom: true,
               models: [
-                { modelId: 'generate', displayName: 'Generation model' },
-                { modelId: 'edit', displayName: 'Editing model' },
+                { modelId: 'generate', displayName: 'Generation model', imageEditing: false },
+                { modelId: 'edit', displayName: 'Editing model', imageGeneration: false, imageEditing: true },
+                { modelId: 'both', displayName: 'Both model', imageGeneration: true, imageEditing: true },
               ],
             },
           ]}
@@ -62,8 +63,10 @@ describe('mobile image model selection', () => {
     expect(screen.getByText('Image Generation')).not.toBeNull()
     expect(screen.getByText('Image Editing')).not.toBeNull()
     expect(document.querySelectorAll('[aria-label="Selected"]')).toHaveLength(2)
-    fireEvent.click(screen.getAllByRole('button', { name: /Generation model/ })[1])
-    expect(onSelect).toHaveBeenCalledExactlyOnceWith('custom', 'generate', 'editing')
+    expect(screen.getAllByRole('button', { name: /Generation model/ })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: /Editing model/ })).toHaveLength(1)
+    fireEvent.click(screen.getAllByRole('button', { name: /Both model/ })[1])
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith('custom', 'both', 'editing')
     expect(onOpenChange).toHaveBeenCalledWith(false)
   })
 })

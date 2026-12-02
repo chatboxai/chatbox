@@ -1,5 +1,6 @@
 /** biome-ignore-all lint/style/noNonNullAssertion: auto-text fallbacks are always defined for these selectors */
 
+import { filterImageModelGroups, resolveImageModelSelection } from '@chatbox/core/application/image-generation'
 import NiceModal from '@ebay/nice-modal-react'
 import { Anchor, Button, Flex, Stack, Text, Title } from '@mantine/core'
 import { TestId } from '@shared/automation/testids'
@@ -161,6 +162,18 @@ export function RouteComponent() {
   const setPictureModel = useLastUsedModelStore((state) => state.setPictureModel)
   const setPictureEditingModel = useLastUsedModelStore((state) => state.setPictureEditingModel)
   const imageModelGroups = useImageModelGroups()
+  const generationSelection = resolveImageModelSelection(
+    imageModelGroups,
+    picture?.provider ?? '',
+    picture?.modelId ?? ''
+  )
+  const preferredEditing = pictureEditing ?? picture
+  const editingSelection = resolveImageModelSelection(
+    imageModelGroups,
+    preferredEditing?.provider ?? '',
+    preferredEditing?.modelId ?? '',
+    'editing'
+  )
   const { providers } = useProviders()
   const [results, setResults] = useState(idleResults)
   const [running, setRunning] = useState(false)
@@ -201,6 +214,7 @@ export function RouteComponent() {
       configuredProviderIds: new Set(providers.map((provider) => provider.id)),
       picture: lastUsedModelStore.getState().picture,
       pictureEditing: lastUsedModelStore.getState().pictureEditing,
+      imageModelGroups,
       hasLicense: Boolean(settingsStore.getState().licenseKey),
       isDesktopLike: platform.isDesktopLike,
       pingChat,
@@ -212,7 +226,7 @@ export function RouteComponent() {
         await testWebSearchConnection(AbortSignal.timeout(20_000))
       },
     }),
-    [pingChat, providers]
+    [pingChat, providers, imageModelGroups]
   )
 
   const testSlot = useCallback(
@@ -252,14 +266,19 @@ export function RouteComponent() {
       ...applyAllPresetsSettings(),
       extension: applyAllPresetsExtension(current),
     })
-    const firstChatboxImage = imageModelGroups.find((group) => group.providerId === ModelProviderEnum.ChatboxAI)
-      ?.models[0]
+    const firstChatboxImage = filterImageModelGroups(imageModelGroups, 'generation').find(
+      (group) => group.providerId === ModelProviderEnum.ChatboxAI
+    )?.models[0]
+    const firstChatboxEditingImage = filterImageModelGroups(imageModelGroups, 'editing').find(
+      (group) => group.providerId === ModelProviderEnum.ChatboxAI
+    )?.models[0]
     if (firstChatboxImage) {
       setPictureModel(ModelProviderEnum.ChatboxAI, firstChatboxImage.modelId)
-      setPictureEditingModel(ModelProviderEnum.ChatboxAI, firstChatboxImage.modelId)
     } else {
-      lastUsedModelStore.setState({ picture: undefined, pictureEditing: undefined })
+      lastUsedModelStore.setState({ picture: undefined })
     }
+    if (firstChatboxEditingImage) setPictureEditingModel(ModelProviderEnum.ChatboxAI, firstChatboxEditingImage.modelId)
+    else lastUsedModelStore.setState({ pictureEditing: undefined })
     setResults(idleResults())
   }, [imageModelGroups, setPictureModel, setPictureEditingModel, setSettings])
 
@@ -370,7 +389,15 @@ export function RouteComponent() {
                 result={result}
                 parser={parser}
                 search={search}
-                picture={slotId === 'image-editing' ? (pictureEditing ?? picture) : picture}
+                picture={
+                  slotId === 'image-editing'
+                    ? editingSelection
+                      ? { provider: editingSelection.provider, modelId: editingSelection.model }
+                      : undefined
+                    : generationSelection
+                      ? { provider: generationSelection.provider, modelId: generationSelection.model }
+                      : undefined
+                }
                 chatboxImageGroups={chatboxImageGroups}
                 customImageGroups={customImageGroups}
                 licenseKey={licenseKey}
@@ -465,7 +492,13 @@ function SlotCard(props: {
   const Icon = SLOT_ICONS[props.slotId]
   const modelSlot = isModelSlot(props.slotId) ? props.slotId : undefined
   const selection = modelSlot ? getSlotModelRef(modelSlot, settings) : undefined
-  const autoText = autoTextForSlot(props.slotId, props.licenseKey, t, props.chatboxAIAutoText)
+  const imagePurpose =
+    props.slotId === 'image-editing' ? 'editing' : props.slotId === 'image' ? 'generation' : undefined
+  const autoText =
+    imagePurpose &&
+    !filterImageModelGroups([...props.chatboxImageGroups, ...props.customImageGroups], imagePurpose).length
+      ? t('None')!
+      : autoTextForSlot(props.slotId, props.licenseKey, t, props.chatboxAIAutoText)
   const modelText = displayTextForSlot(props, autoText, t)
 
   return (
@@ -636,6 +669,7 @@ function SlotSelector(
         withinPortal
         modelGroups={groups}
         selectedModel={props.picture}
+        purpose={props.slotId === 'image-editing' ? 'editing' : 'generation'}
         onSelect={props.onSelectImage}
       >
         <ModelSelectContent autoText={props.autoText} displayText={props.modelText} asDiv />

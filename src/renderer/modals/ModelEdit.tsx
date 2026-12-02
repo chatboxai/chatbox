@@ -24,6 +24,8 @@ const ModelEdit = NiceModal.create((props: { model?: ProviderModelInfo; provider
   const [nickname, setNickname] = useState(props.model?.nickname || '')
   const [capabilities, setCapabilities] = useState(props.model?.capabilities || [])
   const [type, setType] = useState<ProviderModelInfo['type']>(props.model?.type || 'chat')
+  const [imageGeneration, setImageGeneration] = useState(props.model?.imageGeneration ?? true)
+  const [imageEditing, setImageEditing] = useState(props.model?.imageEditing ?? false)
   const customProviderType = useSettingsStore(
     (state) => state.customProviders?.find((provider) => provider.id === props.providerId)?.type
   )
@@ -52,6 +54,8 @@ const ModelEdit = NiceModal.create((props: { model?: ProviderModelInfo; provider
     setNickname(props.model?.nickname || '')
     setCapabilities(props.model?.capabilities || [])
     setType(props.model?.type || 'chat')
+    setImageGeneration(props.model?.imageGeneration ?? true)
+    setImageEditing(props.model?.imageEditing ?? false)
     setContextWindow(props.model?.contextWindow)
     setMaxOutput(props.model?.maxOutput)
     setTestState({ testing: false })
@@ -92,6 +96,7 @@ const ModelEdit = NiceModal.create((props: { model?: ProviderModelInfo; provider
     modal.resolve({
       modelId,
       type,
+      ...(type === 'image' ? { imageGeneration, imageEditing } : {}),
       nickname: nickname || undefined,
       capabilities,
       contextWindow,
@@ -171,6 +176,23 @@ const ModelEdit = NiceModal.create((props: { model?: ProviderModelInfo; provider
         </Stack>
 
         {/* Capabilities */}
+        {type === 'image' && (
+          <Stack gap="xs">
+            <Text fw="600">{t('Capabilities')}</Text>
+            <Flex align="center" gap="md" wrap="wrap">
+              <Checkbox
+                label={t('Image Generation')}
+                checked={imageGeneration}
+                onChange={(event) => setImageGeneration(event.currentTarget.checked)}
+              />
+              <Checkbox
+                label={t('Image Editing')}
+                checked={imageEditing}
+                onChange={(event) => setImageEditing(event.currentTarget.checked)}
+              />
+            </Flex>
+          </Stack>
+        )}
         {type === 'chat' && (
           <Stack gap="xs">
             <Text fw="600">{t('Capabilities')}</Text>

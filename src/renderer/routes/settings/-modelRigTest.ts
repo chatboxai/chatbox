@@ -17,6 +17,7 @@ export type ModelRigTestDeps = {
   settings: Settings
   configuredProviderIds: ReadonlySet<string>
   picture?: PictureRef
+  pictureEditing?: PictureRef
   hasLicense: boolean
   isDesktopLike: boolean
   pingChat: (provider: string, modelId: string, vision?: boolean) => Promise<void>
@@ -59,7 +60,9 @@ export async function runSlotTest(slotId: ModelRigSlotId, deps: ModelRigTestDeps
       case 'search':
         return await testSearchSlot(deps)
       case 'image':
-        return testImageSlot(deps)
+        return testImageSlot(deps, deps.picture)
+      case 'image-editing':
+        return testImageSlot(deps, deps.pictureEditing ?? deps.picture)
     }
   } catch (error) {
     const described = describeError(error)
@@ -169,8 +172,7 @@ async function testSearchSlot(deps: ModelRigTestDeps): Promise<SlotTestResult> {
   return ok(latencyMs)
 }
 
-function testImageSlot(deps: ModelRigTestDeps): SlotTestResult {
-  const picture = deps.picture
+function testImageSlot(deps: ModelRigTestDeps, picture?: PictureRef): SlotTestResult {
   if (!picture || isChatboxProviderSafe(picture.provider)) {
     if (!deps.hasLicense) {
       return fail('Chatbox AI is not activated', 'Activate Chatbox AI, or pick an image model from another provider.')

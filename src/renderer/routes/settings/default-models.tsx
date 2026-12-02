@@ -82,7 +82,7 @@ const GROUPS: { title: string; hint: string; slotIds: ModelRigSlotId[] }[] = [
     hint: 'Find relevant information in documents and on the web.',
     slotIds: ['embedding', 'rerank', 'search'],
   },
-  { title: 'Image creation', hint: 'Choose the model used in Image Creator.', slotIds: ['image'] },
+  { title: 'Image creation', hint: 'Choose the model used in Image Creator.', slotIds: ['image', 'image-editing'] },
 ]
 
 const SLOT_COPY: Record<ModelRigSlotId, { name: string; desc: string }> = {
@@ -113,6 +113,10 @@ const SLOT_COPY: Record<ModelRigSlotId, { name: string; desc: string }> = {
     name: 'Image generation',
     desc: 'Used in Image Creator. Changing the model there also updates this selection.',
   },
+  'image-editing': {
+    name: 'Image Editing',
+    desc: 'Used to edit images in Image Creator. Changing the editing model there also updates this selection.',
+  },
   tts: { name: 'Speech synthesis', desc: 'Read replies aloud.' },
 }
 
@@ -126,6 +130,7 @@ const SLOT_ICONS = {
   rerank: IconSortDescending,
   search: IconWorldWww,
   image: IconPhoto,
+  'image-editing': IconPhoto,
   tts: IconVolume,
 } as const
 
@@ -152,7 +157,9 @@ export function RouteComponent() {
   const settings = useSettingsStore((state) => state)
   const setSettings = settings.setSettings
   const picture = useLastUsedModelStore((state) => state.picture)
+  const pictureEditing = useLastUsedModelStore((state) => state.pictureEditing)
   const setPictureModel = useLastUsedModelStore((state) => state.setPictureModel)
+  const setPictureEditingModel = useLastUsedModelStore((state) => state.setPictureEditingModel)
   const imageModelGroups = useImageModelGroups()
   const { providers } = useProviders()
   const [results, setResults] = useState(idleResults)
@@ -193,6 +200,7 @@ export function RouteComponent() {
       settings: settingsStore.getState(),
       configuredProviderIds: new Set(providers.map((provider) => provider.id)),
       picture: lastUsedModelStore.getState().picture,
+      pictureEditing: lastUsedModelStore.getState().pictureEditing,
       hasLicense: Boolean(settingsStore.getState().licenseKey),
       isDesktopLike: platform.isDesktopLike,
       pingChat,
@@ -248,11 +256,12 @@ export function RouteComponent() {
       ?.models[0]
     if (firstChatboxImage) {
       setPictureModel(ModelProviderEnum.ChatboxAI, firstChatboxImage.modelId)
+      setPictureEditingModel(ModelProviderEnum.ChatboxAI, firstChatboxImage.modelId)
     } else {
-      lastUsedModelStore.setState({ picture: undefined })
+      lastUsedModelStore.setState({ picture: undefined, pictureEditing: undefined })
     }
     setResults(idleResults())
-  }, [imageModelGroups, setPictureModel, setSettings])
+  }, [imageModelGroups, setPictureModel, setPictureEditingModel, setSettings])
 
   const setModelSlot = useCallback(
     (slotId: ModelSlotId, provider?: string, model?: string) => {
@@ -361,7 +370,7 @@ export function RouteComponent() {
                 result={result}
                 parser={parser}
                 search={search}
-                picture={picture}
+                picture={slotId === 'image-editing' ? (pictureEditing ?? picture) : picture}
                 chatboxImageGroups={chatboxImageGroups}
                 customImageGroups={customImageGroups}
                 licenseKey={licenseKey}
@@ -388,8 +397,9 @@ export function RouteComponent() {
                   setResults((prev) => ({ ...prev, search: { ...IDLE_SLOT } }))
                 }}
                 onSelectImage={(provider, model) => {
-                  setPictureModel(provider, model)
-                  setResults((prev) => ({ ...prev, image: { ...IDLE_SLOT } }))
+                  if (slotId === 'image-editing') setPictureEditingModel(provider, model)
+                  else setPictureModel(provider, model)
+                  setResults((prev) => ({ ...prev, [slotId]: { ...IDLE_SLOT } }))
                 }}
               />
             )
@@ -512,7 +522,9 @@ function SlotCard(props: {
         {t(
           sourceForSlot(
             props.slotId,
-            props.slotId === 'image' ? props.picture?.provider : selection?.provider,
+            props.slotId === 'image' || props.slotId === 'image-editing'
+              ? props.picture?.provider
+              : selection?.provider,
             settings,
             props.parser
           )
@@ -615,7 +627,7 @@ function SlotSelector(
     )
   }
 
-  if (props.slotId === 'image') {
+  if (props.slotId === 'image' || props.slotId === 'image-editing') {
     const groups = [...props.chatboxImageGroups, ...props.customImageGroups]
     return (
       <ImageModelSelect
@@ -623,6 +635,7 @@ function SlotSelector(
         width={320}
         withinPortal
         modelGroups={groups}
+        selectedModel={props.picture}
         onSelect={props.onSelectImage}
       >
         <ModelSelectContent autoText={props.autoText} displayText={props.modelText} asDiv />
@@ -726,7 +739,7 @@ function autoTextForSlot(
 ) {
   if (slotId === 'llm') return t('Auto (Use Last Used)')
   if (slotId === 'fast') return t('Auto (Use Chat Model)')
-  if (slotId === 'image') return licenseKey ? t('Chatbox AI / Image model') : t('None')
+  if (slotId === 'image' || slotId === 'image-editing') return licenseKey ? t('Chatbox AI / Image model') : t('None')
   return chatboxAIAutoText
 }
 
@@ -736,7 +749,7 @@ function displayTextForSlot(props: Parameters<typeof SlotCard>[0], autoText: str
     if (props.search === 'build-in') return t('Chatbox AI Search')
     return WEB_SEARCH_PROVIDERS.find((item) => item.value === props.search)?.label || props.search
   }
-  if (props.slotId === 'image') {
+  if (props.slotId === 'image' || props.slotId === 'image-editing') {
     if (!props.picture) return autoText
     const groups = [...props.chatboxImageGroups, ...props.customImageGroups]
     const group = groups.find((item) => item.providerId === props.picture?.provider)

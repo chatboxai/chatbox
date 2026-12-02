@@ -35,7 +35,7 @@ import { v4 as uuid } from 'uuid'
 import { JK_PAGE_NAMES } from '@/analytics/jk-events'
 import { ChatboxWelcomeCard } from '@/components/common/ChatboxWelcomeCard'
 import { ErrorNotice } from '@/components/common/ErrorNotice'
-import { ImageModelSelect } from '@/components/ImageModelSelect'
+import { type ImageModelPurpose, ImageModelSelect, type ImageModelSelectSection } from '@/components/ImageModelSelect'
 import { SEND_BUTTON_BLOCKED_CLASS } from '@/components/InputBox/inputSurface'
 import Page from '@/components/layout/Page'
 import { type ImageModelGroup, useImageModelGroups } from '@/hooks/useImageModelGroups'
@@ -89,13 +89,14 @@ export const Route = createFileRoute('/image-creator/')({
 interface InputToolbarProps {
   isSmallScreen: boolean
   modelGroups: ImageModelGroup[]
+  modelSections: ImageModelSelectSection[]
   modelDisplayName: string
   selectedRatio: string
   ratioOptions: string[]
   onModelDrawerOpen: () => void
   onRatioDrawerOpen: () => void
   onRatioSelect: (ratio: string) => void
-  onModelSelect: (provider: string, model: string) => void
+  onModelSelect: (provider: string, model: string, purpose?: ImageModelPurpose) => void
   onAddReference: () => void
   onNewCreation: () => void
 }
@@ -105,6 +106,7 @@ const ACTION_LABELS_MIN_TOOLBAR_REM = 26
 function InputToolbar({
   isSmallScreen,
   modelGroups,
+  modelSections,
   modelDisplayName,
   selectedRatio,
   ratioOptions,
@@ -138,7 +140,7 @@ function InputToolbar({
             <IconChevronRight size={14} className="shrink-0 text-[var(--chatbox-tint-tertiary)] rotate-90" />
           </UnstyledButton>
         ) : (
-          <ImageModelSelect modelGroups={modelGroups} onSelect={onModelSelect}>
+          <ImageModelSelect modelGroups={modelGroups} sections={modelSections} onSelect={onModelSelect}>
             <UnstyledButton className="flex min-w-0 items-center gap-1 overflow-hidden px-2 py-1 rounded-lg hover:bg-[var(--chatbox-background-tertiary)] transition-colors">
               <IconSparkles size={16} className="shrink-0 text-[var(--chatbox-tint-secondary)]" />
               <Text size="sm" className="min-w-0 text-[var(--chatbox-tint-secondary)] max-w-[120px] truncate">
@@ -260,30 +262,20 @@ export function ImageCreatorPage() {
     beginSubmission,
   } = useReferenceImageDraft()
   const picture = useLastUsedModelStore((state) => state.picture)
+  const pictureEditing = useLastUsedModelStore((state) => state.pictureEditing)
   const [showHistory, setShowHistory] = useState(true)
   const [showMobileHistory, setShowMobileHistory] = useState(false)
-  const selection = resolveImageModelSelection(
+  const generationSelection = resolveImageModelSelection(
     imageModelGroups,
     picture?.provider ?? ModelProviderEnum.ChatboxAI,
     picture?.modelId ?? ''
   )
-  const selectedProvider = selection?.provider ?? ''
-  const selectedModel = selection?.model ?? ''
+  const editingSelection = pictureEditing
+    ? resolveImageModelSelection(imageModelGroups, pictureEditing.provider, pictureEditing.modelId)
+    : generationSelection
   const [selectedRatio, setSelectedRatio] = useState<string>('auto')
   const [showModelDrawer, setShowModelDrawer] = useState(false)
   const [showRatioDrawer, setShowRatioDrawer] = useState(false)
-
-  const selectedModelCapabilities = useMemo(
-    () =>
-      imageModelGroups
-        .find((group) => group.providerId === selectedProvider)
-        ?.models.find((model) => model.modelId === selectedModel)?.capabilities,
-    [imageModelGroups, selectedProvider, selectedModel]
-  )
-  const ratioOptions = useMemo(
-    () => getImageModelRatioOptions(selectedModel, selectedModelCapabilities),
-    [selectedModel, selectedModelCapabilities]
-  )
 
   const currentGeneratingId = useCurrentGeneratingId()
   const currentRecordId = useCurrentRecordId()
@@ -316,6 +308,36 @@ export function ImageCreatorPage() {
   const isRecordLoading = !!currentRecordId && (!currentRecord || historyLoading || !!historyError)
   const isEditing =
     referenceImages.length > 0 || !!latestRecord?.generatedImages.length || !!latestRecord?.referenceImages.length
+  const selection = isEditing ? editingSelection : generationSelection
+  const selectedProvider = selection?.provider ?? ''
+  const selectedModel = selection?.model ?? ''
+  const modelSections: ImageModelSelectSection[] = [
+    {
+      purpose: 'generation',
+      label: t<string>('Image Generation'),
+      selectedModel: generationSelection
+        ? { provider: generationSelection.provider, modelId: generationSelection.model }
+        : undefined,
+    },
+    {
+      purpose: 'editing',
+      label: t<string>('Image Editing'),
+      selectedModel: editingSelection
+        ? { provider: editingSelection.provider, modelId: editingSelection.model }
+        : undefined,
+    },
+  ]
+  const selectedModelCapabilities = useMemo(
+    () =>
+      imageModelGroups
+        .find((group) => group.providerId === selectedProvider)
+        ?.models.find((model) => model.modelId === selectedModel)?.capabilities,
+    [imageModelGroups, selectedProvider, selectedModel]
+  )
+  const ratioOptions = useMemo(
+    () => getImageModelRatioOptions(selectedModel, selectedModelCapabilities),
+    [selectedModel, selectedModelCapabilities]
+  )
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -344,16 +366,11 @@ export function ImageCreatorPage() {
   }, [ratioOptions])
 
   const handleModelSelect = useCallback(
-    (provider: string, model: string) => {
-      lastUsedModelStore.getState().setPictureModel(provider, model)
-
-      const capabilities = imageModelGroups
-        .find((group) => group.providerId === provider)
-        ?.models.find((option) => option.modelId === model)?.capabilities
-      const newRatioOptions = getImageModelRatioOptions(model, capabilities)
-      setSelectedRatio((prev) => resolveImageRatioSelection(prev, newRatioOptions))
+    (provider: string, model: string, purpose: ImageModelPurpose = 'generation') => {
+      if (purpose === 'editing') lastUsedModelStore.getState().setPictureEditingModel(provider, model)
+      else lastUsedModelStore.getState().setPictureModel(provider, model)
     },
-    [imageModelGroups]
+    []
   )
 
   const handleSubmit = useCallback(
@@ -647,6 +664,7 @@ export function ImageCreatorPage() {
                   <InputToolbar
                     isSmallScreen={isSmallScreen}
                     modelGroups={imageModelGroups}
+                    modelSections={modelSections}
                     modelDisplayName={modelDisplayName}
                     selectedRatio={selectedRatio}
                     ratioOptions={ratioOptions}
@@ -708,6 +726,7 @@ export function ImageCreatorPage() {
               open={showModelDrawer}
               onOpenChange={setShowModelDrawer}
               modelGroups={imageModelGroups}
+              sections={modelSections}
               selectedProvider={selectedProvider}
               selectedModel={selectedModel}
               onSelect={handleModelSelect}

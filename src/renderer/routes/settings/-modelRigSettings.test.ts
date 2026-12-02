@@ -265,7 +265,7 @@ describe('DeepSeek document parser', () => {
 })
 
 describe('model configuration availability', () => {
-  test.each(['embedding', 'rerank', 'image'] as const)(
+  test.each(['embedding', 'rerank', 'image', 'image-editing'] as const)(
     '%s requires a configured provider despite saved models',
     async (slotId) => {
       const ref = { provider: 'openai', model: 'saved-model' }
@@ -291,6 +291,23 @@ describe('model configuration availability', () => {
 })
 
 describe('helper model connections', () => {
+  test('checks the editing provider separately from the generation provider', async () => {
+    const deps = {
+      settings: settings(),
+      picture: { provider: 'generation', modelId: 'generate' },
+      pictureEditing: { provider: 'editing', modelId: 'edit' },
+      configuredProviderIds: new Set(['generation']),
+      hasLicense: false,
+      isDesktopLike: true,
+      pingChat: () => Promise.resolve(),
+      testMineru: () => Promise.resolve(true),
+      searchWeb: () => Promise.resolve(),
+    }
+    expect((await runSlotTest('image', deps)).status).toBe('ok')
+    expect((await runSlotTest('image-editing', deps)).status).toBe('fail')
+    deps.configuredProviderIds.add('editing')
+    expect((await runSlotTest('image-editing', deps)).status).toBe('ok')
+  })
   test.each([
     [undefined, { provider: 'openai', model: 'search' }, []],
     [{ provider: 'openai', model: 'titles' }, { provider: 'openai', model: 'search' }, ['titles']],

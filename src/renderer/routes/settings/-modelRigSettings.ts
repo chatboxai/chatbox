@@ -13,6 +13,7 @@ export const MODEL_RIG_SLOT_IDS = [
   'rerank',
   'search',
   'image',
+  'image-editing',
   'tts',
 ] as const
 
@@ -80,6 +81,7 @@ export function isSlotPresetOn(
     case 'search':
       return (settings.extension?.webSearch?.provider ?? 'build-in') === 'build-in'
     case 'image':
+    case 'image-editing':
       return !picture || isChatboxProvider(picture.provider)
     case 'asr':
     case 'tts':

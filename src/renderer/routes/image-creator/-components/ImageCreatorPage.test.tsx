@@ -1,6 +1,7 @@
 /** @vitest-environment jsdom */
 
 import type { GenerateImageParams, StartImageGenerationOptions } from '@chatbox/core/application/image-generation'
+import type { LastUsedModelStore, LastUsedModelStoreState } from '@chatbox/react/stores'
 import { MantineProvider } from '@mantine/core'
 import type { ImageGeneration } from '@shared/types'
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -18,6 +19,8 @@ const mocks = vi.hoisted(() => ({
   generate: vi.fn<(params: GenerateImageParams, options?: StartImageGenerationOptions) => Promise<string>>(),
   remove: vi.fn<(id: string) => Promise<void>>(),
   count: 0,
+  models: undefined as unknown as LastUsedModelStore,
+  references: [] as string[],
 }))
 
 vi.mock('@/stores/imageGenerationStore', async () => {
@@ -49,14 +52,30 @@ vi.mock('@/stores/imageGenerationActions', () => ({
   cancelGeneration: vi.fn(),
   retryGeneration: vi.fn(),
 }))
-vi.mock('@/stores/lastUsedModelStore', () => ({
-  useLastUsedModelStore: () => ({ provider: 'custom', modelId: 'gpt-image-1' }),
-  lastUsedModelStore: { getState: () => ({ setPictureModel: vi.fn() }) },
-}))
+vi.mock('@/stores/lastUsedModelStore', async () => {
+  const { createLastUsedModelStore, useLastUsedModelStore } = await import('@chatbox/react/stores')
+  const store = createLastUsedModelStore({
+    storage: { getItem: () => null, setItem: vi.fn(), removeItem: vi.fn() },
+    skipHydration: true,
+  })
+  mocks.models = store
+  return {
+    lastUsedModelStore: store,
+    useLastUsedModelStore: <T,>(selector: (state: LastUsedModelStoreState) => T) =>
+      useLastUsedModelStore(store, selector),
+  }
+})
 vi.mock('@/hooks/useProviders', () => ({ useProviders: () => ({ providers: [{ id: 'custom', name: 'Local' }] }) }))
 vi.mock('@/hooks/useImageModelGroups', () => ({
   useImageModelGroups: () => [
-    { providerId: 'custom', label: 'Local', models: [{ modelId: 'gpt-image-1', displayName: 'Image Model' }] },
+    {
+      providerId: 'custom',
+      label: 'Local',
+      models: [
+        { modelId: 'gpt-image-1', displayName: 'Image Model' },
+        { modelId: 'edit-model', displayName: 'Editing Model' },
+      ],
+    },
   ],
 }))
 vi.mock('@/hooks/useScreenChange', () => ({ useIsSmallScreen: () => false }))
@@ -77,14 +96,14 @@ vi.mock('@/packages/chatbox-cli/image-task-follow-up', () => ({ resumeImageGener
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 vi.mock('../-hooks/useReferenceImageDraft', () => ({
   useReferenceImageDraft: () => ({
-    images: [],
+    images: mocks.references.map((storageKey) => ({ storageKey })),
     upload: vi.fn(),
     addReference: vi.fn(),
     removeReference: vi.fn(),
     replace: async () => {},
     clear: async () => {},
     beginSubmission: () => ({
-      referenceImages: [],
+      referenceImages: mocks.references,
       parentIds: [],
       commit: vi.fn(),
       rollback: async () => {},
@@ -144,6 +163,8 @@ async function send(prompt: string) {
 describe('Image Creator conversation workflow', () => {
   beforeEach(() => {
     mocks.count = 0
+    mocks.references = []
+    mocks.models.setState({ picture: { provider: 'custom', modelId: 'gpt-image-1' }, pictureEditing: undefined })
     mocks.store.setState({ currentRecordId: null, records: [] })
     mocks.generate.mockReset().mockImplementation(async (params, options) => {
       const index = ++mocks.count
@@ -217,6 +238,37 @@ describe('Image Creator conversation workflow', () => {
     await send('Add clouds')
     expect(mocks.generate.mock.calls[3][0]).toMatchObject({ conversationId, referenceImages: ['AI image 2'] })
     expect(screen.getByRole('complementary', { name: 'History' }).textContent).toContain('AI image 4')
+  })
+
+  it('automatically uses the editing model for follow-ups and switches back for New Creation', async () => {
+    mocks.models.getState().setPictureEditingModel('custom', 'edit-model')
+    render(
+      <MantineProvider>
+        <ImageCreatorPage />
+      </MantineProvider>
+    )
+    await send('Original image')
+    await send('Make it blue')
+    expect(mocks.generate.mock.calls[0][0].model).toEqual({ provider: 'custom', modelId: 'gpt-image-1' })
+    expect(mocks.generate.mock.calls[1][0].model).toEqual({ provider: 'custom', modelId: 'edit-model' })
+    fireEvent.click(screen.getByRole('button', { name: 'New Creation' }))
+    await send('Another image')
+    expect(mocks.generate.mock.calls[2][0].model).toEqual({ provider: 'custom', modelId: 'gpt-image-1' })
+  })
+
+  it('uses the editing model immediately when a new chat has an attached image', async () => {
+    mocks.models.getState().setPictureEditingModel('custom', 'edit-model')
+    mocks.references = ['uploaded-image']
+    render(
+      <MantineProvider>
+        <ImageCreatorPage />
+      </MantineProvider>
+    )
+    await send('Remove the background')
+    expect(mocks.generate.mock.calls[0][0]).toMatchObject({
+      model: { provider: 'custom', modelId: 'edit-model' },
+      referenceImages: ['uploaded-image'],
+    })
   })
 
   it('deletes an entire chat while retaining other chats', async () => {

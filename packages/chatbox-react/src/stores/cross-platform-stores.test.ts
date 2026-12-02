@@ -28,6 +28,30 @@ class MemoryPersistStorage<T> implements PersistStorage<T> {
 }
 
 describe('cross-platform Zustand stores', () => {
+  test('persists generation and editing choices independently and restores both on restart', async () => {
+    const storage = new MemoryPersistStorage<LastUsedModelState>()
+    const store = createLastUsedModelStore({ storage, skipHydration: true })
+    store.getState().setPictureModel('generation-provider', 'generation-model')
+    store.getState().setPictureEditingModel('editing-provider', 'editing-model')
+    store.getState().setPictureModel('generation-provider', 'new-generation-model')
+    await Promise.resolve()
+    const restored = createLastUsedModelStore({ storage, skipHydration: true })
+    await restored.persist.rehydrate()
+    expect(restored.getState().picture).toEqual({ provider: 'generation-provider', modelId: 'new-generation-model' })
+    expect(restored.getState().pictureEditing).toEqual({ provider: 'editing-provider', modelId: 'editing-model' })
+  })
+
+  test('retains old generation settings when no editing model has been saved', async () => {
+    const storage = new MemoryPersistStorage<LastUsedModelState>()
+    storage.values.set(LAST_USED_MODEL_PERSIST_KEY, {
+      state: { picture: { provider: 'custom', modelId: 'image' } },
+      version: 0,
+    })
+    const store = createLastUsedModelStore({ storage, skipHydration: true })
+    await store.persist.rehydrate()
+    expect(store.getState().picture).toEqual({ provider: 'custom', modelId: 'image' })
+    expect(store.getState().pictureEditing).toBeUndefined()
+  })
   test('auth store preserves the existing key, version, hydration, and actions', async () => {
     const storage = new MemoryPersistStorage<AuthInfoPersistedState>()
     storage.values.set(AUTH_INFO_PERSIST_KEY, {

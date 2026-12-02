@@ -2,12 +2,19 @@ import path from 'node:path'
 import { findSpeechLocale, type SystemSpeechStatus } from '@chatbox/core/domain/settings'
 import { app } from 'electron'
 import type { FetchImplementation } from '../../shared/request/request'
-import { areModelFilesInstalled, downloadModelFiles, type ModelFile } from '../model-files'
+import {
+  areModelFilesInstalled,
+  downloadModelFiles,
+  huggingFaceFileUrls,
+  type ModelFile,
+  modelScopeFileUrl,
+} from '../model-files'
 
 /** sherpa-onnx's int8 export of Qwen3-ASR 0.6B, identical to its `asr-models` GitHub release archive. */
 const MODEL_ID = 'sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25'
 const MODEL_REVISION = '68818b2313fe77bd06f6a7c5068ff3ef59d02b8a'
-const MODEL_HOSTS = ['https://huggingface.co', 'https://hf-mirror.com']
+const MODELSCOPE_REPO = `jkman2023/${MODEL_ID}`
+const MODELSCOPE_REVISION = 'fb4dfc8713d81f913e21042e4d66e5b5cc27dc8a'
 export const QWEN3_ASR_FILES = [
   {
     name: 'conv_frontend.onnx',
@@ -83,7 +90,10 @@ function modelFiles(modelDir: string): ModelFile[] {
     path: path.join(modelDir, file.name),
     size: file.size,
     sha256: file.sha256,
-    urls: MODEL_HOSTS.map((host) => `${host}/csukuangfj2/${MODEL_ID}/resolve/${MODEL_REVISION}/${file.name}`),
+    urls: [
+      ...huggingFaceFileUrls(`csukuangfj2/${MODEL_ID}`, MODEL_REVISION, file.name),
+      modelScopeFileUrl(MODELSCOPE_REPO, MODELSCOPE_REVISION, file.name),
+    ],
   }))
 }
 

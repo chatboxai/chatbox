@@ -57,18 +57,22 @@ describe('isQwen3AsrInstalled', () => {
 })
 
 describe('downloadQwen3AsrModel', () => {
-  it('tries the mirror after a checksum mismatch and leaves no partial file', async () => {
+  it('tries each source after a checksum mismatch and leaves no partial file', async () => {
     const fetchImpl = vi.fn(async (_url: RequestInfo | URL) => new Response('not the model'))
     const progress: number[] = []
     await expect(downloadQwen3AsrModel(fetchImpl, modelDir, (fraction) => progress.push(fraction))).rejects.toThrow(
-      "Couldn't download the speech recognition model (huggingface.co: checksum mismatch; hf-mirror.com: checksum mismatch)"
+      "Couldn't download the speech recognition model (huggingface.co: checksum mismatch; hf-mirror.com: checksum mismatch; modelscope.cn: checksum mismatch)"
     )
-    expect(fetchImpl.mock.calls.map(([url]) => new URL(String(url)).host)).toEqual(['huggingface.co', 'hf-mirror.com'])
+    expect(fetchImpl.mock.calls.map(([url]) => String(url))).toEqual([
+      'https://huggingface.co/csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/resolve/68818b2313fe77bd06f6a7c5068ff3ef59d02b8a/conv_frontend.onnx',
+      'https://hf-mirror.com/csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/resolve/68818b2313fe77bd06f6a7c5068ff3ef59d02b8a/conv_frontend.onnx',
+      'https://modelscope.cn/api/v1/models/jkman2023/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25/repo?Revision=fb4dfc8713d81f913e21042e4d66e5b5cc27dc8a&FilePath=conv_frontend.onnx',
+    ])
     expect(await readdir(modelDir)).toEqual([])
     expect(progress.every((fraction) => fraction < 0.01)).toBe(true)
   })
 
-  it('moves on to the mirror when a host stops sending data', async () => {
+  it('moves on to the next source when a host stops sending data', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
       const stalledBody = new ReadableStream({
@@ -85,7 +89,7 @@ describe('downloadQwen3AsrModel', () => {
       await vi.advanceTimersByTimeAsync(30_000)
       expect(await settled).toEqual(
         new Error(
-          "Couldn't download the speech recognition model (huggingface.co: no data for 30 seconds; hf-mirror.com: checksum mismatch)"
+          "Couldn't download the speech recognition model (huggingface.co: no data for 30 seconds; hf-mirror.com: checksum mismatch; modelscope.cn: checksum mismatch)"
         )
       )
       expect(await readdir(modelDir)).toEqual([])

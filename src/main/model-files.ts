@@ -14,6 +14,16 @@ export interface ModelFile {
   urls: string[]
 }
 
+const HUGGING_FACE_HOSTS = ['https://huggingface.co', 'https://hf-mirror.com']
+
+export function huggingFaceFileUrls(repo: string, revision: string, file: string) {
+  return HUGGING_FACE_HOSTS.map((host) => `${host}/${repo}/resolve/${revision}/${file}`)
+}
+
+export function modelScopeFileUrl(repo: string, revision: string, file: string) {
+  return `https://modelscope.cn/api/v1/models/${repo}/repo?Revision=${revision}&FilePath=${file}`
+}
+
 // An attempt that receives nothing for this long, headers or body, moves on to the next source.
 const STALL_TIMEOUT_MS = 30_000
 

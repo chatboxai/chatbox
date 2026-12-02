@@ -67,11 +67,12 @@ describe('model bundle', () => {
     expect(runtimeDir).toBe(path.join(os.tmpdir(), 'models', `onnxruntime-web-${ORT_VERSION}`))
   })
 
-  it('downloads the model at a fixed revision and the runtime from npm CDNs', () => {
+  it('downloads the model at fixed revisions and the runtime from npm CDNs', () => {
     const urls = onDeviceEmbeddingFiles(dirs).map((file) => file.urls)
     expect(urls[0]).toEqual([
       'https://huggingface.co/Xenova/multilingual-e5-small/resolve/761b726dd34fb83930e26aab4e9ac3899aa1fa78/onnx/model_quantized.onnx',
       'https://hf-mirror.com/Xenova/multilingual-e5-small/resolve/761b726dd34fb83930e26aab4e9ac3899aa1fa78/onnx/model_quantized.onnx',
+      'https://modelscope.cn/api/v1/models/Xenova/multilingual-e5-small/repo?Revision=a68f91cc31363a52c34be8cd041f2cdb10c44017&FilePath=onnx/model_quantized.onnx',
     ])
     expect(urls.at(-1)).toEqual([
       'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.30.0/dist/ort-wasm-simd-threaded.mjs',
@@ -91,10 +92,10 @@ describe('isOnDeviceEmbeddingInstalled', () => {
 })
 
 describe('downloadOnDeviceEmbeddingModel', () => {
-  it('tries the mirror after a checksum mismatch and leaves no partial file', async () => {
+  it('tries each source after a checksum mismatch and leaves no partial file', async () => {
     const fetchImpl = vi.fn(async (_url: RequestInfo | URL) => new Response('not the model'))
     await expect(downloadOnDeviceEmbeddingModel(fetchImpl, dirs, () => {})).rejects.toThrow(
-      "Couldn't download the on-device embedding model (huggingface.co: checksum mismatch; hf-mirror.com: checksum mismatch)"
+      "Couldn't download the on-device embedding model (huggingface.co: checksum mismatch; hf-mirror.com: checksum mismatch; modelscope.cn: checksum mismatch)"
     )
     expect(await readdir(path.join(dirs.modelDir, 'onnx'))).toEqual([])
   })

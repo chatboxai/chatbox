@@ -3,12 +3,18 @@ import path from 'node:path'
 import { app } from 'electron'
 import { ON_DEVICE_EMBEDDING_MODEL, ON_DEVICE_PROVIDER_ID } from '../../shared/on-device-embedding'
 import type { FetchImplementation } from '../../shared/request/request'
-import { areModelFilesInstalled, downloadModelFiles, type ModelFile } from '../model-files'
+import {
+  areModelFilesInstalled,
+  downloadModelFiles,
+  huggingFaceFileUrls,
+  type ModelFile,
+  modelScopeFileUrl,
+} from '../model-files'
 
 /** The INT8 ONNX export of intfloat/multilingual-e5-small (MIT), at the revision the model ID names. */
 const MODEL_REPO = 'Xenova/multilingual-e5-small'
 const MODEL_REVISION = '761b726dd34fb83930e26aab4e9ac3899aa1fa78'
-const MODEL_HOSTS = ['https://huggingface.co', 'https://hf-mirror.com']
+const MODELSCOPE_REVISION = 'a68f91cc31363a52c34be8cd041f2cdb10c44017'
 export const ON_DEVICE_EMBEDDING_FILES = [
   {
     name: 'onnx/model_quantized.onnx',
@@ -73,7 +79,10 @@ export function onDeviceEmbeddingFiles({ modelDir, runtimeDir }: OnDeviceEmbeddi
       path: path.join(modelDir, file.name),
       size: file.size,
       sha256: file.sha256,
-      urls: MODEL_HOSTS.map((host) => `${host}/${MODEL_REPO}/resolve/${MODEL_REVISION}/${file.name}`),
+      urls: [
+        ...huggingFaceFileUrls(MODEL_REPO, MODEL_REVISION, file.name),
+        modelScopeFileUrl(MODEL_REPO, MODELSCOPE_REVISION, file.name),
+      ],
     })),
     ...ORT_RUNTIME_FILES.map((file) => ({
       path: path.join(runtimeDir, file.name),

@@ -25,7 +25,7 @@ export function HistoryItem({ record, isActive, isMobile, modelDisplayName, onCl
     (e: React.MouseEvent) => {
       e.stopPropagation()
       if (isMobile) {
-        if (window.confirm(t('Delete this record?') ?? '')) {
+        if (window.confirm(t('Delete this chat?') ?? '')) {
           onDelete(record.id)
         }
       } else {
@@ -122,7 +122,7 @@ export function HistoryItem({ record, isActive, isMobile, modelDisplayName, onCl
             </Popover.Target>
             <Popover.Dropdown>
               <Stack gap="xs">
-                <Text size="sm">{t('Delete this record?')}</Text>
+                <Text size="sm">{t('Delete this chat?')}</Text>
                 <Flex gap="xs" justify="flex-end">
                   <Button size="xs" variant="default" onClick={handleCancelDelete}>
                     {t('Cancel')}

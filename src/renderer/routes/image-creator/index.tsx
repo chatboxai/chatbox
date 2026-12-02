@@ -13,6 +13,10 @@ import {
   UnstyledButton,
 } from '@mantine/core'
 import { useElementSize } from '@mantine/hooks'
+import {
+  getImageConversationHistoryRecord,
+  groupImageGenerationConversations,
+} from '@shared/image-generation-conversations'
 import type { ImageGeneration, ImageGenerationModel } from '@shared/types'
 import { ModelProviderEnum } from '@shared/types'
 import {
@@ -27,9 +31,10 @@ import {
 import { createFileRoute } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { v4 as uuid } from 'uuid'
 import { JK_PAGE_NAMES } from '@/analytics/jk-events'
 import { ChatboxWelcomeCard } from '@/components/common/ChatboxWelcomeCard'
-import errorNoticeClasses from '@/components/common/ErrorNotice.module.css'
+import { ErrorNotice } from '@/components/common/ErrorNotice'
 import { ImageModelSelect } from '@/components/ImageModelSelect'
 import { SEND_BUTTON_BLOCKED_CLASS } from '@/components/InputBox/inputSurface'
 import Page from '@/components/layout/Page'
@@ -39,29 +44,25 @@ import { useIsSmallScreen } from '@/hooks/useScreenChange'
 import useVersion from '@/hooks/useVersion'
 import { getLogger } from '@/lib/utils'
 import { resumeImageGenerationWithFollowUp } from '@/packages/chatbox-cli/image-task-follow-up'
-import imageFailurePlaceholder from '@/static/images/errors/img-fail-placeholder.png'
 import { useAuthInfoStore } from '@/stores/authInfoStore'
 import { cancelGeneration, createAndGenerate, retryGeneration } from '@/stores/imageGenerationActions'
 import {
   deleteRecord,
-  IMAGE_GEN_LIST_QUERY_KEY,
   imageGenerationStore,
   useCurrentGeneratingId,
   useCurrentRecordId,
-  useImageGenerationHistory,
+  useImageGenerationConversationRecords,
   useImageGenerationRecord,
 } from '@/stores/imageGenerationStore'
 import { lastUsedModelStore, useLastUsedModelStore } from '@/stores/lastUsedModelStore'
-import { queryClient } from '@/stores/queryClient'
 import { settingsStore, useSettingsStore } from '@/stores/settingsStore'
 import * as toastActions from '@/stores/toastActions'
 import { getHomeWelcomeCardMode } from '@/utils/homeWelcomeCard'
+import { ConversationTimeline } from './-components/ConversationTimeline'
 import { HISTORY_PANEL_WIDTH } from './-components/constants'
 import { EmptyState } from './-components/EmptyState'
 import { getImageCreatorInput } from './-components/edit-input'
-import { GeneratedImagesGallery } from './-components/GeneratedImagesGallery'
 import { HistoryPanel } from './-components/HistoryPanel'
-import { ImageGenerationErrorTips } from './-components/ImageGenerationErrorTips'
 import { MobileHistoryDrawer, MobileModelDrawer, MobileRatioDrawer } from './-components/MobileDrawers'
 import {
   getHistoryImageModelDisplayName as resolveHistoryImageModelDisplayName,
@@ -72,9 +73,7 @@ import {
   resolveImageModelSelection,
   resolveImageRatioSelection,
 } from './-components/model-selection'
-import { PromptDisplay } from './-components/PromptDisplay'
 import { ReferenceImagesPreview } from './-components/ReferenceImagesPreview'
-import { LoadingShimmer } from './-components/Shimmer'
 import { useReferenceImageDraft } from './-hooks/useReferenceImageDraft'
 
 const log = getLogger('image-creator')
@@ -229,7 +228,7 @@ function InputToolbar({
    Main Page Component
    ============================================ */
 
-function ImageCreatorPage() {
+export function ImageCreatorPage() {
   const { t } = useTranslation()
   const isSmallScreen = useIsSmallScreen()
   const { providers } = useProviders()
@@ -291,24 +290,54 @@ function ImageCreatorPage() {
   const { data: currentRecord } = useImageGenerationRecord(currentRecordId)
 
   const {
-    data: historyData,
-    fetchNextPage,
-    hasNextPage,
-    isFetchingNextPage,
+    data: conversationRecords,
     isLoading: historyLoading,
-  } = useImageGenerationHistory()
-
-  const historyCache = useMemo(() => {
-    return historyData?.pages.flatMap((page) => page.items) ?? []
-  }, [historyData])
+    error: historyError,
+    refetch: reloadHistory,
+  } = useImageGenerationConversationRecords()
+  const [historyLimit, setHistoryLimit] = useState(20)
+  const conversations = useMemo(() => {
+    const records = new Map((conversationRecords ?? []).map((record) => [record.id, record]))
+    if (currentRecord) records.set(currentRecord.id, currentRecord)
+    return groupImageGenerationConversations([...records.values()])
+  }, [conversationRecords, currentRecord])
+  const currentConversation = conversations.find((conversation) =>
+    conversation.records.some((record) => record.id === currentRecordId)
+  )
+  const latestRecord = currentConversation?.latest ?? currentRecord
+  const historyCache = useMemo(
+    () => conversations.slice(0, historyLimit).map(getImageConversationHistoryRecord),
+    [conversations, historyLimit]
+  )
+  const hasNextPage = conversations.length > historyLimit
+  const isFetchingNextPage = false
 
   const isCurrentlyGenerating = currentGeneratingId !== null
-  const isRecordLoading = !!currentRecordId && !currentRecord
+  const isRecordLoading = !!currentRecordId && (!currentRecord || historyLoading || !!historyError)
   const isEditing =
-    referenceImages.length > 0 || !!currentRecord?.generatedImages.length || !!currentRecord?.referenceImages.length
+    referenceImages.length > 0 || !!latestRecord?.generatedImages.length || !!latestRecord?.referenceImages.length
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const viewportRef = useRef<HTMLDivElement>(null)
+  const timelineRef = useRef<HTMLDivElement>(null)
+  const followLatest = useRef(true)
+
+  useEffect(() => {
+    followLatest.current = true
+    if (currentConversation?.id) viewportRef.current?.scrollTo({ top: viewportRef.current.scrollHeight })
+  }, [currentConversation?.id])
+
+  useEffect(() => {
+    const content = timelineRef.current
+    if (!content) return
+    const observer = new ResizeObserver(() => {
+      const viewport = viewportRef.current
+      if (viewport && followLatest.current) viewport.scrollTo({ top: viewport.scrollHeight })
+    })
+    observer.observe(content)
+    return () => observer.disconnect()
+  }, [])
 
   useEffect(() => {
     setSelectedRatio((prev) => resolveImageRatioSelection(prev, ratioOptions))
@@ -343,7 +372,7 @@ function ImageCreatorPage() {
 
       try {
         const submission = beginSubmission()
-        const input = getImageCreatorInput(currentRecord, submission.referenceImages, submission.parentIds)
+        const input = getImageCreatorInput(latestRecord, submission.referenceImages, submission.parentIds)
         try {
           await createAndGenerate(
             {
@@ -353,8 +382,14 @@ function ImageCreatorPage() {
               imageGenerateNum: 1,
               aspectRatio: selectedRatio,
               parentIds: input.parentIds.length > 0 ? input.parentIds : undefined,
+              conversationId: currentConversation?.id ?? uuid(),
             },
-            { onRecordCreated: submission.commit }
+            {
+              onRecordCreated: () => {
+                submission.commit()
+                followLatest.current = true
+              },
+            }
           )
         } catch (error) {
           await submission.rollback()
@@ -369,7 +404,8 @@ function ImageCreatorPage() {
     [
       prompt,
       beginSubmission,
-      currentRecord,
+      latestRecord,
+      currentConversation?.id,
       selectedProvider,
       selectedModel,
       selectedRatio,
@@ -397,8 +433,9 @@ function ImageCreatorPage() {
 
   const handleHistoryClick = useCallback(
     async (record: ImageGeneration) => {
+      followLatest.current = true
       imageGenerationStore.getState().setCurrentRecordId(record.id)
-      setPrompt(record.generatedImages.length ? '' : record.prompt)
+      setPrompt('')
 
       await replaceReferenceImages([])
     },
@@ -413,19 +450,22 @@ function ImageCreatorPage() {
   }, [clearReferenceImages])
 
   const handleLoadMoreHistory = useCallback(() => {
-    if (hasNextPage && !isFetchingNextPage) {
-      void fetchNextPage()
-    }
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
-
-  const handleDelete = useCallback(async (id: string) => {
-    try {
-      await deleteRecord(id)
-      queryClient.invalidateQueries({ queryKey: [IMAGE_GEN_LIST_QUERY_KEY] })
-    } catch (error) {
-      log.error('Failed to delete record:', error)
-    }
+    setHistoryLimit((limit) => limit + 20)
   }, [])
+
+  const handleDelete = useCallback(
+    async (id: string) => {
+      try {
+        const conversation = conversations.find((item) => item.records.some((record) => record.id === id))
+        if (!conversation) return
+        for (const record of [...conversation.records].reverse()) await deleteRecord(record.id)
+      } catch (error) {
+        log.error('Failed to delete image conversation:', error)
+        toastActions.add(error instanceof Error ? error.message : String(error))
+      }
+    },
+    [conversations]
+  )
 
   const getImageModelDisplayName = useCallback(
     (model: ImageGenerationModel) => resolveImageModelDisplayName(model, { imageModelGroups, providers }),
@@ -474,55 +514,37 @@ function ImageCreatorPage() {
         {/* Main Content Area */}
         <Flex direction="column" flex={1} h="100%" className="overflow-hidden relative">
           {/* Results Area */}
-          <ScrollArea flex={1} type="auto" offsetScrollbars={!isSmallScreen}>
-            <Box maw={900} mx="auto" py="xl" px="md" className="min-h-full">
-              {!currentRecord && <EmptyState onPromptSelect={handleQuickPromptSubmit} />}
-
-              {currentRecord && (
-                <Stack gap="lg" className="animate-in fade-in duration-300">
-                  {currentRecord.status === 'generating' && currentRecord.generatedImages.length === 0 && (
-                    <LoadingShimmer />
-                  )}
-
-                  {currentRecord.status === 'error' && currentRecord.generatedImages.length === 0 && (
-                    <div className={errorNoticeClasses.placeholder}>
-                      <img src={imageFailurePlaceholder} alt="" />
-                    </div>
-                  )}
-
-                  {currentRecord.generatedImages.length > 0 && (
-                    <Flex justify="center" w="100%">
-                      <GeneratedImagesGallery
-                        images={currentRecord.generatedImages}
-                        thumbnails={currentRecord.generatedImageThumbnails}
-                        onUseAsReference={(urlOrKey) => handleUseAsReference(urlOrKey, currentRecord.id)}
-                        onReport={() => void handleReportGeneratedImage(currentRecord)}
-                      />
-                    </Flex>
-                  )}
-
-                  <PromptDisplay
-                    prompt={currentRecord.prompt}
-                    modelDisplayName={getImageModelDisplayName(currentRecord.model)}
-                    referenceImageCount={currentRecord.referenceImages.length}
-                  />
-
-                  {currentRecord.status !== 'done' && currentRecord.taskId && !isCurrentlyGenerating && (
-                    <Flex justify="center" w="100%">
-                      <Button variant="light" onClick={() => void resumeImageGenerationWithFollowUp(currentRecord.id)}>
-                        {t('Resume Generation')}
-                      </Button>
-                    </Flex>
-                  )}
-
-                  {currentRecord.status === 'error' && (
-                    <ImageGenerationErrorTips
-                      record={currentRecord}
-                      onRetry={() => void retryGeneration(currentRecord.id)}
-                      isRetrying={isCurrentlyGenerating}
-                    />
-                  )}
-                </Stack>
+          <ScrollArea
+            flex={1}
+            type="auto"
+            offsetScrollbars={!isSmallScreen}
+            viewportRef={viewportRef}
+            onScrollPositionChange={({ y }) => {
+              const viewport = viewportRef.current
+              if (viewport) followLatest.current = viewport.scrollHeight - viewport.clientHeight - y < 100
+            }}
+          >
+            <Box ref={timelineRef} maw={900} mx="auto" py="xl" px="md" className="min-h-full">
+              {historyError && (
+                <ErrorNotice icon="error">
+                  <Text size="sm">{historyError.message}</Text>
+                  <Button variant="default" size="sm" onClick={() => void reloadHistory()}>
+                    {t('Retry')}
+                  </Button>
+                </ErrorNotice>
+              )}
+              {!currentRecordId && <EmptyState onPromptSelect={handleQuickPromptSubmit} />}
+              {currentRecordId && !currentConversation && <Loader size="sm" />}
+              {currentConversation && (
+                <ConversationTimeline
+                  records={currentConversation.records}
+                  generating={isCurrentlyGenerating}
+                  getModelDisplayName={(record) => getImageModelDisplayName(record.model)}
+                  onUseAsReference={handleUseAsReference}
+                  onReport={(record) => void handleReportGeneratedImage(record)}
+                  onResume={(id) => void resumeImageGenerationWithFollowUp(id)}
+                  onRetry={(id) => void retryGeneration(id)}
+                />
               )}
             </Box>
           </ScrollArea>
@@ -652,7 +674,7 @@ function ImageCreatorPage() {
             width={HISTORY_PANEL_WIDTH}
             historyCache={historyCache}
             historyLoading={historyLoading}
-            currentRecordId={currentRecord?.id ?? null}
+            currentRecordId={currentConversation?.latest.id ?? null}
             getModelDisplayName={(record) => getHistoryImageModelDisplayName(record.model)}
             hasNextPage={hasNextPage}
             isFetchingNextPage={isFetchingNextPage}
@@ -672,7 +694,7 @@ function ImageCreatorPage() {
               onOpenChange={setShowMobileHistory}
               historyCache={historyCache}
               historyLoading={historyLoading}
-              currentRecordId={currentRecord?.id ?? null}
+              currentRecordId={currentConversation?.latest.id ?? null}
               getModelDisplayName={(record) => getHistoryImageModelDisplayName(record.model)}
               hasNextPage={hasNextPage}
               isFetchingNextPage={isFetchingNextPage}

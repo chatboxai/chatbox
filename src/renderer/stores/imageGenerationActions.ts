@@ -123,8 +123,11 @@ export async function startImageGeneration(
   params: GenerateImageParams,
   options: StartImageGenerationOptions = {}
 ): Promise<ImageGenerationHandle> {
+  const selectionRevision = imageGenerationStore.getState().selectionRevision
   const handle = await getImageGenerationService().start(params, { interactive: true, ...options })
-  imageGenerationStore.getState().setCurrentRecordId(handle.recordId)
+  if (imageGenerationStore.getState().selectionRevision === selectionRevision) {
+    imageGenerationStore.getState().setCurrentRecordId(handle.recordId)
+  }
   return handle
 }
 

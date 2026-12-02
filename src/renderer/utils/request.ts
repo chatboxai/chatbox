@@ -1,6 +1,6 @@
 import { isBackgroundStreamRequest } from '@shared/utils/background-stream'
-import platform from '@/platform'
 import { backgroundStreamPrototypeEnabled } from '@/native/background-stream'
+import platform from '@/platform'
 import { ApiError, BaseError, NetworkError } from '../../shared/models/errors'
 import { isLocalHost } from '../../shared/utils/network_utils'
 import { desktopDirectRequestFromWindow } from './desktop-direct-request'
@@ -44,7 +44,11 @@ async function retryRequest<T>(fn: () => Promise<T>, retry: number, url: string)
 
 function buildHeaders(options: RequestOptions, url: string): Headers {
   const headers = new Headers(options.headers)
-  headers.set('Content-Type', 'application/json')
+  if (options.body instanceof FormData) {
+    headers.delete('Content-Type')
+  } else if (!headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json')
+  }
 
   if (options.useProxy && !isLocalHost(url) && platform.type !== 'mobile' && platform.type !== 'desktop') {
     headers.set('CHATBOX-TARGET-URI', url)
@@ -55,9 +59,19 @@ function buildHeaders(options: RequestOptions, url: string): Headers {
 }
 
 async function doRequest(url: string, options: RequestOptions): Promise<Response> {
-  const { signal, retry = 3, useProxy = false, body, method } = options
+  const { signal, retry = 3, useProxy = false, method } = options
+  let body = options.body
   let requestUrl = url
   const headers = buildHeaders(options, url)
+  // Encode multipart bodies before crossing the native IPC boundary. Request supplies
+  // the matching boundary without manually constructing multipart image uploads.
+  if (body instanceof FormData && platform.type === 'desktop' && useProxy && !isLocalHost(url)) {
+    const multipart = new Request(url, { method, body })
+    const contentType = multipart.headers.get('Content-Type')
+    if (!contentType) throw new Error('Could not encode the multipart image request.')
+    headers.set('Content-Type', contentType)
+    body = await multipart.arrayBuffer()
+  }
   const nativeBackgroundStream =
     platform.type === 'mobile' && backgroundStreamPrototypeEnabled && isBackgroundStreamRequest(url, body, headers)
 

@@ -11,6 +11,21 @@ const send = (signal?: AbortSignal) =>
   handleMobileRequest('https://example.com/stream', 'POST', new Headers({ Authorization: 'Bearer test' }), body, signal)
 
 describe('mobile request native streaming', () => {
+  test('serializes image edits as multipart bytes for native HTTP', async () => {
+    vi.mocked(CapacitorHttp.request).mockResolvedValue({ status: 200, data: '{}', headers: {}, url: '' })
+    const form = new FormData()
+    form.append('prompt', 'make it blue')
+    form.append('image', new Blob(['image-bytes'], { type: 'image/png' }), 'image.png')
+    await handleMobileRequest('https://example.com/images/edits', 'POST', new Headers(), form)
+    const request = vi.mocked(CapacitorHttp.request).mock.calls[0][0]
+    expect(request.dataType).toBe('file')
+    const boundary = request.headers?.['content-type']?.split('boundary=')[1]
+    const multipart = Buffer.from(request.data, 'base64').toString()
+    expect(multipart).toContain(`--${boundary}`)
+    expect(multipart).toContain('make it blue')
+    expect(multipart).toContain('image-bytes')
+    expect(multipart).toContain('filename="image.png"')
+  })
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(createNativeResponse).mockResolvedValue(new Response(null, { status: 200 }))

@@ -1,4 +1,4 @@
-import type { GoogleProvider, GoogleLanguageModelOptions } from '@ai-sdk/google'
+import type { GoogleLanguageModelOptions, GoogleProvider } from '@ai-sdk/google'
 import type { LanguageModelV4 } from '@ai-sdk/provider'
 import { generateText } from 'ai'
 import AbstractAISDKModel, { type CallSettings } from '../../../models/abstract-ai-sdk'
@@ -114,7 +114,15 @@ export abstract class GeminiModel<TOptions extends GeminiModelOptions> extends A
 
       const result = await generateText({
         model,
-        messages: [{ role: 'user', content: params.prompt }],
+        messages: [
+          {
+            role: 'user',
+            content: [
+              ...(params.images ?? []).map((image) => ({ type: 'image' as const, image: image.imageUrl })),
+              { type: 'text' as const, text: params.prompt },
+            ],
+          },
+        ],
         abortSignal: signal,
         providerOptions: {
           google: providerOptions,

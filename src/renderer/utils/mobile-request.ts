@@ -1,5 +1,6 @@
 import { CapacitorHttp } from '@capacitor/core'
 import { backgroundStreamFetch, isBackgroundStreamRequest } from '@shared/utils/background-stream'
+import { fromUint8Array } from 'js-base64'
 import {
   backgroundStreamBridge,
   backgroundStreamPrototypeEnabled,
@@ -60,11 +61,23 @@ async function handleDefaultMobileRequest(
     return response
   }
 
+  let data = body
+  let dataType: 'file' | undefined
+  if (body instanceof FormData) {
+    // Capacitor's native HTTP API accepts serialized bytes rather than DOM FormData.
+    const multipart = new Request(url, { method, body })
+    const contentType = multipart.headers.get('content-type')
+    if (!contentType) throw new Error('Could not encode the multipart image request.')
+    headerObj['content-type'] = contentType
+    data = fromUint8Array(new Uint8Array(await multipart.arrayBuffer()))
+    dataType = 'file'
+  }
   const response = await CapacitorHttp.request({
     url,
     method,
     headers: headerObj,
-    data: body,
+    data,
+    ...(dataType ? { dataType } : {}),
     responseType: 'text',
   })
 

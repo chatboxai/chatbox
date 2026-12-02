@@ -23,6 +23,7 @@ import {
   type TypedToolResult,
   wrapLanguageModel,
 } from 'ai'
+import { validateImageGenerationRequest } from '../providers/definitions/image-models'
 import type {
   MessageContentParts,
   MessageReasoningPart,
@@ -216,7 +217,8 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
     prompt: string
     images?: { imageUrl: string }[]
   }): string | { text: string; images: string[] } {
-    return params.prompt
+    if (!params.images?.length) return params.prompt
+    return { text: params.prompt, images: params.images.map((image) => image.imageUrl) }
   }
 
   protected getMaxImagesPerGenerationRequest(): number | undefined {
@@ -458,6 +460,7 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
     signal?: AbortSignal,
     callback?: (picBase64: string) => void | Promise<void>
   ): Promise<string[]> {
+    validateImageGenerationRequest({ modelId: this.options.model.modelId, referenceCount: params.images?.length ?? 0 })
     const imageModel = this.getImageModel()
     if (!imageModel) {
       throw new ApiError('Provider doesnt support image generation')
@@ -480,6 +483,25 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
         abortSignal: signal,
         // Image generation is billable; network-error retries could double-charge.
         maxRetries: 0,
+      }).catch((error: unknown) => {
+        if (params.images?.length && (APICallError.isInstance(error) || error instanceof ApiError)) {
+          const detail = `${error.message} ${error.responseBody ?? ''}`
+          if (
+            [404, 405, 501].includes(error.statusCode ?? 0) ||
+            ([400, 422].includes(error.statusCode ?? 0) &&
+              /(?:not support|unsupported|not available|not implemented)/i.test(detail) &&
+              /(?:edit|\/images\/edits|unsupported model|model.{0,80}(?:is not supported|is unsupported))/i.test(
+                detail
+              ))
+          ) {
+            throw new ApiError(
+              `Image model ${this.options.model.modelId} or its provider does not support image editing. Select a model and provider that support image editing.`,
+              error.responseBody,
+              error.statusCode
+            )
+          }
+        }
+        throw error
       })
       for (const [index, image] of result.images.entries()) {
         const mediaType = this.getGeneratedImageMediaType(image.mediaType, index, result.providerMetadata ?? {})

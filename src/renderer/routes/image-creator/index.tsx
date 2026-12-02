@@ -58,6 +58,7 @@ import * as toastActions from '@/stores/toastActions'
 import { getHomeWelcomeCardMode } from '@/utils/homeWelcomeCard'
 import { HISTORY_PANEL_WIDTH } from './-components/constants'
 import { EmptyState } from './-components/EmptyState'
+import { getImageCreatorInput } from './-components/edit-input'
 import { GeneratedImagesGallery } from './-components/GeneratedImagesGallery'
 import { HistoryPanel } from './-components/HistoryPanel'
 import { ImageGenerationErrorTips } from './-components/ImageGenerationErrorTips'
@@ -302,6 +303,9 @@ function ImageCreatorPage() {
   }, [historyData])
 
   const isCurrentlyGenerating = currentGeneratingId !== null
+  const isRecordLoading = !!currentRecordId && !currentRecord
+  const isEditing =
+    referenceImages.length > 0 || !!currentRecord?.generatedImages.length || !!currentRecord?.referenceImages.length
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -323,45 +327,10 @@ function ImageCreatorPage() {
     [imageModelGroups]
   )
 
-  const handleSubmit = useCallback(async () => {
-    if (!prompt.trim() || isCurrentlyGenerating) return
-    if (!selectedModel) {
-      toastActions.add(t('Please select a model'))
-      return
-    }
-
-    if (selectedProvider === ModelProviderEnum.ChatboxAI && !settingsStore.getState().licenseKey) {
-      toastActions.add(t('Please log in to Chatbox AI first'))
-      return
-    }
-
-    try {
-      const submission = beginSubmission()
-      try {
-        await createAndGenerate(
-          {
-            prompt: prompt.trim(),
-            referenceImages: submission.referenceImages,
-            model: { provider: selectedProvider, modelId: selectedModel },
-            imageGenerateNum: 1,
-            aspectRatio: selectedRatio,
-            parentIds: submission.parentIds.length > 0 ? submission.parentIds : undefined,
-          },
-          { onRecordCreated: submission.commit }
-        )
-      } catch (error) {
-        await submission.rollback()
-        throw error
-      }
-      if (submission.complete()) setPrompt('')
-    } catch (error) {
-      log.error('Failed to generate image:', error)
-    }
-  }, [prompt, beginSubmission, selectedProvider, selectedModel, selectedRatio, isCurrentlyGenerating, t])
-
-  const handleQuickPromptSubmit = useCallback(
-    async (quickPrompt: string) => {
-      if (isCurrentlyGenerating) return
+  const handleSubmit = useCallback(
+    async (quickPrompt?: string) => {
+      const submittedPrompt = quickPrompt ?? prompt
+      if (!submittedPrompt.trim() || isCurrentlyGenerating || isRecordLoading) return
       if (!selectedModel) {
         toastActions.add(t('Please select a model'))
         return
@@ -373,22 +342,44 @@ function ImageCreatorPage() {
       }
 
       try {
-        await createAndGenerate({
-          prompt: quickPrompt,
-          referenceImages: [],
-          model: {
-            provider: selectedProvider,
-            modelId: selectedModel,
-          },
-          imageGenerateNum: 1,
-          aspectRatio: 'auto',
-        })
+        const submission = beginSubmission()
+        const input = getImageCreatorInput(currentRecord, submission.referenceImages, submission.parentIds)
+        try {
+          await createAndGenerate(
+            {
+              prompt: submittedPrompt.trim(),
+              referenceImages: input.referenceImages,
+              model: { provider: selectedProvider, modelId: selectedModel },
+              imageGenerateNum: 1,
+              aspectRatio: selectedRatio,
+              parentIds: input.parentIds.length > 0 ? input.parentIds : undefined,
+            },
+            { onRecordCreated: submission.commit }
+          )
+        } catch (error) {
+          await submission.rollback()
+          throw error
+        }
+        if (submission.complete()) setPrompt('')
       } catch (error) {
         log.error('Failed to generate image:', error)
+        toastActions.add(error instanceof Error ? error.message : String(error))
       }
     },
-    [selectedProvider, selectedModel, isCurrentlyGenerating, t]
+    [
+      prompt,
+      beginSubmission,
+      currentRecord,
+      selectedProvider,
+      selectedModel,
+      selectedRatio,
+      isCurrentlyGenerating,
+      isRecordLoading,
+      t,
+    ]
   )
+
+  const handleQuickPromptSubmit = useCallback((quickPrompt: string) => handleSubmit(quickPrompt), [handleSubmit])
 
   const handleReportGeneratedImage = useCallback(async (record: ImageGeneration) => {
     const contentId = [
@@ -407,9 +398,9 @@ function ImageCreatorPage() {
   const handleHistoryClick = useCallback(
     async (record: ImageGeneration) => {
       imageGenerationStore.getState().setCurrentRecordId(record.id)
-      setPrompt(record.prompt)
+      setPrompt(record.generatedImages.length ? '' : record.prompt)
 
-      await replaceReferenceImages(record.referenceImages.map((key) => ({ storageKey: key })))
+      await replaceReferenceImages([])
     },
     [replaceReferenceImages]
   )
@@ -567,7 +558,13 @@ function ImageCreatorPage() {
                   <Flex align="flex-end" gap={4}>
                     <Textarea
                       ref={textareaRef}
-                      placeholder={t('Describe the image you want to create...') || ''}
+                      placeholder={
+                        t(
+                          isEditing
+                            ? 'Describe how you want to edit the image...'
+                            : 'Describe the image you want to create...'
+                        ) || ''
+                      }
                       value={prompt}
                       onChange={(e) => setPrompt(e.target.value)}
                       onPaste={(e) => {
@@ -613,8 +610,10 @@ function ImageCreatorPage() {
                       variant="filled"
                       color={isCurrentlyGenerating ? 'dark' : 'chatbox-brand'}
                       radius="xl"
-                      onClick={isCurrentlyGenerating ? cancelGeneration : handleSubmit}
-                      disabled={(!prompt.trim() || !selectedModel) && !isCurrentlyGenerating}
+                      onClick={isCurrentlyGenerating ? cancelGeneration : () => void handleSubmit()}
+                      aria-label={t(isCurrentlyGenerating ? 'Stop' : isEditing ? 'Edit Image' : 'Create Image')}
+                      title={t(isEditing ? 'Edit Image' : 'Create Image')}
+                      disabled={(!prompt.trim() || !selectedModel || isRecordLoading) && !isCurrentlyGenerating}
                       className={`shrink-0 mb-1 ${(!prompt.trim() || !selectedModel) && !isCurrentlyGenerating ? SEND_BUTTON_BLOCKED_CLASS : ''}`}
                       style={{ cursor: isCurrentlyGenerating ? 'pointer' : undefined }}
                     >

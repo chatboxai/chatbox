@@ -39,7 +39,7 @@ describe('Gemini image editing', () => {
           {
             role: 'user',
             content: [
-              { type: 'image', image: imageUrl },
+              { type: 'file', mediaType: 'image', data: imageUrl },
               { type: 'text', text: 'make it blue' },
             ],
           },

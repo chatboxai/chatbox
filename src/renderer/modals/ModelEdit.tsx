@@ -1,6 +1,9 @@
 import NiceModal, { useModal } from '@ebay/nice-modal-react'
 import { Button, Checkbox, Flex, Loader, NumberInput, Stack, Text, TextInput, UnstyledButton } from '@mantine/core'
 import { TestId } from '@shared/automation/testids'
+import { SystemProviders } from '@shared/defaults'
+import { CLAUDE_IMAGE_OUTPUT_UNSUPPORTED } from '@shared/models/image-api-error'
+import { withResolvedModelApiStyle } from '@shared/providers/api-style'
 import type { ProviderModelInfo } from '@shared/types'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -9,7 +12,7 @@ import { AdaptiveSelect } from '@/components/AdaptiveSelect'
 import { AdaptiveModal } from '@/components/common/AdaptiveModal'
 import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
 import platform from '@/platform'
-import { settingsStore } from '@/stores/settingsStore'
+import { settingsStore, useSettingsStore } from '@/stores/settingsStore'
 import { type ModelTestState, testModelCapabilities } from '@/utils/model-tester'
 
 const ModelEdit = NiceModal.create((props: { model?: ProviderModelInfo; providerId?: string }) => {
@@ -21,6 +24,16 @@ const ModelEdit = NiceModal.create((props: { model?: ProviderModelInfo; provider
   const [nickname, setNickname] = useState(props.model?.nickname || '')
   const [capabilities, setCapabilities] = useState(props.model?.capabilities || [])
   const [type, setType] = useState<ProviderModelInfo['type']>(props.model?.type || 'chat')
+  const customProviderType = useSettingsStore(
+    (state) => state.customProviders?.find((provider) => provider.id === props.providerId)?.type
+  )
+  const apiStyle = withResolvedModelApiStyle(
+    { ...props.model, modelId },
+    {
+      providerId: props.providerId,
+      providerType: customProviderType ?? SystemProviders().find((provider) => provider.id === props.providerId)?.type,
+    }
+  ).apiStyle
   const [contextWindow, setContextWindow] = useState<number | undefined>(props.model?.contextWindow)
   const [maxOutput, setMaxOutput] = useState<number | undefined>(props.model?.maxOutput)
   const [testState, setTestState] = useState<ModelTestState>({
@@ -143,6 +156,18 @@ const ModelEdit = NiceModal.create((props: { model?: ProviderModelInfo; provider
             value={type}
             onChange={(v) => setType(v as ProviderModelInfo['type'])}
           />
+          {type === 'image' && apiStyle === 'anthropic' && (
+            <Text size="sm" c="chatbox-secondary">
+              {t(CLAUDE_IMAGE_OUTPUT_UNSUPPORTED)}
+            </Text>
+          )}
+          {type === 'image' && apiStyle === 'openai-responses' && (
+            <Text size="sm" c="chatbox-secondary">
+              {t(
+                'Responses image generation requires a mainline model that supports the image_generation tool. Dedicated GPT Image and DALL-E model IDs use the provider’s Images API.'
+              )}
+            </Text>
+          )}
         </Stack>
 
         {/* Capabilities */}

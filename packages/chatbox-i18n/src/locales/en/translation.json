@@ -1683,6 +1683,8 @@
   "Image generation": "Image generation",
   "Image Generation": "Image Generation",
   "Image Editing": "Image Editing",
+  "Claude API mode supports image input and text output only. It cannot generate or edit images. Choose an image-capable OpenAI or Gemini provider.": "Claude API mode supports image input and text output only. It cannot generate or edit images. Choose an image-capable OpenAI or Gemini provider.",
+  "Responses image generation requires a mainline model that supports the image_generation tool. Dedicated GPT Image and DALL-E model IDs use the provider’s Images API.": "Responses image generation requires a mainline model that supports the image_generation tool. Dedicated GPT Image and DALL-E model IDs use the provider’s Images API.",
   "Used to edit images in Image Creator. Changing the editing model there also updates this selection.": "Used to edit images in Image Creator. Changing the editing model there also updates this selection.",
   "Used in Image Creator. Changing the model there also updates this selection.": "Used in Image Creator. Changing the model there also updates this selection.",
   "Speech synthesis": "Speech synthesis",

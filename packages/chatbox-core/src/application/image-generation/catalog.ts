@@ -1,6 +1,6 @@
 import { isUsingOAuth, mergeSharedOAuthProviderSettings } from '@shared/oauth'
 import type { PlatformType } from '@shared/platform'
-import { getRatioOptionsForModel } from '@shared/providers/definitions/image-models'
+import { getImageModelFamily, getRatioOptionsForModel } from '@shared/providers/definitions/image-models'
 import {
   type ImageGenerationModel,
   type ImageModelCapabilities,
@@ -100,9 +100,12 @@ export function getConfiguredImageProviders(
     if (provider.isCustom) return Boolean(settings.providers?.[provider.id]?.models?.length)
     if (provider.id === ModelProviderEnum.ChatboxAI) return Boolean(settings.licenseKey)
     if (
-      ![ModelProviderEnum.OpenAI, ModelProviderEnum.Gemini, ModelProviderEnum.OpenRouter].includes(
-        provider.id as ModelProviderEnum
-      )
+      ![
+        ModelProviderEnum.OpenAI,
+        ModelProviderEnum.OpenAIResponses,
+        ModelProviderEnum.Gemini,
+        ModelProviderEnum.OpenRouter,
+      ].includes(provider.id as ModelProviderEnum)
     )
       return false
     const configured = mergeSharedOAuthProviderSettings(provider.id, settings.providers)
@@ -151,6 +154,8 @@ export function buildImageModelGroups(options: {
     add(builtin(ModelProviderEnum.OpenAI), remoteModels[ModelProviderEnum.OpenAI])
   }
   add(builtin(ModelProviderEnum.OpenRouter), remoteModels[ModelProviderEnum.OpenRouter])
+  // Responses mainline models are explicitly tagged as Image models by the user.
+  add(builtin(ModelProviderEnum.OpenAIResponses))
   for (const provider of providers.filter(
     (provider) =>
       provider.isCustom &&
@@ -193,16 +198,24 @@ export function resolveImageModelSelection(
 /** Only providers with an implemented reference-image request protocol can expose the upload action. */
 export function supportsImageReferenceInput(
   model: ImageGenerationModel,
-  capabilities?: ImageModelCapabilities
+  capabilities?: ImageModelCapabilities,
+  providerType?: ModelProviderType
 ): boolean {
+  if (
+    capabilities?.inputReferences === null ||
+    capabilities?.inputReferences?.max === 0 ||
+    getImageModelFamily(model.modelId) === 'dall-e-3'
+  )
+    return false
   if (model.provider === ModelProviderEnum.ChatboxAI) {
-    return (
-      capabilities === undefined || (capabilities.inputReferences !== null && capabilities.inputReferences.max !== 0)
-    )
+    return true
   }
+  if (model.provider === ModelProviderEnum.OpenRouter) return Boolean(capabilities?.inputReferences)
   return (
-    model.provider === ModelProviderEnum.OpenRouter &&
-    Boolean(capabilities?.inputReferences) &&
-    capabilities?.inputReferences?.max !== 0
+    [ModelProviderEnum.OpenAI, ModelProviderEnum.OpenAIResponses, ModelProviderEnum.Gemini].includes(
+      model.provider as ModelProviderEnum
+    ) ||
+    (providerType !== undefined &&
+      [ModelProviderType.OpenAI, ModelProviderType.OpenAIResponses, ModelProviderType.Gemini].includes(providerType))
   )
 }

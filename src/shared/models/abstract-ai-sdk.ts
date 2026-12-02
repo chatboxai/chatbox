@@ -44,6 +44,7 @@ import {
 } from './content-part-accumulator'
 import { isExpectedGenerationError } from './error-classification'
 import { ApiError, BaseError, ChatboxAIAPIError, NetworkError } from './errors'
+import { rethrowImageAPIError } from './image-api-error'
 import { toMessageUsage } from './message-usage'
 import { wrapOpenAICompatibleNonStreamingModel } from './openai-compatible-non-streaming'
 import { openAIResponsesToolStrictMiddleware } from './openai-responses-tool-strict'
@@ -483,26 +484,9 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
         abortSignal: signal,
         // Image generation is billable; network-error retries could double-charge.
         maxRetries: 0,
-      }).catch((error: unknown) => {
-        if (params.images?.length && (APICallError.isInstance(error) || error instanceof ApiError)) {
-          const detail = `${error.message} ${error.responseBody ?? ''}`
-          if (
-            [404, 405, 501].includes(error.statusCode ?? 0) ||
-            ([400, 422].includes(error.statusCode ?? 0) &&
-              /(?:not support|unsupported|not available|not implemented)/i.test(detail) &&
-              /(?:edit|\/images\/edits|unsupported model|model.{0,80}(?:is not supported|is unsupported))/i.test(
-                detail
-              ))
-          ) {
-            throw new ApiError(
-              `Image model ${this.options.model.modelId} or its provider does not support image editing. Select a model and provider that support image editing.`,
-              error.responseBody,
-              error.statusCode
-            )
-          }
-        }
-        throw error
-      })
+      }).catch((error: unknown) =>
+        rethrowImageAPIError(error, this.options.model.modelId, 'the Images API', !!params.images?.length)
+      )
       for (const [index, image] of result.images.entries()) {
         const mediaType = this.getGeneratedImageMediaType(image.mediaType, index, result.providerMetadata ?? {})
         const dataUrl = `data:${mediaType};base64,${image.base64}`

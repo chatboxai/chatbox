@@ -184,8 +184,42 @@ describe('shared image catalog', () => {
         { aspectRatio: null, inputReferences: null }
       )
     ).toBe(false)
-    for (const provider of ['openai', 'gemini', 'custom-responses']) {
-      expect(supportsImageReferenceInput({ provider, modelId: 'image' }, capabilities)).toBe(false)
+    for (const provider of ['openai', 'openai-responses', 'gemini']) {
+      expect(supportsImageReferenceInput({ provider, modelId: 'image' }, capabilities)).toBe(true)
     }
+    expect(
+      supportsImageReferenceInput(
+        { provider: 'custom-responses', modelId: 'image' },
+        capabilities,
+        ModelProviderType.OpenAIResponses
+      )
+    ).toBe(true)
+    expect(
+      supportsImageReferenceInput(
+        { provider: 'custom-claude', modelId: 'image' },
+        capabilities,
+        ModelProviderType.Claude
+      )
+    ).toBe(false)
+    expect(supportsImageReferenceInput({ provider: 'openai', modelId: 'dall-e-3' })).toBe(false)
+  })
+
+  it('includes manually configured Responses image models and excludes Claude image output', () => {
+    const settings = defaultSettings()
+    settings.providers = {
+      'openai-responses': { apiKey: 'key', models: [{ modelId: 'gpt-mainline', type: 'image' }] },
+      'custom-claude': { apiKey: 'key', models: [{ modelId: 'claude-model', type: 'image' }] },
+    }
+    const configured = getConfiguredImageProviders(
+      [
+        { id: ModelProviderEnum.OpenAIResponses, name: 'Responses' },
+        { id: 'custom-claude', name: 'Claude', isCustom: true, type: ModelProviderType.Claude },
+      ],
+      settings,
+      'desktop'
+    )
+    const groups = buildImageModelGroups({ providers: configured, settings, platform: 'desktop', remoteModels: {} })
+    expect(groups.map((group) => group.providerId)).toEqual(['openai-responses'])
+    expect(groups[0].models[0].modelId).toBe('gpt-mainline')
   })
 })

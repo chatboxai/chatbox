@@ -148,6 +148,7 @@ export async function getAvailableImageModels(
         ModelProviderEnum.ChatboxAI,
         ModelProviderEnum.Gemini,
         ModelProviderEnum.OpenAI,
+        ModelProviderEnum.OpenAIResponses,
         ModelProviderEnum.OpenRouter,
       ].map((id) => ({ id, name: id })),
       ...(settings.customProviders ?? []),

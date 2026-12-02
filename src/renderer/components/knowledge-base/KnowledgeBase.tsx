@@ -140,7 +140,6 @@ const KnowledgeBasePage: React.FC = () => {
   const [editRerankModel, setEditRerankModel] = useState<string | null>(null)
   const [editVisionModel, setEditVisionModel] = useState<string | null>(null)
   const [deleteConfirmKb, setDeleteConfirmKb] = useState<(Partial<KnowledgeBase> & { id: number }) | null>(null)
-  const [isUnsupportedPlatform, setIsUnsupportedPlatform] = useState(false)
 
   const [chatboxAIModels, setChatboxAIModels] = useState<{
     embedding: string
@@ -298,7 +297,6 @@ const KnowledgeBasePage: React.FC = () => {
   }
 
   const fetchKbList = useCallback(async () => {
-    if (isUnsupportedPlatform) return
     try {
       const list = await knowledgeBaseController.list()
       if (list) {
@@ -307,26 +305,11 @@ const KnowledgeBasePage: React.FC = () => {
     } catch (error) {
       toastError(t('Failed to fetch knowledge base list, Error: {{error}}', { error: error }))
     }
-  }, [knowledgeBaseController, isUnsupportedPlatform, t])
+  }, [knowledgeBaseController, t])
 
   useEffect(() => {
     void fetchKbList()
   }, [fetchKbList])
-
-  // Check platform compatibility
-  useEffect(() => {
-    const checkPlatform = async () => {
-      try {
-        const platformName = await platform.getPlatform()
-        const arch = await platform.getArch()
-        const isWin32Arm64 = platformName === 'win32' && arch === 'arm64'
-        setIsUnsupportedPlatform(isWin32Arm64)
-      } catch (error) {
-        console.error('Failed to check platform compatibility:', error)
-      }
-    }
-    void checkPlatform()
-  }, [])
 
   // Fetch Chatbox AI models configuration
   useEffect(() => {
@@ -446,27 +429,11 @@ const KnowledgeBasePage: React.FC = () => {
           size="compact-sm"
           leftSection={<ScalableIcon icon={IconPlus} size={14} />}
           onClick={() => setShowCreate(true)}
-          disabled={isUnsupportedPlatform}
         >
           {t('Add')}
         </Button>
       }
     >
-      {isUnsupportedPlatform && (
-        <Alert
-          variant="light"
-          color="orange"
-          title={t('Platform Not Supported')}
-          icon={<ScalableIcon icon={IconInfoCircle} size={16} />}
-        >
-          <Text size="sm">
-            {t(
-              'Knowledge Base functionality is not available on Windows ARM64 due to library compatibility issues. This feature is supported on Windows x64, macOS, and Linux.'
-            )}
-          </Text>
-        </Alert>
-      )}
-
       <Modal opened={showCreate} onClose={() => setShowCreate(false)} title={t('Create Knowledge Base')} centered>
         <Stack gap="md">
           <KnowledgeBaseNameInput value={newKbName} onChange={setNewKbName} autoFocus />
@@ -566,7 +533,7 @@ const KnowledgeBasePage: React.FC = () => {
           </Group>
         </Stack>
       </Modal>
-      {!isUnsupportedPlatform && chatboxAIKbNeedsLogin && (
+      {chatboxAIKbNeedsLogin && (
         <Alert variant="light" color="orange" icon={<IconAlertTriangle size={16} />} title={t('Sign in to Chatbox AI')}>
           <Text size="sm">
             {t(
@@ -585,7 +552,7 @@ const KnowledgeBasePage: React.FC = () => {
           </Group>
         </Alert>
       )}
-      {!isUnsupportedPlatform && kbList.length === 0 && (
+      {kbList.length === 0 && (
         <SettingsSection>
           <SettingsListItem className="!flex-col !items-center !py-8 text-center">
             <ScalableIcon icon={IconInfoCircle} size={40} color="var(--chatbox-tint-tertiary)" />
@@ -608,95 +575,94 @@ const KnowledgeBasePage: React.FC = () => {
           </SettingsListItem>
         </SettingsSection>
       )}
-      {!isUnsupportedPlatform &&
-        kbList.map((kb) => (
-          <SettingsSection
-            key={kb.id}
-            title={kb.name}
-            description={
-              <Group gap="xs" wrap="wrap" align="center" mt={4}>
-                {isChatboxAIKnowledgeBase(kb) ? (
-                  <>
-                    <Text span size="xs" c="chatbox-tertiary">
-                      {t('Models')}:
-                    </Text>
-                    <ModelPill
-                      modelValue={'Chatbox AI'}
-                      formatModelName={() => 'Chatbox AI'}
-                      isProviderAvailable={() => canUseChatboxAIProvider}
-                      type="embedding"
-                      t={t}
-                      unavailableTooltip={
-                        !isLoggedIn
-                          ? String(t('Sign in to Chatbox AI to use this knowledge base'))
-                          : String(t('Provider unavailable'))
-                      }
-                      onUnavailableClick={!isLoggedIn ? () => navigateToSettings('chatbox-ai') : undefined}
-                    />
-                  </>
-                ) : (
-                  <>
-                    <Text span size="xs" c="chatbox-tertiary">
-                      {t('Parser')}:
-                    </Text>
-                    <Pill>{formatParserType(kb.documentParser?.type)}</Pill>
-                    <Text span size="xs" c="chatbox-tertiary">
-                      {t('Embedding')}:
-                    </Text>
-                    <ModelPill
-                      modelValue={kb.embeddingModel}
-                      formatModelName={formatModelName}
-                      isProviderAvailable={isProviderAvailable}
-                      type="embedding"
-                      t={t}
-                      unavailableTooltip={
-                        isOnDeviceModelString(kb.embeddingModel)
-                          ? String(
-                              t('Download {{name}} in Local Models to use this knowledge base', {
-                                name: ON_DEVICE_EMBEDDING_MODEL.name,
-                              })
-                            )
-                          : undefined
-                      }
-                      onUnavailableClick={
-                        isOnDeviceModelString(kb.embeddingModel) ? () => navigateToSettings('local-models') : undefined
-                      }
-                    />
-                    <Text span size="xs" c="chatbox-tertiary">
-                      {t('Rerank')}:
-                    </Text>
-                    <ModelPill
-                      modelValue={kb.rerankModel}
-                      formatModelName={formatModelName}
-                      isProviderAvailable={isProviderAvailable}
-                      type="rerank"
-                      t={t}
-                    />
-                    <Text span size="xs" c="chatbox-tertiary">
-                      {t('Vision')}:
-                    </Text>
-                    <ModelPill
-                      modelValue={kb.visionModel}
-                      formatModelName={formatModelName}
-                      isProviderAvailable={isProviderAvailable}
-                      type="vision"
-                      t={t}
-                    />
-                  </>
-                )}
-              </Group>
-            }
-            action={
-              <Button size="compact-sm" variant="subtle" color="chatbox-gray" onClick={() => handleEditKb(kb)}>
-                {t('Edit')}
-              </Button>
-            }
-          >
-            <SettingsListItem className="!block">
-              <KnowledgeBaseDocuments knowledgeBase={kb} />
-            </SettingsListItem>
-          </SettingsSection>
-        ))}
+      {kbList.map((kb) => (
+        <SettingsSection
+          key={kb.id}
+          title={kb.name}
+          description={
+            <Group gap="xs" wrap="wrap" align="center" mt={4}>
+              {isChatboxAIKnowledgeBase(kb) ? (
+                <>
+                  <Text span size="xs" c="chatbox-tertiary">
+                    {t('Models')}:
+                  </Text>
+                  <ModelPill
+                    modelValue={'Chatbox AI'}
+                    formatModelName={() => 'Chatbox AI'}
+                    isProviderAvailable={() => canUseChatboxAIProvider}
+                    type="embedding"
+                    t={t}
+                    unavailableTooltip={
+                      !isLoggedIn
+                        ? String(t('Sign in to Chatbox AI to use this knowledge base'))
+                        : String(t('Provider unavailable'))
+                    }
+                    onUnavailableClick={!isLoggedIn ? () => navigateToSettings('chatbox-ai') : undefined}
+                  />
+                </>
+              ) : (
+                <>
+                  <Text span size="xs" c="chatbox-tertiary">
+                    {t('Parser')}:
+                  </Text>
+                  <Pill>{formatParserType(kb.documentParser?.type)}</Pill>
+                  <Text span size="xs" c="chatbox-tertiary">
+                    {t('Embedding')}:
+                  </Text>
+                  <ModelPill
+                    modelValue={kb.embeddingModel}
+                    formatModelName={formatModelName}
+                    isProviderAvailable={isProviderAvailable}
+                    type="embedding"
+                    t={t}
+                    unavailableTooltip={
+                      isOnDeviceModelString(kb.embeddingModel)
+                        ? String(
+                            t('Download {{name}} in Local Models to use this knowledge base', {
+                              name: ON_DEVICE_EMBEDDING_MODEL.name,
+                            })
+                          )
+                        : undefined
+                    }
+                    onUnavailableClick={
+                      isOnDeviceModelString(kb.embeddingModel) ? () => navigateToSettings('local-models') : undefined
+                    }
+                  />
+                  <Text span size="xs" c="chatbox-tertiary">
+                    {t('Rerank')}:
+                  </Text>
+                  <ModelPill
+                    modelValue={kb.rerankModel}
+                    formatModelName={formatModelName}
+                    isProviderAvailable={isProviderAvailable}
+                    type="rerank"
+                    t={t}
+                  />
+                  <Text span size="xs" c="chatbox-tertiary">
+                    {t('Vision')}:
+                  </Text>
+                  <ModelPill
+                    modelValue={kb.visionModel}
+                    formatModelName={formatModelName}
+                    isProviderAvailable={isProviderAvailable}
+                    type="vision"
+                    t={t}
+                  />
+                </>
+              )}
+            </Group>
+          }
+          action={
+            <Button size="compact-sm" variant="subtle" color="chatbox-gray" onClick={() => handleEditKb(kb)}>
+              {t('Edit')}
+            </Button>
+          }
+        >
+          <SettingsListItem className="!block">
+            <KnowledgeBaseDocuments knowledgeBase={kb} />
+          </SettingsListItem>
+        </SettingsSection>
+      ))}
     </SettingsPage>
   )
 }

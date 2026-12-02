@@ -2,10 +2,12 @@ const patchLibsql = require('./patch-libsql.cjs')
 const runtimeDeps = require('./runtime-deps.cjs')
 const copyRipgrep = require('./copy-ripgrep.cjs')
 const copySpeechHelper = require('./copy-speech-helper.cjs')
+const copyLibsqlNative = require('./copy-libsql-native.cjs')
 
 exports.default = async function afterPack(context) {
   await copyRipgrep.default(context)
   await copySpeechHelper.default(context)
+  await copyLibsqlNative.default(context)
   await patchLibsql.default(context)
   runtimeDeps.ensureUnpackedRuntimeDeps(context)
   await runtimeDeps.default(context)

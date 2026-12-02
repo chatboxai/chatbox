@@ -25,7 +25,7 @@ const ModelEdit = NiceModal.create((props: { model?: ProviderModelInfo; provider
   const [capabilities, setCapabilities] = useState(props.model?.capabilities || [])
   const [type, setType] = useState<ProviderModelInfo['type']>(props.model?.type || 'chat')
   const [imageGeneration, setImageGeneration] = useState(props.model?.imageGeneration ?? true)
-  const [imageEditing, setImageEditing] = useState(props.model?.imageEditing ?? false)
+  const [imageEditing, setImageEditing] = useState(props.model?.imageEditing ?? true)
   const customProviderType = useSettingsStore(
     (state) => state.customProviders?.find((provider) => provider.id === props.providerId)?.type
   )
@@ -55,7 +55,7 @@ const ModelEdit = NiceModal.create((props: { model?: ProviderModelInfo; provider
     setCapabilities(props.model?.capabilities || [])
     setType(props.model?.type || 'chat')
     setImageGeneration(props.model?.imageGeneration ?? true)
-    setImageEditing(props.model?.imageEditing ?? false)
+    setImageEditing(props.model?.imageEditing ?? true)
     setContextWindow(props.model?.contextWindow)
     setMaxOutput(props.model?.maxOutput)
     setTestState({ testing: false })

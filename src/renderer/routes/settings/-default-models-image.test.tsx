@@ -43,7 +43,7 @@ vi.mock('@/hooks/useImageModelGroups', () => ({
       providerId: 'custom',
       label: 'Local',
       models: [
-        { modelId: 'generate', displayName: 'Generation Model' },
+        { modelId: 'generate', displayName: 'Generation Model', imageEditing: false },
         { modelId: 'edit', displayName: 'Editing Model', imageGeneration: false, imageEditing: true },
       ],
     },

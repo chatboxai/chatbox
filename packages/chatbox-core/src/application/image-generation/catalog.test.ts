@@ -27,9 +27,9 @@ const providers: ImageModelProvider[] = [
 const capabilities = { aspectRatio: { values: ['16:9'] }, inputReferences: { min: 1, max: 2 } }
 
 describe('shared image catalog', () => {
-  it('defaults old image models to generation only and respects each explicit checkbox', () => {
+  it('defaults old image models to both modes and respects each explicit checkbox', () => {
     expect(supportsImageModelPurpose({}, 'generation')).toBe(true)
-    expect(supportsImageModelPurpose({}, 'editing')).toBe(false)
+    expect(supportsImageModelPurpose({}, 'editing')).toBe(true)
     const groups = [
       {
         providerId: 'custom',
@@ -49,11 +49,12 @@ describe('shared image catalog', () => {
       'both',
     ])
     expect(filterImageModelGroups(groups, 'editing')[0].models.map((model) => model.modelId)).toEqual([
+      'legacy',
       'editing',
       'both',
     ])
     expect(resolveImageModelSelection(groups, 'custom', 'editing', 'generation')?.model).toBe('legacy')
-    expect(resolveImageModelSelection(groups, 'custom', 'generation', 'editing')?.model).toBe('editing')
+    expect(resolveImageModelSelection(groups, 'custom', 'generation', 'editing')?.model).toBe('legacy')
     expect(groups[0].models).toHaveLength(5)
     expect(
       resolveImageModelSelection(
@@ -62,7 +63,7 @@ describe('shared image catalog', () => {
         'legacy',
         'editing'
       )
-    ).toBeNull()
+    ).toEqual({ provider: 'custom', model: 'legacy' })
   })
 
   it('preserves checkbox settings on manual models and applies overrides to remote image models', () => {

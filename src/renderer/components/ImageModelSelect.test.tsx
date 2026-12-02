@@ -175,13 +175,14 @@ describe('image model details', () => {
     expect(screen.getByText('Image Editing')).not.toBeNull()
     expect(document.querySelectorAll('[aria-label="Selected"]')).toHaveLength(2)
     const options = screen.getAllByRole('option')
-    expect(options).toHaveLength(5)
+    expect(options).toHaveLength(6)
     expect(options.map((option) => option.textContent)).toEqual([
       'Generation model',
       'Both model',
       'Legacy model',
       'Editing model',
       'Both model',
+      'Legacy model',
     ])
     expect(options[0].querySelector('[aria-label="Selected"]')).not.toBeNull()
     expect(options[3].querySelector('[aria-label="Selected"]')).not.toBeNull()

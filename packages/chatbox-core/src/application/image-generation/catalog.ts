@@ -23,12 +23,12 @@ export interface ImageModelOption {
 
 export type ImageModelPurpose = 'generation' | 'editing'
 
-/** Existing and newly added image models are generation-only until editing is enabled. */
+/** Missing flags on existing and newly added image models enable both workflows. */
 export function supportsImageModelPurpose(
   model: Pick<ImageModelOption, 'imageGeneration' | 'imageEditing'>,
   purpose: ImageModelPurpose
 ): boolean {
-  return purpose === 'generation' ? (model.imageGeneration ?? true) : (model.imageEditing ?? false)
+  return purpose === 'generation' ? (model.imageGeneration ?? true) : (model.imageEditing ?? true)
 }
 
 export function filterImageModelGroups(

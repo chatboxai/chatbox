@@ -82,20 +82,20 @@ describe('Edit Model image capabilities', () => {
     vi.unstubAllGlobals()
   })
 
-  it('defaults an existing Image model to generation only and persists the defaults', () => {
+  it('defaults an existing Image model to both modes and persists the defaults', () => {
     mount({ modelId: 'legacy-image', type: 'image' })
     expect(checked('Image Generation')).toBe(true)
-    expect(checked('Image Editing')).toBe(false)
+    expect(checked('Image Editing')).toBe(true)
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     const saved = ProviderModelInfoSchema.parse(mocks.resolve.mock.calls[0][0])
-    expect(saved).toMatchObject({ modelId: 'legacy-image', type: 'image', imageGeneration: true, imageEditing: false })
+    expect(saved).toMatchObject({ modelId: 'legacy-image', type: 'image', imageGeneration: true, imageEditing: true })
   })
 
-  it('defaults a newly configured Image model to generation only', () => {
+  it('defaults a newly configured Image model to both modes', () => {
     mount()
     fireEvent.change(screen.getByRole('combobox', { name: 'Model Type' }), { target: { value: 'image' } })
     expect(checked('Image Generation')).toBe(true)
-    expect(checked('Image Editing')).toBe(false)
+    expect(checked('Image Editing')).toBe(true)
   })
 
   it('allows editing-only and both capabilities to be saved', () => {

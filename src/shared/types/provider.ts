@@ -23,6 +23,7 @@ export enum ModelProviderEnum {
   VolcEngine = 'volcengine',
   MistralAI = 'mistral-ai',
   LMStudio = 'lm-studio',
+  RapidMLX = 'rapid-mlx',
   Perplexity = 'perplexity',
   XAI = 'xAI',
   OpenRouter = 'openrouter',

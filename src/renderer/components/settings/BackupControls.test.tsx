@@ -152,7 +152,7 @@ it.each(['v3', 'v2'] as const)('passes the selected conversations and categories
   await show()
   fireEvent.click(screen.getByRole('button', { name: 'Export Data' }))
   const dialog = within(screen.getByRole('dialog', { name: 'Export Data' }))
-  expect(dialog.queryByRole('radio')).toBeNull()
+  expect(dialog.queryByRole('radio', { name: 'Current format (V3)' })).toBeNull()
   if (format === 'v2') {
     fireEvent.click(dialog.getByRole('button', { name: 'Export for older versions' }))
     expect((dialog.getByRole('radio', { name: 'Current format (V3)' }) as HTMLInputElement).checked).toBe(true)
@@ -207,7 +207,7 @@ it('exports only selected conversations in V1 and preserves other format choices
   fireEvent.click(legacyOptions)
   expect(legacyOptions.getAttribute('aria-expanded')).toBe('false')
   expect(legacyOptions.textContent).toContain('V1')
-  expect(dialog.queryByRole('radio')).toBeNull()
+  expect(dialog.queryByRole('radio', { name: 'Current format (V3)' })).toBeNull()
   fireEvent.click(dialog.getByRole('button', { name: 'Export Data' }))
   const chosen = { sessions: true, sessionIds: ['b'], settings: false, copilots: false, credentials: false }
   expect(backup.getGeneratingSessionIds).toHaveBeenCalledWith(chosen)
@@ -464,4 +464,33 @@ it('shows cancellation feedback when import stops before its manifest is read', 
   )
   await screen.findByText('Import incomplete. Completed changes have been kept.')
   expect(screen.getByText('Import cancelled.')).toBeTruthy()
+})
+
+it('defaults export error handling to stop immediately and lets the user opt into skipping failed conversations', async () => {
+  backup.export.mockResolvedValueOnce({
+    cleanupPending: false,
+    complete: { counts: { warning: 0 } },
+    skippedSessions: [{ id: 'b', name: 'Beta', message: 'database disk image is malformed' }],
+  })
+  await show()
+  fireEvent.click(screen.getByRole('button', { name: 'Export Data' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Export Data' }))
+  const abortRadio = dialog.getByRole('radio', { name: 'Stop export immediately' }) as HTMLInputElement
+  const skipRadio = dialog.getByRole('radio', { name: 'Skip failed conversations and continue' }) as HTMLInputElement
+  expect(abortRadio.checked).toBe(true)
+  expect(skipRadio.checked).toBe(false)
+
+  fireEvent.click(dialog.getByRole('checkbox', { name: 'Conversations' }))
+  expect(dialog.queryByRole('radio', { name: 'Stop export immediately' })).toBeNull()
+  fireEvent.click(dialog.getByRole('checkbox', { name: 'Conversations' }))
+
+  fireEvent.click(dialog.getByRole('radio', { name: 'Skip failed conversations and continue' }))
+  await dialog.findByRole('checkbox', { name: 'Alpha' })
+  fireEvent.click(dialog.getByRole('button', { name: 'Export Data' }))
+
+  await waitFor(() =>
+    expect(backup.export).toHaveBeenCalledWith(expect.objectContaining({ onConversationError: 'skip' }), 'v3')
+  )
+  await screen.findByText('Skipped 1 conversations that failed to export. The rest of the backup is complete.')
+  expect(screen.getByText('Skipped conversations: Beta')).toBeTruthy()
 })

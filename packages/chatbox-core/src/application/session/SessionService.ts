@@ -556,7 +556,16 @@ export class SessionService {
         sortOrder = lower ? (previous.sortOrder + lower.sortOrder) / 2 : previous.sortOrder - 2000
       }
     }
-    const result = await this.writes.create(header, messages, sortOrder, this.now())
+    let result: SessionCommandWriteResult
+    try {
+      result = await this.writes.create(header, messages, sortOrder, this.now())
+    } catch (error) {
+      await this.log('error', 'Failed to create session in repository', {
+        sessionId: header.id,
+        error: describeError(error),
+      })
+      throw error
+    }
     await this.publishCommandResult(result, true)
     if (result.meta)
       await this.events.publish({

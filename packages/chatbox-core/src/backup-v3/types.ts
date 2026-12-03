@@ -34,6 +34,19 @@ export interface BackupWarningRecord {
   objectId: string
   message: string
 }
+export type BackupExportErrorPolicy = 'abort' | 'skip'
+export interface BackupExportSkippedSession {
+  id: string
+  name?: string
+  message: string
+}
+export interface BackupSkippedSessionRecord {
+  type: 'skipped-session'
+  sessionId: string
+  name?: string
+  message: string
+}
+export type BackupExportSourceRecord = BackupBusinessRecord | BackupWarningRecord | BackupSkippedSessionRecord
 export type BackupRecord = BackupBusinessRecord | BackupResourceRecord | BackupWarningRecord
 export interface BackupSelection {
   sessions: boolean
@@ -83,7 +96,7 @@ export interface BackupResourceSource {
   source: ClosableByteSource
 }
 export interface BackupExportSource {
-  records(selection: BackupSelection, signal?: AbortSignal): AsyncIterable<BackupBusinessRecord | BackupWarningRecord>
+  records(selection: BackupSelection, signal?: AbortSignal): AsyncIterable<BackupExportSourceRecord>
   openResource(key: string, signal?: AbortSignal): Promise<BackupResourceSource | null>
 }
 export interface BackupImportIssue {
@@ -160,6 +173,7 @@ export interface ExportBackupV3Options extends BackupOptions {
   source: BackupExportSource
   workspace: BackupWorkspace
   output: ByteSink
+  onConversationError?: BackupExportErrorPolicy
 }
 export interface ImportBackupV3Options extends BackupOptions {
   source: ByteSource
@@ -172,6 +186,6 @@ export interface BackupResult {
   cleanupPending: boolean
   refreshPending?: boolean
   importReport?: BackupImportReport
-  /** Export only: referenced resources that were absent from local storage and left out of the archive. */
   missingResources?: number
+  skippedSessions?: BackupExportSkippedSession[]
 }

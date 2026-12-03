@@ -36,8 +36,11 @@ import type {
 } from '@chatbox/core/ports'
 import type { SessionResourceLibraryCommit } from '@chatbox/core/session/resource-library'
 import type { MessageRowStatus, SessionRecordV2 } from '@chatbox/core/session/session-tree'
+import { getLogger } from '@/lib/utils'
 
+const log = getLogger('sqlite-session-row-storage')
 const DB_NAME = 'chatbox-messages'
+const MAX_LOG_ERROR_MESSAGE_LENGTH = 512
 
 const BRIDGE_CALL_LIMIT = 512 * 1024
 const BRIDGE_BATCH_TARGET = 480 * 1024
@@ -54,6 +57,39 @@ const INSERT_STAGED_MESSAGE_SQL = `INSERT OR REPLACE INTO session_messages_stagi
 interface NativeStatement {
   statement: string
   values: SessionRowSqlBindValue[]
+}
+
+interface SqliteFailureContext {
+  mode?: SessionRowSqlBatchOptions['mode']
+  sessionId?: string
+}
+
+function errorMessageOf(error: unknown): string {
+  if (error instanceof Error) return error.message
+  return typeof error === 'string' ? error : String(error)
+}
+
+function extractSqliteErrorCode(message: string): number | null {
+  const match = /\b(?:rc|code)\s*[:=]\s*(\d+)\b/i.exec(message)
+  return match ? Number(match[1]) : null
+}
+
+function isSqliteCorruptionError(error: unknown): boolean {
+  const message = errorMessageOf(error)
+  if (/\b(?:database disk image is malformed|SQLITE_CORRUPT)\b/i.test(message)) return true
+  return extractSqliteErrorCode(message) === 11
+}
+
+function formatSqliteFailure(stage: string, error: unknown, context?: SqliteFailureContext) {
+  const message = errorMessageOf(error)
+  return {
+    stage,
+    ...(context?.mode ? { mode: context.mode } : {}),
+    ...(context?.sessionId ? { sessionId: context.sessionId } : {}),
+    sqliteCode: extractSqliteErrorCode(message),
+    errorName: error instanceof Error ? error.name : typeof error,
+    errorMessage: message.slice(0, MAX_LOG_ERROR_MESSAGE_LENGTH),
+  }
 }
 
 function createMutationId(): string {
@@ -170,25 +206,26 @@ function stageJsonColumns(
 class CapacitorSessionRowSqlDatabase implements SessionRowSqlDatabase {
   readonly maxStatementBytes = BRIDGE_CALL_LIMIT - 1024
   private operationTail: Promise<void> = Promise.resolve()
+  private reindexAttempted = false
 
   constructor(private readonly connect: () => Promise<SQLiteDBConnection>) {}
 
   execute(sql: string): Promise<void> {
     return this.enqueue(async () => {
       const database = await this.connect()
-      // Flatten schema statements for iOS token boundaries; Android splits batches on ';\n'.
       const statements = sql
         .split(/;\s*(?:\n|$)/)
         .map((statement) => statement.replaceAll('\n', ' ').trim())
         .filter(Boolean)
-      await database.execute(`${statements.join(';\n')};\n`)
+      const flattened = `${statements.join(';\n')};\n`
+      await this.runWithReindexRetry(database, 'execute', () => database.execute(flattened))
     })
   }
 
   query<T>(sql: string, params: SessionRowSqlBindValue[] = []): Promise<T[]> {
     return this.enqueue(async () => {
       const database = await this.connect()
-      const result = await database.query(sql, params)
+      const result = await this.runWithReindexRetry(database, 'query', () => database.query(sql, params))
       return (result.values ?? []) as T[]
     })
   }
@@ -198,9 +235,7 @@ class CapacitorSessionRowSqlDatabase implements SessionRowSqlDatabase {
     return this.enqueue(async () => {
       const database = await this.connect()
       if (!options) {
-        for (const batch of splitNativeBatches(statements)) {
-          await database.executeSet(batch, true)
-        }
+        await this.executeBounded(database, statements, false, 'batch')
         return
       }
       await this.executeStagedBatch(database, statements, options)
@@ -212,8 +247,14 @@ class CapacitorSessionRowSqlDatabase implements SessionRowSqlDatabase {
     statements: Iterable<SessionRowSqlStatement>,
     options: SessionRowSqlBatchOptions
   ): Promise<void> {
+    const failureContext: SqliteFailureContext = { mode: options.mode, sessionId: options.sessionId }
     if (options.mode === 'delete') {
-      await this.executeDeleteBatch(database, Array.from(statements), options)
+      await this.runWithReindexRetry(
+        database,
+        'delete',
+        () => this.executeDeleteBatch(database, Array.from(statements), options),
+        failureContext
+      )
       return
     }
     const mutationId = createMutationId()
@@ -230,7 +271,12 @@ class CapacitorSessionRowSqlDatabase implements SessionRowSqlDatabase {
         })
       }
       if (utf8Size(direct.map(toNative)) <= BRIDGE_BATCH_TARGET) {
-        await this.executeRevisionedPublish(database, direct, options, mutationId)
+        await this.runWithReindexRetry(
+          database,
+          'local-diff',
+          () => this.executeRevisionedPublish(database, direct, options, mutationId),
+          failureContext
+        )
         return
       }
       throw new Error('Local row publication exceeds the native bridge budget')
@@ -243,7 +289,6 @@ class CapacitorSessionRowSqlDatabase implements SessionRowSqlDatabase {
       { sql: 'DELETE FROM session_threads_staging WHERE mutation_id = ?', params: [mutationId] },
       { sql: 'DELETE FROM session_messages_staging WHERE mutation_id = ?', params: [mutationId] },
     ]
-    // Statements that act on the published session directly join the final transaction.
     const published: SessionRowSqlStatement[] = []
     const staged = this.toStagingStatements(statements, mutationId, options, published)
     const tokenCleanup = textTokenCleanupStatement(options.sessionId)
@@ -255,8 +300,8 @@ class CapacitorSessionRowSqlDatabase implements SessionRowSqlDatabase {
     ]
 
     try {
-      await this.executeBounded(database, prepare)
-      await this.executeBounded(database, staged, true)
+      await this.executeBounded(database, prepare, false, 'prepare', failureContext)
+      await this.executeBounded(database, staged, true, 'stage', failureContext)
 
       const publish: SessionRowSqlStatement[] = []
       if (options.expectedRevision !== undefined) {
@@ -284,13 +329,18 @@ class CapacitorSessionRowSqlDatabase implements SessionRowSqlDatabase {
         })
       }
 
-      await this.executeRevisionedPublish(database, publish, options, mutationId)
+      await this.runWithReindexRetry(
+        database,
+        'publish',
+        () => this.executeRevisionedPublish(database, publish, options, mutationId),
+        failureContext
+      )
     } catch (error) {
       try {
-        await this.executeBounded(database, cleanup)
-      } catch {
-        // Staging rows are invisible and can be reclaimed by the next initialization.
-      }
+        for (const batch of splitNativeBatches(cleanup)) {
+          await database.executeSet(batch, true)
+        }
+      } catch {}
       throw error
     }
   }
@@ -420,10 +470,71 @@ class CapacitorSessionRowSqlDatabase implements SessionRowSqlDatabase {
   private async executeBounded(
     database: SQLiteDBConnection,
     statements: Iterable<SessionRowSqlStatement>,
-    coalesce = false
+    coalesce = false,
+    stage = 'batch',
+    context?: SqliteFailureContext
   ): Promise<void> {
     for (const batch of splitNativeBatches(statements)) {
-      await database.executeSet(coalesce ? coalesceStagingInserts(batch) : batch, true)
+      const nativeBatch = coalesce ? coalesceStagingInserts(batch) : batch
+      await this.runWithReindexRetry(database, stage, () => database.executeSet(nativeBatch, true), context)
+    }
+  }
+
+  private async runWithReindexRetry<Result>(
+    database: SQLiteDBConnection,
+    stage: string,
+    action: () => Promise<Result>,
+    context?: SqliteFailureContext
+  ): Promise<Result> {
+    try {
+      return await action()
+    } catch (error) {
+      if (error instanceof SessionRowConflictError) throw error
+      if (!isSqliteCorruptionError(error) || this.reindexAttempted) {
+        log.error('SQLite session row store operation failed', formatSqliteFailure(stage, error, context))
+        throw error
+      }
+      this.reindexAttempted = true
+      const reindexed = await this.tryReindex(database, stage, error, context)
+      if (!reindexed) throw error
+      try {
+        return await action()
+      } catch (retryError) {
+        if (!(retryError instanceof SessionRowConflictError)) {
+          log.error(
+            'SQLite session row store operation failed',
+            formatSqliteFailure(`${stage}:after-reindex`, retryError, context)
+          )
+        }
+        throw retryError
+      }
+    }
+  }
+
+  private async tryReindex(
+    database: SQLiteDBConnection,
+    stage: string,
+    error: unknown,
+    context?: SqliteFailureContext
+  ): Promise<boolean> {
+    log.warn(
+      'SQLite session row store corruption detected; attempting REINDEX',
+      formatSqliteFailure(stage, error, context)
+    )
+    try {
+      await database.execute('REINDEX;', false)
+      log.info('SQLite session row store REINDEX completed', {
+        stage,
+        ...(context?.mode ? { mode: context.mode } : {}),
+        ...(context?.sessionId ? { sessionId: context.sessionId } : {}),
+      })
+      return true
+    } catch (reindexError) {
+      log.error('SQLite session row store REINDEX failed', {
+        ...formatSqliteFailure(stage, error, context),
+        reindexError: errorMessageOf(reindexError).slice(0, MAX_LOG_ERROR_MESSAGE_LENGTH),
+      })
+      return false
     }
   }
 

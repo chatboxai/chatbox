@@ -16,7 +16,7 @@ export function DeepSeekProviderKeyRow() {
 
   return (
     <SettingRow
-      id="deepseek-api-key"
+      settingId="deepseek-api-key"
       label={t('DeepSeek API Key')}
       description={
         configured

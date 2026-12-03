@@ -91,6 +91,8 @@ export function getToolName(toolName: string, input?: unknown): string {
     load_skill: t('Load Skill'),
     save_memory: t('Save Memory'),
     delete_memory: t('Delete Memory'),
+    search_conversation_history: t('Conversation History Search'),
+    memory_search: t('Conversation History Search'), // Tool cards stored by preview builds.
     install_skill: t('Install Skill'),
     run_command: t('Run Command'),
     user_exec: t('Run Command'),

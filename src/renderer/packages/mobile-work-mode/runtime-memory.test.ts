@@ -95,6 +95,19 @@ describe('Capacitor Work memory integration', () => {
     state.seed.mockReset()
   })
 
+  it('includes history search among active Work tools after opt-in', async () => {
+    const input = request()
+    expect((await prepare(input)).tools.search_conversation_history).toBeUndefined()
+
+    input.globalSettings.conversationHistorySearchEnabled = true
+    const prepared = await prepare(input)
+    expect(prepared.tools.search_conversation_history?.execute).toBeDefined()
+    expect(JSON.stringify(prepared.promptMessages)).toContain('call search_conversation_history')
+    expect((await prepared.chatOptions.prepareStep({ messages: [] })).activeTools).toContain(
+      'search_conversation_history'
+    )
+  })
+
   it('keeps Copilot memory isolated and frozen while exposing it with local Work tools', async () => {
     await memory().addMemory('Global secret preference')
     await memory().enableCopilotMemory({ id: 'tutor', name: 'Tutor' })

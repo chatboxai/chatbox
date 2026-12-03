@@ -67,6 +67,67 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('image history query bindings', () => {
+  it('loads complete conversations across pages and updates their metadata without re-reading storage', async () => {
+    const service = source(205)
+    const queryClient = client()
+    const bridge = new ImageGenerationQueryBridge(service, queryClient)
+    try {
+      await expect(queryClient.fetchQuery(bridge.conversationRecordsOptions())).resolves.toHaveLength(205)
+      expect(service.getPage.mock.calls.map(([offset]) => offset)).toEqual([0, 100, 200])
+      service.emit({ type: 'updated', record: { ...record(1), generatedImages: ['edited'] } })
+      service.emit({ type: 'created', record: { ...record(206), conversationId: '1' } })
+      let records = queryClient.getQueryData<ImageGeneration[]>(ImageGenerationQueryKeys.conversations)
+      expect(records).toHaveLength(206)
+      expect(records?.find((item) => item.id === '1')?.generatedImages).toEqual(['edited'])
+      service.emit({ type: 'deleted', id: '206' })
+      records = queryClient.getQueryData<ImageGeneration[]>(ImageGenerationQueryKeys.conversations)
+      expect(records).toHaveLength(205)
+      expect(service.getPage).toHaveBeenCalledTimes(3)
+    } finally {
+      bridge.dispose()
+      queryClient.clear()
+    }
+  })
+
+  it('restarts a paged conversation read after deletion shifts offsets', async () => {
+    const service = source(205)
+    const original = service.getPage.getMockImplementation()
+    if (!original) throw new Error('Missing fixture page reader')
+    service.getPage.mockImplementationOnce(async (offset, limit) => {
+      const page = await original(offset, limit)
+      service.emit({ type: 'deleted', id: '205' })
+      return page
+    })
+    const queryClient = client()
+    const bridge = new ImageGenerationQueryBridge(service, queryClient)
+    try {
+      const records = await queryClient.fetchQuery(bridge.conversationRecordsOptions())
+      expect(records).toHaveLength(204)
+      expect(new Set(records.map((item) => item.id)).size).toBe(204)
+      expect(records.some((item) => item.id === '205')).toBe(false)
+      expect(records.some((item) => item.id === '105')).toBe(true)
+    } finally {
+      bridge.dispose()
+      queryClient.clear()
+    }
+  })
+
+  it('retains live edits arriving during a conversation metadata read', async () => {
+    const service = source(1)
+    service.getPage.mockImplementationOnce(() => {
+      service.emit({ type: 'updated', record: { ...record(1), generatedImages: ['latest'] } })
+      return Promise.resolve({ items: [record(1)], total: 1, nextCursor: null })
+    })
+    const queryClient = client()
+    const bridge = new ImageGenerationQueryBridge(service, queryClient)
+    try {
+      const records = await queryClient.fetchQuery(bridge.conversationRecordsOptions())
+      expect(records[0].generatedImages).toEqual(['latest'])
+    } finally {
+      bridge.dispose()
+      queryClient.clear()
+    }
+  })
   it('reads empty history and missing records with the React Native AbortSignal', async () => {
     expect(new AbortController().signal).not.toHaveProperty('throwIfAborted')
     const service = source(0)

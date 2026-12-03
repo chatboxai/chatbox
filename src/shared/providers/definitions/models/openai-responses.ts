@@ -8,6 +8,8 @@ import type { ProviderModelInfo } from '../../../types'
 import type { ModelDependencies } from '../../../types/adapters'
 import { normalizeOpenAIResponsesHostAndPath } from '../../../utils/llm_utils'
 import { normalizeOpenAIReasoningOptions } from '../../../utils/reasoning-control'
+import { createOpenAICompatibleImageModel, getOpenAIImageGenerationOptions } from './openai-compatible-image'
+import { type ImagePaintParams, paintWithOpenAIResponses, usesOpenAIImagesAPI } from './openai-responses-image'
 
 interface Options {
   apiKey: string
@@ -114,6 +116,39 @@ export default class OpenAIResponses extends AbstractAISDKModel {
     })
   }
 
+  protected override getImageModel() {
+    return createOpenAICompatibleImageModel({
+      apiKey: this.options.apiKey,
+      apiHost: this.options.apiHost,
+      modelId: this.options.model.modelId,
+      fetch: this.options.customFetch ?? createFetchWithProxy(this.options.useProxy, this.dependencies),
+      headers: this.getRequestHeaders(),
+    })
+  }
+
+  protected override getImageGenerationOptions(aspectRatio?: string) {
+    return getOpenAIImageGenerationOptions(this.options.model.modelId, aspectRatio)
+  }
+
+  protected override getMaxImagesPerGenerationRequest() {
+    return 1
+  }
+
+  public override paint(
+    params: ImagePaintParams,
+    signal?: AbortSignal,
+    callback?: (data: string) => void | Promise<void>
+  ) {
+    if (usesOpenAIImagesAPI(this.options.model.modelId)) return super.paint(params, signal, callback)
+    const { apiHost, apiPath } = this.options
+    const provider = this.getProvider(
+      {},
+      this.options.customFetch ??
+        ((_input, init) => createFetchWithProxy(this.options.useProxy, this.dependencies)(`${apiHost}${apiPath}`, init))
+    )
+    return paintWithOpenAIResponses(provider, this.options.model.modelId, params, signal, callback)
+  }
+
   public listModels() {
     if (this.options.skipRemoteModelList && this.options.listModelsFallback) {
       return Promise.resolve(this.options.listModelsFallback)
@@ -137,9 +172,5 @@ export default class OpenAIResponses extends AbstractAISDKModel {
       }
       throw error
     })
-  }
-
-  protected getImageModel() {
-    return null
   }
 }

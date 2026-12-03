@@ -23,6 +23,7 @@ import {
   type TypedToolResult,
   wrapLanguageModel,
 } from 'ai'
+import { validateImageGenerationRequest } from '../providers/definitions/image-models'
 import type {
   MessageContentParts,
   MessageReasoningPart,
@@ -43,6 +44,7 @@ import {
 } from './content-part-accumulator'
 import { isExpectedGenerationError } from './error-classification'
 import { ApiError, BaseError, ChatboxAIAPIError, NetworkError } from './errors'
+import { rethrowImageAPIError } from './image-api-error'
 import { toMessageUsage } from './message-usage'
 import { wrapOpenAICompatibleNonStreamingModel } from './openai-compatible-non-streaming'
 import { openAIResponsesToolStrictMiddleware } from './openai-responses-tool-strict'
@@ -216,7 +218,8 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
     prompt: string
     images?: { imageUrl: string }[]
   }): string | { text: string; images: string[] } {
-    return params.prompt
+    if (!params.images?.length) return params.prompt
+    return { text: params.prompt, images: params.images.map((image) => image.imageUrl) }
   }
 
   protected getMaxImagesPerGenerationRequest(): number | undefined {
@@ -458,6 +461,7 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
     signal?: AbortSignal,
     callback?: (picBase64: string) => void | Promise<void>
   ): Promise<string[]> {
+    validateImageGenerationRequest({ modelId: this.options.model.modelId, referenceCount: params.images?.length ?? 0 })
     const imageModel = this.getImageModel()
     if (!imageModel) {
       throw new ApiError('Provider doesnt support image generation')
@@ -480,7 +484,9 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
         abortSignal: signal,
         // Image generation is billable; network-error retries could double-charge.
         maxRetries: 0,
-      })
+      }).catch((error: unknown) =>
+        rethrowImageAPIError(error, this.options.model.modelId, 'the Images API', !!params.images?.length)
+      )
       for (const [index, image] of result.images.entries()) {
         const mediaType = this.getGeneratedImageMediaType(image.mediaType, index, result.providerMetadata ?? {})
         const dataUrl = `data:${mediaType};base64,${image.base64}`

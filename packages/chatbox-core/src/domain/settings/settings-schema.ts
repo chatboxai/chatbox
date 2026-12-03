@@ -49,6 +49,8 @@ export const ProviderModelInfoSchema = z.object({
   // Used to evaluate reasoning-control support with the same provider+model-id logic as the UI.
   providerId: z.string().optional().catch(undefined),
   type: z.enum(['chat', 'embedding', 'rerank', 'image']).optional().catch(undefined),
+  imageGeneration: z.boolean().optional().catch(undefined),
+  imageEditing: z.boolean().optional().catch(undefined),
   apiStyle: z.enum(['google', 'openai', 'openai-responses', 'anthropic']).optional().catch(undefined),
   nickname: z.string().optional().catch(undefined),
   labels: z.array(z.string()).optional().catch([]),

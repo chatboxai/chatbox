@@ -3,6 +3,7 @@ import { ModelProviderEnum, ModelProviderType } from '@shared/types'
 import { describe, expect, it } from 'vitest'
 import {
   buildImageModelGroups,
+  filterImageModelGroups,
   getConfiguredImageProviders,
   getImageModelRatioOptions,
   type ImageModelProvider,
@@ -11,6 +12,7 @@ import {
   parseImageModelManifestResponse,
   resolveImageModelSelection,
   resolveImageRatioSelection,
+  supportsImageModelPurpose,
   supportsImageReferenceInput,
 } from './catalog'
 
@@ -25,6 +27,66 @@ const providers: ImageModelProvider[] = [
 const capabilities = { aspectRatio: { values: ['16:9'] }, inputReferences: { min: 1, max: 2 } }
 
 describe('shared image catalog', () => {
+  it('defaults old image models to both modes and respects each explicit checkbox', () => {
+    expect(supportsImageModelPurpose({}, 'generation')).toBe(true)
+    expect(supportsImageModelPurpose({}, 'editing')).toBe(true)
+    const groups = [
+      {
+        providerId: 'custom',
+        label: 'Local',
+        models: [
+          { modelId: 'legacy', displayName: 'Legacy' },
+          { modelId: 'generation', displayName: 'Generate', imageGeneration: true, imageEditing: false },
+          { modelId: 'editing', displayName: 'Edit', imageGeneration: false, imageEditing: true },
+          { modelId: 'both', displayName: 'Both', imageGeneration: true, imageEditing: true },
+          { modelId: 'neither', displayName: 'Neither', imageGeneration: false, imageEditing: false },
+        ],
+      },
+    ]
+    expect(filterImageModelGroups(groups, 'generation')[0].models.map((model) => model.modelId)).toEqual([
+      'legacy',
+      'generation',
+      'both',
+    ])
+    expect(filterImageModelGroups(groups, 'editing')[0].models.map((model) => model.modelId)).toEqual([
+      'legacy',
+      'editing',
+      'both',
+    ])
+    expect(resolveImageModelSelection(groups, 'custom', 'editing', 'generation')?.model).toBe('legacy')
+    expect(resolveImageModelSelection(groups, 'custom', 'generation', 'editing')?.model).toBe('legacy')
+    expect(groups[0].models).toHaveLength(5)
+    expect(
+      resolveImageModelSelection(
+        [{ providerId: 'custom', label: 'Local', models: [groups[0].models[0]] }],
+        'custom',
+        'legacy',
+        'editing'
+      )
+    ).toEqual({ provider: 'custom', model: 'legacy' })
+  })
+
+  it('preserves checkbox settings on manual models and applies overrides to remote image models', () => {
+    const settings = defaultSettings()
+    settings.providers = {
+      'chatbox-ai': { models: [{ modelId: 'remote', type: 'image', imageGeneration: false, imageEditing: true }] },
+    }
+    const groups = buildImageModelGroups({
+      providers,
+      settings,
+      platform: 'desktop',
+      remoteModels: { 'chatbox-ai': [{ modelId: 'remote', displayName: 'Remote', capabilities }] },
+    })
+    expect(filterImageModelGroups(groups, 'generation')).toEqual([])
+    expect(filterImageModelGroups(groups, 'editing')[0].models[0]).toMatchObject({
+      imageGeneration: false,
+      imageEditing: true,
+      capabilities,
+    })
+    expect(
+      manualImageModelToOption({ modelId: 'custom', type: 'image', imageGeneration: true, imageEditing: false })
+    ).toMatchObject({ imageGeneration: true, imageEditing: false })
+  })
   it('preserves per-image points without rounding and ignores invalid prices', () => {
     const models = parseImageModelManifestResponse({
       data: {
@@ -184,8 +246,42 @@ describe('shared image catalog', () => {
         { aspectRatio: null, inputReferences: null }
       )
     ).toBe(false)
-    for (const provider of ['openai', 'gemini', 'custom-responses']) {
-      expect(supportsImageReferenceInput({ provider, modelId: 'image' }, capabilities)).toBe(false)
+    for (const provider of ['openai', 'openai-responses', 'gemini']) {
+      expect(supportsImageReferenceInput({ provider, modelId: 'image' }, capabilities)).toBe(true)
     }
+    expect(
+      supportsImageReferenceInput(
+        { provider: 'custom-responses', modelId: 'image' },
+        capabilities,
+        ModelProviderType.OpenAIResponses
+      )
+    ).toBe(true)
+    expect(
+      supportsImageReferenceInput(
+        { provider: 'custom-claude', modelId: 'image' },
+        capabilities,
+        ModelProviderType.Claude
+      )
+    ).toBe(false)
+    expect(supportsImageReferenceInput({ provider: 'openai', modelId: 'dall-e-3' })).toBe(false)
+  })
+
+  it('includes manually configured Responses image models and excludes Claude image output', () => {
+    const settings = defaultSettings()
+    settings.providers = {
+      'openai-responses': { apiKey: 'key', models: [{ modelId: 'gpt-mainline', type: 'image' }] },
+      'custom-claude': { apiKey: 'key', models: [{ modelId: 'claude-model', type: 'image' }] },
+    }
+    const configured = getConfiguredImageProviders(
+      [
+        { id: ModelProviderEnum.OpenAIResponses, name: 'Responses' },
+        { id: 'custom-claude', name: 'Claude', isCustom: true, type: ModelProviderType.Claude },
+      ],
+      settings,
+      'desktop'
+    )
+    const groups = buildImageModelGroups({ providers: configured, settings, platform: 'desktop', remoteModels: {} })
+    expect(groups.map((group) => group.providerId)).toEqual(['openai-responses'])
+    expect(groups[0].models[0].modelId).toBe('gpt-mainline')
   })
 })

@@ -27,6 +27,22 @@ describe('image model families', () => {
 })
 
 describe('image request capabilities', () => {
+  it('rejects editing with DALL-E 3 even when capabilities are unknown', () => {
+    expect(() => validateImageGenerationRequest({ modelId: 'dall-e-3', referenceCount: 1 })).toThrow(
+      'does not support image editing'
+    )
+    expect(() => validateImageGenerationRequest({ modelId: 'dall-e-3', referenceCount: 0 })).not.toThrow()
+  })
+
+  it('rejects editing when the provider advertises no image input support', () => {
+    expect(() =>
+      validateImageGenerationRequest({
+        modelId: 'text-to-image',
+        referenceCount: 1,
+        capabilities: { aspectRatio: null, inputReferences: null },
+      })
+    ).toThrow('does not support image editing')
+  })
   it('rejects unsupported aspect ratios before generation', () => {
     expect(() =>
       validateImageGenerationRequest({

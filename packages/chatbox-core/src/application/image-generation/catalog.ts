@@ -1,6 +1,6 @@
 import { isUsingOAuth, mergeSharedOAuthProviderSettings } from '@shared/oauth'
 import type { PlatformType } from '@shared/platform'
-import { getRatioOptionsForModel } from '@shared/providers/definitions/image-models'
+import { getImageModelFamily, getRatioOptionsForModel } from '@shared/providers/definitions/image-models'
 import {
   type ImageGenerationModel,
   type ImageModelCapabilities,
@@ -17,6 +17,28 @@ export interface ImageModelOption {
   description?: string
   pointsPerImage?: number
   capabilities?: ImageModelCapabilities
+  imageGeneration?: boolean
+  imageEditing?: boolean
+}
+
+export type ImageModelPurpose = 'generation' | 'editing'
+
+/** Missing flags on existing and newly added image models enable both workflows. */
+export function supportsImageModelPurpose(
+  model: Pick<ImageModelOption, 'imageGeneration' | 'imageEditing'>,
+  purpose: ImageModelPurpose
+): boolean {
+  return purpose === 'generation' ? (model.imageGeneration ?? true) : (model.imageEditing ?? true)
+}
+
+export function filterImageModelGroups(
+  groups: readonly ImageModelGroup[],
+  purpose: ImageModelPurpose
+): ImageModelGroup[] {
+  return groups.flatMap((group) => {
+    const models = group.models.filter((model) => supportsImageModelPurpose(model, purpose))
+    return models.length ? [{ ...group, models }] : []
+  })
 }
 
 const imageModelManifestResponseSchema = z.object({
@@ -68,6 +90,8 @@ export function manualImageModelToOption(
     displayName: model.nickname || model.modelId,
     ...(model.description ? { description: model.description } : {}),
     ...(model.pointsPerImage !== undefined ? { pointsPerImage: model.pointsPerImage } : {}),
+    ...(model.imageGeneration !== undefined ? { imageGeneration: model.imageGeneration } : {}),
+    ...(model.imageEditing !== undefined ? { imageEditing: model.imageEditing } : {}),
   }
 }
 
@@ -100,9 +124,12 @@ export function getConfiguredImageProviders(
     if (provider.isCustom) return Boolean(settings.providers?.[provider.id]?.models?.length)
     if (provider.id === ModelProviderEnum.ChatboxAI) return Boolean(settings.licenseKey)
     if (
-      ![ModelProviderEnum.OpenAI, ModelProviderEnum.Gemini, ModelProviderEnum.OpenRouter].includes(
-        provider.id as ModelProviderEnum
-      )
+      ![
+        ModelProviderEnum.OpenAI,
+        ModelProviderEnum.OpenAIResponses,
+        ModelProviderEnum.Gemini,
+        ModelProviderEnum.OpenRouter,
+      ].includes(provider.id as ModelProviderEnum)
     )
       return false
     const configured = mergeSharedOAuthProviderSettings(provider.id, settings.providers)
@@ -122,12 +149,21 @@ export function buildImageModelGroups(options: {
   const builtin = (id: ModelProviderEnum) => providers.find((provider) => provider.id === id && !provider.isCustom)
   const add = (provider: ImageModelProvider | undefined, remote: readonly ImageModelOption[] = [], manual = true) => {
     if (!provider) return
+    const configuredModels = settings.providers?.[provider.id]?.models ?? []
     const manualModels = manual
       ? (settings.providers?.[provider.id]?.models ?? [])
           .filter((model) => model.type === 'image')
           .map(manualImageModelToOption)
       : []
-    let models = mergeImageModels(remote, manualModels)
+    const remoteWithOverrides = remote.map((model) => {
+      const configured = configuredModels.find((item) => item.modelId === model.modelId)
+      return {
+        ...model,
+        ...(configured?.imageGeneration !== undefined ? { imageGeneration: configured.imageGeneration } : {}),
+        ...(configured?.imageEditing !== undefined ? { imageEditing: configured.imageEditing } : {}),
+      }
+    })
+    let models = mergeImageModels(remoteWithOverrides, manualModels)
     if (provider.id === ModelProviderEnum.ChatboxAI) {
       const excluded = new Set(settings.providers?.[provider.id]?.excludedModels ?? [])
       models = models.filter((model) => !excluded.has(model.modelId))
@@ -151,6 +187,8 @@ export function buildImageModelGroups(options: {
     add(builtin(ModelProviderEnum.OpenAI), remoteModels[ModelProviderEnum.OpenAI])
   }
   add(builtin(ModelProviderEnum.OpenRouter), remoteModels[ModelProviderEnum.OpenRouter])
+  // Responses mainline models are explicitly tagged as Image models by the user.
+  add(builtin(ModelProviderEnum.OpenAIResponses))
   for (const provider of providers.filter(
     (provider) =>
       provider.isCustom &&
@@ -176,16 +214,18 @@ export function resolveImageRatioSelection(selectedRatio: string, ratioOptions: 
 export function resolveImageModelSelection(
   modelGroups: readonly ImageModelGroup[],
   selectedProvider: string,
-  selectedModel: string
+  selectedModel: string,
+  purpose: ImageModelPurpose = 'generation'
 ): { provider: string; model: string } | null {
+  const eligibleGroups = filterImageModelGroups(modelGroups, purpose)
   if (
-    modelGroups
+    eligibleGroups
       .find((group) => group.providerId === selectedProvider)
       ?.models.some((model) => model.modelId === selectedModel)
   ) {
     return { provider: selectedProvider, model: selectedModel }
   }
-  const group = modelGroups.find((group) => group.models.length)
+  const group = eligibleGroups.find((group) => group.models.length)
   const model = group?.models[0]
   return group && model ? { provider: group.providerId, model: model.modelId } : null
 }
@@ -193,16 +233,24 @@ export function resolveImageModelSelection(
 /** Only providers with an implemented reference-image request protocol can expose the upload action. */
 export function supportsImageReferenceInput(
   model: ImageGenerationModel,
-  capabilities?: ImageModelCapabilities
+  capabilities?: ImageModelCapabilities,
+  providerType?: ModelProviderType
 ): boolean {
+  if (
+    capabilities?.inputReferences === null ||
+    capabilities?.inputReferences?.max === 0 ||
+    getImageModelFamily(model.modelId) === 'dall-e-3'
+  )
+    return false
   if (model.provider === ModelProviderEnum.ChatboxAI) {
-    return (
-      capabilities === undefined || (capabilities.inputReferences !== null && capabilities.inputReferences.max !== 0)
-    )
+    return true
   }
+  if (model.provider === ModelProviderEnum.OpenRouter) return Boolean(capabilities?.inputReferences)
   return (
-    model.provider === ModelProviderEnum.OpenRouter &&
-    Boolean(capabilities?.inputReferences) &&
-    capabilities?.inputReferences?.max !== 0
+    [ModelProviderEnum.OpenAI, ModelProviderEnum.OpenAIResponses, ModelProviderEnum.Gemini].includes(
+      model.provider as ModelProviderEnum
+    ) ||
+    (providerType !== undefined &&
+      [ModelProviderType.OpenAI, ModelProviderType.OpenAIResponses, ModelProviderType.Gemini].includes(providerType))
   )
 }

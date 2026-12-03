@@ -4,6 +4,25 @@ import { parseProviderFromJson, validateProviderConfig } from './provider-config
 
 describe('provider-config', () => {
   describe('parseProviderFromJson', () => {
+    it('preserves image generation and editing checkboxes in provider configurations', () => {
+      const result = parseProviderFromJson(
+        JSON.stringify({
+          id: 'image-provider',
+          name: 'Images',
+          type: 'openai',
+          isCustom: true,
+          settings: {
+            apiHost: 'https://provider.test',
+            apiKey: 'test-key',
+            models: [{ modelId: 'editor', type: 'image', imageGeneration: false, imageEditing: true }],
+          },
+        })
+      )
+      expect(result && 'models' in result ? result.models?.[0] : undefined).toMatchObject({
+        imageGeneration: false,
+        imageEditing: true,
+      })
+    })
     it('should parse a valid custom provider config', () => {
       const configJson = JSON.stringify({
         id: 'custom-provider',

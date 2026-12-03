@@ -134,6 +134,61 @@ afterEach(() => {
 })
 
 describe('image model details', () => {
+  it('shows generation and editing sections with independent selections and checkmarks', () => {
+    const onSelect = vi.fn()
+    const groups = [
+      {
+        ...modelGroups[0],
+        models: [
+          { modelId: 'generate', displayName: 'Generation model', imageGeneration: true, imageEditing: false },
+          { modelId: 'edit', displayName: 'Editing model', imageGeneration: false, imageEditing: true },
+          { modelId: 'both', displayName: 'Both model', imageGeneration: true, imageEditing: true },
+          { modelId: 'legacy', displayName: 'Legacy model' },
+          { modelId: 'disabled', displayName: 'Disabled model', imageGeneration: false, imageEditing: false },
+        ],
+      },
+    ]
+    render(
+      <MantineProvider>
+        <ImageModelSelect
+          opened
+          modelGroups={groups}
+          onSelect={onSelect}
+          sections={[
+            {
+              purpose: 'generation',
+              label: 'Image Generation',
+              selectedModel: { provider: ModelProviderEnum.Gemini, modelId: 'generate' },
+            },
+            {
+              purpose: 'editing',
+              label: 'Image Editing',
+              selectedModel: { provider: ModelProviderEnum.Gemini, modelId: 'edit' },
+            },
+          ]}
+        >
+          Choose image model
+        </ImageModelSelect>
+      </MantineProvider>
+    )
+    expect(screen.getByText('Image Generation')).not.toBeNull()
+    expect(screen.getByText('Image Editing')).not.toBeNull()
+    expect(document.querySelectorAll('[aria-label="Selected"]')).toHaveLength(2)
+    const options = screen.getAllByRole('option')
+    expect(options).toHaveLength(6)
+    expect(options.map((option) => option.textContent)).toEqual([
+      'Generation model',
+      'Both model',
+      'Legacy model',
+      'Editing model',
+      'Both model',
+      'Legacy model',
+    ])
+    expect(options[0].querySelector('[aria-label="Selected"]')).not.toBeNull()
+    expect(options[3].querySelector('[aria-label="Selected"]')).not.toBeNull()
+    fireEvent.click(options[4])
+    expect(onSelect).toHaveBeenCalledExactlyOnceWith(ModelProviderEnum.Gemini, 'both', 'editing')
+  })
   it.each(['click', 'keyboard'])('opens a controlled model list with $0', async (method) => {
     const user = userEvent.setup()
     const { onChange, onSelect } = mountControlled(false)

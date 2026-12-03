@@ -13,6 +13,7 @@ export interface LastUsedModel {
 export interface LastUsedModelState {
   chat?: LastUsedModel
   picture?: LastUsedModel
+  pictureEditing?: LastUsedModel
   task?: LastUsedModel
 }
 
@@ -20,6 +21,7 @@ export interface LastUsedModelActions {
   clearChatModel(expected?: LastUsedModel): void
   setChatModel(provider: string, modelId: string): void
   setPictureModel(provider: string, modelId: string): void
+  setPictureEditingModel(provider: string, modelId: string): void
   setTaskModel(provider: string, modelId: string): void
 }
 
@@ -36,6 +38,7 @@ export function createLastUsedModelStore(options: CreateLastUsedModelStoreOption
       (set) => ({
         chat: undefined,
         picture: undefined,
+        pictureEditing: undefined,
         task: undefined,
         clearChatModel(expected) {
           set((state) => {
@@ -51,6 +54,9 @@ export function createLastUsedModelStore(options: CreateLastUsedModelStoreOption
         setPictureModel(provider, modelId) {
           set({ picture: { provider, modelId } })
         },
+        setPictureEditingModel(provider, modelId) {
+          set({ pictureEditing: { provider, modelId } })
+        },
         setTaskModel(provider, modelId) {
           set({ task: { provider, modelId } })
         },
@@ -60,7 +66,7 @@ export function createLastUsedModelStore(options: CreateLastUsedModelStoreOption
         version: LAST_USED_MODEL_PERSIST_VERSION,
         storage: options.storage,
         skipHydration: options.skipHydration,
-        partialize: ({ chat, picture, task }) => ({ chat, picture, task }),
+        partialize: ({ chat, picture, pictureEditing, task }) => ({ chat, picture, pictureEditing, task }),
       }
     )
   )

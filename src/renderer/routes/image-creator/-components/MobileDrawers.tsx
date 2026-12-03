@@ -1,11 +1,13 @@
+import { filterImageModelGroups } from '@chatbox/core/application/image-generation'
 import { ActionIcon, Box, Flex, Stack, Text, UnstyledButton } from '@mantine/core'
 import type { ImageGeneration } from '@shared/types'
-import { IconInfoCircle, IconPlus, IconServer } from '@tabler/icons-react'
+import { IconCheck, IconInfoCircle, IconPlus, IconServer } from '@tabler/icons-react'
 import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Drawer } from 'vaul'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
 import { getImageModelDetail, ImageModelDetailDrawer } from '@/components/ImageModelDetails'
+import type { ImageModelPurpose, ImageModelSelectSection } from '@/components/ImageModelSelect'
 import { ModelIcon } from '@/components/icons/ModelIcon'
 import ProviderIcon from '@/components/icons/ProviderIcon'
 import type { DetailModel } from '@/components/ModelSelectorV2/types'
@@ -111,7 +113,8 @@ export interface MobileModelDrawerProps {
   modelGroups: ImageModelGroup[]
   selectedProvider: string
   selectedModel: string
-  onSelect: (provider: string, model: string) => void
+  onSelect: (provider: string, model: string, purpose?: ImageModelPurpose) => void
+  sections?: ImageModelSelectSection[]
 }
 
 export function MobileModelDrawer({
@@ -121,10 +124,20 @@ export function MobileModelDrawer({
   selectedProvider,
   selectedModel,
   onSelect,
+  sections,
 }: MobileModelDrawerProps) {
   const { t } = useTranslation()
   const [detail, setDetail] = useState<DetailModel | null>(null)
   const detailTriggerRef = useRef<HTMLButtonElement | null>(null)
+  const sectionsToDisplay: {
+    purpose?: ImageModelPurpose
+    label?: string
+    selectedModel?: { provider: string; modelId: string }
+  }[] = sections?.length ? sections : [{ selectedModel: { provider: selectedProvider, modelId: selectedModel } }]
+  const modelSections = sectionsToDisplay.map((section) => ({
+    ...section,
+    modelGroups: filterImageModelGroups(modelGroups, section.purpose ?? 'generation'),
+  }))
 
   return (
     <Drawer.Root open={open} onOpenChange={onOpenChange} noBodyStyles>
@@ -151,66 +164,90 @@ export function MobileModelDrawer({
 
           <div className="min-h-0 flex-1 overflow-y-auto">
             <Stack gap="md" p="xs" pb="xl">
-              {modelGroups.map((group, groupIndex) => (
-                <Stack key={group.providerId} gap={2}>
-                  <Flex align="center" gap={6} px="sm">
-                    {group.isCustom ? (
-                      <ScalableIcon icon={IconServer} size={14} className="text-chatbox-tint-gray" />
-                    ) : (
-                      <ProviderIcon size={14} provider={group.providerId} className="opacity-50" />
-                    )}
-                    <Text size="xs" fw={500} c="dimmed">
-                      {group.label}
+              {modelSections.map((section) => (
+                <Stack key={section.purpose ?? 'models'} gap="sm">
+                  {section.label && (
+                    <Text size="sm" fw={600} px="sm">
+                      {section.label}
                     </Text>
-                  </Flex>
-                  {group.models.map((model) => {
-                    const isSelected = selectedProvider === group.providerId && selectedModel === model.modelId
-                    return (
-                      <Flex
-                        key={`${group.providerId}:${model.modelId}`}
-                        align="center"
-                        className={`
+                  )}
+                  {section.modelGroups.length === 0 && (
+                    <Text size="sm" c="dimmed" px="sm">
+                      {t('No models available')}
+                    </Text>
+                  )}
+                  {section.modelGroups.map((group, groupIndex) => (
+                    <Stack key={group.providerId} gap={2}>
+                      <Flex align="center" gap={6} px="sm">
+                        {group.isCustom ? (
+                          <ScalableIcon icon={IconServer} size={14} className="text-chatbox-tint-gray" />
+                        ) : (
+                          <ProviderIcon size={14} provider={group.providerId} className="opacity-50" />
+                        )}
+                        <Text size="xs" fw={500} c="dimmed">
+                          {group.label}
+                        </Text>
+                      </Flex>
+                      {group.models.map((model) => {
+                        const isSelected =
+                          section.selectedModel?.provider === group.providerId &&
+                          section.selectedModel.modelId === model.modelId
+                        return (
+                          <Flex
+                            key={`${group.providerId}:${model.modelId}`}
+                            align="center"
+                            className={`
                           w-full rounded-lg transition-colors
                           ${isSelected ? 'bg-[var(--chatbox-background-brand-secondary)]' : 'hover:bg-[var(--chatbox-background-secondary)]'}
                         `}
-                      >
-                        <UnstyledButton
-                          className="flex min-w-0 flex-1 items-center gap-2.5 px-4 py-3"
-                          onClick={() => {
-                            onSelect(group.providerId, model.modelId)
-                            onOpenChange(false)
-                          }}
-                        >
-                          <ModelIcon
-                            providerId={group.providerId}
-                            modelId={model.modelId}
-                            size={20}
-                            className="shrink-0"
-                          />
-                          <Text size="sm" fw={isSelected ? 600 : 400} className="min-w-0 break-words">
-                            {model.displayName}
-                          </Text>
-                        </UnstyledButton>
-                        {(model.description?.trim() || model.pointsPerImage !== undefined) && (
-                          <ActionIcon
-                            aria-label={t('Model details') as string}
-                            variant="transparent"
-                            size="sm"
-                            className="mr-4 shrink-0 text-chatbox-tint-tertiary hover:text-chatbox-tint-secondary"
-                            onClick={(event) => {
-                              detailTriggerRef.current = event.currentTarget
-                              setDetail(getImageModelDetail(group, model))
-                            }}
                           >
-                            <ScalableIcon icon={IconInfoCircle} size={15} />
-                          </ActionIcon>
-                        )}
-                      </Flex>
-                    )
-                  })}
-                  {groupIndex < modelGroups.length - 1 && (
-                    <div className="h-px bg-[var(--chatbox-border-primary)] mx-2 mt-2" />
-                  )}
+                            <UnstyledButton
+                              className="flex min-w-0 flex-1 items-center gap-2.5 px-4 py-3"
+                              onClick={() => {
+                                if (section.purpose) onSelect(group.providerId, model.modelId, section.purpose)
+                                else onSelect(group.providerId, model.modelId)
+                                onOpenChange(false)
+                              }}
+                            >
+                              <ModelIcon
+                                providerId={group.providerId}
+                                modelId={model.modelId}
+                                size={20}
+                                className="shrink-0"
+                              />
+                              <Text size="sm" fw={isSelected ? 600 : 400} className="min-w-0 flex-1 break-words">
+                                {model.displayName}
+                              </Text>
+                              {isSelected && (
+                                <IconCheck
+                                  size={16}
+                                  className="shrink-0 text-chatbox-tint-brand"
+                                  aria-label={t<string>('Selected')}
+                                />
+                              )}
+                            </UnstyledButton>
+                            {(model.description?.trim() || model.pointsPerImage !== undefined) && (
+                              <ActionIcon
+                                aria-label={t('Model details') as string}
+                                variant="transparent"
+                                size="sm"
+                                className="mr-4 shrink-0 text-chatbox-tint-tertiary hover:text-chatbox-tint-secondary"
+                                onClick={(event) => {
+                                  detailTriggerRef.current = event.currentTarget
+                                  setDetail(getImageModelDetail(group, model))
+                                }}
+                              >
+                                <ScalableIcon icon={IconInfoCircle} size={15} />
+                              </ActionIcon>
+                            )}
+                          </Flex>
+                        )
+                      })}
+                      {groupIndex < section.modelGroups.length - 1 && (
+                        <div className="h-px bg-[var(--chatbox-border-primary)] mx-2 mt-2" />
+                      )}
+                    </Stack>
+                  ))}
                 </Stack>
               ))}
             </Stack>

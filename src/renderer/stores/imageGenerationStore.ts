@@ -5,6 +5,7 @@ import { getImageGenerationQueries } from './imageGenerationActions'
 interface ImageGenerationUIState {
   currentGeneratingId: string | null
   currentRecordId: string | null
+  selectionRevision: number
   initialized: boolean
 }
 
@@ -17,10 +18,11 @@ interface ImageGenerationUIActions {
 export const imageGenerationStore = createStore<ImageGenerationUIState & ImageGenerationUIActions>((set) => ({
   currentGeneratingId: null,
   currentRecordId: null,
+  selectionRevision: 0,
   initialized: false,
 
   setCurrentGeneratingId: (id) => set({ currentGeneratingId: id }),
-  setCurrentRecordId: (id) => set({ currentRecordId: id }),
+  setCurrentRecordId: (id) => set((state) => ({ currentRecordId: id, selectionRevision: state.selectionRevision + 1 })),
   setInitialized: (initialized) => set({ initialized }),
 }))
 
@@ -29,6 +31,10 @@ export const IMAGE_GEN_LIST_QUERY_KEY = 'image-generation-list'
 
 export function useImageGenerationHistory(pageSize = 20) {
   return useInfiniteQuery(getImageGenerationQueries().historyOptions(pageSize))
+}
+
+export function useImageGenerationConversationRecords() {
+  return useQuery(getImageGenerationQueries().conversationRecordsOptions())
 }
 
 export function useImageGenerationRecord(id: string | null) {

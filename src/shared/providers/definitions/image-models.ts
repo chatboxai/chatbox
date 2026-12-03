@@ -72,7 +72,18 @@ export function validateImageGenerationRequest(params: {
   referenceCount: number
 }): void {
   const { modelId, capabilities, aspectRatio, referenceCount } = params
+  if (referenceCount > 0 && getImageModelFamily(modelId) === 'dall-e-3') {
+    throw new Error(
+      `Image model ${modelId} does not support image editing. Select a model that supports image editing.`
+    )
+  }
   if (!capabilities) return
+
+  if (referenceCount > 0 && !capabilities.inputReferences) {
+    throw new Error(
+      `Image model ${modelId} does not support image editing. Select a model that supports image editing.`
+    )
+  }
 
   if (aspectRatio && aspectRatio !== 'auto') {
     if (!capabilities.aspectRatio) {
@@ -87,9 +98,6 @@ export function validateImageGenerationRequest(params: {
   }
 
   if (!capabilities.inputReferences) {
-    if (referenceCount > 0) {
-      throw new Error(`Image model ${modelId} does not accept reference images. Remove the reference images.`)
-    }
     return
   }
 

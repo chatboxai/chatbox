@@ -1,5 +1,5 @@
-import { supportsImageReferenceInput } from '@chatbox/core/application/image-generation'
-import { type ImageGeneration, ModelProviderEnum } from '@shared/types'
+import { supportsImageModelPurpose, supportsImageReferenceInput } from '@chatbox/core/application/image-generation'
+import { type ImageGeneration, ModelProviderEnum, ModelProviderType } from '@shared/types'
 import { requestAppActionApproval } from '@/packages/app-action-approval'
 import { type AvailableImageModel, getAvailableImageModels } from '@/packages/image-model-catalog'
 import storage from '@/storage'
@@ -71,7 +71,7 @@ function describeAvailableImageModels(models: AvailableImageModel[]): string {
 }
 
 function supportsPromptOnlyGeneration(model: AvailableImageModel): boolean {
-  return (model.capabilities?.inputReferences?.min ?? 0) === 0
+  return supportsImageModelPurpose(model, 'generation') && (model.capabilities?.inputReferences?.min ?? 0) === 0
 }
 
 function promptOnlyImageModels(models: AvailableImageModel[]): AvailableImageModel[] {
@@ -350,13 +350,20 @@ async function generateImage(context: ChatboxCliCommandContext): Promise<Record<
   const settings = settingsStore.getState()
   let availableModels: AvailableImageModel[] | undefined
   const ensureAvailableModels = async () => {
-    availableModels ??= (await getAvailableImageModels(settings)).filter((model) =>
-      referenceImages.length === 0
-        ? supportsPromptOnlyGeneration(model)
-        : supportsImageReferenceInput(model, model.capabilities) &&
-          referenceImages.length >= (model.capabilities?.inputReferences?.min ?? 0) &&
-          referenceImages.length <= (model.capabilities?.inputReferences?.max ?? 16)
-    )
+    availableModels ??= (await getAvailableImageModels(settings)).filter((model) => {
+      if (referenceImages.length === 0) return supportsPromptOnlyGeneration(model)
+      if (!supportsImageModelPurpose(model, 'editing')) return false
+      const custom = settings.customProviders?.find((provider) => provider.id === model.provider)
+      return (
+        supportsImageReferenceInput(
+          model,
+          model.capabilities,
+          custom?.type ?? (custom ? ModelProviderType.OpenAI : undefined)
+        ) &&
+        referenceImages.length >= (model.capabilities?.inputReferences?.min ?? 0) &&
+        referenceImages.length <= (model.capabilities?.inputReferences?.max ?? 16)
+      )
+    })
     return availableModels
   }
 

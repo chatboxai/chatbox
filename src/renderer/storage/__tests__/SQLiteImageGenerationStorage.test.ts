@@ -66,10 +66,37 @@ function makeRow(record: ImageGeneration): Record<string, unknown> {
     task_id: record.taskId,
     aspect_ratio: null,
     source: JSON.stringify(record.source),
+    conversation_id: record.conversationId ?? null,
   }
 }
 
 describe('SQLiteImageGenerationStorage', () => {
+  it('migrates and round-trips the conversation identity', async () => {
+    const storage = new SQLiteImageGenerationStorage()
+    await storage.initialize()
+    expect(mockDatabase.execute).toHaveBeenCalledWith('ALTER TABLE image_generation ADD COLUMN conversation_id TEXT')
+    const record = makeRecord({ conversationId: 'chat-1' })
+    await storage.create(record)
+    expect(mockDatabase.run.mock.calls.at(-1)?.[1].at(-1)).toBe('chat-1')
+    mockDatabase.query.mockResolvedValueOnce({ values: [makeRow(record)] })
+    await expect(storage.getById(record.id)).resolves.toMatchObject({ conversationId: 'chat-1' })
+    mockDatabase.query.mockResolvedValueOnce({ values: [makeRow(record)] })
+    await expect(storage.update(record.id, { status: 'done' })).resolves.toMatchObject({ conversationId: 'chat-1' })
+    expect(mockDatabase.run.mock.calls.at(-1)?.[1].at(-2)).toBe('chat-1')
+  })
+
+  it('does not alter an existing conversation column or hide migration errors', async () => {
+    mockDatabase.query.mockResolvedValueOnce({ values: [{ name: 'conversation_id' }] })
+    await new SQLiteImageGenerationStorage().initialize()
+    expect(mockDatabase.execute).not.toHaveBeenCalledWith(
+      'ALTER TABLE image_generation ADD COLUMN conversation_id TEXT'
+    )
+    mockDatabase.execute.mockImplementation((sql: string) => {
+      if (sql.includes('ADD COLUMN conversation_id')) return Promise.reject(new Error('database is locked'))
+      return Promise.resolve({ changes: { changes: 0 } })
+    })
+    await expect(new SQLiteImageGenerationStorage().initialize()).rejects.toThrow('database is locked')
+  })
   beforeEach(() => {
     vi.clearAllMocks()
     mockConnection.createConnection.mockResolvedValue(mockDatabase)
@@ -112,6 +139,7 @@ describe('SQLiteImageGenerationStorage', () => {
       'task-1',
       null,
       JSON.stringify(source),
+      null,
     ])
 
     mockDatabase.query.mockResolvedValueOnce({ values: [makeRow(record)] })
@@ -122,6 +150,7 @@ describe('SQLiteImageGenerationStorage', () => {
   it('preserves the CLI source when updating a record', async () => {
     const storage = new SQLiteImageGenerationStorage()
     const record = makeRecord()
+    await storage.initialize()
     mockDatabase.query.mockResolvedValueOnce({ values: [makeRow(record)] })
 
     await expect(storage.update(record.id, { status: 'generating' })).resolves.toMatchObject({
@@ -147,6 +176,7 @@ describe('SQLiteImageGenerationStorage', () => {
       'task-1',
       null,
       JSON.stringify(source),
+      null,
       'record-1',
     ])
   })

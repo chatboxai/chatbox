@@ -1,8 +1,9 @@
-import type { GoogleProvider, GoogleLanguageModelOptions } from '@ai-sdk/google'
+import type { GoogleLanguageModelOptions, GoogleProvider } from '@ai-sdk/google'
 import type { LanguageModelV4 } from '@ai-sdk/provider'
 import { generateText } from 'ai'
 import AbstractAISDKModel, { type CallSettings } from '../../../models/abstract-ai-sdk'
 import { ApiError } from '../../../models/errors'
+import { rethrowImageAPIError } from '../../../models/image-api-error'
 import type { CallChatCompletionOptions } from '../../../models/types'
 import type { ProviderModelInfo } from '../../../types'
 import type { ModelDependencies } from '../../../types/adapters'
@@ -95,8 +96,10 @@ export abstract class GeminiModel<TOptions extends GeminiModelOptions> extends A
     signal?: AbortSignal,
     callback?: (picBase64: string) => void | Promise<void>
   ): Promise<string[]> {
-    if (!isGeminiImageModel(this.options.model.modelId)) {
-      throw new ApiError('This Gemini model does not support image generation')
+    if (this.options.model.type !== 'image' && !isGeminiImageModel(this.options.model.modelId)) {
+      throw new ApiError(
+        `Gemini model ${this.options.model.modelId} does not support image ${params.images?.length ? 'editing' : 'generation'}. Choose an image-output model.`
+      )
     }
 
     const provider = this.getProvider()
@@ -114,21 +117,41 @@ export abstract class GeminiModel<TOptions extends GeminiModelOptions> extends A
 
       const result = await generateText({
         model,
-        messages: [{ role: 'user', content: params.prompt }],
+        messages: [
+          {
+            role: 'user',
+            content: [
+              ...(params.images ?? []).map((image) => ({
+                type: 'file' as const,
+                mediaType: 'image',
+                data: /^https?:\/\//.test(image.imageUrl) ? new URL(image.imageUrl) : image.imageUrl,
+              })),
+              { type: 'text' as const, text: params.prompt },
+            ],
+          },
+        ],
         abortSignal: signal,
         providerOptions: {
           google: providerOptions,
         },
         // Image generation is billable; network-error retries could double-charge.
         maxRetries: 0,
-      })
+      }).catch((error: unknown) =>
+        rethrowImageAPIError(error, this.options.model.modelId, 'the Gemini API', !!params.images?.length)
+      )
 
+      const before = results.length
       for (const file of result.files) {
         if (file.mediaType?.startsWith('image/') && file.base64) {
           const dataUrl = `data:${file.mediaType};base64,${file.base64}`
           results.push(dataUrl)
           await callback?.(dataUrl)
         }
+      }
+      if (results.length === before) {
+        throw new ApiError(
+          `Gemini model ${this.options.model.modelId} returned no image. Choose an image-output model; image input support alone does not enable image generation or editing.`
+        )
       }
     }
     return results

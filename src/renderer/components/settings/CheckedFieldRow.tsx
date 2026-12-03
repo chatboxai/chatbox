@@ -10,7 +10,7 @@ import platform from '@/platform'
  * against it. Editing the value clears the result, and a result for an edited value is dropped.
  */
 export function CheckedFieldRow({
-  id,
+  settingId,
   label,
   description,
   value,
@@ -22,7 +22,7 @@ export function CheckedFieldRow({
   getKeyUrl,
   getKeyLabel,
 }: {
-  id: string
+  settingId: string
   label: string
   description?: ReactNode
   value: string | undefined
@@ -43,7 +43,7 @@ export function CheckedFieldRow({
 
   return (
     <SettingRow
-      id={id}
+      settingId={settingId}
       label={label}
       description={
         description || getKeyUrl ? (

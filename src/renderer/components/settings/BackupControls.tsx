@@ -1,5 +1,5 @@
-import { inspectBackup } from '@chatbox/core/backup-import'
 import type { BackupExportFormat } from '@chatbox/core/backup-export'
+import { inspectBackup } from '@chatbox/core/backup-import'
 import { type BackupResult, type BackupSelection, getBackupImportPartialResult } from '@chatbox/core/backup-v3'
 import { isAbortError } from '@chatbox/core/utils/abort'
 import { Box, Button, Checkbox, FileButton, Radio, Stack, Text } from '@mantine/core'
@@ -219,7 +219,7 @@ export function BackupControls() {
     <>
       <SettingsSection title={t('Backup')}>
         <SettingRow
-          id="export-data"
+          settingId="export-data"
           label={t('Export Data')}
           description={t('Save settings, conversations and copilots to a backup file.')}
           control={
@@ -231,7 +231,7 @@ export function BackupControls() {
       </SettingsSection>
       <SettingsSection title={t('Import Backup')} tone="danger">
         <SettingRow
-          id="import-data"
+          settingId="import-data"
           label={t('Import Backup')}
           description={t(
             'Import takes effect immediately. Conversations, settings, and other data in the backup overwrite matching local records. Data not included in the backup is kept; importing does not clear all local data.'

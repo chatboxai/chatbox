@@ -97,13 +97,15 @@ describe('Capacitor Work memory integration', () => {
 
   it('includes history search among active Work tools after opt-in', async () => {
     const input = request()
-    expect((await prepare(input)).tools.memory_search).toBeUndefined()
+    expect((await prepare(input)).tools.search_conversation_history).toBeUndefined()
 
-    input.globalSettings.memorySearchEnabled = true
+    input.globalSettings.conversationHistorySearchEnabled = true
     const prepared = await prepare(input)
-    expect(prepared.tools.memory_search?.execute).toBeDefined()
-    expect(JSON.stringify(prepared.promptMessages)).toContain('call memory_search')
-    expect((await prepared.chatOptions.prepareStep({ messages: [] })).activeTools).toContain('memory_search')
+    expect(prepared.tools.search_conversation_history?.execute).toBeDefined()
+    expect(JSON.stringify(prepared.promptMessages)).toContain('call search_conversation_history')
+    expect((await prepared.chatOptions.prepareStep({ messages: [] })).activeTools).toContain(
+      'search_conversation_history'
+    )
   })
 
   it('keeps Copilot memory isolated and frozen while exposing it with local Work tools', async () => {

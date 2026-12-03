@@ -3,7 +3,7 @@ import type { InMemorySessionRepository } from '@chatbox/core/testing'
 import type { Message } from '@shared/types'
 import { generateText, stepCountIs } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
-import { buildMemorySearchTool } from './memory-search'
+import { buildConversationHistorySearchTool } from './conversation-history-search'
 
 const state = vi.hoisted(() => ({ sessions: undefined as InMemorySessionRepository | undefined }))
 
@@ -17,7 +17,7 @@ function message(id: string, role: Message['role'], text: string): Message {
   return { id, timestamp: 1, role, contentParts: [{ type: 'text', text }] }
 }
 
-describe('memory_search', () => {
+describe('search_conversation_history', () => {
   it('recalls an older selected topic while excluding the query, system prompts and other chats', async () => {
     if (!state.sessions) throw new Error('Missing session repository')
     await state.sessions.seedSession({
@@ -45,7 +45,7 @@ describe('memory_search', () => {
       messages: [message('other-secret', 'user', 'Moonstone and the codeword is starlight.')],
     })
 
-    const tool = buildMemorySearchTool('current', 'question')
+    const tool = buildConversationHistorySearchTool('current', 'question')
     const call = { toolCallId: 'recall', messages: [], context: undefined }
     await expect(tool.execute?.({ query: ' moonstone ' }, call)).resolves.toEqual({
       matches: [{ messageId: 'old-answer', excerpt: 'We left the Moonstone in the blue teapot.' }],
@@ -69,7 +69,7 @@ describe('memory_search', () => {
       ),
     })
 
-    const tool = buildMemorySearchTool('long-chat')
+    const tool = buildConversationHistorySearchTool('long-chat')
     const call = { toolCallId: 'recall', messages: [], context: undefined }
     const result = await tool.execute?.({ query: 'needle' }, call)
     expect(result?.matches).toHaveLength(5)
@@ -106,7 +106,7 @@ describe('memory_search', () => {
                 {
                   id: 'recall',
                   type: 'function',
-                  function: { name: 'memory_search', arguments: '{"query":"jasmine"}' },
+                  function: { name: 'search_conversation_history', arguments: '{"query":"jasmine"}' },
                 },
               ],
             },
@@ -120,14 +120,23 @@ describe('memory_search', () => {
 
     const result = await generateText({
       model: createDeepSeek({ apiKey: 'test-key', fetch }).chat('deepseek-v4-flash'),
-      tools: { memory_search: buildMemorySearchTool('wire-test', 'question') },
+      tools: { search_conversation_history: buildConversationHistorySearchTool('wire-test', 'question') },
       prompt: question,
       stopWhen: stepCountIs(2),
     })
 
     expect(result.text).toBe(fact)
     expect(fetch).toHaveBeenCalledTimes(2)
-    expect(String(fetch.mock.calls[0][1]?.body)).not.toContain(fact)
+    const firstRequestBody = String(fetch.mock.calls[0][1]?.body)
+    expect(firstRequestBody).not.toContain(fact)
+    expect(JSON.parse(firstRequestBody).tools).toEqual([
+      expect.objectContaining({
+        function: expect.objectContaining({
+          name: 'search_conversation_history',
+          description: expect.stringContaining('The search scope excludes saved memories.'),
+        }),
+      }),
+    ])
     const secondRequest = JSON.parse(String(fetch.mock.calls[1][1]?.body))
     expect(secondRequest.messages.at(-1)).toMatchObject({ role: 'tool', content: expect.stringContaining(fact) })
   })

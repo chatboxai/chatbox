@@ -17,7 +17,7 @@ export function MobileSkillsSection() {
       {mobileSkillLabels(t).map((skill) => (
         <SettingSwitchRow
           key={skill.name}
-          id={`skill-${skill.name}`}
+          settingId={`skill-${skill.name}`}
           label={skill.title}
           description={skill.description}
           checked={isMobileSkillEnabled(skill.name, preferences)}

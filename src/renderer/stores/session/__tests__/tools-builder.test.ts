@@ -396,21 +396,21 @@ describe('buildToolsForSession', () => {
       globalSettings: { memoryEnabled: false, language: 'en' },
     }
 
-    expect((await buildToolsForSession(model, options)).tools.memory_search).toBeUndefined()
+    expect((await buildToolsForSession(model, options)).tools.search_conversation_history).toBeUndefined()
 
-    options.globalSettings = { memoryEnabled: false, memorySearchEnabled: true, language: 'en' }
+    options.globalSettings = { memoryEnabled: false, conversationHistorySearchEnabled: true, language: 'en' }
     const enabled = await buildToolsForSession(model, options)
-    expect(enabled.tools.memory_search?.execute).toBeDefined()
-    expect(enabled.instructions).toContain('call memory_search')
+    expect(enabled.tools.search_conversation_history?.execute).toBeDefined()
+    expect(enabled.instructions).toContain('call search_conversation_history')
     expect(enabled.tools.save_memory).toBeUndefined()
     expect(
-      (await buildToolsForSession(model, { ...options, sessionId: undefined })).tools.memory_search
+      (await buildToolsForSession(model, { ...options, sessionId: undefined })).tools.search_conversation_history
     ).toBeUndefined()
     const unsupported = createMockModel({ isSupportToolUse: () => false })
-    expect((await buildToolsForSession(unsupported, options)).tools.memory_search).toBeUndefined()
+    expect((await buildToolsForSession(unsupported, options)).tools.search_conversation_history).toBeUndefined()
 
-    options.globalSettings.memorySearchEnabled = false
-    expect((await buildToolsForSession(model, options)).tools.memory_search).toBeUndefined()
+    options.globalSettings.conversationHistorySearchEnabled = false
+    expect((await buildToolsForSession(model, options)).tools.search_conversation_history).toBeUndefined()
   })
 
   function pausedMemoryMessage(

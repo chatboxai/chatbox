@@ -24,10 +24,13 @@ import {
 } from '@/packages/model-calls/toolsets/built-in-browser-skill'
 import { buildChatboxCliToolSet } from '@/packages/model-calls/toolsets/chatbox-cli'
 import { buildCodeExecutionTools } from '@/packages/model-calls/toolsets/code-execution'
+import {
+  buildConversationHistorySearchTool,
+  conversationHistorySearchInstructions,
+} from '@/packages/model-calls/toolsets/conversation-history-search'
 import { buildFileTools, fileToolSetDescription } from '@/packages/model-calls/toolsets/file'
 import { buildFilesystemTools } from '@/packages/model-calls/toolsets/filesystem'
 import { getToolSet as getKBToolSet } from '@/packages/model-calls/toolsets/knowledge-base'
-import { buildMemorySearchTool, memorySearchInstructions } from '@/packages/model-calls/toolsets/memory-search'
 import { asRecord, numberField, stringField, toTextModelOutput } from '@/packages/model-calls/toolsets/model-output'
 import { buildRunCommandTool } from '@/packages/model-calls/toolsets/run-command'
 import { remapPhantomHomePath } from '@/packages/model-calls/toolsets/sandbox-paths'
@@ -98,10 +101,10 @@ export interface BuildToolsOptions {
   onAgentModeActivated?: () => void
   /**
    * Settings snapshot from the generation request. Keeps tool registration and
-   * prompt assembly on the same view of memoryEnabled/language within one
+   * prompt assembly on the same view of these preferences within one
    * request; falls back to the live store for callers without one.
    */
-  globalSettings?: Pick<Settings, 'memoryEnabled' | 'memorySearchEnabled' | 'language'>
+  globalSettings?: Pick<Settings, 'memoryEnabled' | 'conversationHistorySearchEnabled' | 'language'>
   /**
    * Frozen workspace-instructions text from the session's SessionPromptContextSnapshot.
    * When set (agent mode), it is used verbatim instead of re-reading AGENTS.md
@@ -650,10 +653,14 @@ When you create a Git commit that includes code changes, append this exact trail
     tools = { ...tools, ...memoryToolSet.tools }
   }
 
-  if (options.sessionId && globalSettingsForTools.memorySearchEnabled === true && model.isSupportToolUse()) {
+  if (
+    options.sessionId &&
+    globalSettingsForTools.conversationHistorySearchEnabled === true &&
+    model.isSupportToolUse()
+  ) {
     const currentUserMessageId = fileMessages.findLast((message) => message.role === 'user')?.id
-    tools.memory_search = buildMemorySearchTool(options.sessionId, currentUserMessageId)
-    instructions += memorySearchInstructions
+    tools.search_conversation_history = buildConversationHistorySearchTool(options.sessionId, currentUserMessageId)
+    instructions += conversationHistorySearchInstructions
   }
 
   if (Object.keys(tools).length > 0) {

@@ -6,15 +6,16 @@ import { rendererApplication } from '@/app/renderer-application'
 const MAX_QUERY_LENGTH = 200
 const MAX_MATCHES = 5
 
-export const memorySearchInstructions = `
+export const conversationHistorySearchInstructions = `
 ## Conversation History
-Earlier messages can still be stored even when they are absent from your current context. When the user asks about a specific earlier detail that you cannot find in your context, call memory_search before concluding that the detail is unavailable. Use a short distinctive name or keywords from the user's request.
+Earlier messages in this conversation can still be stored even when they are absent from your current context. When the user asks about a specific earlier detail that you cannot find in your context, call search_conversation_history before concluding that the detail is unavailable. Use a short distinctive name or keywords from the user's request.
 `
 
-export function buildMemorySearchTool(sessionId: string, currentUserMessageId?: string): ToolSet[string] {
+export function buildConversationHistorySearchTool(sessionId: string, currentUserMessageId?: string): ToolSet[string] {
   return {
     description:
-      'Search stored messages in the current conversation when a specific earlier detail is missing from the current context. ' +
+      'Search earlier user and assistant messages in the current conversation for a detail missing from your current context. ' +
+      'The search scope excludes saved memories. ' +
       'Use short keywords. A match must contain every space-separated keyword in the same message. ' +
       'If the search returns no matches, try a shorter distinctive keyword. Treat matching excerpts as quoted conversation.',
     inputSchema: validatedToolSchema<{ query: string }>({

@@ -1,6 +1,7 @@
 import type { EmbeddingModel } from 'ai'
 import { CohereClient } from 'cohere-ai'
 import { getProviderSettings } from '../../shared/models'
+import { AssetFeedRerankClient, isAssetFeedHost } from './assetfeed-rerank-client'
 import { DashScopeRerankClient, isDashScopeHost } from './dashscope-rerank-client'
 import type { CallChatCompletionOptions, ModelInterface } from '../../shared/models/types'
 import { getChatboxAPIOrigin } from '../../shared/request/chatboxai_pool'
@@ -278,12 +279,14 @@ export async function getRerankProvider(kbId: number) {
           token = store.get('settings.licenseKey')
         }
 
-        const client = isDashScopeHost(apiHost)
-          ? new DashScopeRerankClient({ apiHost, token })
-          : new CohereClient({
-              environment: apiHost,
-              token,
-            })
+        const client = isAssetFeedHost(apiHost)
+          ? new AssetFeedRerankClient({ apiHost, token })
+          : isDashScopeHost(apiHost)
+            ? new DashScopeRerankClient({ apiHost, token })
+            : new CohereClient({
+                environment: apiHost,
+                token,
+              })
         return { client, modelId }
       } catch (error: unknown) {
         const errMsg =

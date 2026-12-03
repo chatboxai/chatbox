@@ -7,17 +7,27 @@ import {
   getWebAuthToken,
   listLicensesByUser,
   loginOrSignupWithEmailCode,
+  recordMessageFeedback,
   refreshAccessToken,
   sendEmailLoginCode,
   uploadAndCreateUserFile,
   uploadAndParseUserFile,
 } from './remote'
 
-const { afetch, upload, setBlob } = vi.hoisted(() => ({ afetch: vi.fn(), upload: vi.fn(), setBlob: vi.fn() }))
+const { afetch, authenticatedAfetch, authTokens, upload, setBlob } = vi.hoisted(() => {
+  const afetch = vi.fn()
+  return {
+    afetch,
+    authenticatedAfetch: vi.fn((...args: unknown[]) => afetch(...args)),
+    authTokens: { current: null as { accessToken: string; refreshToken: string } | null },
+    upload: vi.fn(),
+    setBlob: vi.fn(),
+  }
+})
 
 vi.mock('@shared/request/request', () => ({
   createAfetch: () => afetch,
-  createAuthenticatedAfetch: () => afetch,
+  createAuthenticatedAfetch: () => authenticatedAfetch,
   uploadFile: upload,
 }))
 vi.mock('@shared/request/chatboxai_pool', () => ({ getChatboxAPIOrigin: () => 'https://example.test' }))
@@ -31,7 +41,9 @@ vi.mock('@/platform', () => ({
     setStoreBlob: setBlob,
   },
 }))
-vi.mock('@/stores/authInfoStore', () => ({ authInfoStore: {} }))
+vi.mock('@/stores/authInfoStore', () => ({
+  authInfoStore: { getState: () => ({ getTokens: () => authTokens.current }) },
+}))
 vi.mock('@/variables', () => ({ CHATBOX_BUILD_CHANNEL: 'test', USE_BETA_CHATBOX: false, USE_LOCAL_CHATBOX: false }))
 vi.mock('./navigator', () => ({ getOS: () => 'Unknown' }))
 
@@ -256,5 +268,34 @@ describe('account requests', () => {
 
     await expect(loginOrSignupWithEmailCode({ email: 'user@example.test', code: '1' })).rejects.toBe(transportError)
     expect(afetch.mock.calls[0][2]).toEqual({ parseChatboxRemoteError: true, retry: 1 })
+  })
+})
+
+describe('recordMessageFeedback', () => {
+  const metadata = { message_id: 'm1', conversation_id: 's1', reasons: ['other' as const] }
+
+  beforeEach(() => {
+    afetch.mockReset().mockResolvedValue({ ok: true })
+    authenticatedAfetch.mockClear()
+    authTokens.current = null
+  })
+
+  it('sends nothing without a sign-in or license', async () => {
+    await recordMessageFeedback({ event: 'like', metadata })
+    expect(afetch).not.toHaveBeenCalled()
+  })
+
+  it('reports with the license alone, without the token-carrying client', async () => {
+    await recordMessageFeedback({ event: 'dislike', licenseKey: 'lic', metadata })
+    expect(authenticatedAfetch).not.toHaveBeenCalled()
+    expect(afetch.mock.calls[0][0]).toBe('https://example.test/api/user/behavior_events/record')
+    expect(JSON.parse(afetch.mock.calls[0][1].body)).toEqual({ event: 'dislike', license_key: 'lic', metadata })
+  })
+
+  it('reports through the signed-in client when the user is signed in', async () => {
+    authTokens.current = { accessToken: 'a', refreshToken: 'r' }
+    await recordMessageFeedback({ event: 'like', metadata })
+    expect(authenticatedAfetch).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(afetch.mock.calls[0][1].body)).toEqual({ event: 'like', metadata })
   })
 })

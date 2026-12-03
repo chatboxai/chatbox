@@ -7,8 +7,10 @@
  * those attributes is a contract change, same as renaming a TestId.
  */
 
+import type { MessageFeedbackReason } from '../types/session'
+
 export const AUTOMATION_CONTRACT_ID = 'chatbox-ui'
-export const AUTOMATION_CONTRACT_VERSION = '1.24.0'
+export const AUTOMATION_CONTRACT_VERSION = '1.26.0'
 export const AUTOMATION_CONTRACT_VERSION_ATTRIBUTE = 'data-automation-contract-version'
 
 /** Adjacent identity attributes hosted on TestId elements. */
@@ -172,6 +174,12 @@ export const TestId = {
     actionBarRetryBelow: 'message-action-bar-retry-below',
     actionBarEdit: 'message-action-bar-edit',
     actionBarCopy: 'message-action-bar-copy',
+    actionBarLike: 'message-action-bar-like',
+    actionBarDislike: 'message-action-bar-dislike',
+    feedbackModal: 'message-feedback-modal',
+    feedbackReason: (reason: MessageFeedbackReason) => `message-feedback-reason-${reason}`,
+    feedbackComment: 'message-feedback-comment',
+    feedbackSubmit: 'message-feedback-submit',
     actionMenuRetry: 'message-action-menu-retry',
     actionMenuRetryBelow: 'message-action-menu-retry-below',
     actionMenuEdit: 'message-action-menu-edit',

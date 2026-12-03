@@ -34,6 +34,8 @@ import type {
   ChatboxAIPlanType,
   Config,
   CopilotDetail,
+  MessageFeedbackReason,
+  MessageRating,
   ModelProvider,
   RemoteConfig,
   SessionRagConfig,
@@ -807,6 +809,35 @@ export async function recordAdvancedModelListClick(params: { licenseKey: string;
         license_key: params.licenseKey,
         metadata: params.modelId ? { model_id: params.modelId } : undefined,
       }),
+    },
+    { parseChatboxRemoteError: true }
+  )
+}
+
+export async function recordMessageFeedback(params: {
+  event: MessageRating
+  licenseKey?: string
+  metadata: {
+    message_id: string
+    conversation_id: string
+    model_id?: string
+    provider?: string
+    reasons: MessageFeedbackReason[]
+    comment?: string
+  }
+}) {
+  const signedIn = Boolean(authInfoStore.getState().getTokens())
+  if (!signedIn && !params.licenseKey) return
+  const afetch = signedIn ? await getAuthenticatedAfetch() : await getAfetch()
+  await afetch(
+    `${getAPIOrigin()}/api/user/behavior_events/record`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(await getChatboxHeaders()),
+      },
+      body: JSON.stringify({ event: params.event, license_key: params.licenseKey, metadata: params.metadata }),
     },
     { parseChatboxRemoteError: true }
   )

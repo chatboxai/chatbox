@@ -16,12 +16,21 @@ import {
   shouldRestrictMessageEditToLastOutput,
 } from '@chatbox/core/session/mode-policy'
 import type { PromptCacheDeleteTarget } from '@chatbox/core/session/prompt-cache-policy'
+import { selectIsSignedIn } from '@chatbox/react/stores'
 import NiceModal from '@ebay/nice-modal-react'
 import { ActionIcon, type ActionIconProps, Anchor, Button, Flex, Loader, Modal, Stack, Text } from '@mantine/core'
 import { Box, Grid, useTheme } from '@mui/material'
 import { AutomationStateAttr, TestId } from '@shared/automation/testids'
+import { getAcceptedImageBackgroundTaskResult } from '@shared/image-background-task-result'
 import { getProviderDisplayName } from '@shared/providers'
-import type { Message, MessageBackgroundTask, MessageTextPart, MessageToolCallPart, SessionType } from '@shared/types'
+import type {
+  Message,
+  MessageBackgroundTask,
+  MessageRating,
+  MessageTextPart,
+  MessageToolCallPart,
+  SessionType,
+} from '@shared/types'
 import { getMessageText } from '@shared/utils/message'
 import {
   IconArrowDown,
@@ -42,6 +51,10 @@ import {
   IconQuoteFilled,
   IconReload,
   IconRobot,
+  IconThumbDown,
+  IconThumbDownFilled,
+  IconThumbUp,
+  IconThumbUpFilled,
   IconTrash,
 } from '@tabler/icons-react'
 import clsx from 'clsx'
@@ -60,9 +73,9 @@ import { useIsSmallScreen } from '@/hooks/useScreenChange'
 import { formatElapsedTime } from '@/hooks/useThinkingTimer'
 import { cn } from '@/lib/utils'
 import { navigateToSettings } from '@/modals/settings-navigation'
-import { getAcceptedImageBackgroundTaskResult } from '@shared/image-background-task-result'
 import { copyToClipboard } from '@/packages/navigator'
 import { countWord } from '@/packages/word-count'
+import { useAuthInfoStore } from '@/stores/authInfoStore'
 import { lockSessionAgentMode, setSessionAgentMode } from '@/stores/session/agent-mode'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { uiStore, useUIStore } from '@/stores/uiStore'
@@ -445,6 +458,24 @@ const _Message: FC<Props> = (props) => {
   const onReport = useCallback(async () => {
     await NiceModal.show('report-content', { contentId: getMessageText(msg) || msg.id })
   }, [msg])
+
+  const isSignedIn = useAuthInfoStore(selectIsSignedIn)
+  const licenseKey = useSettingsStore((state) => state.licenseKey)
+  const canSendFeedback = isSignedIn || Boolean(licenseKey)
+
+  const onFeedback = useCallback(
+    (rating: MessageRating) => {
+      if (msg.feedback === rating) return
+      void NiceModal.show('message-feedback', {
+        rating,
+        messageId: msg.id,
+        sessionId,
+        modelId: msg.modelId,
+        aiProvider: msg.aiProvider,
+      })
+    },
+    [msg.aiProvider, msg.feedback, msg.id, msg.modelId, sessionId]
+  )
 
   const onDelMsg = useCallback(async () => {
     const shouldConfirmCacheBreak =
@@ -1245,6 +1276,26 @@ const _Message: FC<Props> = (props) => {
             tooltip={t('Copy')}
             onClick={onCopyMsg}
           />
+        )}
+        {!msg.generating && msg.role === 'assistant' && canSendFeedback && (
+          <>
+            <MessageActionIcon
+              testId={TestId.message.actionBarLike}
+              icon={msg.feedback === 'like' ? IconThumbUpFilled : IconThumbUp}
+              color={msg.feedback === 'like' ? 'chatbox-brand' : 'chatbox-secondary'}
+              aria-pressed={msg.feedback === 'like'}
+              tooltip={t('Good response')}
+              onClick={() => onFeedback('like')}
+            />
+            <MessageActionIcon
+              testId={TestId.message.actionBarDislike}
+              icon={msg.feedback === 'dislike' ? IconThumbDownFilled : IconThumbDown}
+              color={msg.feedback === 'dislike' ? 'chatbox-brand' : 'chatbox-secondary'}
+              aria-pressed={msg.feedback === 'dislike'}
+              tooltip={t('Bad response')}
+              onClick={() => onFeedback('dislike')}
+            />
+          </>
         )}
         {!msg.generating && props.sessionType === 'picture' && msg.role === 'assistant' && (
           <MessageActionIcon icon={IconPhotoPlus} tooltip={t('Generate More Images Below')} onClick={onGenerateMore} />

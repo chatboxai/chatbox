@@ -51,7 +51,7 @@ function resolveErrorMessage(msg: Message): string {
   }
 }
 
-function resolveRequestId(msg: Message): string | undefined {
+export function resolveRequestId(msg: Pick<Message, 'errorExtra'>): string | undefined {
   const requestId = msg.errorExtra?.requestId
   if (typeof requestId !== 'string' || requestId.length === 0) return undefined
 

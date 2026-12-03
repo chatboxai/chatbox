@@ -102,6 +102,7 @@ import { MessageAttachmentGrid } from './MessageAttachmentGrid'
 import MessageErrTips from './MessageErrTips'
 import MessageStatuses, { PreparingToolCallStatus } from './MessageLoading'
 import { getMessageActionVisibilityClass, type MessageButtonGroup } from './message-action-state'
+import { resolveRequestId } from './message-error-presentation'
 import { formatMessageTimestamp, getMessageHeader, getMessageHeaderTitle } from './message-header'
 import {
   BLANK_REPLY_PRESS_TARGET_CLASS,
@@ -470,15 +471,29 @@ const _Message: FC<Props> = (props) => {
   const onFeedback = useCallback(
     (rating: MessageRating) => {
       if (msg.feedback === rating) return
+      const messageError = msg.error || (msg.errorCode !== undefined ? String(msg.errorCode) : undefined)
       void NiceModal.show('message-feedback', {
         rating,
         messageId: msg.id,
         sessionId,
+        messageTimestamp: msg.timestamp,
         modelId: msg.modelId,
         aiProvider: msg.aiProvider,
+        error: messageError,
+        requestId: messageError ? resolveRequestId({ errorExtra: msg.errorExtra }) : undefined,
       })
     },
-    [msg.aiProvider, msg.feedback, msg.id, msg.modelId, sessionId]
+    [
+      msg.aiProvider,
+      msg.error,
+      msg.errorCode,
+      msg.errorExtra,
+      msg.feedback,
+      msg.id,
+      msg.modelId,
+      msg.timestamp,
+      sessionId,
+    ]
   )
 
   const stopStreamingReplyBeforeRemoval = useCallback(

@@ -272,7 +272,12 @@ describe('account requests', () => {
 })
 
 describe('recordMessageFeedback', () => {
-  const metadata = { message_id: 'm1', conversation_id: 's1', reasons: ['other' as const] }
+  const metadata = {
+    message_id: 'm1',
+    conversation_id: 's1',
+    message_timestamp: 1700000000000,
+    reasons: ['other' as const],
+  }
 
   beforeEach(() => {
     afetch.mockReset().mockResolvedValue({ ok: true })
@@ -297,5 +302,16 @@ describe('recordMessageFeedback', () => {
     await recordMessageFeedback({ event: 'like', metadata })
     expect(authenticatedAfetch).toHaveBeenCalledTimes(1)
     expect(JSON.parse(afetch.mock.calls[0][1].body)).toEqual({ event: 'like', metadata })
+  })
+
+  it('includes error and request_id metadata when provided', async () => {
+    authTokens.current = { accessToken: 'a', refreshToken: 'r' }
+    const errorMetadata = {
+      ...metadata,
+      error: 'API Error: Status Code 500',
+      request_id: 'req-123',
+    }
+    await recordMessageFeedback({ event: 'dislike', metadata: errorMetadata })
+    expect(JSON.parse(afetch.mock.calls[0][1].body)).toEqual({ event: 'dislike', metadata: errorMetadata })
   })
 })

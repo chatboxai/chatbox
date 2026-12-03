@@ -820,10 +820,13 @@ export async function recordMessageFeedback(params: {
   metadata: {
     message_id: string
     conversation_id: string
+    message_timestamp?: number
     model_id?: string
     provider?: string
     reasons: MessageFeedbackReason[]
     comment?: string
+    error?: string
+    request_id?: string
   }
 }) {
   const signedIn = Boolean(authInfoStore.getState().getTokens())

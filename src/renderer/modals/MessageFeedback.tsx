@@ -17,12 +17,15 @@ interface MessageFeedbackProps {
   rating: MessageRating
   messageId: string
   sessionId: string
+  messageTimestamp?: number
   modelId?: string
   aiProvider?: string
+  error?: string
+  requestId?: string
 }
 
 const MessageFeedback = NiceModal.create(
-  ({ rating, messageId, sessionId, modelId, aiProvider }: MessageFeedbackProps) => {
+  ({ rating, messageId, sessionId, messageTimestamp, modelId, aiProvider, error, requestId }: MessageFeedbackProps) => {
     const modal = useModal()
     const { t } = useTranslation()
     const [reasons, setReasons] = useState<MessageFeedbackReason[]>([])
@@ -57,6 +60,7 @@ const MessageFeedback = NiceModal.create(
         .catch((error) => console.error('Failed to save message feedback:', error))
       toastActions.add(t('Thanks for your feedback'))
       modal.hide()
+      const includeError = rating === 'dislike' && Boolean(error)
       remote
         .recordMessageFeedback({
           event: rating,
@@ -64,10 +68,12 @@ const MessageFeedback = NiceModal.create(
           metadata: {
             message_id: messageId,
             conversation_id: sessionId,
+            message_timestamp: messageTimestamp,
             model_id: modelId,
             provider: aiProvider,
             reasons,
             comment: comment.trim() || undefined,
+            ...(includeError ? { error, ...(requestId ? { request_id: requestId } : {}) } : {}),
           },
         })
         .catch((error) => console.error('Failed to record message feedback:', error))

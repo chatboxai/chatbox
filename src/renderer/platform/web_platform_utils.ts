@@ -1,4 +1,5 @@
-import { isPdfFilePath, isTextFilePath } from '@shared/file-extensions'
+import { isHtmlFilePath, isPdfFilePath, isTextFilePath } from '@shared/file-extensions'
+import { htmlNodeToText } from '@shared/html-to-text'
 import { parsePdfFileLocally } from '@/packages/pdf-parser'
 
 export async function parseTextFileLocally(file: File): Promise<{ text: string; isSupported: boolean }> {
@@ -7,6 +8,10 @@ export async function parseTextFileLocally(file: File): Promise<{ text: string; 
     return { text: '', isSupported: false }
   }
   const text = await file.text()
+  if (isHtmlFilePath(file.name)) {
+    const { documentElement } = new DOMParser().parseFromString(text, 'text/html')
+    return { text: htmlNodeToText(documentElement) || text, isSupported: true }
+  }
   return { text, isSupported: true }
 }
 

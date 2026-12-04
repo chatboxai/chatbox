@@ -74,6 +74,8 @@ const electronHandler: ElectronIPC = {
   },
   onSkillsBuiltinUpdated: createListener('skills:builtin-updated'),
   onBuiltInBrowserTabs: createListener('built-in-browser:tabs'),
+  onBuiltInBrowserShortcut: createListener('built-in-browser:shortcut'),
+  onBuiltInBrowserFloatingChatAction: createListener('built-in-browser:floating-chat-action'),
   onSpeechPrepareProgress: createListener('speech:prepare-progress'),
   onOnDeviceEmbeddingDownloadProgress: createListener('on-device-embedding:download-progress'),
 

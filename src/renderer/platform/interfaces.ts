@@ -1,15 +1,17 @@
-import type { FileEditRequest, FileEditResult } from '@shared/file-edits'
-
 import type { SystemSpeechStatus } from '@chatbox/core/domain/settings'
 import type { SessionRowStorePort } from '@chatbox/core/ports'
 import type { LocalMemoryScanResult } from '@shared/agent-persona/memory-import'
 import type { AnalyticsEventParams } from '@shared/analytics'
 import type {
+  BuiltInBrowserFloatingChatAction,
+  BuiltInBrowserFloatingChatRequest,
   BuiltInBrowserRequest,
   BuiltInBrowserResults,
+  BuiltInBrowserShortcutAction,
   BuiltInBrowserTabs,
   BuiltInBrowserViewRequest,
 } from '@shared/built-in-browser'
+import type { FileEditRequest, FileEditResult } from '@shared/file-edits'
 import type { OnDeviceEmbeddingDeleteResult, OnDeviceEmbeddingStatus } from '@shared/on-device-embedding'
 import type { PlatformType as SharedPlatformType } from '@shared/platform'
 import type {
@@ -63,6 +65,9 @@ export interface BuiltInBrowser {
   ): Promise<BuiltInBrowserResults[Request['kind']]>
   getTabs(): Promise<BuiltInBrowserTabs>
   onTabsChange(callback: (tabs: BuiltInBrowserTabs) => void): () => void
+  onShortcut?(callback: (action: BuiltInBrowserShortcutAction) => void): () => void
+  setFloatingChat?(request: BuiltInBrowserFloatingChatRequest): Promise<void>
+  onFloatingChatAction?(callback: (action: BuiltInBrowserFloatingChatAction) => void): () => void
   /** Opens an empty tab and resolves to its id. */
   openTab(): Promise<string>
   closeTab(tabId: string): Promise<void>

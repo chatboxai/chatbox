@@ -1841,4 +1841,48 @@ describe('BuiltInBrowserController view', () => {
     await expect(hide).resolves.toBeNull()
     expect(views[0].visible).toBe(false)
   })
+
+  it('forwards Cmd/Ctrl+Shift+Backslash from the native page without hijacking page editor keys', async () => {
+    const onShortcut = vi.fn()
+    const shortcutController = new BuiltInBrowserController('session-1', false, undefined, undefined, onShortcut)
+    await shortcutController.setView(host as unknown as Host, { visible: true, bounds })
+    const contents = views.at(-1)?.webContents
+    if (!contents) throw new Error('Expected created browser view')
+    const mod = process.platform === 'darwin' ? { meta: true, control: false } : { meta: false, control: true }
+
+    const toggleEvent = { preventDefault: vi.fn() }
+    contents.emit('before-input-event', toggleEvent, {
+      type: 'keyDown',
+      ...mod,
+      shift: true,
+      alt: false,
+      isAutoRepeat: false,
+      code: 'Backslash',
+      key: '|',
+    })
+    expect(toggleEvent.preventDefault).toHaveBeenCalledOnce()
+    expect(onShortcut).toHaveBeenCalledWith('toggle-fullscreen')
+
+    for (const ignored of [
+      {
+        type: 'keyDown',
+        meta: false,
+        control: false,
+        shift: false,
+        alt: false,
+        isAutoRepeat: false,
+        code: 'Escape',
+        key: 'Escape',
+      },
+      { type: 'keyDown', ...mod, shift: true, alt: false, isAutoRepeat: false, code: 'KeyF', key: 'F' },
+      { type: 'keyDown', ...mod, shift: false, alt: false, isAutoRepeat: false, code: 'KeyI', key: 'i' },
+      { type: 'keyDown', ...mod, shift: true, alt: false, isAutoRepeat: true, code: 'Backslash', key: '|' },
+    ]) {
+      const event = { preventDefault: vi.fn() }
+      contents.emit('before-input-event', event, ignored)
+      expect(event.preventDefault).not.toHaveBeenCalled()
+    }
+    expect(onShortcut).toHaveBeenCalledTimes(1)
+    shortcutController.dispose()
+  })
 })

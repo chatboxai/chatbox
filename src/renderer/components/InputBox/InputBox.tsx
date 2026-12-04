@@ -6,6 +6,7 @@ import { autoUpdate, computePosition, flip, offset, shift, size } from '@floatin
 import { ActionIcon, Box, Button, Flex, Loader, Menu, Stack, Text, UnstyledButton } from '@mantine/core'
 import { useViewportSize } from '@mantine/hooks'
 import { TestId } from '@shared/automation/testids'
+import { type ComposerEnterAction, resolveComposerEnterAction } from '@shared/composer-enter-action'
 import {
   getFileAcceptConfig,
   getFileAcceptString,
@@ -97,7 +98,6 @@ import type {
   SessionAttachmentIndexingStage,
   SessionSettings,
   SessionType,
-  ShortcutSendValue,
 } from '../../../shared/types'
 import * as dom from '../../hooks/dom'
 import {
@@ -162,6 +162,9 @@ export type InputBoxPayload = {
 
 export type InputBoxRef = {
   setQuote: (quote: string) => void
+  getInput?: () => string
+  setInput?: (text: string) => void
+  submitInput?: (text: string, action: ComposerEnterAction) => void
 }
 
 export type InputBoxProps = {
@@ -176,6 +179,8 @@ export type InputBoxProps = {
     modelId: string
   }
   fullWidth?: boolean
+  compact?: boolean
+  onDraftChange?(text: string): void
   onSelectModel?(provider: string, model: string): void
   onSubmit?(payload: InputBoxPayload): Promise<void>
   onStopGenerating?(): boolean
@@ -219,6 +224,8 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
       draftCopilotName,
       model,
       fullWidth = false,
+      compact = false,
+      onDraftChange,
       onSelectModel,
       onSubmit,
       onStopGenerating,
@@ -287,8 +294,12 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
     const skillMenuAnchorRef = useRef<HTMLDivElement | null>(null)
     const skillMenuFloatingRef = useRef<HTMLDivElement | null>(null)
 
-    // Draft to submit once a dictation finished with send has put its text into the input.
-    const [voiceSubmit, setVoiceSubmit] = useState<string>()
+    const [pendingDraftSubmit, setPendingDraftSubmit] = useState<{
+      text: string
+      needGenerating: boolean
+      options: SubmitOptions
+    }>()
+    const voiceSubmitArgsRef = useRef<[boolean, SubmitOptions]>([true, {}])
     const draftKey = messageDraftStorageKey(sessionId, isNewSession)
     const voice = useVoiceInput(
       useCallback(
@@ -297,7 +308,9 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
           if (next === undefined) return
           latestInputRef.current = next
           if (send) {
-            setVoiceSubmit(next)
+            const [needGenerating, options] = voiceSubmitArgsRef.current
+            voiceSubmitArgsRef.current = [true, {}]
+            setPendingDraftSubmit({ text: next, needGenerating, options })
             return
           }
           setTimeout(() => {
@@ -329,9 +342,13 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
       setSkillCommandSelectedIndex(0)
     }, [])
 
+    const onDraftChangeRef = useRef(onDraftChange)
+    onDraftChangeRef.current = onDraftChange
+
     const onMessageInputValueChange = useCallback(
       (value: string) => {
         latestInputRef.current = value
+        onDraftChangeRef.current?.(value)
         const hasContent = value.trim().length > 0
         setHasTextContent((prev) => {
           if (prev === hasContent) return prev
@@ -911,6 +928,19 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
           dom.focusMessageInput()
           dom.setMessageInputCursorToEnd()
         },
+        getInput: () => latestInputRef.current,
+        setInput: (text) => {
+          messageInputFieldRef.current?.setValue(text)
+        },
+        submitInput: (text, action) => {
+          messageInputFieldRef.current?.setValue(text)
+          latestInputRef.current = text
+          setPendingDraftSubmit({
+            text,
+            needGenerating: action !== 'send-without-response',
+            options: { steer: action === 'steer' },
+          })
+        },
       }),
       []
     )
@@ -925,7 +955,6 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
     const missingModelPromptAbortRef = useRef<AbortController>()
     useEffect(() => () => missingModelPromptAbortRef.current?.abort(), [currentSessionId])
     const handleSubmitRef = useRef<(needGenerating?: boolean, options?: SubmitOptions) => void>(() => {})
-    const voiceSubmitArgsRef = useRef<[boolean, SubmitOptions]>([true, {}])
     const getPreviousHistoryInputRef = useRef(getPreviousHistoryInput)
     getPreviousHistoryInputRef.current = getPreviousHistoryInput
     const getNextHistoryInputRef = useRef(getNextHistoryInput)
@@ -1150,10 +1179,14 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
     handleSubmitRef.current = handleSubmit
 
     useEffect(() => {
-      if (voiceSubmit === undefined || (voiceSubmit.trim() && !hasTextContent)) return
-      setVoiceSubmit(undefined)
-      handleSubmitRef.current(...voiceSubmitArgsRef.current)
-    }, [voiceSubmit, hasTextContent])
+      if (!pendingDraftSubmit || (pendingDraftSubmit.text.trim() && !hasTextContent)) return
+      setPendingDraftSubmit(undefined)
+      if (pendingDraftSubmit.options.steer && disableSubmit && currentSessionId) {
+        requestSteerFirstQueuedMessage(currentSessionId)
+      } else {
+        handleSubmitRef.current(pendingDraftSubmit.needGenerating, pendingDraftSubmit.options)
+      }
+    }, [pendingDraftSubmit, hasTextContent, disableSubmit, currentSessionId])
 
     const onKeyDown = useCallback(
       (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -1185,23 +1218,12 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
           return
         }
 
-        const isPressedHash: Record<ShortcutSendValue, boolean> = {
-          '': false,
-          Enter: event.keyCode === 13 && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey,
-          'CommandOrControl+Enter': event.keyCode === 13 && (event.ctrlKey || event.metaKey) && !event.shiftKey,
-          'Ctrl+Enter': event.keyCode === 13 && event.ctrlKey && !event.shiftKey,
-          'Command+Enter': event.keyCode === 13 && event.metaKey,
-          'Shift+Enter': event.keyCode === 13 && event.shiftKey,
-          'Ctrl+Shift+Enter': event.keyCode === 13 && event.ctrlKey && event.shiftKey,
-        }
-        const isSendShortcut = isPressedHash[shortcuts.inputBoxSendMessage]
-        const isSendWithoutResponseShortcut = isPressedHash[shortcuts.inputBoxSendMessageWithoutResponse]
-
-        // 排队发送时 Cmd/Ctrl+Enter 直接插话：有草稿就把它作为插话入队，由正在
-        // 生成的回复在下一步消费；输入框为空则把队列里的第一条消息变为插话。
-        // 没有正在进行的回复时该组合键保持原有语义（发送/不生成回复）。
-        const isSteerShortcut = isPressedHash['CommandOrControl+Enter']
-        if (isSteerShortcut && steeringEnabled && generating && currentSessionId) {
+        const enterAction = resolveComposerEnterAction(
+          event,
+          shortcuts,
+          Boolean(steeringEnabled && generating && currentSessionId)
+        )
+        if (enterAction === 'steer' && currentSessionId) {
           event.preventDefault()
           if (!disableSubmit) {
             handleSubmitRef.current(true, { steer: true })
@@ -1212,7 +1234,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
         }
 
         // 发送消息
-        if (isSendShortcut) {
+        if (enterAction === 'send') {
           if (platform.type === 'mobile' && isSmallScreen && shortcuts.inputBoxSendMessage === 'Enter') {
             // 移动端点击回车不会发送消息
             return
@@ -1223,7 +1245,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
         }
 
         // 发送消息但不生成回复
-        if (isSendWithoutResponseShortcut) {
+        if (enterAction === 'send-without-response') {
           event.preventDefault()
           handleSubmitRef.current(false)
           return
@@ -1650,7 +1672,13 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
     }
 
     return (
-      <Box pt={0} pb={isSmallScreen ? 'md' : 'sm'} id={dom.InputBoxID} className="overflow-visible" {...getRootProps()}>
+      <Box
+        pt={0}
+        pb={compact ? 'xs' : isSmallScreen ? 'md' : 'sm'}
+        id={dom.InputBoxID}
+        className="overflow-visible"
+        {...getRootProps()}
+      >
         <input className="hidden" {...getInputProps()} />
         <Stack className={cn('overflow-visible', paddedContentColumnClassName(widthFull))} gap="xs">
           {currentSessionId && <CompactionStatus sessionId={currentSessionId} />}
@@ -1676,7 +1704,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
             className={cn(
               // min-h + justify-between 必须同层，桌面空输入时工具栏贴底
               INPUT_SURFACE_CLASS_NAME,
-              !isSmallScreen && INPUT_SURFACE_MIN_HEIGHT_CLASS_NAME,
+              !isSmallScreen && !compact && INPUT_SURFACE_MIN_HEIGHT_CLASS_NAME,
               // Kept mounted while a pause takes over the slot so the draft,
               // attachments and autosized height survive the swap.
               pauseTakeover && 'hidden'
@@ -1693,6 +1721,8 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
               createPortal(
                 <Box
                   ref={skillMenuFloatingRef}
+                  role="listbox"
+                  data-native-view-overlay=""
                   className={SKILL_MENU_SURFACE_CLASS_NAME}
                   style={{ position: 'fixed', top: 0, left: 0 }}
                 >
@@ -2253,7 +2283,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
           </Box>
 
           {/* Small screens show the disclaimer only on a new conversation, where the row is free. */}
-          {(!isSmallScreen || isNewSession) && <Disclaimer />}
+          {!compact && (!isSmallScreen || isNewSession) && <Disclaimer />}
         </Stack>
         {currentSession && (
           <CompressionModal

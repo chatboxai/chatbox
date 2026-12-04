@@ -1,20 +1,30 @@
 import { resolveSessionMode } from '@chatbox/core/session/mode-policy'
 import { Box, Button } from '@mantine/core'
-import type { ModelProvider } from '@shared/types'
+import { TestId } from '@shared/automation/testids'
+import {
+  type BuiltInBrowserFloatingPlacement,
+  type BuiltInBrowserFloatingVerticalSnap,
+  DEFAULT_BUILT_IN_BROWSER_FLOATING_PLACEMENT,
+} from '@shared/built-in-browser'
+import type { ComposerEnterAction } from '@shared/composer-enter-action'
+import type { ModelProvider, SessionHeader } from '@shared/types'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type PointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useStore } from 'zustand'
 import { JK_PAGE_NAMES } from '@/analytics/jk-events'
 import { rendererApplication } from '@/app/renderer-application'
+import type { BuiltInBrowserViewport } from '@/components/chat/BuiltInBrowserPanel'
 import MessageList, { type MessageListRef } from '@/components/chat/MessageList'
+import { getMessagePreviewText } from '@/components/chat/message-navigation-utils'
 import { SessionPreparationStatus } from '@/components/chat/SessionPreparationStatus'
 import { ChatboxWelcomeCard } from '@/components/common/ChatboxWelcomeCard'
 import { ErrorBoundary } from '@/components/common/ErrorBoundary'
-import InputBox, { type InputBoxPayload } from '@/components/InputBox/InputBox'
+import InputBox, { type InputBoxPayload, type InputBoxRef } from '@/components/InputBox/InputBox'
 import { contentColumnContainerClassName, paddedContentColumnClassName } from '@/components/layout/contentColumn'
 import Header from '@/components/layout/Header'
 import Page from '@/components/layout/Page'
+import { FullscreenChatBar } from '@/components/session/FullscreenChatBar'
 import { MissingSessionActions } from '@/components/session/MissingSessionActions'
 import { SessionRecoveryDetails } from '@/components/session/SessionRecoveryDetails'
 import { SessionSheet } from '@/components/session/SessionSheet'
@@ -22,6 +32,7 @@ import { closeSessionPanel, SessionSidePanel } from '@/components/session/Sessio
 import { useGenerationStop } from '@/hooks/useGenerationStop'
 import { useHomeWelcomeCardMode } from '@/hooks/useHomeWelcomeCardMode'
 import { useIsSmallScreen } from '@/hooks/useScreenChange'
+import { useSessionControls } from '@/hooks/useSessionLockState'
 import { useSessionPresentation, useSessionTranscript } from '@/hooks/useSessionPresentation'
 import useVersion from '@/hooks/useVersion'
 import { cn } from '@/lib/utils'
@@ -34,6 +45,7 @@ import {
   useSessionStartupQueryFailure,
 } from '@/packages/session-startup-recovery'
 import platform from '@/platform'
+import type { BuiltInBrowser } from '@/platform/interfaces'
 import { showSessionArchiveUndo } from '@/presentation/session/session-archive-notification'
 import { applyChatboxLicenseDefaultModelToSession } from '@/stores/defaultChatModel'
 import { lastUsedModelStore } from '@/stores/lastUsedModelStore'
@@ -42,10 +54,10 @@ import { switchCurrentSession } from '@/stores/session/crud'
 import { submitNewUserMessage } from '@/stores/session/messages'
 import { startNewThread } from '@/stores/session/threads'
 import { clearSessionSearchTarget, getSessionSearchTarget } from '@/stores/session-search-target'
-import { clearSessionActivity, setOnScreenSession } from '@/stores/sessionActivityStore'
+import { clearSessionActivity, setOnScreenSession, useSessionActivity } from '@/stores/sessionActivityStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { add as addToast } from '@/stores/toastActions'
-import { uiStore, useUIStore } from '@/stores/uiStore'
+import { type FullscreenChatDockMode, uiStore, useUIStore } from '@/stores/uiStore'
 
 export const Route = createFileRoute('/session/$sessionId')({
   component: SessionRouteWithErrorBoundary,
@@ -67,6 +79,194 @@ function SessionRouteWithErrorBoundary() {
 const builtInTemplateSessionIds = new Set(
   [...defaultSessionsForEN, ...defaultSessionsForCN].map((session) => session.id)
 )
+
+function useFullscreenChatStatus(session: SessionHeader, latestMessageId?: string) {
+  const controls = useSessionControls(session, session.id)
+  const hasPendingAction = (controls.data?.pausedMessageIds?.length ?? 0) > 0
+  const activity = useSessionActivity(session.id, hasPendingAction)
+  const { message } = rendererApplication.sessionHooks.useSessionMessage(session.id, latestMessageId ?? null)
+  const reply = message?.role === 'assistant' ? message : undefined
+  const latestReplyPreview = useMemo(() => (reply ? getMessagePreviewText(reply).replace(/\s+/g, ' ') : ''), [reply])
+  return {
+    hasPendingAction,
+    sessionActivity: activity === 'idle' && reply?.error ? ('failed' as const) : activity,
+    latestReplyPreview,
+  }
+}
+
+function SessionFullscreenChatBar({
+  session,
+  dockMode,
+  latestMessageId,
+  verticalSnap,
+  onDockModeChange,
+  onExitFullscreen,
+  onHeaderPointerDown,
+}: {
+  session: SessionHeader
+  dockMode: Exclude<FullscreenChatDockMode, 'input'>
+  latestMessageId?: string
+  verticalSnap?: BuiltInBrowserFloatingVerticalSnap
+  onDockModeChange: (mode: FullscreenChatDockMode) => void
+  onExitFullscreen: () => void
+  onHeaderPointerDown?: (event: PointerEvent<HTMLDivElement>) => void
+}) {
+  const { hasPendingAction, sessionActivity } = useFullscreenChatStatus(session, latestMessageId)
+
+  return (
+    <FullscreenChatBar
+      dockMode={dockMode}
+      activity={sessionActivity}
+      hasPendingAction={hasPendingAction}
+      sessionTitle={session.name}
+      verticalSnap={verticalSnap}
+      onDockModeChange={onDockModeChange}
+      onExitFullscreen={onExitFullscreen}
+      onHeaderPointerDown={onHeaderPointerDown}
+    />
+  )
+}
+
+function SessionFloatingChatBridge({
+  session,
+  builtInBrowser,
+  dockMode,
+  browserViewport,
+  placement,
+  latestMessageId,
+  draft,
+  onDockModeChange,
+  onExitFullscreen,
+  onDraftFromOverlay,
+  onSubmitFromOverlay,
+  onStopGenerating,
+  onPlacementChange,
+}: {
+  session: SessionHeader
+  builtInBrowser: BuiltInBrowser
+  dockMode: FullscreenChatDockMode
+  browserViewport: BuiltInBrowserViewport | null
+  placement: BuiltInBrowserFloatingPlacement
+  latestMessageId?: string
+  draft: string
+  onDockModeChange: (mode: FullscreenChatDockMode) => void
+  onExitFullscreen: () => void
+  onDraftFromOverlay: (text: string) => void
+  onSubmitFromOverlay: (text: string, action: ComposerEnterAction) => void
+  onStopGenerating: () => void
+  onPlacementChange: (next: BuiltInBrowserFloatingPlacement) => void
+}) {
+  const { t } = useTranslation()
+  const shortcuts = useSettingsStore((state) => state.shortcuts)
+  const realTheme = useUIStore((s) => s.realTheme)
+  const { hasPendingAction, sessionActivity, latestReplyPreview } = useFullscreenChatStatus(session, latestMessageId)
+
+  const statusText = hasPendingAction
+    ? t('Waiting for approval')
+    : sessionActivity === 'generating'
+      ? latestReplyPreview || t('Generating...')
+      : sessionActivity === 'failed'
+        ? t('Generation Failed')
+        : latestReplyPreview || t('Show chat messages')
+
+  const showNativeFloating = dockMode === 'input' && Boolean(browserViewport?.visible)
+
+  useEffect(() => {
+    if (!builtInBrowser.setFloatingChat) return
+    if (!showNativeFloating || !browserViewport) {
+      void builtInBrowser.setFloatingChat({ visible: false }).catch(() => undefined)
+      return
+    }
+    const accentColor =
+      typeof window !== 'undefined'
+        ? window.getComputedStyle(document.documentElement).getPropertyValue('--chatbox-brand').trim()
+        : ''
+    void builtInBrowser
+      .setFloatingChat({
+        visible: true,
+        bounds: browserViewport.bounds,
+        placement,
+        theme: realTheme === 'dark' ? 'dark' : 'light',
+        accentColor,
+        activity: sessionActivity,
+        hasPendingAction,
+        isGenerating: sessionActivity === 'generating',
+        verticalSnap: placement.verticalSnap,
+        statusText,
+        placeholder: t('Type your question here...') || '',
+        draft,
+        shortcuts: {
+          inputBoxSendMessage: shortcuts.inputBoxSendMessage,
+          inputBoxSendMessageWithoutResponse: shortcuts.inputBoxSendMessageWithoutResponse,
+        },
+        labels: {
+          expandPanel: t('Show chat messages'),
+          enlargePanel: t('Enlarge chat panel'),
+          splitLayout: t('Side-by-side layout'),
+          send: t('Send'),
+          stop: t('Stop'),
+        },
+      })
+      .catch(() => undefined)
+  }, [
+    builtInBrowser,
+    showNativeFloating,
+    browserViewport,
+    placement,
+    realTheme,
+    shortcuts,
+    sessionActivity,
+    hasPendingAction,
+    statusText,
+    draft,
+    t,
+  ])
+
+  useEffect(() => {
+    return () => {
+      void builtInBrowser.setFloatingChat?.({ visible: false }).catch(() => undefined)
+    }
+  }, [builtInBrowser])
+
+  useEffect(() => {
+    if (!builtInBrowser.onFloatingChatAction) return
+    return builtInBrowser.onFloatingChatAction((action) => {
+      if (action.kind === 'open-panel') {
+        onDockModeChange('panel')
+      } else if (action.kind === 'open-expanded') {
+        onDockModeChange('expanded')
+      } else if (action.kind === 'split-layout') {
+        onExitFullscreen()
+      } else if (action.kind === 'draft-change') {
+        onDraftFromOverlay(action.text)
+      } else if (action.kind === 'submit') {
+        onSubmitFromOverlay(action.text, action.action)
+      } else if (action.kind === 'stop') {
+        onStopGenerating()
+      } else if (action.kind === 'placement-change') {
+        onPlacementChange(action.placement)
+      }
+    })
+  }, [
+    builtInBrowser,
+    onDockModeChange,
+    onExitFullscreen,
+    onDraftFromOverlay,
+    onSubmitFromOverlay,
+    onStopGenerating,
+    onPlacementChange,
+  ])
+
+  return null
+}
+
+const FLOATING_PANEL_MARGIN = 24
+const FLOATING_PANEL_MIN_WIDTH = 360
+const FLOATING_PANEL_EDGE_SNAP_PX = 20
+
+function clampFloatingValue(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
+}
 
 function RouteComponent() {
   const { t } = useTranslation()
@@ -113,6 +313,293 @@ function RouteComponent() {
     () => (!isSmallScreen && isWorkMode ? platform.builtInBrowser?.forSession(currentSessionId) : undefined),
     [isSmallScreen, isWorkMode, currentSessionId]
   )
+  const sessionPanel = useUIStore((s) => s.sessionPanels[currentSessionId])
+  const storedFloatingPlacement = useUIStore((s) => s.floatingChatPlacement)
+  const floatingChatPlacement =
+    storedFloatingPlacement && typeof storedFloatingPlacement === 'object'
+      ? storedFloatingPlacement
+      : DEFAULT_BUILT_IN_BROWSER_FLOATING_PLACEMENT
+  const isBrowserFullscreen = Boolean(
+    builtInBrowser && sessionPanel?.open && sessionPanel.tab === 'web' && sessionPanel.browserFullscreen
+  )
+  const fullscreenChatDock: FullscreenChatDockMode = sessionPanel?.fullscreenChatDock ?? 'input'
+  const isFloatingPanelOpen =
+    isBrowserFullscreen && (fullscreenChatDock === 'panel' || fullscreenChatDock === 'expanded')
+  const isCompactFloatingPanel = isBrowserFullscreen && fullscreenChatDock === 'panel'
+  const sessionContainerRef = useRef<HTMLDivElement>(null)
+  const inputBoxRef = useRef<InputBoxRef>(null)
+  const [floatingDraft, setFloatingDraft] = useState('')
+  const [browserViewport, setBrowserViewport] = useState<BuiltInBrowserViewport | null>(null)
+  const [containerBox, setContainerBox] = useState<{ width: number; height: number; top: number }>({
+    width: 0,
+    height: 0,
+    top: 0,
+  })
+  const [livePanelRect, setLivePanelRect] = useState<{ left: number; top: number; width: number } | null>(null)
+
+  useLayoutEffect(() => {
+    if (!isFloatingPanelOpen) {
+      setLivePanelRect(null)
+      return
+    }
+    const container = sessionContainerRef.current
+    if (!container) return
+    const measure = () => {
+      const rect = container.getBoundingClientRect()
+      setContainerBox((prev) =>
+        prev.width === rect.width && prev.height === rect.height && prev.top === rect.top
+          ? prev
+          : { width: rect.width, height: rect.height, top: rect.top }
+      )
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(container)
+    window.addEventListener('resize', measure)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', measure)
+    }
+  }, [isFloatingPanelOpen])
+
+  const handleBrowserViewportChange = useCallback((next: BuiltInBrowserViewport | null) => {
+    setBrowserViewport((prev) => {
+      if (prev === next) return prev
+      if (
+        prev &&
+        next &&
+        prev.visible === next.visible &&
+        prev.bounds.x === next.bounds.x &&
+        prev.bounds.y === next.bounds.y &&
+        prev.bounds.width === next.bounds.width &&
+        prev.bounds.height === next.bounds.height
+      ) {
+        return prev
+      }
+      return next
+    })
+  }, [])
+
+  const handleExitBrowserFullscreen = useCallback(() => {
+    uiStore.getState().setBrowserFullscreen(currentSessionId, false)
+  }, [currentSessionId])
+
+  const handleDraftFromOverlay = useCallback((text: string) => {
+    setFloatingDraft(text)
+    inputBoxRef.current?.setInput?.(text)
+  }, [])
+
+  const handleSubmitFromOverlay = useCallback(
+    (text: string, action: ComposerEnterAction) => {
+      inputBoxRef.current?.submitInput?.(text, action)
+      uiStore.getState().setFullscreenChatDock(currentSessionId, 'panel')
+    },
+    [currentSessionId]
+  )
+
+  const handleFloatingPlacementChange = useCallback((next: BuiltInBrowserFloatingPlacement) => {
+    uiStore.getState().setFloatingChatPlacement(next)
+  }, [])
+
+  const floatingPanelLayout = useMemo(() => {
+    if (!isCompactFloatingPanel || containerBox.width <= 0 || containerBox.height <= 0) return null
+    const topInset = Math.max(
+      FLOATING_PANEL_MARGIN,
+      browserViewport
+        ? Math.round(browserViewport.bounds.y - containerBox.top) + FLOATING_PANEL_MARGIN
+        : FLOATING_PANEL_MARGIN
+    )
+    const availableWidth = Math.max(240, Math.floor(containerBox.width - FLOATING_PANEL_MARGIN * 2))
+    const minWidth = Math.min(availableWidth, FLOATING_PANEL_MIN_WIDTH)
+    const maxWidth = Math.min(availableWidth, Math.max(960, Math.round(containerBox.width * 0.85)))
+    const defaultWidth = Math.min(availableWidth, Math.min(684, Math.max(450, Math.round(containerBox.width * 0.36))))
+    const width =
+      floatingChatPlacement.customWidth !== null
+        ? clampFloatingValue(Math.round(floatingChatPlacement.customWidth), minWidth, maxWidth)
+        : defaultWidth
+    const maxHeight = Math.max(280, Math.floor(containerBox.height - topInset - FLOATING_PANEL_MARGIN))
+    const height = Math.min(maxHeight, Math.min(780, Math.max(540, Math.round(containerBox.height * 0.74))))
+    const minLeft = FLOATING_PANEL_MARGIN
+    const maxLeft = Math.max(minLeft, Math.round(containerBox.width - width - FLOATING_PANEL_MARGIN))
+    const left = Math.round(
+      minLeft + (maxLeft - minLeft) * clampFloatingValue(floatingChatPlacement.horizontalRatio, 0, 1)
+    )
+    const topY = topInset
+    const bottomY = Math.max(topY, Math.round(containerBox.height - height - FLOATING_PANEL_MARGIN))
+    const top = floatingChatPlacement.verticalSnap === 'top' ? topY : bottomY
+    return { left, top, width, height, topY, bottomY, minLeft, maxLeft, minWidth, maxWidth }
+  }, [isCompactFloatingPanel, containerBox, browserViewport, floatingChatPlacement])
+
+  const expandedFloatingDialogRect = useMemo(() => {
+    if (
+      !isFloatingPanelOpen ||
+      fullscreenChatDock !== 'expanded' ||
+      containerBox.width <= 0 ||
+      containerBox.height <= 0
+    )
+      return null
+    const availableWidth = Math.max(240, Math.floor(containerBox.width - 40))
+    const width = Math.min(availableWidth, Math.min(1152, Math.max(774, Math.round(containerBox.width * 0.684))))
+    const availableHeight = Math.max(320, Math.floor(containerBox.height - 32))
+    const height = Math.min(availableHeight, Math.min(920, Math.max(640, Math.round(containerBox.height * 0.88))))
+    const left = Math.max(20, Math.round((containerBox.width - width) / 2))
+    const top = Math.max(16, Math.round(containerBox.height - height - FLOATING_PANEL_MARGIN))
+    return { left, top, width, height }
+  }, [isFloatingPanelOpen, fullscreenChatDock, containerBox])
+
+  const activeFloatingRect =
+    fullscreenChatDock === 'expanded'
+      ? expandedFloatingDialogRect
+      : floatingPanelLayout
+        ? {
+            left: (livePanelRect ?? floatingPanelLayout).left,
+            top: (livePanelRect ?? floatingPanelLayout).top,
+            width: (livePanelRect ?? floatingPanelLayout).width,
+            height: floatingPanelLayout.height,
+          }
+        : null
+
+  const handleFloatingPanelHeaderPointerDown = useCallback(
+    (event: PointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0 || !floatingPanelLayout) return
+      if (event.target instanceof Element && event.target.closest('button')) return
+      const handle = event.currentTarget
+      const pointerId = event.pointerId
+      const startX = event.clientX
+      const startY = event.clientY
+      const anchor = floatingPanelLayout
+      let dragging = false
+      let latest = { left: anchor.left, top: anchor.top, width: anchor.width }
+      const onMove = (move: globalThis.PointerEvent) => {
+        if (move.pointerId !== pointerId) return
+        const dx = move.clientX - startX
+        const dy = move.clientY - startY
+        if (!dragging) {
+          if (Math.hypot(dx, dy) < 4) return
+          dragging = true
+          try {
+            handle.setPointerCapture(pointerId)
+          } catch {}
+        }
+        latest = {
+          left: clampFloatingValue(Math.round(anchor.left + dx), anchor.minLeft, anchor.maxLeft),
+          top: clampFloatingValue(Math.round(anchor.top + dy), anchor.topY, anchor.bottomY),
+          width: anchor.width,
+        }
+        setLivePanelRect(latest)
+      }
+      const finish = (endEvent: globalThis.PointerEvent) => {
+        if (endEvent.pointerId !== pointerId) return
+        window.removeEventListener('pointermove', onMove)
+        window.removeEventListener('pointerup', finish)
+        window.removeEventListener('pointercancel', finish)
+        if (!dragging) return
+        try {
+          handle.releasePointerCapture(pointerId)
+        } catch {}
+        const midY = (anchor.topY + anchor.bottomY + anchor.height) / 2
+        const verticalSnap = latest.top + anchor.height / 2 < midY ? 'top' : 'bottom'
+        const spanX = anchor.maxLeft - anchor.minLeft
+        let horizontalRatio = 1
+        if (spanX > 0) {
+          if (latest.left - anchor.minLeft <= FLOATING_PANEL_EDGE_SNAP_PX) horizontalRatio = 0
+          else if (anchor.maxLeft - latest.left <= FLOATING_PANEL_EDGE_SNAP_PX) horizontalRatio = 1
+          else horizontalRatio = clampFloatingValue((latest.left - anchor.minLeft) / spanX, 0, 1)
+        }
+        setLivePanelRect(null)
+        uiStore.getState().setFloatingChatPlacement({ verticalSnap, horizontalRatio })
+      }
+      window.addEventListener('pointermove', onMove)
+      window.addEventListener('pointerup', finish)
+      window.addEventListener('pointercancel', finish)
+    },
+    [floatingPanelLayout]
+  )
+
+  const startFloatingPanelResize = useCallback(
+    (edge: 'left' | 'right') => (event: PointerEvent<HTMLDivElement>) => {
+      if (event.button !== 0 || !floatingPanelLayout) return
+      event.preventDefault()
+      event.stopPropagation()
+      const handle = event.currentTarget
+      const pointerId = event.pointerId
+      const startX = event.clientX
+      const anchor = floatingPanelLayout
+      const containerRight = Math.round(containerBox.width - FLOATING_PANEL_MARGIN)
+      const anchorRight = anchor.left + anchor.width
+      let latest = { left: anchor.left, top: anchor.top, width: anchor.width }
+      try {
+        handle.setPointerCapture(pointerId)
+      } catch {}
+      const onMove = (move: globalThis.PointerEvent) => {
+        const dx = move.clientX - startX
+        if (edge === 'left') {
+          const maxFromRight = Math.max(anchor.minWidth, Math.min(anchor.maxWidth, anchorRight - anchor.minLeft))
+          const width = clampFloatingValue(Math.round(anchor.width - dx), anchor.minWidth, maxFromRight)
+          latest = { left: anchorRight - width, top: anchor.top, width }
+        } else {
+          const maxFromLeft = Math.max(anchor.minWidth, Math.min(anchor.maxWidth, containerRight - anchor.left))
+          const width = clampFloatingValue(Math.round(anchor.width + dx), anchor.minWidth, maxFromLeft)
+          latest = { left: anchor.left, top: anchor.top, width }
+        }
+        setLivePanelRect(latest)
+      }
+      const finish = () => {
+        handle.removeEventListener('pointermove', onMove)
+        handle.removeEventListener('pointerup', finish)
+        handle.removeEventListener('pointercancel', finish)
+        try {
+          handle.releasePointerCapture(pointerId)
+        } catch {}
+        const nextMaxLeft = Math.max(
+          anchor.minLeft,
+          Math.round(containerBox.width - latest.width - FLOATING_PANEL_MARGIN)
+        )
+        const spanX = nextMaxLeft - anchor.minLeft
+        const horizontalRatio = spanX > 0 ? clampFloatingValue((latest.left - anchor.minLeft) / spanX, 0, 1) : 1
+        setLivePanelRect(null)
+        uiStore.getState().setFloatingChatPlacement({
+          customWidth: latest.width,
+          horizontalRatio,
+        })
+      }
+      handle.addEventListener('pointermove', onMove)
+      handle.addEventListener('pointerup', finish)
+      handle.addEventListener('pointercancel', finish)
+    },
+    [floatingPanelLayout, containerBox.width]
+  )
+
+  useLayoutEffect(() => {
+    if (!isBrowserFullscreen) return
+    setFloatingDraft(inputBoxRef.current?.getInput?.() ?? '')
+    uiStore.getState().collapseSidebarForBrowserFullscreen(currentSessionId)
+    return () => {
+      uiStore.getState().restoreSidebarAfterBrowserFullscreen(currentSessionId)
+    }
+  }, [currentSessionId, isBrowserFullscreen])
+
+  const handleFullscreenDockModeChange = useCallback(
+    (mode: FullscreenChatDockMode) => {
+      uiStore.getState().setFullscreenChatDock(currentSessionId, mode)
+    },
+    [currentSessionId]
+  )
+
+  useEffect(() => {
+    if (!isFloatingPanelOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+      const nestedOverlayOpen = Array.from(
+        document.querySelectorAll('[role="dialog"], [role="menu"], [role="listbox"], .mantine-Popover-dropdown')
+      ).some((element) => element.checkVisibility?.({ visibilityProperty: true }))
+      if (nestedOverlayOpen) return
+      event.preventDefault()
+      handleFullscreenDockModeChange('input')
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isFloatingPanelOpen, handleFullscreenDockModeChange])
 
   useEffect(() => {
     setOnScreenSession(currentSessionId)
@@ -302,19 +789,85 @@ function RouteComponent() {
   }
 
   return currentSession ? (
-    <div className="flex h-full">
-      <div className={cn('relative flex min-w-0 flex-1 flex-col h-full', contentColumnContainerClassName(widthFull))}>
+    <div
+      ref={sessionContainerRef}
+      className={cn('relative flex h-full', isBrowserFullscreen ? 'flex-col' : 'flex-row')}
+    >
+      <div
+        key="session-chat-surface"
+        data-native-view-overlay={isFloatingPanelOpen ? '' : undefined}
+        className={cn(
+          'flex min-w-0 flex-col',
+          isFloatingPanelOpen
+            ? cn(
+                'absolute z-30 min-h-0 overflow-hidden rounded-2xl border border-solid bg-chatbox-background-primary',
+                livePanelRect ? 'border-chatbox-border-brand' : 'border-chatbox-border-primary',
+                floatingChatPlacement.verticalSnap === 'top'
+                  ? 'chatbox-floating-panel-in-top'
+                  : 'chatbox-floating-panel-in-bottom',
+                activeFloatingRect
+                  ? !livePanelRect && 'chatbox-floating-panel-morph'
+                  : fullscreenChatDock === 'expanded'
+                    ? 'inset-x-0 bottom-6 mx-auto h-[min(calc(100%-32px),clamp(640px,88%,920px))] w-[min(calc(100%-40px),clamp(774px,68.4%,1152px))]'
+                    : 'right-6 bottom-6 h-[min(calc(100%-64px),clamp(540px,74%,780px))] w-[min(calc(100%-40px),clamp(450px,36%,684px))]'
+              )
+            : isBrowserFullscreen
+              ? 'hidden'
+              : 'relative flex-1 h-full',
+          contentColumnContainerClassName(widthFull)
+        )}
+        style={isFloatingPanelOpen && activeFloatingRect ? activeFloatingRect : undefined}
+      >
+        {isCompactFloatingPanel && (
+          <>
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t('Resize panel') ?? undefined}
+              data-testid="session-panel-fullscreen-chat-resize-left"
+              onPointerDown={startFloatingPanelResize('left')}
+              onDoubleClick={() => uiStore.getState().setFloatingChatPlacement({ customWidth: null })}
+              className="group/edge absolute inset-y-4 left-0 z-20 flex w-2.5 cursor-ew-resize items-center justify-start"
+            >
+              <span className="h-14 w-[3px] scale-y-50 rounded-full bg-chatbox-border-brand opacity-0 transition-[opacity,transform] duration-150 ease-out group-hover/edge:scale-y-100 group-hover/edge:opacity-90" />
+            </div>
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t('Resize panel') ?? undefined}
+              data-testid="session-panel-fullscreen-chat-resize-right"
+              onPointerDown={startFloatingPanelResize('right')}
+              onDoubleClick={() => uiStore.getState().setFloatingChatPlacement({ customWidth: null })}
+              className="group/edge absolute inset-y-4 right-0 z-20 flex w-2.5 cursor-ew-resize items-center justify-end"
+            >
+              <span className="h-14 w-[3px] scale-y-50 rounded-full bg-chatbox-border-brand opacity-0 transition-[opacity,transform] duration-150 ease-out group-hover/edge:scale-y-100 group-hover/edge:opacity-90" />
+            </div>
+          </>
+        )}
         <Header session={currentSession} />
-        <MessageList
-          ref={messageListRef}
-          key={`message-list${currentSessionId}`}
-          headerRead={headerRead!}
-          transcript={transcript}
-          className={!isSmallScreen ? 'pt-[2px]' : undefined}
-        />
+        {isFloatingPanelOpen && (
+          <SessionFullscreenChatBar
+            session={currentSession}
+            dockMode={fullscreenChatDock}
+            latestMessageId={headerRead?.summary.lastConversationMessageId}
+            verticalSnap={floatingChatPlacement.verticalSnap}
+            onDockModeChange={handleFullscreenDockModeChange}
+            onExitFullscreen={handleExitBrowserFullscreen}
+            onHeaderPointerDown={isCompactFloatingPanel ? handleFloatingPanelHeaderPointerDown : undefined}
+          />
+        )}
+        {(!isBrowserFullscreen || isFloatingPanelOpen) && (
+          <MessageList
+            ref={messageListRef}
+            key={`message-list${currentSessionId}`}
+            headerRead={headerRead!}
+            transcript={transcript}
+            className={cn(!isSmallScreen && 'pt-[2px]', isFloatingPanelOpen && 'min-h-0 flex-1')}
+          />
+        )}
 
-        <Box className="relative">
-          {shouldShowTemplateWelcomeCard && (
+        <Box className={cn('relative', isFloatingPanelOpen && 'w-full shrink-0')}>
+          {!isBrowserFullscreen && shouldShowTemplateWelcomeCard && (
             // absolute — taken out of flow, doesn't affect layout of siblings
             // bottom: '100%' — positioned right above the parent box's top edge (like a tooltip anchoring upward)
             <Box className="pointer-events-none absolute left-0 right-0 z-10" style={{ bottom: '100%' }} mb="sm">
@@ -331,9 +884,12 @@ function RouteComponent() {
           {/* <ScrollButtons /> */}
           <ErrorBoundary name="session-inputbox">
             <InputBox
+              ref={inputBoxRef}
               key={`input-box${currentSession.id}`}
               sessionId={currentSession.id}
               sessionType={currentSession.type}
+              compact={isBrowserFullscreen}
+              onDraftChange={isBrowserFullscreen ? setFloatingDraft : undefined}
               tokenEstimationEnabled={transcript.firstWindowReady}
               model={model}
               onStartNewThread={onStartNewThread}
@@ -349,7 +905,43 @@ function RouteComponent() {
       {isSmallScreen ? (
         <SessionSheet session={currentSession} sessionId={currentSessionId} />
       ) : (
-        <SessionSidePanel key={currentSessionId} session={currentSession} builtInBrowser={builtInBrowser} />
+        <SessionSidePanel
+          key={currentSessionId}
+          session={currentSession}
+          builtInBrowser={builtInBrowser}
+          onBrowserViewportChange={handleBrowserViewportChange}
+        />
+      )}
+      {isBrowserFullscreen && builtInBrowser && (
+        <SessionFloatingChatBridge
+          session={currentSession}
+          builtInBrowser={builtInBrowser}
+          dockMode={fullscreenChatDock}
+          browserViewport={browserViewport}
+          placement={floatingChatPlacement}
+          latestMessageId={headerRead?.summary.lastConversationMessageId}
+          draft={floatingDraft}
+          onDockModeChange={handleFullscreenDockModeChange}
+          onExitFullscreen={handleExitBrowserFullscreen}
+          onDraftFromOverlay={handleDraftFromOverlay}
+          onSubmitFromOverlay={handleSubmitFromOverlay}
+          onStopGenerating={onStopGenerating}
+          onPlacementChange={handleFloatingPlacementChange}
+        />
+      )}
+      {isFloatingPanelOpen && (
+        <button
+          type="button"
+          tabIndex={-1}
+          aria-label={t('Hide chat messages') ?? undefined}
+          data-testid={TestId.sessionPanel.fullscreenChatBackdrop}
+          data-native-view-overlay=""
+          className={cn(
+            'chatbox-floating-backdrop-in absolute inset-0 z-20 cursor-default border-0 bg-chatbox-background-mask-overlay',
+            fullscreenChatDock === 'expanded' ? 'opacity-35 backdrop-blur-[1px]' : 'opacity-20'
+          )}
+          onClick={() => handleFullscreenDockModeChange('input')}
+        />
       )}
     </div>
   ) : transcript.preparation?.phase === 'running' ? (

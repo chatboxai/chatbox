@@ -1,4 +1,8 @@
-import type { BuiltInBrowserTabs } from './built-in-browser'
+import type {
+  BuiltInBrowserFloatingChatActionEvent,
+  BuiltInBrowserShortcutEvent,
+  BuiltInBrowserTabs,
+} from './built-in-browser'
 
 export interface ElectronIPC {
   invoke: (channel: string, ...args: unknown[]) => Promise<any>
@@ -17,6 +21,8 @@ export interface ElectronIPC {
   // 内置 skill 后台同步完成（有更新）时由 main 推送，renderer 据此刷新 skill 列表与工具缓存
   onSkillsBuiltinUpdated: (callback: () => void) => () => void
   onBuiltInBrowserTabs: (callback: (tabs: BuiltInBrowserTabs) => void) => () => void
+  onBuiltInBrowserShortcut?: (callback: (event: BuiltInBrowserShortcutEvent) => void) => () => void
+  onBuiltInBrowserFloatingChatAction?: (callback: (event: BuiltInBrowserFloatingChatActionEvent) => void) => () => void
   onSpeechPrepareProgress: (callback: (fraction: number) => void) => () => void
   onOnDeviceEmbeddingDownloadProgress: (callback: (fraction: number) => void) => () => void
 

@@ -60,7 +60,7 @@ import {
 } from '@tabler/icons-react'
 import clsx from 'clsx'
 import type React from 'react'
-import { type FC, forwardRef, type MouseEventHandler, memo, useCallback, useMemo, useRef, useState } from 'react'
+import { type FC, forwardRef, type MouseEventHandler, memo, useCallback, useId, useMemo, useRef, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import { trackAgentModeSuggestionAction } from '@/analytics/agent-mode'
 import { trackJkClickEvent } from '@/analytics/jk'
@@ -127,6 +127,35 @@ const useIsGenerationRuntimeActive = (sessionId: string, messageId: string) =>
 // Collapsed messages render as a single `truncate` line; this bound only keeps
 // huge prompts out of that line's layout — the CSS ellipsis marks the cut.
 const COLLAPSED_PREVIEW_MAX_LENGTH = 600
+
+const THUMB_GLYPH_SCALE = 0.8
+const THUMB_UP_TRANSFORM = `translate(-0.7 -1.9) scale(${THUMB_GLYPH_SCALE})`
+const THUMB_DOWN_TRANSFORM = `translate(24.7 6.4) scale(${-THUMB_GLYPH_SCALE} ${THUMB_GLYPH_SCALE})`
+
+const IconThumbUpDown = forwardRef<SVGSVGElement, IconProps>(
+  ({ size = 24, stroke = 2, strokeWidth = stroke, ...others }, ref) => {
+    const maskId = `thumb-up-down-${useId().replace(/:/g, '')}`
+    const glyphStrokeWidth = Number(strokeWidth) / THUMB_GLYPH_SCALE
+    return (
+      <svg ref={ref} width={size} height={size} viewBox="0 0 24 24" {...others}>
+        <mask id={maskId}>
+          <rect width={24} height={24} fill="white" />
+          <g transform={THUMB_UP_TRANSFORM}>
+            <IconThumbUp strokeWidth={glyphStrokeWidth * 2} color="black" fill="black" />
+          </g>
+        </mask>
+        <g mask={`url(#${maskId})`}>
+          <g transform={THUMB_DOWN_TRANSFORM}>
+            <IconThumbDown strokeWidth={glyphStrokeWidth} />
+          </g>
+        </g>
+        <g transform={THUMB_UP_TRANSFORM}>
+          <IconThumbUp strokeWidth={glyphStrokeWidth} />
+        </g>
+      </svg>
+    )
+  }
+)
 
 // Reset an assistant message back to a clean generating state, reusing the same
 // message slot (e.g. when acting on an agent-mode suggestion callout).
@@ -495,6 +524,28 @@ const _Message: FC<Props> = (props) => {
       sessionId,
     ]
   )
+  const feedbackOptions = [
+    {
+      rating: 'like',
+      label: t('Good response'),
+      testId: TestId.message.actionBarLike,
+      icon: IconThumbUp,
+      activeIcon: IconThumbUpFilled,
+    },
+    {
+      rating: 'dislike',
+      label: t('Bad response'),
+      testId: TestId.message.actionBarDislike,
+      icon: IconThumbDown,
+      activeIcon: IconThumbDownFilled,
+    },
+  ] as const satisfies readonly {
+    rating: MessageRating
+    label: string
+    testId: string
+    icon: React.ElementType<IconProps>
+    activeIcon: React.ElementType<IconProps>
+  }[]
 
   const stopStreamingReplyBeforeRemoval = useCallback(
     async () => !msg.generating || (await handleStop()),
@@ -884,6 +935,7 @@ const _Message: FC<Props> = (props) => {
     ]
   )
   const [actionMenuOpened, setActionMenuOpened] = useState(false)
+  const [feedbackMenuOpened, setFeedbackMenuOpened] = useState(false)
   const actionMenuRequest = useRef(0)
   const handleActionMenuChange = useCallback(
     (opened: boolean) => {
@@ -1266,7 +1318,7 @@ const _Message: FC<Props> = (props) => {
       m="4px -4px -4px -4px"
       className={clsx(
         'transition-opacity',
-        getMessageActionVisibilityClass(actionMenuOpened || buttonGroup === 'always'),
+        getMessageActionVisibilityClass(actionMenuOpened || feedbackMenuOpened || buttonGroup === 'always'),
         actionBarStickyClass
       )}
       align="center"
@@ -1308,26 +1360,42 @@ const _Message: FC<Props> = (props) => {
             onClick={onCopyMsg}
           />
         )}
-        {!msg.generating && msg.role === 'assistant' && canSendFeedback && (
-          <>
-            <MessageActionIcon
-              testId={TestId.message.actionBarLike}
-              icon={msg.feedback === 'like' ? IconThumbUpFilled : IconThumbUp}
-              color={msg.feedback === 'like' ? 'chatbox-brand' : 'chatbox-secondary'}
-              aria-pressed={msg.feedback === 'like'}
-              tooltip={t('Good response')}
-              onClick={() => onFeedback('like')}
-            />
-            <MessageActionIcon
-              testId={TestId.message.actionBarDislike}
-              icon={msg.feedback === 'dislike' ? IconThumbDownFilled : IconThumbDown}
-              color={msg.feedback === 'dislike' ? 'chatbox-brand' : 'chatbox-secondary'}
-              aria-pressed={msg.feedback === 'dislike'}
-              tooltip={t('Bad response')}
-              onClick={() => onFeedback('dislike')}
-            />
-          </>
-        )}
+        {!msg.generating &&
+          msg.role === 'assistant' &&
+          canSendFeedback &&
+          (isSmallScreen ? (
+            <ActionMenu
+              type="desktop"
+              position="top-start"
+              items={feedbackOptions.map((option) => ({
+                text: option.label,
+                testId: option.testId,
+                icon: msg.feedback === option.rating ? option.activeIcon : option.icon,
+                onClick: () => onFeedback(option.rating),
+              }))}
+              opened={feedbackMenuOpened}
+              onChange={setFeedbackMenuOpened}
+            >
+              <MessageActionIcon
+                testId={TestId.message.actionBarFeedback}
+                icon={feedbackOptions.find((option) => option.rating === msg.feedback)?.activeIcon ?? IconThumbUpDown}
+                color={msg.feedback ? 'chatbox-brand' : 'chatbox-secondary'}
+                tooltip={t('Feedback')}
+              />
+            </ActionMenu>
+          ) : (
+            feedbackOptions.map((option) => (
+              <MessageActionIcon
+                key={option.rating}
+                testId={option.testId}
+                icon={msg.feedback === option.rating ? option.activeIcon : option.icon}
+                color={msg.feedback === option.rating ? 'chatbox-brand' : 'chatbox-secondary'}
+                aria-pressed={msg.feedback === option.rating}
+                tooltip={option.label}
+                onClick={() => onFeedback(option.rating)}
+              />
+            ))
+          ))}
         {!msg.generating && props.sessionType === 'picture' && msg.role === 'assistant' && (
           <MessageActionIcon icon={IconPhotoPlus} tooltip={t('Generate More Images Below')} onClick={onGenerateMore} />
         )}

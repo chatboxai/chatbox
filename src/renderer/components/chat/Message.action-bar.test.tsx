@@ -457,3 +457,45 @@ describe.each([
     expect(compactHereItem(openMoreMenu())?.disabled).toBe(true)
   })
 })
+
+describe('like and dislike', () => {
+  beforeEach(() => {
+    h.settings.licenseKey = 'license-key'
+  })
+  afterEach(() => {
+    h.settings.licenseKey = undefined
+  })
+
+  test('small screens fold them into one button that offers both ratings', () => {
+    renderMessage(reply(), 'always')
+    const bar = screen.getByTestId(TestId.message.actionBar)
+    expect(screen.queryByTestId(TestId.message.actionBarLike)).toBeNull()
+    expect(screen.queryByTestId(TestId.message.actionBarDislike)).toBeNull()
+
+    fireEvent.click(within(bar).getByTestId(TestId.message.actionBarFeedback))
+    const menu = screen.getByTestId('message-menu')
+    expect(within(menu).getByTestId(TestId.message.actionBarDislike).textContent).toBe('Bad response')
+    fireEvent.click(within(menu).getByTestId(TestId.message.actionBarLike))
+
+    expect(h.showModal).toHaveBeenCalledWith(
+      'message-feedback',
+      expect.objectContaining({ rating: 'like', messageId: 'assistant-message', sessionId: 'session' })
+    )
+  })
+
+  test('an earlier reply keeps its action bar on screen while the rating menu is open', () => {
+    renderMessage(reply())
+    fireEvent.click(screen.getByTestId(TestId.message.actionBarFeedback))
+    const row = screen.getByTestId(TestId.message.actionBar).parentElement?.className.split(' ') ?? []
+    expect(row).toEqual(expect.arrayContaining(['visible', 'opacity-100']))
+  })
+
+  test('wide screens show both buttons directly in the action bar', () => {
+    h.smallScreen = false
+    renderMessage(reply(), 'always')
+    const bar = screen.getByTestId(TestId.message.actionBar)
+    expect(within(bar).queryByTestId(TestId.message.actionBarFeedback)).toBeNull()
+    fireEvent.click(within(bar).getByTestId(TestId.message.actionBarDislike))
+    expect(h.showModal).toHaveBeenCalledWith('message-feedback', expect.objectContaining({ rating: 'dislike' }))
+  })
+})

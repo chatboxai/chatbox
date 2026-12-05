@@ -9,7 +9,7 @@ import {
   type ReasoningControlLevel,
   type ReasoningControlOption,
 } from '@shared/utils/reasoning-control'
-import { IconBrain, IconChevronsUp, IconChevronUp, IconCircleOff, IconSparkles } from '@tabler/icons-react'
+import { IconBrain, IconCircleOff, IconSparkles } from '@tabler/icons-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
@@ -119,10 +119,12 @@ export default function ReasoningControlButton({
   )
 }
 
-const REASONING_LEVEL_DOT_COUNTS: Record<'low' | 'medium' | 'high', number> = {
+const REASONING_LEVEL_DOT_COUNTS: Record<Exclude<ReasoningControlLevel, 'default' | 'off'>, number> = {
   low: 1,
   medium: 2,
   high: 3,
+  xhigh: 4,
+  max: 5,
 }
 
 function CompactReasoningLevelIcon({ level, size }: { level: ReasoningControlLevel; size: number }) {
@@ -147,13 +149,8 @@ function ReasoningLevelStatusIcon({
   size: number
   className?: string
 }) {
-  if (level === 'default' || level === 'off' || level === 'xhigh' || level === 'max') {
-    const StatusIcon = {
-      default: IconSparkles,
-      off: IconCircleOff,
-      xhigh: IconChevronUp,
-      max: IconChevronsUp,
-    }[level]
+  if (level === 'default' || level === 'off') {
+    const StatusIcon = level === 'off' ? IconCircleOff : IconSparkles
     return (
       <StatusIcon
         aria-hidden
@@ -171,15 +168,15 @@ function ReasoningLevelStatusIcon({
   return (
     <span
       aria-hidden
-      className={`inline-flex items-center justify-center gap-px rounded-full ${className}`}
-      style={{ width: size, height: size }}
+      className={`inline-grid place-content-center gap-px rounded-full ${className}`}
+      style={{ width: size, height: size, gridTemplateColumns: `repeat(3, ${dotSize}px)` }}
       data-reasoning-status={level}
     >
-      {[0, 1, 2].map((index) => {
-        const active = index < activeDotCount
+      {[1, 2, 3, 4, 5].slice(0, Math.max(3, activeDotCount)).map((dot) => {
+        const active = dot <= activeDotCount
         return (
           <span
-            key={index}
+            key={dot}
             className="rounded-full bg-current"
             style={{ width: dotSize, height: dotSize, opacity: active ? 1 : 0.25 }}
             data-reasoning-dot={active ? 'active' : 'inactive'}

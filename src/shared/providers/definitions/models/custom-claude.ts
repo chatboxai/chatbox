@@ -9,7 +9,7 @@ import { createFetchWithProxy } from '../../../models/utils/fetch-proxy'
 import type { ProviderModelInfo } from '../../../types'
 import type { ModelDependencies } from '../../../types/adapters'
 import { normalizeClaudeHost } from '../../../utils/llm_utils'
-import { normalizeClaudeReasoningOptions } from '../../../utils/reasoning-control'
+import { normalizeClaudeReasoningOptions, usesClaudeEffortControl } from '../../../utils/reasoning-control'
 
 interface Options {
   apiKey: string
@@ -56,7 +56,7 @@ export default class CustomClaude extends AbstractAISDKModel {
   }
 
   protected getCallSettings(options: CallChatCompletionOptions): CallSettings {
-    const isModelSupportReasoning = this.isSupportReasoning()
+    const isModelSupportReasoning = this.isSupportReasoning() || usesClaudeEffortControl(this.options.model.modelId)
     let providerOptions: CallSettings['providerOptions'] = {}
     if (isModelSupportReasoning) {
       providerOptions = {

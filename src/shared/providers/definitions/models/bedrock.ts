@@ -3,6 +3,7 @@ import AbstractAISDKModel, { type CallSettings } from '../../../models/abstract-
 import type { CallChatCompletionOptions } from '../../../models/types'
 import type { ProviderModelInfo } from '../../../types'
 import type { ModelDependencies } from '../../../types/adapters'
+import { normalizeClaudeReasoningOptions, usesClaudeEffortControl } from '../../../utils/reasoning-control'
 
 interface Options {
   accessKey: string
@@ -49,11 +50,23 @@ export default class Bedrock extends AbstractAISDKModel {
     return provider.languageModel(this.options.model.modelId)
   }
 
-  protected getCallSettings(_options: CallChatCompletionOptions): CallSettings {
-    return {
+  protected getCallSettings(options: CallChatCompletionOptions): CallSettings {
+    const settings: CallSettings = {
       temperature: this.options.temperature,
       topP: this.options.topP,
       maxOutputTokens: this.options.maxOutputTokens,
     }
+    const { modelId } = this.options.model
+    if (usesClaudeEffortControl(modelId)) {
+      const claude = normalizeClaudeReasoningOptions(modelId, options.providerOptions?.claude)
+      if (claude?.thinking?.type === 'disabled') {
+        settings.providerOptions = { bedrock: { additionalModelRequestFields: { thinking: { type: 'disabled' } } } }
+      } else if (claude?.effort) {
+        settings.providerOptions = {
+          bedrock: { reasoningConfig: { ...claude.thinking, maxReasoningEffort: claude.effort } },
+        }
+      }
+    }
+    return settings
   }
 }

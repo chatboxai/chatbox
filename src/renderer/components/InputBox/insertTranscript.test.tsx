@@ -22,6 +22,7 @@ vi.mock('@/platform', () => ({
 }))
 vi.mock('@/stores/settingsStore', () => ({
   settingsStore: { getState: () => ({ language: 'zh-Hans', voiceInputCorrection: false }) },
+  useSettingsStore: <T,>(selector: (state: { fontSize: number }) => T) => selector({ fontSize: 14 }),
 }))
 vi.mock('@/stores/toastActions', () => ({ add: vi.fn() }))
 vi.mock('@/adapters', () => ({ createModel: vi.fn() }))

@@ -13,7 +13,8 @@ import {
 
 // 'default' sends no reasoning-related parameters at all (the provider's server-side
 // default applies); 'off' force-sends the provider's explicit disable parameters.
-export type ReasoningControlLevel = 'default' | 'off' | 'low' | 'medium' | 'high'
+type ReasoningEffortLevel = 'low' | 'medium' | 'high'
+export type ReasoningControlLevel = 'default' | 'off' | ReasoningEffortLevel | 'xhigh' | 'max'
 
 /**
  * Session-level storage for reasoning provider options. `providerOptionsByModel`
@@ -96,7 +97,7 @@ export interface ReasoningControlCapabilities {
 
 export interface ReasoningControlOption {
   level: ReasoningControlLevel
-  label: 'default' | 'off' | 'on' | 'low' | 'medium' | 'high'
+  label: ReasoningControlLevel | 'on'
 }
 
 const DEFAULT_CAPABILITIES: ReasoningControlCapabilities = {
@@ -104,7 +105,6 @@ const DEFAULT_CAPABILITIES: ReasoningControlCapabilities = {
   kind: 'toggle',
 }
 
-type ReasoningEffortLevel = Exclude<ReasoningControlLevel, 'default' | 'off'>
 type DeepSeekReasoningEffort = 'low' | 'high' | 'max'
 
 const CLAUDE_BUDGET_BY_LEVEL: Record<ReasoningEffortLevel, number> = {
@@ -154,8 +154,53 @@ const OPENAI_NO_EFFORT_PARAM_MODELS = [/(?:^|\/)o1-(?:preview|mini)(?:[.-]|$)/i]
 // gpt-5.1 and later accept reasoning_effort: 'none'; the original gpt-5 only goes
 // down to 'minimal'. Match any dotted gpt-5.x so future versions default to 'none'.
 const OPENAI_NONE_EFFORT_MODELS = [/(?:^|\/)gpt-5\.[1-9]\d*(?:[.-]|$)/i]
-const CLAUDE_EFFORT_MODELS = [/(?:^|\/)claude-opus-4-5(?:[.-]|$)/i]
-const CLAUDE_ADAPTIVE_EFFORT_MODELS = [/(?:^|\/)claude-opus-4-(?:7|8)(?:[.-]|$)/i, /(?:^|\/)claude-opus-5(?:[.-]|$)/i]
+
+type ClaudeOptions = NonNullable<ProviderOptions['claude']>
+type ClaudeEffort = NonNullable<ClaudeOptions['effort']>
+interface ClaudeEffortProfile {
+  kind: 'anthropic-effort' | 'anthropic-adaptive-effort'
+  levels: readonly ClaudeEffort[]
+  legacyBudget?: boolean
+}
+
+const STANDARD_EFFORT_LEVELS = ['low', 'medium', 'high'] as const
+const standardEffort: ClaudeEffortProfile = { kind: 'anthropic-effort', levels: STANDARD_EFFORT_LEVELS }
+const adaptive46: ClaudeEffortProfile = {
+  kind: 'anthropic-adaptive-effort',
+  levels: [...STANDARD_EFFORT_LEVELS, 'max'],
+  legacyBudget: true,
+}
+const fullEffort: ClaudeEffortProfile = {
+  kind: 'anthropic-adaptive-effort',
+  levels: [...STANDARD_EFFORT_LEVELS, 'xhigh', 'max'],
+}
+
+// https://platform.claude.com/docs/en/build-with-claude/effort
+const CLAUDE_EFFORT_BY_VERSION: Record<string, ClaudeEffortProfile | undefined> = {
+  'opus-4.5': standardEffort,
+  'opus-4.6': adaptive46,
+  'opus-4.7': fullEffort,
+  'opus-4.8': fullEffort,
+  'opus-5': fullEffort,
+  'opus-5.5': fullEffort,
+  'sonnet-4.6': adaptive46,
+  'sonnet-5': fullEffort,
+  'sonnet-5.5': fullEffort,
+  'fable-5': fullEffort,
+  'fable-5.1': fullEffort,
+  'fable-5.2': fullEffort,
+}
+
+function getClaudeEffortProfile(modelId: string): ClaudeEffortProfile | undefined {
+  // Bedrock adds a dotted provider prefix, OpenRouter a path, and Vertex an @date.
+  // Strip a trailing release date before interpreting a numeric suffix as a minor version.
+  const id = modelId.toLowerCase().replace(/[-@]\d{8}(?=[-:]|$)/, '')
+  const match = /(?:^|[/.])claude-(opus|sonnet|fable)-(\d+)(?:[.-](\d+))?(?=[-:@]|$)/.exec(id)
+  if (!match) return undefined
+  const [, family, major, minor] = match
+  return CLAUDE_EFFORT_BY_VERSION[`${family}-${major}${minor ? `.${minor}` : ''}`]
+}
+
 const CLAUDE_BUDGET_MODELS = [
   /(?:^|\/)claude-3-7-sonnet/i,
   /(?:^|\/)claude-sonnet-4/i,
@@ -175,9 +220,7 @@ function matchesAny(modelId: string, patterns: RegExp[]): boolean {
 }
 
 // Models whose thinking cannot be force-disabled do not get an 'off' option; selecting
-// 'off' for them falls back to 'default' (send nothing). Claude effort/adaptive models
-// are only controlled via the effort request param — the AI SDK never emits
-// `thinking: {type: 'disabled'}`, so an explicit off cannot be expressed on the wire.
+// 'off' for them falls back to 'default' (send nothing).
 // Gemini 2.5 Pro enforces a minimum thinking budget, so thinkingBudget: 0 is rejected.
 function supportsExplicitDisable(
   kind: ReasoningControlCapabilities['kind'],
@@ -188,7 +231,7 @@ function supportsExplicitDisable(
     return false
   }
   if (kind === 'anthropic-adaptive-effort' || kind === 'anthropic-effort') {
-    return false
+    return canSendClaudeThinkingDisabled(modelId)
   }
   if (isOpenAIStyleEffectiveProvider(effectiveProvider) && !supportsOpenAIThinkingDisable(modelId)) {
     return false
@@ -220,34 +263,46 @@ function isGptEffortModel(modelId: string): boolean {
  * construction stay in sync.
  */
 export function isClaudeAdaptiveThinkingModel(modelId: string): boolean {
-  return matchesAny(modelId, CLAUDE_ADAPTIVE_EFFORT_MODELS)
+  return getClaudeEffortProfile(modelId)?.kind === 'anthropic-adaptive-effort'
 }
 
 /**
  * Claude models whose thinking is controlled by the effort request param
- * (Opus 4.5 and the adaptive 4.7/4.8/5 generations) rather than a token budget.
+ * instead of a token budget.
  */
 export function usesClaudeEffortControl(modelId: string): boolean {
-  return matchesAny(modelId, [...CLAUDE_EFFORT_MODELS, ...CLAUDE_ADAPTIVE_EFFORT_MODELS])
+  return !!getClaudeEffortProfile(modelId)
+}
+
+function getClaudeBudgetLevel(budget: number): ReasoningEffortLevel {
+  if (budget >= CLAUDE_BUDGET_BY_LEVEL.high) return 'high'
+  if (budget >= CLAUDE_BUDGET_BY_LEVEL.medium) return 'medium'
+  return 'low'
 }
 
 /**
- * Drops Claude reasoning options written for a different model generation so they are
- * never sent on the wire: effort/adaptive models only accept the effort param, while
- * budget-style models only accept the thinking config. Without this, options persisted
- * on a session leak through model switches (e.g. a Sonnet thinking budget sent to an
- * adaptive Opus model) and contradict the 'default' (send nothing) level readback.
+ * Resolves saved options to the thinking mode and effort accepted by this model.
+ * Claude 4.6 sessions may still have a budget from the previous controls.
  */
 export function normalizeClaudeReasoningOptions(
   modelId: string,
   claude: ProviderOptions['claude']
-): ProviderOptions['claude'] {
+): { effort?: ClaudeEffort; thinking?: ClaudeOptions['thinking'] | { type: 'adaptive' } } | undefined {
   if (!claude) return undefined
-  if (usesClaudeEffortControl(modelId)) {
-    if (!claude.effort) return undefined
-    // 'xhigh'/'max' are DeepSeek-Anthropic-only values; clamp to the strongest
-    // level Claude effort models accept.
-    return { effort: claude.effort === 'xhigh' || claude.effort === 'max' ? 'high' : claude.effort }
+  const profile = getClaudeEffortProfile(modelId)
+  if (profile) {
+    let effort = claude.effort
+    if (!effort && profile.legacyBudget) {
+      if (claude.thinking?.type === 'disabled') return { thinking: { type: 'disabled' } }
+      if (claude.thinking?.type === 'enabled' && claude.thinking.budgetTokens != null) {
+        effort = getClaudeBudgetLevel(claude.thinking.budgetTokens)
+      }
+    }
+    if (!effort) return undefined
+    if (!profile.levels.includes(effort)) effort = 'high'
+    // Replace any stale thinking mode when effort is chosen. Top levels can reject
+    // disabled (Opus 5) or between_tools (Sonnet 5.5) before reaching the model.
+    return profile.kind === 'anthropic-adaptive-effort' ? { effort, thinking: { type: 'adaptive' } } : { effort }
   }
   // Budget-style models reject enabled thinking without budget_tokens (a shape only
   // the DeepSeek-Anthropic writer produces); treat it as 'default' instead.
@@ -334,6 +389,9 @@ function getEffectiveProvider(
   provider: ModelProvider | undefined,
   model?: ProviderModelInfo | null
 ): ModelProvider | undefined {
+  if (usesBedrockConverseProtocol(provider) && model && usesClaudeEffortControl(model.modelId)) {
+    return ModelProviderEnum.Claude
+  }
   if (!model?.apiStyle || !usesModelApiStyleForReasoning(provider)) {
     return provider
   }
@@ -497,12 +555,11 @@ function resolveReasoningReplayRoute(
   return { preserveReasoning: false, signedReasoningOnly: false, replayNamespaces: [] }
 }
 
-/**
- * Budget-style Claude can send `thinking: { type: 'disabled' }`. Effort /
- * adaptive models cannot express an explicit off on the wire.
- */
+/** Whether the control can send an explicit off, with no effort in the same request. */
 export function canSendClaudeThinkingDisabled(modelId: string | undefined): boolean {
-  return !!modelId && !usesClaudeEffortControl(modelId)
+  if (!modelId) return false
+  const profile = getClaudeEffortProfile(modelId)
+  return !profile || !!profile.legacyBudget
 }
 
 /**
@@ -521,13 +578,8 @@ export function canSendClaudeThinkingDisabled(modelId: string | undefined): bool
  * The caller must then also drop reasoning replay so the degraded request
  * carries no thinking blocks at all.
  *
- * Effort/adaptive Claude models are exempt by rule, not as a fallback for
- * their missing `thinking: {type: 'disabled'}` wire shape: the turn-start
- * requirement exists only in manual mode ("Adaptive mode relaxes this: no
- * assistant turn needs to start with one"), and these models never receive
- * manual thinking config anyway (normalizeClaudeReasoningOptions keeps only
- * the effort param). An unsigned resume is already a valid request for them —
- * there is nothing to degrade.
+ * The turn-start requirement applies only to manual thinking. Effort controls
+ * use adaptive thinking or the model default, including for migrated 4.6 budgets.
  *
  * Anchored on the last prompt message: only a request that ends with an
  * assistant tool exchange (a resumed continuation) is constrained. A fresh
@@ -547,7 +599,7 @@ export function shouldDisableClaudeThinkingForUnsignedResume(
   anthropicSignedReplay: boolean,
   modelId: string
 ): boolean {
-  if (!anthropicSignedReplay || !canSendClaudeThinkingDisabled(modelId)) return false
+  if (!anthropicSignedReplay || !modelId || usesClaudeEffortControl(modelId)) return false
   if (lastPromptMessage?.role !== 'assistant') return false
   const parts = lastPromptMessage.contentParts ?? []
   // Only completed tool calls reach the wire; without one the request does not
@@ -613,14 +665,10 @@ export function getReasoningControlCapabilities(
   if (isChatboxDeepSeek) {
     return { supported: true, kind: isDeepSeekReasoningEffortModel(modelId) ? 'deepseek-effort' : 'toggle' }
   }
-  if (effectiveProvider === ModelProviderEnum.Claude && matchesAny(modelId, CLAUDE_ADAPTIVE_EFFORT_MODELS)) {
-    return { supported: true, kind: 'anthropic-adaptive-effort' }
-  }
-  if (effectiveProvider === ModelProviderEnum.Claude && matchesAny(modelId, CLAUDE_EFFORT_MODELS)) {
-    return { supported: true, kind: 'anthropic-effort' }
-  }
-  if (effectiveProvider === ModelProviderEnum.Claude && matchesAny(modelId, CLAUDE_BUDGET_MODELS)) {
-    return { supported: true, kind: 'budget' }
+  if (effectiveProvider === ModelProviderEnum.Claude) {
+    const profile = getClaudeEffortProfile(modelId)
+    if (profile) return { supported: true, kind: profile.kind }
+    if (matchesAny(modelId, CLAUDE_BUDGET_MODELS)) return { supported: true, kind: 'budget' }
   }
   if (effectiveProvider === ModelProviderEnum.Gemini) {
     const mode = getGoogleThinkingMode(modelId)
@@ -662,7 +710,7 @@ function getApiStyleDisabledReason(
   }
 
   const modelId = model.modelId
-  if (matchesAny(modelId, [...CLAUDE_ADAPTIVE_EFFORT_MODELS, ...CLAUDE_EFFORT_MODELS, ...CLAUDE_BUDGET_MODELS])) {
+  if (usesClaudeEffortControl(modelId) || matchesAny(modelId, CLAUDE_BUDGET_MODELS)) {
     if (effectiveProvider !== ModelProviderEnum.Claude) {
       return 'requires-anthropic-api-style'
     }
@@ -756,15 +804,13 @@ function deriveReasoningControlLevel(
   }
   if (effectiveProvider === ModelProviderEnum.Claude) {
     if (capabilities.kind === 'anthropic-adaptive-effort' || capabilities.kind === 'anthropic-effort') {
-      return normalizeEffortToLevel(providerOptions?.claude?.effort)
+      const normalized = normalizeClaudeReasoningOptions(model?.modelId || '', providerOptions?.claude)
+      return normalized?.thinking?.type === 'disabled' ? 'off' : (normalized?.effort ?? 'default')
     }
     const thinking = providerOptions?.claude?.thinking
     if (!thinking) return 'default'
     if (thinking.type !== 'enabled') return 'off'
-    const budget = thinking.budgetTokens ?? 0
-    if (budget >= CLAUDE_BUDGET_BY_LEVEL.high) return 'high'
-    if (budget >= CLAUDE_BUDGET_BY_LEVEL.medium) return 'medium'
-    return 'low'
+    return getClaudeBudgetLevel(thinking.budgetTokens ?? 0)
   }
   if (isOpenAIStyleEffectiveProvider(effectiveProvider)) {
     const effort = providerOptions?.openai?.reasoningEffort
@@ -829,13 +875,12 @@ export function getReasoningControlOptions(
     return [{ level: 'default', label: 'default' }, ...offOption, { level: 'high', label: 'on' }]
   }
 
-  return [
-    { level: 'default', label: 'default' },
-    ...offOption,
-    { level: 'low', label: 'low' },
-    { level: 'medium', label: 'medium' },
-    { level: 'high', label: 'high' },
-  ]
+  const profile =
+    capabilities.kind === 'anthropic-adaptive-effort' || capabilities.kind === 'anthropic-effort'
+      ? getClaudeEffortProfile(model?.modelId || '')
+      : undefined
+  const levels = profile?.levels ?? STANDARD_EFFORT_LEVELS
+  return [{ level: 'default', label: 'default' }, ...offOption, ...levels.map((level) => ({ level, label: level }))]
 }
 
 export function getReasoningProviderOptions(
@@ -846,6 +891,15 @@ export function getReasoningProviderOptions(
 ): ProviderOptions | undefined {
   const capabilities = getReasoningControlCapabilities(provider, model)
   if (!capabilities.supported) return previous
+  if (level === 'xhigh' || level === 'max') {
+    if (
+      capabilities.kind !== 'anthropic-adaptive-effort' ||
+      !getClaudeEffortProfile(model?.modelId || '')?.levels.includes(level)
+    ) {
+      return previous
+    }
+    return { ...previous, claude: { effort: level } }
+  }
 
   const effectiveProvider = getEffectiveProvider(provider, model)
 
@@ -1030,9 +1084,8 @@ function isOpenRouterReasoningModel(model: ProviderModelInfo | null | undefined)
   if (!model?.modelId) return false
   if (isDeepSeekReasoningModel(model.modelId)) return true
   if (isGptEffortModel(model.modelId)) return true
+  if (usesClaudeEffortControl(model.modelId)) return true
   return matchesAny(model.modelId, [
-    ...CLAUDE_ADAPTIVE_EFFORT_MODELS,
-    ...CLAUDE_EFFORT_MODELS,
     ...CLAUDE_BUDGET_MODELS,
     ...QWEN_THINKING_MODELS,
     ...GROK_REASONING_EFFORT_MODELS,

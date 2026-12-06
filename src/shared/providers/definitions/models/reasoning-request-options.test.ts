@@ -3,11 +3,17 @@ import type { CallChatCompletionOptions } from '@shared/models/types'
 import { convertToModelMessages } from '@shared/services/model-message-converter'
 import { type Message, ModelProviderEnum, type ProviderModelInfo } from '@shared/types'
 import type { ModelDependencies } from '@shared/types/adapters'
-import { resolveReasoningReplayPolicy } from '@shared/utils/reasoning-control'
+import {
+  getReasoningControlLevel,
+  getReasoningControlOptions,
+  getReasoningProviderOptions,
+  resolveReasoningReplayPolicy,
+} from '@shared/utils/reasoning-control'
 import type { SentryScope } from '@shared/utils/sentry_adapter'
 import { generateText } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 import '../ollama'
+import Bedrock from './bedrock'
 import Claude from './claude'
 import CustomOpenAI from './custom-openai'
 import DeepSeek from './deepseek'
@@ -35,6 +41,15 @@ class TestClaude extends Claude {
 
   public exposeChatModel() {
     return this.getChatModel()
+  }
+}
+
+class TestBedrock extends Bedrock {
+  public generateWith(options: CallChatCompletionOptions) {
+    return this.getChatModel().doGenerate({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Hi' }] }],
+      ...this.getCallSettings(options),
+    })
   }
 }
 
@@ -280,44 +295,65 @@ describe('reasoning request options', () => {
     }
   })
 
-  it('converts Claude Opus 4.8 effort requests to adaptive summarized thinking before fetch', async () => {
-    let requestBody: unknown
-    const baseFetch: typeof globalThis.fetch = (_input, init) => {
-      requestBody = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
-      return Promise.resolve(new Response('{}'))
-    }
-    const claude = new Claude(
-      {
-        claudeApiKey: 'test-key',
-        claudeApiHost: 'https://api.anthropic.com/v1',
-        model: reasoningModel('claude-opus-4-8'),
-        customFetch: baseFetch,
-      },
-      createDependencies()
-    )
-
-    const wrappedFetch = (claude as unknown as ClaudeFetchHarness).createFetch()
-    await wrappedFetch?.('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      body: JSON.stringify({
-        output_config: {
-          effort: 'high',
+  it.each([
+    ['claude-opus-4-8', 'high', undefined],
+    ['claude-opus-5', 'xhigh', 'disabled'],
+    ['claude-opus-5', 'max', 'disabled'],
+    ['claude-sonnet-5-5', 'xhigh', 'between_tools'],
+    ['claude-sonnet-5-5', 'max', 'between_tools'],
+  ] as const)(
+    'sends adaptive thinking for %s at %s when the request starts with %s',
+    async (modelId, effort, thinkingType) => {
+      let requestBody: unknown
+      const baseFetch: typeof globalThis.fetch = (_input, init) => {
+        requestBody = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
+        return Promise.resolve(new Response('{}'))
+      }
+      const claude = new Claude(
+        {
+          claudeApiKey: 'test-key',
+          claudeApiHost: 'https://api.anthropic.com/v1',
+          model: reasoningModel(modelId),
+          customFetch: baseFetch,
         },
-      }),
-    })
+        createDependencies()
+      )
 
-    expect(requestBody).toEqual({
-      output_config: {
-        effort: 'high',
-      },
-      thinking: {
-        type: 'adaptive',
-        display: 'summarized',
-      },
-    })
-  })
+      const wrappedFetch = (claude as unknown as ClaudeFetchHarness).createFetch()
+      await wrappedFetch?.('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        body: JSON.stringify({
+          thinking: thinkingType ? { type: thinkingType } : undefined,
+          output_config: {
+            effort,
+          },
+        }),
+      })
 
-  it('omits deprecated sampling parameters from Claude Opus 5 requests', async () => {
+      expect(requestBody).toEqual({
+        output_config: {
+          effort,
+        },
+        thinking: {
+          type: 'adaptive',
+          display: 'summarized',
+        },
+      })
+    }
+  )
+
+  it.each([
+    'claude-fable-5',
+    'claude-fable-5-1@20260901',
+    'claude-fable-5-2',
+    'claude-opus-4-7',
+    'anthropic/claude-opus-4.8',
+    'claude-opus-5-20260601',
+    'us.anthropic.claude-opus-5-5-v1:0',
+    'claude-sonnet-5',
+    'claude-sonnet-5-5',
+  ])('sends the selected adaptive effort and omits deprecated sampling parameters for %s', async (modelId) => {
+    const levels = ['low', 'medium', 'high', 'xhigh', 'max'] as const
     let requestBody: Record<string, unknown> | undefined
     const baseFetch: typeof globalThis.fetch = (_input, init) => {
       requestBody = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
@@ -326,7 +362,7 @@ describe('reasoning request options', () => {
           JSON.stringify({
             type: 'message',
             id: 'msg_test',
-            model: 'claude-opus-5',
+            model: modelId,
             content: [{ type: 'text', text: 'ok' }],
             stop_reason: 'end_turn',
             stop_sequence: null,
@@ -336,11 +372,13 @@ describe('reasoning request options', () => {
         )
       )
     }
+    const model = { modelId }
+    const provider = ModelProviderEnum.Claude
     const claude = new TestClaude(
       {
         claudeApiKey: 'test-key',
         claudeApiHost: 'https://api.anthropic.com/v1',
-        model: reasoningModel('claude-opus-5'),
+        model,
         temperature: 0.7,
         topP: 0.9,
         maxOutputTokens: 128,
@@ -348,23 +386,64 @@ describe('reasoning request options', () => {
       },
       createDependencies()
     )
-    const callSettings = claude.exposeCallSettings({})
-    const request = {
-      prompt: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'Hello' }] }],
-      temperature: callSettings.temperature,
-      topP: 0.9,
-      topK: 5,
-      maxOutputTokens: callSettings.maxOutputTokens,
-      providerOptions: callSettings.providerOptions,
-    } satisfies LanguageModelV4CallOptions
 
-    expect(callSettings.temperature).toBe(0.7)
-    await claude.exposeChatModel().doGenerate(request)
+    expect(getReasoningControlOptions(provider, model).map(({ level }) => level)).toEqual(['default', ...levels])
+    for (const level of levels) {
+      const providerOptions = getReasoningProviderOptions(provider, model, level, {
+        claude: { thinking: { type: 'disabled' } },
+      })
+      expect(getReasoningControlLevel(provider, model, providerOptions)).toBe(level)
+      const callSettings = claude.exposeCallSettings({ providerOptions })
+      const request = {
+        prompt: [{ role: 'user' as const, content: [{ type: 'text' as const, text: 'Hello' }] }],
+        temperature: callSettings.temperature,
+        topP: 0.9,
+        topK: 5,
+        maxOutputTokens: callSettings.maxOutputTokens,
+        providerOptions: callSettings.providerOptions,
+      } satisfies LanguageModelV4CallOptions
 
-    expect(requestBody).toMatchObject({ model: 'claude-opus-5', max_tokens: 128 })
-    expect(requestBody).not.toHaveProperty('temperature')
-    expect(requestBody).not.toHaveProperty('top_p')
-    expect(requestBody).not.toHaveProperty('top_k')
+      expect(callSettings.temperature).toBe(0.7)
+      await claude.exposeChatModel().doGenerate(request)
+
+      expect(requestBody).toMatchObject({
+        model: modelId,
+        max_tokens: 128,
+        output_config: { effort: level },
+        thinking: { type: 'adaptive', display: 'summarized' },
+      })
+      expect(requestBody).not.toHaveProperty('temperature')
+      expect(requestBody).not.toHaveProperty('top_p')
+      expect(requestBody).not.toHaveProperty('top_k')
+    }
+  })
+
+  it('sends the selected Claude effort through Bedrock Converse', async () => {
+    const model = { modelId: 'us.anthropic.claude-opus-5' }
+    const bedrock = new TestBedrock(
+      { model, accessKey: 'test', secretKey: 'test', region: 'us-east-1' },
+      createDependencies()
+    )
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
+      Response.json({
+        output: { message: { role: 'assistant', content: [{ text: 'ok' }] } },
+        stopReason: 'end_turn',
+        usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+      })
+    )
+    vi.stubGlobal('fetch', fetch)
+    try {
+      const providerOptions = getReasoningProviderOptions(ModelProviderEnum.Bedrock, model, 'max')
+      expect(getReasoningControlLevel(ModelProviderEnum.Bedrock, model, providerOptions)).toBe('max')
+      await bedrock.generateWith({ providerOptions })
+      const [, init] = fetch.mock.calls[0]
+      expect(JSON.parse(String(init?.body)).additionalModelRequestFields).toMatchObject({
+        output_config: { effort: 'max' },
+        thinking: { type: 'adaptive' },
+      })
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it.each(['deepseek-v4-pro', 'deepseek-flash'])(

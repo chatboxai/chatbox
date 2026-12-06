@@ -202,27 +202,14 @@ describe('reasoning-control', () => {
       { level: 'medium', label: 'medium' },
       { level: 'high', label: 'high' },
     ])
-    // Claude effort/adaptive models are controlled via the effort param only; an explicit
-    // thinking disable never reaches the wire, so no off option is offered.
+    // Opus 4.5 exposes three effort levels.
     expect(getReasoningControlOptions(ModelProviderEnum.Claude, model('claude-opus-4-5'))).toEqual([
       { level: 'default', label: 'default' },
       { level: 'low', label: 'low' },
       { level: 'medium', label: 'medium' },
       { level: 'high', label: 'high' },
     ])
-    expect(getReasoningControlOptions(ModelProviderEnum.Claude, model('claude-opus-4-8'))).toEqual([
-      { level: 'default', label: 'default' },
-      { level: 'low', label: 'low' },
-      { level: 'medium', label: 'medium' },
-      { level: 'high', label: 'high' },
-    ])
-    expect(getReasoningControlOptions(ModelProviderEnum.Claude, model('claude-opus-5'))).toEqual([
-      { level: 'default', label: 'default' },
-      { level: 'low', label: 'low' },
-      { level: 'medium', label: 'medium' },
-      { level: 'high', label: 'high' },
-    ])
-    // Budget-style Claude and Gemini Flash keep their explicit off.
+    // Claude 4.6 and Gemini Flash keep their explicit off.
     expect(getReasoningControlOptions(ModelProviderEnum.Claude, model('claude-sonnet-4-6'))[1]).toEqual({
       level: 'off',
       label: 'off',
@@ -283,22 +270,25 @@ describe('reasoning-control', () => {
       normalizeClaudeReasoningOptions('claude-opus-4-8', { thinking: { type: 'enabled', budgetTokens: 8192 } })
     ).toBeUndefined()
     expect(normalizeClaudeReasoningOptions('claude-opus-4-5', { effort: 'high' })).toEqual({ effort: 'high' })
-    expect(normalizeClaudeReasoningOptions('claude-opus-5', { effort: 'high' })).toEqual({ effort: 'high' })
+    expect(normalizeClaudeReasoningOptions('claude-opus-5', { effort: 'high' })).toEqual({
+      effort: 'high',
+      thinking: { type: 'adaptive' },
+    })
     expect(
       normalizeClaudeReasoningOptions('claude-opus-4-7', {
         effort: 'low',
         thinking: { type: 'enabled', budgetTokens: 1024 },
       })
-    ).toEqual({ effort: 'low' })
-    expect(normalizeClaudeReasoningOptions('claude-sonnet-4-6', { effort: 'high' })).toBeUndefined()
+    ).toEqual({ effort: 'low', thinking: { type: 'adaptive' } })
+    expect(normalizeClaudeReasoningOptions('claude-sonnet-4-5', { effort: 'high' })).toBeUndefined()
     expect(
       normalizeClaudeReasoningOptions('claude-sonnet-4-6', { thinking: { type: 'disabled', budgetTokens: 0 } })
-    ).toEqual({ thinking: { type: 'disabled', budgetTokens: 0 } })
+    ).toEqual({ thinking: { type: 'disabled' } })
     expect(normalizeClaudeReasoningOptions('claude-sonnet-4-6', undefined)).toBeUndefined()
     expect(usesClaudeEffortControl('claude-opus-4-5')).toBe(true)
     expect(usesClaudeEffortControl('claude-opus-4-8')).toBe(true)
     expect(usesClaudeEffortControl('claude-opus-5')).toBe(true)
-    expect(usesClaudeEffortControl('claude-sonnet-4-6')).toBe(false)
+    expect(usesClaudeEffortControl('claude-sonnet-4-6')).toBe(true)
   })
 
   it('offers effort controls for OpenAI o-series models without an off option', () => {
@@ -784,7 +774,7 @@ describe('reasoning-control', () => {
   })
 
   it('reads the selected level only from the current model api style', () => {
-    const claudeBudgetModel = model('claude-sonnet-4-6')
+    const claudeBudgetModel = model('claude-sonnet-4-5')
     const claudeAdaptiveModel = model('claude-opus-4-8')
     const gptModel = model('gpt-5.5')
 
@@ -867,7 +857,48 @@ describe('reasoning-control', () => {
     expect(isClaudeAdaptiveThinkingModel('claude-opus-50')).toBe(false)
     expect(usesClaudeEffortControl('claude-opus-4-5-20251101')).toBe(true)
     expect(usesClaudeEffortControl('claude-opus-4-50')).toBe(false)
+    expect(usesClaudeEffortControl('claude-fable-5-20')).toBe(false)
+    expect(usesClaudeEffortControl('notclaude-opus-5')).toBe(false)
   })
+
+  it.each(['claude-opus-4-6', 'anthropic/claude-sonnet-4.6'])(
+    'supports max and preserves older 4.6 settings on %s',
+    (id) => {
+      const provider = ModelProviderEnum.Claude
+      expect(getReasoningControlOptions(provider, model(id)).map(({ level }) => level)).toEqual([
+        'default',
+        'off',
+        'low',
+        'medium',
+        'high',
+        'max',
+      ])
+      expect(normalizeClaudeReasoningOptions(id, { effort: 'max' })).toEqual({
+        effort: 'max',
+        thinking: { type: 'adaptive' },
+      })
+      expect(normalizeClaudeReasoningOptions(id, { effort: 'xhigh' })?.effort).toBe('high')
+      expect(normalizeClaudeReasoningOptions(id, { thinking: { type: 'enabled', budgetTokens: 5120 } })).toEqual({
+        effort: 'medium',
+        thinking: { type: 'adaptive' },
+      })
+      const previous = getReasoningProviderOptions(provider, model(id), 'off')
+      expect(getReasoningProviderOptions(provider, model(id), 'xhigh', previous)).toBe(previous)
+      expect(getReasoningProviderOptions(provider, model(id), 'max', previous)).toEqual({ claude: { effort: 'max' } })
+    }
+  )
+
+  it.each(['anthropic/claude-fable-5.1', 'anthropic/claude-fable-5.2', 'anthropic/claude-sonnet-5.5'])(
+    'uses OpenRouter reasoning options for %s without catalog metadata',
+    (id) => {
+      const provider = ModelProviderEnum.OpenRouter
+      expect(getReasoningControlCapabilities(provider, model(id)).kind).toBe('openrouter-reasoning')
+      expect(getReasoningProviderOptions(provider, model(id), 'high')).toEqual({
+        openrouter: { reasoning: { effort: 'high', exclude: false } },
+      })
+      expect(getReasoningControlOptions(provider, model(id)).map(({ level }) => level)).not.toContain('max')
+    }
+  )
 
   it('treats OpenCode Go as a mixed-style gateway for reasoning controls', () => {
     const deepseek = model('deepseek-v4-pro', 'openai')
@@ -1054,9 +1085,12 @@ describe('reasoning-control', () => {
       ).toEqual({ thinking: { type: 'enabled', budgetTokens: 1024 } })
     })
 
-    it('clamps DeepSeek-only Claude effort values on effort-style models', () => {
+    it('clamps extended effort values for Claude models that lack extended controls', () => {
       expect(normalizeClaudeReasoningOptions('claude-opus-4-5', { effort: 'max' })).toEqual({ effort: 'high' })
-      expect(normalizeClaudeReasoningOptions('claude-opus-4-8', { effort: 'xhigh' })).toEqual({ effort: 'high' })
+      const previous = { claude: { effort: 'low' } } as const
+      expect(getReasoningProviderOptions(ModelProviderEnum.Claude, model('claude-opus-4-5'), 'max', previous)).toBe(
+        previous
+      )
     })
 
     it('rejects the DeepSeek-only max effort for OpenAI models', () => {
@@ -1264,7 +1298,7 @@ describe('reasoning-control', () => {
       // Adaptive thinking drops the "turn must open with a thinking block"
       // requirement, and effort models never receive manual thinking config,
       // so an unsigned resume is already a valid request for them.
-      for (const modelId of ['claude-opus-4-5', 'claude-opus-4-7', 'claude-opus-5']) {
+      for (const modelId of ['claude-opus-4-5', 'claude-sonnet-4-6', 'claude-opus-4-7', 'claude-opus-5']) {
         expect(
           shouldDisableClaudeThinkingForUnsignedResume(
             { role: 'assistant', contentParts: [unsigned, tool('t1')] },

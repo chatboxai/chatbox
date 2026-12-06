@@ -68,6 +68,30 @@ describe('ReasoningControlButton', () => {
     expect(screen.queryByTestId(TestId.reasoning.level('off'))).toBeNull()
   })
 
+  test.each([
+    ['xhigh', 'Extra High', 4],
+    ['max', 'Maximum', 5],
+  ] as const)('shows and selects %s effort for Claude Fable 5.2', async (level, label, dots) => {
+    const onChange = vi.fn()
+    render(
+      <MantineProvider>
+        <ReasoningControlButton
+          provider={ModelProviderEnum.Claude}
+          model={{ modelId: 'claude-fable-5-2' }}
+          iconSize={22}
+          onChange={onChange}
+        />
+      </MantineProvider>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Thinking: Default' }))
+    const item = await screen.findByTestId(TestId.reasoning.level(level))
+    expect(item.textContent).toContain(label)
+    expect(item.querySelectorAll('[data-reasoning-dot="active"]')).toHaveLength(dots)
+    fireEvent.click(item)
+    expect(onChange).toHaveBeenCalledWith(level)
+  })
+
   test('shows a state icon instead of the level text', () => {
     const view = renderButton()
 

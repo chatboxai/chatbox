@@ -7,7 +7,11 @@ import type { CallChatCompletionOptions } from '../../../models/types'
 import type { ProviderModelInfo } from '../../../types'
 import type { ModelDependencies } from '../../../types/adapters'
 import { normalizeClaudeHost } from '../../../utils/llm_utils'
-import { isClaudeAdaptiveThinkingModel, normalizeClaudeReasoningOptions } from '../../../utils/reasoning-control'
+import {
+  isClaudeAdaptiveThinkingModel,
+  normalizeClaudeReasoningOptions,
+  usesClaudeEffortControl,
+} from '../../../utils/reasoning-control'
 
 interface Options {
   claudeApiKey: string
@@ -100,7 +104,7 @@ export default class Claude extends AbstractAISDKModel {
   }
 
   protected getCallSettings(options: CallChatCompletionOptions): CallSettings {
-    const isModelSupportReasoning = this.isSupportReasoning()
+    const isModelSupportReasoning = this.isSupportReasoning() || usesClaudeEffortControl(this.options.model.modelId)
     let providerOptions: CallSettings['providerOptions'] = {}
     if (isModelSupportReasoning) {
       providerOptions = {

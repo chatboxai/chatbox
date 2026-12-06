@@ -29,6 +29,8 @@ const LEVEL_COLORS: Record<ReasoningControlLevel, string> = {
   low: 'var(--chatbox-tint-secondary)',
   medium: 'var(--chatbox-tint-brand)',
   high: 'var(--chatbox-tint-brand)',
+  xhigh: 'var(--chatbox-tint-brand)',
+  max: 'var(--chatbox-tint-brand)',
 }
 
 export default function ReasoningControlButton({
@@ -117,12 +119,12 @@ export default function ReasoningControlButton({
   )
 }
 
-type ReasoningEffortLevel = Exclude<ReasoningControlLevel, 'default' | 'off'>
-
-const REASONING_LEVEL_DOT_COUNTS: Record<ReasoningEffortLevel, number> = {
+const REASONING_LEVEL_DOT_COUNTS: Record<Exclude<ReasoningControlLevel, 'default' | 'off'>, number> = {
   low: 1,
   medium: 2,
   high: 3,
+  xhigh: 4,
+  max: 5,
 }
 
 function CompactReasoningLevelIcon({ level, size }: { level: ReasoningControlLevel; size: number }) {
@@ -148,7 +150,7 @@ function ReasoningLevelStatusIcon({
   className?: string
 }) {
   if (level === 'default' || level === 'off') {
-    const StatusIcon = level === 'default' ? IconSparkles : IconCircleOff
+    const StatusIcon = level === 'off' ? IconCircleOff : IconSparkles
     return (
       <StatusIcon
         aria-hidden
@@ -166,15 +168,15 @@ function ReasoningLevelStatusIcon({
   return (
     <span
       aria-hidden
-      className={`inline-flex items-center justify-center gap-px rounded-full ${className}`}
-      style={{ width: size, height: size }}
+      className={`inline-grid place-content-center gap-px rounded-full ${className}`}
+      style={{ width: size, height: size, gridTemplateColumns: `repeat(3, ${dotSize}px)` }}
       data-reasoning-status={level}
     >
-      {[0, 1, 2].map((index) => {
-        const active = index < activeDotCount
+      {[1, 2, 3, 4, 5].slice(0, Math.max(3, activeDotCount)).map((dot) => {
+        const active = dot <= activeDotCount
         return (
           <span
-            key={index}
+            key={dot}
             className="rounded-full bg-current"
             style={{ width: dotSize, height: dotSize, opacity: active ? 1 : 0.25 }}
             data-reasoning-dot={active ? 'active' : 'inactive'}
@@ -224,5 +226,9 @@ function getLevelLabel(level: ReasoningControlLevel, t: (key: string) => string)
       return t('Medium')
     case 'high':
       return t('High')
+    case 'xhigh':
+      return t('Extra High')
+    case 'max':
+      return t('Maximum')
   }
 }

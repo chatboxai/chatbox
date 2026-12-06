@@ -1960,6 +1960,7 @@
   "Spam or advertising": "スパムまたは広告",
   "Specific model settings": "特定のモデル設定",
   "Speech recognition": "音声認識",
+  "Speech recognition did not return a final transcript.": "音声認識から最終的な文字起こしが返されませんでした。",
   "Speech recognition for {{language}} needs a one-time download managed by the system.": "{{language}} の音声認識には、システムが管理する 1 回限りのダウンロードが必要です。",
   "Speech recognition is ready. Click the microphone to start.": "音声認識の準備ができました。マイクをクリックして開始します。",
   "Speech recognition is ready. Tap the microphone to start.": "音声認識の準備ができました。マイクをタップして開始してください。",

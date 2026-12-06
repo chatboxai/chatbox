@@ -1960,6 +1960,7 @@
   "Spam or advertising": "Spam eller reklame",
   "Specific model settings": "Spesifikke modellinnstillinger",
   "Speech recognition": "Talegjenkjenning",
+  "Speech recognition did not return a final transcript.": "Talegjenkjenningen returnerte ikke en endelig transkripsjon.",
   "Speech recognition for {{language}} needs a one-time download managed by the system.": "Talegjenkjenning for {{language}} krever en engangsnedlasting som administreres av systemet.",
   "Speech recognition is ready. Click the microphone to start.": "Talegjenkjenning er klar. Klikk på mikrofonen for å starte.",
   "Speech recognition is ready. Tap the microphone to start.": "Talegjenkjenning er klar. Trykk på mikrofonen for å starte.",

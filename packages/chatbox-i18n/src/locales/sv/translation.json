@@ -1960,6 +1960,7 @@
   "Spam or advertising": "Skräppost eller reklam",
   "Specific model settings": "Specifika modellinställningar",
   "Speech recognition": "Taligenkänning",
+  "Speech recognition did not return a final transcript.": "Taligenkänningen returnerade ingen slutgiltig transkription.",
   "Speech recognition for {{language}} needs a one-time download managed by the system.": "Taligenkänning för {{language}} kräver en engångsnedladdning som hanteras av systemet.",
   "Speech recognition is ready. Click the microphone to start.": "Taligenkänningen är redo. Klicka på mikrofonen för att börja.",
   "Speech recognition is ready. Tap the microphone to start.": "Taligenkänningen är klar. Tryck på mikrofonen för att börja.",

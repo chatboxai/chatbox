@@ -51,7 +51,7 @@ export function createMobileSystemSpeech(): LiveSystemSpeech {
   const serviceLocale = (locale: string) => serviceLocales.get(locale) ?? locale
   return {
     kind: 'live',
-    requiresFinalResult: platform === 'ios',
+    keepsUnconfirmedTranscriptInDraft: platform === 'ios',
 
     async getStatus(locale) {
       const report = await plugin.getSupportedLocales()

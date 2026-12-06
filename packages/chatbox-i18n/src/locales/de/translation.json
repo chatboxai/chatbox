@@ -1960,6 +1960,7 @@
   "Spam or advertising": "Spam oder Werbung",
   "Specific model settings": "Spezifische Modelleinstellungen",
   "Speech recognition": "Spracherkennung",
+  "Speech recognition did not return a final transcript.": "Die Spracherkennung hat kein endgültiges Transkript geliefert.",
   "Speech recognition for {{language}} needs a one-time download managed by the system.": "Die Spracherkennung für {{language}} erfordert einen einmaligen, vom System verwalteten Download.",
   "Speech recognition is ready. Click the microphone to start.": "Die Spracherkennung ist bereit. Klicke auf das Mikrofon, um zu starten.",
   "Speech recognition is ready. Tap the microphone to start.": "Die Spracherkennung ist bereit. Tippe auf das Mikrofon, um zu beginnen.",

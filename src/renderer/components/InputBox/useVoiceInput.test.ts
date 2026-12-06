@@ -34,7 +34,7 @@ const mocks = vi.hoisted(() => {
     startRecording: vi.fn(),
     systemSpeech: {
       kind: 'live' as 'live' | 'file',
-      requiresFinalResult: false,
+      keepsUnconfirmedTranscriptInDraft: false,
       // Used while `kind` is 'file'.
       transcribe: vi.fn(async (_wav: Uint8Array, _options: { locale?: string; signal?: AbortSignal }) => ''),
       getStatus: vi.fn(async () => mocks.status),
@@ -109,7 +109,7 @@ beforeEach(async () => {
   mocks.status = { engine: 'sf-speech-recognizer', available: true, localeSupported: true, assetsInstalled: true }
   mocks.systemSpeech.prepare = undefined
   mocks.systemSpeech.kind = 'live'
-  mocks.systemSpeech.requiresFinalResult = false
+  mocks.systemSpeech.keepsUnconfirmedTranscriptInDraft = false
   mocks.settings.voiceInputModel = undefined
   mocks.settings.voiceInputLanguage = undefined
   mocks.settings.voiceInputCorrection = false
@@ -661,7 +661,7 @@ describe('unmounting during a dictation', () => {
 describe('transcript correction', () => {
   describe.each(['stop', 'stopAndSend'] as const)('iOS recognition with %s', (action) => {
     beforeEach(async () => {
-      mocks.systemSpeech.requiresFinalResult = true
+      mocks.systemSpeech.keepsUnconfirmedTranscriptInDraft = true
       mocks.settings.voiceInputCorrection = true
       await act(async () => root?.render(createElement(Harness)))
     })
@@ -697,6 +697,15 @@ describe('transcript correction', () => {
       expect(mocks.chat).not.toHaveBeenCalled()
       expect(onTranscript).toHaveBeenCalledExactlyOnceWith('你好', false, undefined)
       expect(voice.error).toMatchObject({ kept: true })
+    })
+    it('reports missing speech when the final text is late and nothing was recognized', async () => {
+      await startListening()
+      await act(async () => voice[action]())
+      await flush(50)
+      expect(mocks.session.cancel).toHaveBeenCalled()
+      expect(mocks.toast).toHaveBeenCalledWith('No speech was recognized.')
+      expect(voice.error).toBeUndefined()
+      expect(voice.phase).toBe('idle')
     })
   })
 

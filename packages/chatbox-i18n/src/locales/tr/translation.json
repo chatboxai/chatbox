@@ -1960,6 +1960,7 @@
   "Spam or advertising": "İstenmeyen içerik veya reklam",
   "Specific model settings": "Belirli model ayarları",
   "Speech recognition": "Konuşma tanıma",
+  "Speech recognition did not return a final transcript.": "Konuşma tanıma nihai bir döküm döndürmedi.",
   "Speech recognition for {{language}} needs a one-time download managed by the system.": "{{language}} konuşma tanıma için sistem tarafından yönetilen tek seferlik bir indirme gerekir.",
   "Speech recognition is ready. Click the microphone to start.": "Konuşma tanıma hazır. Başlamak için mikrofona tıklayın.",
   "Speech recognition is ready. Tap the microphone to start.": "Konuşma tanıma hazır. Başlamak için mikrofona dokunun.",

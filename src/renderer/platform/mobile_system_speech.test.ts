@@ -129,7 +129,7 @@ describe('createMobileSystemSpeech', () => {
   it('reports a native non-final end with its preserved text', async () => {
     mocks.platform = 'ios'
     const speech = createMobileSystemSpeech()
-    expect(speech.requiresFinalResult).toBe(true)
+    expect(speech.keepsUnconfirmedTranscriptInDraft).toBe(true)
     const session = await speech.listen({
       locale: 'zh-CN',
       onPartial: vi.fn(),

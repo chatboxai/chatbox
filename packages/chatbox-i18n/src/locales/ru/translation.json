@@ -1960,6 +1960,7 @@
   "Spam or advertising": "Спам или реклама",
   "Specific model settings": "Специфические настройки модели",
   "Speech recognition": "Распознавание речи",
+  "Speech recognition did not return a final transcript.": "Распознавание речи не вернуло окончательную расшифровку.",
   "Speech recognition for {{language}} needs a one-time download managed by the system.": "Для распознавания речи ({{language}}) нужна однократная загрузка, которой управляет система.",
   "Speech recognition is ready. Click the microphone to start.": "Распознавание речи готово. Нажмите на микрофон, чтобы начать.",
   "Speech recognition is ready. Tap the microphone to start.": "Распознавание речи готово. Нажмите на микрофон, чтобы начать.",

@@ -1960,6 +1960,7 @@
   "Spam or advertising": "رسائل مزعجة أو إعلانية",
   "Specific model settings": "إعدادات النموذج المحددة",
   "Speech recognition": "التعرّف على الكلام",
+  "Speech recognition did not return a final transcript.": "لم يُرجع التعرّف على الكلام نصًا نهائيًا.",
   "Speech recognition for {{language}} needs a one-time download managed by the system.": "يتطلب التعرف على الكلام بلغة {{language}} تنزيلًا لمرة واحدة يديره النظام.",
   "Speech recognition is ready. Click the microphone to start.": "التعرف على الكلام جاهز. انقر على الميكروفون للبدء.",
   "Speech recognition is ready. Tap the microphone to start.": "التعرف على الكلام جاهز. اضغط على الميكروفون للبدء.",

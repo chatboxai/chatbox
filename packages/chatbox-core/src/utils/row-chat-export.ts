@@ -16,6 +16,8 @@ export interface ExportableThread {
   messages: AsyncIterable<Message> | Iterable<Message>
 }
 
+export type ExportThreadSelection = boolean | { threadId: string }
+
 type ExportRows = Pick<
   SessionRowStorePort,
   'readCommit' | 'readThreadSummariesPage' | 'readThreadState' | 'readMessageRelationsPage' | 'readMessages'
@@ -57,9 +59,9 @@ export class SessionChatExport {
       throw new SessionRowConflictError(this.header.id, this.revision, commit?.revision ?? null)
   }
 
-  async *threads(includeArchived: boolean): AsyncGenerator<ThreadRow> {
+  async *threads(selection: ExportThreadSelection): AsyncGenerator<ThreadRow> {
     const identities: Array<{ threadId: string; threadOrder: number }> = []
-    if (includeArchived) {
+    if (selection === true) {
       let cursor: SessionThreadPageCursor | undefined
       do {
         const page = await this.rows.readThreadSummariesPage({ sessionId: this.header.id, limit: 100, cursor })
@@ -71,7 +73,12 @@ export class SessionChatExport {
       identities.sort(
         (a, b) => (a.threadOrder < 0 ? Infinity : a.threadOrder) - (b.threadOrder < 0 ? Infinity : b.threadOrder)
       )
-    } else identities.push({ threadId: this.activeThreadId, threadOrder: -1 })
+    } else {
+      identities.push({
+        threadId: selection === false ? this.activeThreadId : selection.threadId,
+        threadOrder: -1,
+      })
+    }
     for (const { threadId } of identities) {
       const read = await this.rows.readThreadState({
         sessionId: this.header.id,
@@ -201,8 +208,8 @@ export class SessionChatExport {
     return thread.threadId === this.activeThreadId ? thread.name || this.header.name : (thread.name ?? this.header.name)
   }
 
-  async *formattedThreads(includeArchived: boolean, allBranches = false): AsyncGenerator<ExportableThread> {
-    for await (const thread of this.threads(includeArchived)) {
+  async *formattedThreads(selection: ExportThreadSelection, allBranches = false): AsyncGenerator<ExportableThread> {
+    for await (const thread of this.threads(selection)) {
       const name = this.threadName(thread)
       if (!allBranches) {
         yield { name, messages: this.messages(thread) }

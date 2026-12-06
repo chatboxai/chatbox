@@ -251,6 +251,46 @@ describe.each(drivers)('fork row commands on %s', (driver) => {
     expect(diff.mock.calls.flatMap(([write]) => write.messages.upsert)).toEqual([])
   })
 
+  it('ignores a stale nested fork control after switching its parent branch', async () => {
+    const initial = { ...forkSource(), threads: [] }
+    initial.messages.push(message('inner-pivot'), message('inner-answer', 'assistant'))
+    initial.messageForksHash = {
+      user: {
+        position: 0,
+        createdAt: 2,
+        lists: [
+          { id: 'current', messages: [] },
+          { id: 'alternate', messages: [message('other-answer', 'assistant')] },
+        ],
+      },
+      'inner-pivot': {
+        position: 0,
+        createdAt: 3,
+        lists: [
+          { id: 'inner-current', messages: [] },
+          { id: 'inner-alternate', messages: [message('other-inner-answer', 'assistant')] },
+        ],
+      },
+    }
+    const h = await harness(driver, initial)
+    const window = await h.openWindow()
+    expect(window.getSnapshot().rows.map((row) => row.messageId)).toContain('inner-pivot')
+
+    await h.forks.switch('s', 'user', 'next')
+    const revision = await h.rows.getRevision('s')
+    const stale = await h.service.executeStructureCommand('s', {
+      action: 'fork-switch',
+      pivotId: 'inner-pivot',
+      target: 'next',
+    })
+
+    expect(stale.applied).toBe(false)
+    expect(await h.rows.getRevision('s')).toBe(revision)
+    await vi.waitFor(() => {
+      expect(window.getSnapshot().rows.map((row) => row.messageId)).toEqual(['system', 'user', 'other-answer'])
+    })
+  })
+
   it('removes only the selected subtree including nested branch rows', async () => {
     const initial = forkSource()
     initial.messages.push(message('inner-pivot'), message('inner-answer', 'assistant'))

@@ -3,7 +3,7 @@ import NiceModal from '@ebay/nice-modal-react'
 import { ActionIcon, Badge, Button, Flex, Loader, Text } from '@mantine/core'
 import { TestId } from '@shared/automation/testids'
 import type { SessionHeader, SessionThreadBrief } from '@shared/types'
-import { IconDots, IconEdit, IconSwitch, IconTrash } from '@tabler/icons-react'
+import { IconDots, IconEdit, IconFileExport, IconSwitch, IconTrash } from '@tabler/icons-react'
 import clsx from 'clsx'
 import { useAtomValue } from 'jotai'
 import { useCallback, useMemo, useState } from 'react'
@@ -18,8 +18,8 @@ import ActionMenu from '../ActionMenu'
 import { ScalableIcon } from '../common/ScalableIcon'
 
 /**
- * Threads of the conversation, newest last. Selecting one scrolls to it; the menu renames,
- * switches to or deletes it. Hosted by the side panel and the small-screen conversation sheet.
+ * Threads of the conversation, newest last. Selecting one scrolls to it.
+ * Hosted by the side panel and the small-screen conversation sheet.
  */
 export default function ThreadHistoryList({
   session,
@@ -63,6 +63,13 @@ export default function ThreadHistoryList({
     },
     [session.id, onNavigate]
   )
+  const handleExportThread = useCallback(
+    (threadId: string) => {
+      onNavigate?.()
+      void NiceModal.show('export-chat', { thread: { sessionId: session.id, threadId } })
+    },
+    [session.id, onNavigate]
+  )
 
   if (query.isLoading) return <Loader size="xs" />
   if (query.isError) return <Button onClick={() => void query.refetch()}>{t('Try Again')}</Button>
@@ -82,6 +89,7 @@ export default function ThreadHistoryList({
           thread={thread}
           goto={gotoThreadMessage}
           switchThread={handleSwitchThread}
+          exportThread={handleExportThread}
           allowStructureActions={sessionMode === 'chat'}
           sessionId={session.id}
           inlineMenu={inlineMenus}
@@ -103,12 +111,13 @@ function ThreadItem(props: {
   }
   goto(threadId: string): void
   switchThread(threadId: string): void
+  exportThread(threadId: string): void
   allowStructureActions: boolean
   sessionId: string
   inlineMenu?: boolean
 }) {
   const { t } = useTranslation()
-  const { thread, goto, switchThread, allowStructureActions, sessionId, inlineMenu } = props
+  const { thread, goto, switchThread, exportThread, allowStructureActions, sessionId, inlineMenu } = props
   const threadName = thread.name || t('New Thread')
   const currentSessionId = useAtomValue(currentSessionIdAtom)
   const isSmallScreen = useIsSmallScreen()
@@ -150,6 +159,7 @@ function ThreadItem(props: {
         withinPortal={!inlineMenu}
         items={[
           { text: t('Edit Thread Name'), icon: IconEdit, onClick: onEditButtonClick },
+          { text: t('Export Chat'), icon: IconFileExport, onClick: () => exportThread(thread.id) },
           ...(allowStructureActions
             ? [
                 { text: t('Switch'), icon: IconSwitch, onClick: onSwitchButtonClick },

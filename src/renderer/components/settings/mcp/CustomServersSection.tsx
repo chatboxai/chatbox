@@ -32,7 +32,7 @@ const ServerRow: FC<{
   const unsupported = platform.type === 'mobile' && config.transport.type === 'stdio'
   return (
     <SettingRow
-      id={`mcp-server-${config.id}`}
+      settingId={`mcp-server-${config.id}`}
       label={
         <div className="flex items-center gap-2 min-w-0">
           <MCPStatus status={status} />

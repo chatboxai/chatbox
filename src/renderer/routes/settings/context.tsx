@@ -39,7 +39,7 @@ export function RouteComponent() {
     >
       <SettingsSection>
         <SettingSwitchRow
-          id="auto-compaction"
+          settingId="auto-compaction"
           label={t('Auto Compaction')}
           description={t(
             'When enabled, conversations will be automatically summarized to manage context window usage.'
@@ -48,7 +48,7 @@ export function RouteComponent() {
           onChange={(checked) => setSettings({ autoCompaction: checked })}
         />
         <SettingRow
-          id="compaction-threshold"
+          settingId="compaction-threshold"
           label={t('Compaction Threshold')}
           description={t(
             'The percentage of context window usage that triggers automatic compaction. Lower values save tokens but may lose context earlier.'
@@ -88,7 +88,7 @@ export function RouteComponent() {
           }
         />
         <SettingRow
-          id="compaction-prompt"
+          settingId="compaction-prompt"
           label={t('Compaction Prompt')}
           description={t('Used for automatic and manual compression. Leave empty to use the built-in prompt.')}
           control={

@@ -381,9 +381,8 @@ export function InterfaceColorPresets() {
   )
 
   return (
-    // biome-ignore lint/nursery/useUniqueElementIds: Setting ids are stable settings-search anchors.
     <SettingRow
-      id="theme-color"
+      settingId="theme-color"
       label={t('Theme color')}
       description={t('Light and dark themes keep their own colors')}
       controlLayout="block"

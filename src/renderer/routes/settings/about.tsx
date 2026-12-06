@@ -29,7 +29,7 @@ export function RouteComponent() {
     <SettingsPage title={t('About & Updates')} description={t('Version, updates and startup behavior.')}>
       <SettingsSection>
         <SettingRow
-          id="version"
+          settingId="version"
           label={
             <Flex align="center" gap="sm">
               <Image src={iconPNG} w={32} h={32} radius="md" />
@@ -39,7 +39,7 @@ export function RouteComponent() {
           control={<UpdateSection language={language} needCheckUpdate={version.needCheckUpdate} />}
         />
         <SettingRow
-          id="about-chatbox"
+          settingId="about-chatbox"
           label={t('About Chatbox')}
           control={
             <Button
@@ -59,19 +59,19 @@ export function RouteComponent() {
       {platform.type === 'desktop' && (
         <SettingsSection title={t('Startup & updates')}>
           <SettingSwitchRow
-            id="auto-launch"
+            settingId="auto-launch"
             label={t('Launch at system startup')}
             checked={autoLaunch}
             onChange={(checked) => setSettings({ autoLaunch: checked })}
           />
           <SettingSwitchRow
-            id="auto-update"
+            settingId="auto-update"
             label={t('Automatic updates')}
             checked={autoUpdate}
             onChange={(checked) => setSettings({ autoUpdate: checked })}
           />
           <SettingSwitchRow
-            id="beta-update"
+            settingId="beta-update"
             label={t('Beta updates')}
             description={t('Get new features earlier; beta builds may be less stable.')}
             checked={betaUpdate}

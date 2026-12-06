@@ -145,6 +145,7 @@ export function isOpenAICompatible(providerId: string, _modelId: string) {
       ModelProviderEnum.Groq,
       ModelProviderEnum.DeepSeek,
       ModelProviderEnum.LMStudio,
+      ModelProviderEnum.RapidMLX,
       ModelProviderEnum.Qwen,
       ModelProviderEnum.QwenPortal,
       ModelProviderEnum.MiniMax,

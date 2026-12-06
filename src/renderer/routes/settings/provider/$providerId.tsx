@@ -88,6 +88,7 @@ const BUILTIN_API_HOST_PROVIDERS = new Set<string>([
   ModelProviderEnum.MoonshotCN,
   ModelProviderEnum.Ollama,
   ModelProviderEnum.LMStudio,
+  ModelProviderEnum.RapidMLX,
   ModelProviderEnum.VercelAIGateway,
   ModelProviderEnum.OpenCodeGo,
   ModelProviderEnum.OpenCodeZen,
@@ -485,7 +486,13 @@ function ProviderSettings({ providerId }: { providerId: string }) {
   const isSystemManagedModelList = false
   const showApiKey =
     !isOAuthOnlyProvider &&
-    ![ModelProviderEnum.Ollama, ModelProviderEnum.LMStudio, ModelProviderEnum.Bedrock, ''].includes(baseInfo.id)
+    ![
+      ModelProviderEnum.Ollama,
+      ModelProviderEnum.LMStudio,
+      ModelProviderEnum.RapidMLX,
+      ModelProviderEnum.Bedrock,
+      '',
+    ].includes(baseInfo.id)
   const showNetworkCompatibility = showsNetworkCompatibility(baseInfo, platform.type)
   const customApiHost = normalizeAPIHost(providerSettings, baseInfo.type)
   const azureEndpoint = normalizeAzureEndpoint(providerSettings?.endpoint || baseInfo.defaultSettings?.endpoint || '')

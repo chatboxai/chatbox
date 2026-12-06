@@ -60,6 +60,7 @@ const PROVIDER_TEST_MODELS: Record<ModelProvider, ProviderModelInfo[]> = {
   [ModelProviderEnum.VolcEngine]: [],
   [ModelProviderEnum.MistralAI]: [],
   [ModelProviderEnum.LMStudio]: [],
+  [ModelProviderEnum.RapidMLX]: [],
   [ModelProviderEnum.XAI]: [
     { modelId: 'grok-4-1-fast-reasoning', capabilities: ['tool_use', 'reasoning'] },
     { modelId: 'grok-4-1-fast-non-reasoning', capabilities: ['tool_use'] },

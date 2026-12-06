@@ -1,5 +1,6 @@
 import { type AttachmentPolicy, withRequestAttachmentState } from '@shared/context/attachments'
 import type { ChatStreamOptions, ModelInterface, ModelStreamPart } from '@shared/models/types'
+import { getTokenizerType } from '@shared/token-estimation/tokenizer'
 import type {
   AgentModeLockReason,
   AgentModeValue,
@@ -16,17 +17,15 @@ import type {
 import { createMessage } from '@shared/types'
 import type { MemoryToolContext } from '@shared/types/agent-persona'
 import { resolveCommandApprovalMode } from '@shared/types/command-execution'
-import { getTokenizerType } from '@shared/token-estimation/tokenizer'
 import { getMessageText } from '@shared/utils/message'
 import { resolveReasoningProviderOptions } from '@shared/utils/reasoning-control'
 import { MAX_TOOL_CALLS_BEFORE_CONFIRMATION, shouldPauseOnToolCallLimit } from '@shared/utils/tool-call-limit-pause'
 import type { ModelMessage, ToolSet } from 'ai'
 import { isAutoCompactionEnabled, type RequestOverheadTokens } from '../application/context'
-import type { CompactionBudget } from '../application/token-estimation/math'
 import type { CompactionServiceResult, GenerationCompactionRequest } from '../application/context/compaction-types'
 import type { GenerationSegmentSplitWriter } from '../application/session/generation-segment-split'
+import type { CompactionBudget } from '../application/token-estimation/math'
 import { APPROVAL_RESPONSE_TIMEOUT_MS, type ApprovalDenyReason, type ApprovalPauseReason } from '../message-approval'
-import { contextPathFacts } from '../session/context-path-facts'
 import type {
   AnalyticsPort,
   AttachmentContentPort,
@@ -44,6 +43,8 @@ import type {
 import type { SessionMessagesSource } from '../ports/session-message-source'
 import type { SessionHeader } from '../ports/session-read-model'
 import { type SessionMessagesRequest, SessionRowConflictError } from '../ports/session-row-store'
+import { contextPathFacts } from '../session/context-path-facts'
+import { throwIfAborted } from '../utils/abort'
 import {
   AGENT_MODE_SUGGESTION_PROMPT,
   type AgentModeSuggestionDecision,
@@ -1592,7 +1593,7 @@ export class GenerationService<TContext> {
           throw new Error(`Tool "${part.toolName}" is not available`)
         }
 
-        retryRuntime.abortController.signal.throwIfAborted()
+        throwIfAborted(retryRuntime.abortController.signal)
         const result = await executableTool.execute(part.args, {
           abortSignal: retryRuntime.abortController.signal,
           toolCallId,
@@ -1609,7 +1610,7 @@ export class GenerationService<TContext> {
             : {}),
           approvalDetails: part.pauseReason?.type === 'app_action_approval' ? part.pauseReason.details : undefined,
         })
-        retryRuntime.abortController.signal.throwIfAborted()
+        throwIfAborted(retryRuntime.abortController.signal)
         retryMessage = updateToolCallPart(retryMessage, toolCallId, (toolPart) => ({
           ...toolPart,
           state: 'result',
@@ -1618,7 +1619,7 @@ export class GenerationService<TContext> {
           duration: toolPart.startTime ? host.now() - toolPart.startTime : undefined,
         }))
         await sessions.modifyMessage(sessionId, retryMessage, true)
-        retryRuntime.abortController.signal.throwIfAborted()
+        throwIfAborted(retryRuntime.abortController.signal)
 
         this.dependencies.runtime.clear(sessionId, messageId, retryRuntime)
         await this.orchestrate(

@@ -79,6 +79,7 @@ import { createModelMessageTokenCounter, textTokenCounter } from './mid-run-comp
 import { estimateRequestOverheadTokens } from './request-overhead'
 import type { GenerationRuntimeStore } from './runtime-store'
 import { createInitialState, processStreamChunk } from './stream-chunk-processor'
+import { throwIfAborted } from '../utils/abort'
 
 const STREAM_PERSIST_INTERVAL_MS = 2_000
 const CONTEXT_READ_ATTEMPTS = 3
@@ -1592,7 +1593,7 @@ export class GenerationService<TContext> {
           throw new Error(`Tool "${part.toolName}" is not available`)
         }
 
-        retryRuntime.abortController.signal.throwIfAborted()
+        throwIfAborted(retryRuntime.abortController.signal)
         const result = await executableTool.execute(part.args, {
           abortSignal: retryRuntime.abortController.signal,
           toolCallId,
@@ -1609,7 +1610,7 @@ export class GenerationService<TContext> {
             : {}),
           approvalDetails: part.pauseReason?.type === 'app_action_approval' ? part.pauseReason.details : undefined,
         })
-        retryRuntime.abortController.signal.throwIfAborted()
+        throwIfAborted(retryRuntime.abortController.signal)
         retryMessage = updateToolCallPart(retryMessage, toolCallId, (toolPart) => ({
           ...toolPart,
           state: 'result',
@@ -1618,7 +1619,7 @@ export class GenerationService<TContext> {
           duration: toolPart.startTime ? host.now() - toolPart.startTime : undefined,
         }))
         await sessions.modifyMessage(sessionId, retryMessage, true)
-        retryRuntime.abortController.signal.throwIfAborted()
+        throwIfAborted(retryRuntime.abortController.signal)
 
         this.dependencies.runtime.clear(sessionId, messageId, retryRuntime)
         await this.orchestrate(

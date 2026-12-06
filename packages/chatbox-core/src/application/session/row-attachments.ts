@@ -5,6 +5,7 @@ import {
   type SessionRowStorePort,
   type SessionThreadPageCursor,
 } from '../../ports/session-row-store'
+import { throwIfAborted } from '../../utils/abort'
 
 /** Workspace checks and ownership maintenance consume stored references, never message payloads. */
 export async function* iterateRowAttachmentFacts(
@@ -12,13 +13,13 @@ export async function* iterateRowAttachmentFacts(
   request: SessionAttachmentFactsRequest
 ): AsyncGenerator<SessionAttachmentFacts> {
   const { sessionId, signal, scope } = request
-  signal?.throwIfAborted()
+  throwIfAborted(signal)
   const commit = await rows.readCommit(sessionId)
   if (!commit) throw new Error('Attachment source session is unavailable')
   const { revision } = commit
   let threadCursor: SessionThreadPageCursor | undefined
   do {
-    signal?.throwIfAborted()
+    throwIfAborted(signal)
     const threads =
       scope === 'active-path'
         ? { ...commit, threads: [{ threadId: commit.record.activeThreadId }], nextCursor: null }
@@ -26,14 +27,14 @@ export async function* iterateRowAttachmentFacts(
     if (!threads) throw new Error('Attachment thread identities are unavailable')
     if (threads.revision !== revision) throw new SessionRowConflictError(sessionId, revision, threads.revision)
     for (const { threadId } of threads.threads) {
-      signal?.throwIfAborted()
+      throwIfAborted(signal)
       const state = await rows.readThreadState({ sessionId, threadId, expectedRevision: revision })
       if (!state || state.status !== 'ready') throw new Error('Attachment thread metadata is unavailable')
       const root = state.thread.rootMessageId
       if (!root) continue
       let cursor: SessionMessageRelationsCursor | undefined
       do {
-        signal?.throwIfAborted()
+        throwIfAborted(signal)
         const page = await rows.readMessageRelationsPage({
           sessionId,
           threadId,
@@ -64,7 +65,7 @@ export async function* iterateRowAttachmentFacts(
     }
     threadCursor = threads.nextCursor ?? undefined
   } while (threadCursor)
-  signal?.throwIfAborted()
+  throwIfAborted(signal)
   const current = await rows.readCommit(sessionId)
   if (current?.revision !== revision) throw new SessionRowConflictError(sessionId, revision, current?.revision ?? null)
 }

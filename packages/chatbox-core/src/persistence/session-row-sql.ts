@@ -1,4 +1,3 @@
-import { ThreadLinksCache } from './thread-links-cache'
 import type { SessionBranchMessagesRequest, SessionBranchPreviewRequest } from '../ports/session-branch-source'
 import type {
   SessionMessageMetadataRequest,
@@ -44,13 +43,13 @@ import { validateBranchPreviewRequest } from './session-branch-preview'
 import { readSqlBranchPreview } from './session-branch-preview-sql'
 import { readBranchMessagesPage, validateBranchMessagesRequest } from './session-branch-reader'
 import { assertSessionReadRevision, validateSessionMessagesRequest } from './session-message-selection'
+import { createSqlImportWriter, disposeSqlImportRows } from './session-row-import-sql'
 import { applySqlLocalMutation } from './session-row-local-sql'
 import { queryRowMetadata, sqlMetadataStringBytes } from './session-row-metadata-sql'
 import { parseRowExtra, rowExtra, SESSION_ROW_PROJECTION_SCHEMA_SQL } from './session-row-projection-sql'
 import { readMetadataSelection, readRelationsPage } from './session-row-relations-read'
-import { sqlRelationReader, loadSqlThreadLinks } from './session-row-relations-sql'
+import { loadSqlThreadLinks, sqlRelationReader } from './session-row-relations-sql'
 import { createSqlRowWriter } from './session-row-transfer-sql'
-import { createSqlImportWriter, disposeSqlImportRows } from './session-row-import-sql'
 import {
   createTextTokenSource,
   SESSION_TEXT_TOKEN_SCHEMA_SQL,
@@ -68,6 +67,7 @@ import {
   sqlTranscriptReader,
   withSqlTranscriptCommit,
 } from './session-transcript-sql'
+import { ThreadLinksCache } from './thread-links-cache'
 
 export type SessionRowSqlBindValue = string | number | null
 
@@ -725,15 +725,15 @@ export class SqlSessionRowStore implements SessionRowStorePort {
     const state = await this.readThread(request)
     if (!state) return
     await this.linksCache.get(request.sessionId, state.thread.threadId, state.revision, async () => {
-      request.signal?.throwIfAborted()
+      throwIfAborted(request.signal)
       const yieldTask = async () => {
-        request.signal?.throwIfAborted()
+        throwIfAborted(request.signal)
         assertSessionReadRevision(
           { sessionId: request.sessionId, expectedRevision: state.revision },
           await this.readRevision(request.sessionId)
         )
         await new Promise<void>((resolve) => setTimeout(resolve, 0))
-        request.signal?.throwIfAborted()
+        throwIfAborted(request.signal)
       }
       const rows = await loadSqlThreadLinks(
         this.database,
@@ -747,7 +747,7 @@ export class SqlSessionRowStore implements SessionRowStorePort {
         { sessionId: request.sessionId, expectedRevision: state.revision },
         await this.readRevision(request.sessionId)
       )
-      request.signal?.throwIfAborted()
+      throwIfAborted(request.signal)
       return rows
     })
   }

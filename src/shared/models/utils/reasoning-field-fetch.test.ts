@@ -1,16 +1,16 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createOllamaReasoningFetch } from './ollama-reasoning-fetch'
+import { createReasoningFieldFetch } from './reasoning-field-fetch'
 
 function createRecordingFetch() {
   const fetchFunction = vi.fn<typeof globalThis.fetch>(() => Promise.resolve(new Response('{}')))
-  return { fetchFunction, wrapped: createOllamaReasoningFetch(fetchFunction) }
+  return { fetchFunction, wrapped: createReasoningFieldFetch(fetchFunction) }
 }
 
 function sentBody(fetchFunction: ReturnType<typeof createRecordingFetch>['fetchFunction']) {
   return JSON.parse(String(fetchFunction.mock.calls[0]?.[1]?.body))
 }
 
-describe('createOllamaReasoningFetch', () => {
+describe('createReasoningFieldFetch', () => {
   it('moves assistant reasoning_content to the reasoning field', async () => {
     const { fetchFunction, wrapped } = createRecordingFetch()
     await wrapped('http://127.0.0.1:11434/v1/chat/completions', {

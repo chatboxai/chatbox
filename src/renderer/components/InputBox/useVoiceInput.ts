@@ -76,6 +76,9 @@ function recognitionLanguage() {
 
 function toVoiceInputError(error: unknown, engine: VoiceInputEngine, t: TFunction): VoiceInputError {
   if (error instanceof SystemSpeechError) {
+    if (error.code === 'timeout') {
+      return { message: t('Speech recognition did not return a final transcript.') }
+    }
     if (error.code === 'permission-denied') {
       return {
         message: t('Microphone or speech recognition access is turned off for Chatbox.'),
@@ -127,6 +130,7 @@ export function useVoiceInput(
   onTranscript: (text: string, send: boolean, replaces?: string) => void,
   chatModel?: { provider?: string; modelId?: string }
 ) {
+  const requiresFinalResult = platform.systemSpeech?.kind === 'live' && platform.systemSpeech.requiresFinalResult
   const { t } = useTranslation()
   const onTranscriptRef = useRef(onTranscript)
   onTranscriptRef.current = onTranscript
@@ -175,10 +179,10 @@ export function useVoiceInput(
    * operation (canceled or unmounted) delivers its text as recognized and leaves the phase alone.
    */
   const deliver = useCallback(
-    async (op: number, transcript: string, replaces?: string) => {
+    async (op: number, transcript: string, replaces?: string, correct = true) => {
       let text = transcript
       const correction =
-        text && op === opRef.current
+        correct && text && op === opRef.current
           ? resolveTranscriptCorrectionModel(settingsStore.getState(), chatModelRef.current)
           : undefined
       if (correction) {
@@ -214,14 +218,15 @@ export function useVoiceInput(
   /** Reports a failure after appending the text recognized before it, so that text is never lost. */
   const fail = useCallback(
     async (op: number, error: VoiceInputError, recognized: string) => {
+      if (requiresFinalResult && sendOpRef.current === op) sendOpRef.current = undefined
       if (recognized) {
-        await deliver(op, recognized)
+        await deliver(op, recognized, undefined, !requiresFinalResult)
         if (op !== opRef.current) return
       }
       setError({ ...error, kept: Boolean(recognized) })
       setPhase('error')
     },
-    [deliver]
+    [deliver, requiresFinalResult]
   )
 
   const runTranscription = useCallback(
@@ -258,9 +263,13 @@ export function useVoiceInput(
       sessionRef.current = undefined
       session.cancel()
       setPartial(undefined)
+      if (requiresFinalResult) {
+        void fail(op, { message: t('Speech recognition did not return a final transcript.') }, partialRef.current)
+        return
+      }
       void deliver(op, partialRef.current)
     },
-    [deliver]
+    [deliver, fail, requiresFinalResult, t]
   )
 
   const stop = useCallback(() => {
@@ -307,6 +316,7 @@ export function useVoiceInput(
   const listen = useCallback(
     async (engine: VoiceInputEngine, op: number) => {
       if (platform.systemSpeech?.kind !== 'live') return
+      partialRef.current = ''
       let session: LiveSpeechSession
       try {
         // Aborted by cancel and unmount, so a superseded start never takes over the native recognizer.
@@ -315,6 +325,7 @@ export function useVoiceInput(
         session = await platform.systemSpeech.listen({
           locale: recognitionLanguage(),
           onPartial: (text) => {
+            if (op !== opRef.current || (requiresFinalResult && !text.trim())) return
             partialRef.current = text
             setPartial(text)
           },
@@ -334,8 +345,7 @@ export function useVoiceInput(
       sessionRef.current = session
       engineRef.current = engine
       wavRef.current = undefined
-      partialRef.current = ''
-      setPartial('')
+      setPartial(partialRef.current)
       startTimer()
       const settle = () => {
         sessionRef.current = undefined
@@ -348,6 +358,10 @@ export function useVoiceInput(
         (text) => {
           if (!current()) return
           settle()
+          if (requiresFinalResult && !text.trim() && partialRef.current) {
+            void fail(op, { message: t('Speech recognition did not return a final transcript.') }, partialRef.current)
+            return
+          }
           void deliver(op, text)
         },
         (e: unknown) => {
@@ -355,12 +369,12 @@ export function useVoiceInput(
           settle()
           const recognized = (e instanceof SystemSpeechError && e.text) || partialRef.current
           // Sending was already requested: send what was recognized instead of reporting the failure.
-          if (sendOpRef.current === op) return void deliver(op, recognized)
+          if (!requiresFinalResult && sendOpRef.current === op) return void deliver(op, recognized)
           void fail(op, toVoiceInputError(e, engine, t), recognized)
         }
       )
     },
-    [deliver, fail, setLevel, startTimer, t]
+    [deliver, fail, requiresFinalResult, setLevel, startTimer, t]
   )
 
   const record = useCallback(

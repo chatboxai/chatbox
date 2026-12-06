@@ -1961,6 +1961,7 @@
   "Specific model settings": "特定模型设置",
   "Speech recognition": "语音识别",
   "Speech recognition for {{language}} needs a one-time download managed by the system.": "{{language}} 语音识别需要先下载一次资源，由系统管理。",
+  "Speech recognition did not return a final transcript.": "语音识别没有返回最终稿。",
   "Speech recognition is ready. Click the microphone to start.": "语音识别已就绪，点击麦克风开始。",
   "Speech recognition is ready. Tap the microphone to start.": "语音识别已就绪，点击麦克风开始。",
   "Speech synthesis": "语音合成",

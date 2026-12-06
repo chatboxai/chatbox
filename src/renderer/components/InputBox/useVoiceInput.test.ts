@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => {
     startRecording: vi.fn(),
     systemSpeech: {
       kind: 'live' as 'live' | 'file',
+      requiresFinalResult: false,
       // Used while `kind` is 'file'.
       transcribe: vi.fn(async (_wav: Uint8Array, _options: { locale?: string; signal?: AbortSignal }) => ''),
       getStatus: vi.fn(async () => mocks.status),
@@ -108,6 +109,7 @@ beforeEach(async () => {
   mocks.status = { engine: 'sf-speech-recognizer', available: true, localeSupported: true, assetsInstalled: true }
   mocks.systemSpeech.prepare = undefined
   mocks.systemSpeech.kind = 'live'
+  mocks.systemSpeech.requiresFinalResult = false
   mocks.settings.voiceInputModel = undefined
   mocks.settings.voiceInputLanguage = undefined
   mocks.settings.voiceInputCorrection = false
@@ -657,6 +659,47 @@ describe('unmounting during a dictation', () => {
 })
 
 describe('transcript correction', () => {
+  describe.each(['stop', 'stopAndSend'] as const)('iOS recognition with %s', (action) => {
+    beforeEach(async () => {
+      mocks.systemSpeech.requiresFinalResult = true
+      mocks.settings.voiceInputCorrection = true
+      await act(async () => root?.render(createElement(Harness)))
+    })
+
+    it('uses the final text after an empty interim event', async () => {
+      await startListening()
+      await act(async () => mocks.onPartial?.('你好'))
+      await act(async () => mocks.onPartial?.(' '))
+      expect(voice.partial).toBe('你好')
+      await act(async () => voice[action]())
+      await act(async () => mocks.session.resolve('你好世界'))
+      await flush()
+      expect(mocks.chat.mock.calls[0]?.[0]).toContainEqual({
+        role: 'user',
+        content: '<transcript>\n你好世界\n</transcript>',
+      })
+      expect(onTranscript).toHaveBeenCalledExactlyOnceWith('corrected text', action === 'stopAndSend', undefined)
+    })
+
+    it.each(['empty result', 'late result', 'incomplete native end'])('keeps the draft on %s', async (ending) => {
+      await startListening()
+      await act(async () => mocks.onPartial?.('你好'))
+      await act(async () => voice[action]())
+      if (ending === 'empty result') {
+        await act(async () => mocks.session.resolve(''))
+      } else if (ending === 'incomplete native end') {
+        await act(async () => mocks.session.reject(new SystemSpeechError('Incomplete', 'timeout', '你好')))
+      } else {
+        await flush(50)
+        await act(async () => mocks.session.resolve('你好世界'))
+      }
+      await flush()
+      expect(mocks.chat).not.toHaveBeenCalled()
+      expect(onTranscript).toHaveBeenCalledExactlyOnceWith('你好', false, undefined)
+      expect(voice.error).toMatchObject({ kept: true })
+    })
+  })
+
   it('corrects the transcript with the fast model before appending it', async () => {
     mocks.settings.voiceInputCorrection = true
     mocks.settings.threadNamingModel = { provider: 'openai', model: 'gpt-4.1-mini' }

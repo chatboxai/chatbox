@@ -126,6 +126,21 @@ describe('createMobileSystemSpeech', () => {
     await expect(session.result).rejects.toMatchObject({ code: 'failed', text: '已经识别的文字' })
   })
 
+  it('reports a native non-final end with its preserved text', async () => {
+    mocks.platform = 'ios'
+    const speech = createMobileSystemSpeech()
+    expect(speech.requiresFinalResult).toBe(true)
+    const session = await speech.listen({
+      locale: 'zh-CN',
+      onPartial: vi.fn(),
+      onLevel: vi.fn(),
+      signal: new AbortController().signal,
+    })
+    const { id } = mocks.plugin.start.mock.calls[0][0]
+    emit('end', { id, text: '已经识别的文字', isFinal: false })
+    await expect(session.result).rejects.toMatchObject({ code: 'timeout', text: '已经识别的文字' })
+  })
+
   it('does not start listening without access', async () => {
     mocks.plugin.requestAccess.mockResolvedValueOnce({ granted: false })
     const error = await createMobileSystemSpeech()

@@ -1961,6 +1961,7 @@
   "Specific model settings": "Specific model settings",
   "Speech recognition": "Speech recognition",
   "Speech recognition for {{language}} needs a one-time download managed by the system.": "Speech recognition for {{language}} needs a one-time download managed by the system.",
+  "Speech recognition did not return a final transcript.": "Speech recognition did not return a final transcript.",
   "Speech recognition is ready. Click the microphone to start.": "Speech recognition is ready. Click the microphone to start.",
   "Speech recognition is ready. Tap the microphone to start.": "Speech recognition is ready. Tap the microphone to start.",
   "Speech synthesis": "Speech synthesis",

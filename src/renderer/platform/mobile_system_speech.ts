@@ -20,7 +20,7 @@ interface SystemSpeechPlugin {
   openSettings(): Promise<void>
   addListener(
     event: 'partial' | 'end',
-    listener: (event: { id: string; text: string }) => void
+    listener: (event: { id: string; text: string; isFinal?: boolean }) => void
   ): Promise<PluginListenerHandle>
   addListener(
     event: 'error',
@@ -44,12 +44,14 @@ function toSpeechError(error: unknown): SystemSpeechError {
 }
 
 export function createMobileSystemSpeech(): LiveSystemSpeech {
-  const android = Capacitor.getPlatform() === 'android'
+  const platform = Capacitor.getPlatform()
+  const android = platform === 'android'
   /** The recognizer's own tag for each Chatbox locale, from the last status check; downloads and listening use it. */
   const serviceLocales = new Map<string, string>()
   const serviceLocale = (locale: string) => serviceLocales.get(locale) ?? locale
   return {
     kind: 'live',
+    requiresFinalResult: platform === 'ios',
 
     async getStatus(locale) {
       const report = await plugin.getSupportedLocales()
@@ -87,7 +89,16 @@ export function createMobileSystemSpeech(): LiveSystemSpeech {
       const handles = await Promise.all([
         plugin.addListener('partial', (event) => event.id === id && onPartial(event.text)),
         plugin.addListener('level', (event) => event.id === id && onLevel(event.level)),
-        plugin.addListener('end', (event) => event.id === id && settle?.resolve(event.text)),
+        plugin.addListener('end', (event) => {
+          if (event.id !== id) return
+          if (event.isFinal === false) {
+            settle?.reject(
+              new SystemSpeechError('Speech recognition did not return a final transcript.', 'timeout', event.text)
+            )
+          } else {
+            settle?.resolve(event.text)
+          }
+        }),
         plugin.addListener(
           'error',
           (event) => event.id === id && settle?.reject(new SystemSpeechError(event.message, event.code, event.text))

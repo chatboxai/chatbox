@@ -1961,6 +1961,7 @@
   "Specific model settings": "特定模型設定",
   "Speech recognition": "語音辨識",
   "Speech recognition for {{language}} needs a one-time download managed by the system.": "{{language}} 語音辨識需要先下載一次資源，由系統管理。",
+  "Speech recognition did not return a final transcript.": "語音辨識沒有傳回最終稿。",
   "Speech recognition is ready. Click the microphone to start.": "語音辨識已就緒，點擊麥克風開始。",
   "Speech recognition is ready. Tap the microphone to start.": "語音辨識已就緒，點一下麥克風開始。",
   "Speech synthesis": "語音合成",

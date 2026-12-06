@@ -97,6 +97,8 @@ export interface LiveSpeechSession {
 /** On-device speech recognition that listens on the microphone itself (iOS, Android). */
 export interface LiveSystemSpeech {
   kind: 'live'
+  /** Incomplete recognition is kept as an editable draft without correction or automatic sending. */
+  requiresFinalResult?: boolean
   getStatus(locale: string): Promise<SystemSpeechStatus>
   /**
    * Asks the system to download the language's recognition assets. Absent where the system installs them from its

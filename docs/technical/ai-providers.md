@@ -355,7 +355,7 @@ Cursor 订阅的 CLI PKCE 登录无法接到公开聊天 API，调研结论见 [
 系统内置供应商定义通过副作用导入注册（见 `src/shared/providers/index.contract.test.ts` 的顺序快照），加上用户自建供应商，总共支持 30+ 家服务商。内置供应商涵盖：
 
 - **云端大厂**：OpenAI、Claude（Anthropic）、Gemini（Google）、Azure OpenAI
-- **专业服务**：DeepSeek、Groq、xAI、Mistral AI、Perplexity
+- **专业服务**：DeepSeek、Groq、xAI、Mistral AI、Perplexity、AssetFeed
 - **国内平台**：SiliconFlow（硅基流动）、VolcEngine（火山引擎）、ChatGLM（智谱）
 - **聚合 / 订阅网关**：OpenRouter、GitHub Copilot、OpenCode Zen、OpenCode Go、Vercel AI Gateway
 - **本地推理**：Ollama、LM Studio

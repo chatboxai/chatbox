@@ -17,7 +17,7 @@ const ServerRow: FC<{
   const status = useMCPServerStatus(props.config.id)
   return (
     <SettingRow
-      id={`mcp-builtin-${props.config.id}`}
+      settingId={`mcp-builtin-${props.config.id}`}
       label={
         <div className="flex items-center gap-2">
           <MCPStatus status={status} />

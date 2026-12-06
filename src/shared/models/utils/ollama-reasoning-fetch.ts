@@ -1,12 +1,5 @@
-/**
- * Moves assistant `reasoning_content` to `reasoning` in chat-completions request bodies.
- *
- * `@ai-sdk/openai-compatible` replays reasoning from earlier tool-loop steps as
- * `reasoning_content`. Ollama reads thinking from `reasoning`, and Groq rejects
- * `reasoning_content` outright (400 "property 'reasoning_content' is unsupported")
- * while accepting `reasoning` on assistant messages.
- */
-export function createReasoningFieldFetch(fetchFunction: typeof globalThis.fetch): typeof globalThis.fetch {
+/** Ollama replays assistant thinking from `reasoning`, while the SDK emits `reasoning_content`. */
+export function createOllamaReasoningFetch(fetchFunction: typeof globalThis.fetch): typeof globalThis.fetch {
   return (input, init) => {
     if (typeof init?.body !== 'string') return fetchFunction(input, init)
     let body: { messages?: unknown[] }

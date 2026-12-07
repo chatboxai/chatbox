@@ -2,10 +2,14 @@ import type { Message, Updater } from '@chatbox/core'
 import {
   DEFAULT_TRANSCRIPT_PAGE_BYTES,
   type SessionBranchMessagesPage,
+  type SessionBranchPage,
+  type SessionBranchPageRequest,
   type SessionBranchMessagesRequest,
   type SessionCommandDelta,
   type SessionRowCommit,
   SessionRowConflictError,
+  type SessionRowsDiff,
+  type SessionStructureResult,
   type SessionTranscriptAnchor,
   type SessionTranscriptCursor,
   type SessionTranscriptOrigin,
@@ -82,6 +86,9 @@ export interface SessionTranscriptWindowSource {
 export type SessionTranscriptBranchCommit = SessionRowCommit & {
   previousRevision: number
   branchMode?: SessionTranscriptOperation['branchMode']
+  branchPage?: SessionBranchPage
+  diff?: SessionRowsDiff
+  structureResult?: SessionStructureResult
   /** A loaded shared message; null means a loaded thread's root branches. */
   sharedPrefixEnd: SessionTranscriptAnchor
 } & ({ origin: SessionTranscriptOrigin; cursor?: never } | { cursor: SessionTranscriptCursor; origin?: never })
@@ -226,6 +233,62 @@ function projectPrefix(
   return retained
 }
 
+function projectBranchHead(
+  pages: readonly SessionTranscriptWindowPage[],
+  end: SessionTranscriptAnchor,
+  limit: number,
+  maxBytes: number
+): SessionTranscriptWindowPage | null {
+  for (const [pageIndex, page] of pages.entries()) {
+    const index = page.messages.findIndex((row) =>
+      end.messageId === null ? row.threadId === end.threadId : row.messageId === end.messageId
+    )
+    if (index < 0) continue
+    const start = end.messageId === null ? index : index + 1
+    if (start === page.messages.length) return pages[pageIndex + 1] ?? null
+    if (start === 0) return page
+    const messages = page.messages.slice(start)
+    const ids = new Set(messages.map((row) => row.threadId))
+    const projected: SessionTranscriptWindowPage = {
+      ...page,
+      messages,
+      payloadBytes: null,
+      threads: page.threads.filter((thread) => ids.has(thread.threadId)),
+      anchor: messageAnchor(messages[0]),
+    }
+    projected.older = cursorAt(projected, messages[0], 'before', limit, maxBytes)
+    return projected
+  }
+  return null
+}
+
+function sameAnchor(left: SessionTranscriptAnchor, right: SessionTranscriptAnchor): boolean {
+  return left.threadId === right.threadId && left.messageId === right.messageId
+}
+
+function keepsRows(
+  diff: SessionRowsDiff,
+  navigation: SessionStructureResult['navigation'],
+  messageIds: ReadonlySet<string>
+): boolean {
+  return (
+    !diff.messages.upsert.length &&
+    !diff.messages.delete.length &&
+    !diff.threads.delete.length &&
+    !diff.deleteSessionMessages &&
+    !diff.deleteArchivedThreads &&
+    !diff.deleteThreadMessages?.length &&
+    !diff.deleteSubtrees?.length &&
+    !diff.insertParents?.length &&
+    !diff.reparentChildren?.length &&
+    !diff.replaceMessagePivots?.length &&
+    !diff.siblingShifts?.length &&
+    !diff.expandForks?.length &&
+    (!navigation || navigation.type === 'branch') &&
+    !diff.messageMetadataUpsert?.some((row) => messageIds.has(row.messageId))
+  )
+}
+
 function loadedAnchor(
   state: SessionTranscriptWindowState,
   origin: SessionTranscriptOrigin
@@ -280,6 +343,13 @@ export class SessionTranscriptWindowController {
     anchor: SessionTranscriptLayoutRequest['anchor']
   } | null = null
   private pendingRefresh: TranscriptRefreshRange | null = null
+  private leftBranch: {
+    firstMessageId: string
+    sharedPrefixEnd: SessionTranscriptAnchor
+    revision: number
+    page: SessionTranscriptWindowPage
+    messageIds: ReadonlySet<string>
+  } | null = null
   private browseProgress: { older?: number; newer?: number } = {}
   private preparationAbort: AbortController | null = null
 
@@ -1565,6 +1635,22 @@ export class SessionTranscriptWindowController {
   /** Omit the progress token only for an explicit load action. */
   loadNewer = (progress?: number): Promise<boolean> => this.extend('newer', progress)
 
+  branchPageRequest = (): SessionBranchPageRequest => ({
+    limit: this.options.pageSize,
+    maxBytes: this.maxBytes,
+    ...(this.leftBranch ? { retainedFirstMessageIds: [this.leftBranch.firstMessageId] } : {}),
+  })
+
+  observeCommit = (commit: SessionCommandDelta): void => {
+    const left = this.leftBranch
+    if (!left || commit.record.id !== this.options.sessionId || commit.revision <= left.revision) return
+    this.leftBranch =
+      commit.previousRevision === left.revision &&
+      keepsRows(commit.diff, commit.structureResult?.navigation, left.messageIds)
+        ? { ...left, revision: commit.revision }
+        : null
+  }
+
   applyBranchCommit = async (commit: SessionTranscriptBranchCommit): Promise<boolean> => {
     const requestId = this.begin('branch', undefined, commit.branchMode)
     try {
@@ -1577,24 +1663,95 @@ export class SessionTranscriptWindowController {
         this.options.pageSize,
         this.maxBytes
       )
+      const selecting = commit.branchMode !== 'create'
+      const ready = selecting ? (this.restoreLeftBranch(commit) ?? this.committedBranchPage(commit)) : null
+      if (selecting) this.retainLeftBranch(commit)
       const captured = this.options.captureAnchor?.()
       this.retainRevision(commit)
       const anchor =
         captured?.messageId && prefix.some((page) => page.messages.some((row) => row.messageId === captured.messageId))
           ? captured
           : commit.sharedPrefixEnd
-      return this.readBranch(requestId, commit, prefix, anchor)
+      return this.readBranch(requestId, commit, prefix, anchor, ready ?? undefined)
     } catch (error) {
       return this.fail(requestId, error)
     }
+  }
+
+  private restoreLeftBranch(commit: SessionTranscriptBranchCommit): SessionTranscriptWindowPage | null {
+    const left = this.leftBranch
+    if (
+      !left ||
+      left.revision !== commit.revision ||
+      !commit.origin ||
+      typeof commit.origin !== 'object' ||
+      !('messageId' in commit.origin) ||
+      commit.origin.messageId !== left.firstMessageId ||
+      !sameAnchor(left.sharedPrefixEnd, commit.sharedPrefixEnd)
+    )
+      return null
+    const threads = new Map(this.state.threads.map((thread) => [thread.threadId, thread]))
+    const page = left.page
+    return {
+      ...page,
+      record: commit.record,
+      revision: commit.revision,
+      threads: page.threads.map((thread) => threads.get(thread.threadId) ?? thread),
+      older: page.older ? { ...page.older, revision: commit.revision } : null,
+      newer: page.newer ? { ...page.newer, revision: commit.revision } : null,
+    }
+  }
+
+  private committedBranchPage(commit: SessionTranscriptBranchCommit): SessionTranscriptWindowPage | null {
+    const selected = commit.branchPage
+    if (
+      !selected ||
+      !commit.origin ||
+      typeof commit.origin !== 'object' ||
+      !('messageId' in commit.origin) ||
+      selected.firstMessageId !== commit.origin.messageId ||
+      selected.limit !== this.options.pageSize ||
+      selected.maxBytes !== this.maxBytes
+    )
+      return null
+    try {
+      return this.validate(selected.page, commit.revision)
+    } catch {
+      return null
+    }
+  }
+
+  private retainLeftBranch(commit: SessionTranscriptBranchCommit): void {
+    const page = projectBranchHead(this.state.pages, commit.sharedPrefixEnd, this.options.pageSize, this.maxBytes)
+    const head = page?.messages[0]
+    const messageIds = new Set(page?.messages.map((row) => row.messageId))
+    this.leftBranch =
+      page &&
+      head &&
+      commit.diff &&
+      keepsRows(commit.diff, commit.structureResult?.navigation, messageIds) &&
+      head.threadId === commit.sharedPrefixEnd.threadId &&
+      head.parentMessageId === commit.sharedPrefixEnd.messageId &&
+      !page.messages.some((row) => row.message.generating)
+        ? {
+            firstMessageId: head.messageId,
+            sharedPrefixEnd: commit.sharedPrefixEnd,
+            revision: commit.revision,
+            page,
+            messageIds,
+          }
+        : null
   }
 
   private async readBranch(
     requestId: number,
     commit: SessionTranscriptBranchCommit,
     prefix: readonly SessionTranscriptWindowPage[],
-    anchor: SessionTranscriptAnchor | SessionTranscriptViewportAnchor
+    anchor: SessionTranscriptAnchor | SessionTranscriptViewportAnchor,
+    ready?: SessionTranscriptWindowPage
   ): Promise<boolean> {
+    const retained = new Set(prefix.flatMap((entry) => entry.messages.map((row) => row.messageId)))
+    const loaded = ready?.messages.some((row) => retained.has(row.messageId)) ? undefined : ready
     this.pendingBranch = { commit, anchor }
     this.pendingNavigation = {
       origin: anchor.messageId ? { messageId: anchor.messageId } : { threadId: anchor.threadId, edge: 'head' },
@@ -1605,16 +1762,19 @@ export class SessionTranscriptWindowController {
     this.retryIntent = () =>
       this.readBranch(this.begin('branch', branchOperationId, branchMode), commit, prefix, anchor)
     try {
-      const result = await this.options.source.readTranscriptWindow({
-        sessionId: this.options.sessionId,
-        limit: this.options.pageSize,
-        maxBytes: this.maxBytes,
-        ...(commit.cursor ? { cursor: commit.cursor } : { origin: commit.origin }),
-        expectedRevision: commit.revision,
-      })
-      if (requestId !== this.sequence) return false
-      const page = this.validate(result, commit.revision)
-      const retained = new Set(prefix.flatMap((entry) => entry.messages.map((row) => row.messageId)))
+      let page: SessionTranscriptWindowPage
+      if (loaded) page = loaded
+      else {
+        const result = await this.options.source.readTranscriptWindow({
+          sessionId: this.options.sessionId,
+          limit: this.options.pageSize,
+          maxBytes: this.maxBytes,
+          ...(commit.cursor ? { cursor: commit.cursor } : { origin: commit.origin }),
+          expectedRevision: commit.revision,
+        })
+        if (requestId !== this.sequence) return false
+        page = this.validate(result, commit.revision)
+      }
       if (page.messages.some((row) => retained.has(row.messageId)))
         throw new SessionTranscriptWindowError('The selected branch repeated a shared message')
       const pages = [...prefix, page]
@@ -1684,6 +1844,7 @@ export class SessionTranscriptWindowController {
 
   /** Invalidates pending reads and releases pages; a later open starts a fresh view. */
   close = (): void => {
+    this.leftBranch = null
     this.preparationAbort?.abort()
     this.preparationAbort = null
     this.sequence += 1

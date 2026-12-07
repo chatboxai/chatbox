@@ -61,6 +61,19 @@ export interface SessionTranscriptPage extends SessionRowCommit {
   newer: SessionTranscriptCursor | null
 }
 
+export interface SessionBranchPageRequest {
+  limit: number
+  maxBytes: number
+  retainedFirstMessageIds?: readonly string[]
+}
+
+export interface SessionBranchPage {
+  firstMessageId: string
+  limit: number
+  maxBytes: number
+  page: SessionTranscriptPage
+}
+
 export interface SessionThreadRequest {
   sessionId: string
   /** Omission selects the active thread. */

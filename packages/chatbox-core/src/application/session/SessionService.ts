@@ -25,7 +25,11 @@ import type {
 import type { SessionTextTokenResult, SessionTextTokenWriteResult } from '../../ports/session-text-tokens'
 import type { SessionTokenCacheResult } from '../../ports/session-token-cache'
 import type { SessionTokenPageRequest, SessionTokenPlanRequest } from '../../ports/session-token-source'
-import type { SessionThreadRequest, SessionTranscriptRequest } from '../../ports/session-transcript-source'
+import type {
+  SessionBranchPageRequest,
+  SessionThreadRequest,
+  SessionTranscriptRequest,
+} from '../../ports/session-transcript-source'
 import type {
   Message,
   SessionFolder,
@@ -57,6 +61,7 @@ export interface SessionServiceOptions {
   folders?: SessionFolderStorePort
   /** Current saved copilot name, independent of conversation and thread titles. */
   getCopilotName?: (copilotId: string) => Promise<string | undefined>
+  getBranchPageRequest?: (sessionId: string) => SessionBranchPageRequest | undefined
 }
 
 function createMemoryFolderStore(): SessionFolderStorePort {
@@ -746,7 +751,11 @@ export class SessionService {
     operation: SessionStructureOperation,
     onCommitted?: (result: SessionStructureResult) => void
   ): Promise<SessionStructureResult | null> {
-    const result = await this.persistCommand(sessionId, { type: 'structure', operation }, {}, onCommitted)
+    const command: SessionStructureOperation =
+      operation.action === 'fork-switch' && !operation.branchPage
+        ? { ...operation, branchPage: this.options.getBranchPageRequest?.(sessionId) }
+        : operation
+    const result = await this.persistCommand(sessionId, { type: 'structure', operation: command }, {}, onCommitted)
     return result.delta.structureResult ?? null
   }
 
@@ -997,12 +1006,11 @@ export class SessionService {
     const now = this.now()
     const records = sessionsWithTimestamp.map(({ read, timestamp }, index) => {
       const existingRecord = existingRecords.get(read.header.id)
-      const recoveredTimestamp = timestamp || now - (sessionsWithTimestamp.length - index) * 1000
-      // A thread can be created later than its conversation, and its timestamp cannot recover manual list order.
+      const threadTimestampFallback = timestamp || now - (sessionsWithTimestamp.length - index) * 1000
       const recoveredRecord = createSessionMetaRecord(
         read.header,
-        existingRecord?.sortOrder ?? recoveredTimestamp,
-        existingRecord?.createdAt ?? recoveredTimestamp,
+        existingRecord?.sortOrder ?? threadTimestampFallback,
+        existingRecord?.createdAt ?? threadTimestampFallback,
         read.summary.pausedMessageCount > 0
       )
       const existingArchivedRecord = existingRecord?.recoveryArchived ? existingRecord : undefined

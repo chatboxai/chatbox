@@ -44,7 +44,12 @@ import type { CurrentThreadIdentity } from '../../ports/session-structure-comman
 import type { SessionTextTokenResult, SessionTextTokenWriteResult } from '../../ports/session-text-tokens'
 import type { SessionTokenCacheResult } from '../../ports/session-token-cache'
 import type { SessionTokenPageRequest, SessionTokenPlanRequest } from '../../ports/session-token-source'
-import type { SessionThreadRequest, SessionTranscriptRequest } from '../../ports/session-transcript-source'
+import type {
+  SessionBranchPage,
+  SessionBranchPageRequest,
+  SessionThreadRequest,
+  SessionTranscriptRequest,
+} from '../../ports/session-transcript-source'
 import { iterateRowResourceReferences } from '../../resources/row-resources'
 import { addSummaryRow, deriveMessageFacts, emptyThreadSummary } from '../../session/message-facts'
 import type { SessionResourceLibraryView } from '../../session/resource-library'
@@ -961,8 +966,33 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
           selected
         )
       }
-      return { kind: 'rows', delta: await this.commitPlan(commit, reader.activeThread, plan) }
+      const delta = await this.commitPlan(commit, reader.activeThread, plan)
+      if (command.type === 'structure' && command.operation.action === 'fork-switch' && command.operation.branchPage)
+        delta.branchPage = await this.readSelectedBranchPage(delta, command.operation.branchPage)
+      return { kind: 'rows', delta }
     })
+  }
+
+  private async readSelectedBranchPage(
+    delta: SessionCommandDelta,
+    request: SessionBranchPageRequest
+  ): Promise<SessionBranchPage | undefined> {
+    const navigation = delta.structureResult?.navigation
+    if (navigation?.type !== 'branch' || navigation.mode !== 'select' || !navigation.firstMessageId) return undefined
+    const firstMessageId = navigation.firstMessageId
+    if (request.retainedFirstMessageIds?.includes(firstMessageId)) return undefined
+    try {
+      const page = await this.rows.readTranscriptWindow({
+        sessionId: delta.sessionId,
+        limit: request.limit,
+        maxBytes: request.maxBytes,
+        origin: { messageId: firstMessageId },
+        expectedRevision: delta.revision,
+      })
+      return page ? { firstMessageId, limit: request.limit, maxBytes: request.maxBytes, page } : undefined
+    } catch {
+      return undefined
+    }
   }
 
   async getCurrentThreadIdentity(sessionId: string): Promise<CurrentThreadIdentity | null> {

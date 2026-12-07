@@ -10,6 +10,7 @@ import {
   type SettingsServiceOptions,
   type SettingsStoragePort,
 } from '@chatbox/core'
+import type { SessionBranchPageRequest } from '@chatbox/core/ports'
 import type { QueryClient } from '@tanstack/react-query'
 import type { ChatboxReactApplication } from './application-context'
 import { createGenerationHooks } from './generation-hooks'
@@ -66,6 +67,8 @@ export function createChatApplication(options: CreateChatApplicationOptions): Ch
   const sessions = new SessionService(options.sessionRepository, sessionWrites, sessionEvents, {
     ...options.session,
     getActiveGenerationMessageIds: (sessionId) => generationRuntime.getActiveMessageIds(sessionId),
+    getBranchPageRequest: (sessionId: string): SessionBranchPageRequest | undefined =>
+      sessionQueryBridge.branchPageRequest(sessionId),
     getLastUsedModels:
       options.session.getLastUsedModels ??
       (() => {

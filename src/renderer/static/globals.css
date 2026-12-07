@@ -747,6 +747,10 @@ div[data-vaul-drawer] {
     border-color 180ms ease;
 }
 
+.chatbox-floating-panel-morph:has(> [role="separator"][aria-orientation="horizontal"]:active) {
+  transition: none;
+}
+
 .chatbox-floating-backdrop-in {
   animation: chatbox-floating-backdrop-in 180ms ease-out;
   transition:

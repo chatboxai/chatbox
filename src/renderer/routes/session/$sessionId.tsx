@@ -24,7 +24,11 @@ import InputBox, { type InputBoxPayload, type InputBoxRef } from '@/components/I
 import { contentColumnContainerClassName, paddedContentColumnClassName } from '@/components/layout/contentColumn'
 import Header from '@/components/layout/Header'
 import Page from '@/components/layout/Page'
-import { FullscreenChatBar } from '@/components/session/FullscreenChatBar'
+import {
+  clampFloatingChatHeight,
+  FloatingChatHeightHandle,
+  FullscreenChatBar,
+} from '@/components/session/FullscreenChatBar'
 import { MissingSessionActions } from '@/components/session/MissingSessionActions'
 import { SessionRecoveryDetails } from '@/components/session/SessionRecoveryDetails'
 import { SessionSheet } from '@/components/session/SessionSheet'
@@ -34,7 +38,6 @@ import { useHomeWelcomeCardMode } from '@/hooks/useHomeWelcomeCardMode'
 import { useIsSmallScreen } from '@/hooks/useScreenChange'
 import { useSessionControls } from '@/hooks/useSessionLockState'
 import { useSessionPresentation, useSessionTranscript } from '@/hooks/useSessionPresentation'
-import useVersion from '@/hooks/useVersion'
 import { cn } from '@/lib/utils'
 import { defaultSessionsForCN, defaultSessionsForEN } from '@/packages/initial_data'
 import * as remote from '@/packages/remote'
@@ -274,8 +277,14 @@ function RouteComponent() {
   const navigate = useNavigate()
   const sessionLoadTarget = useSessionStartupLoadTarget(currentSessionId)
   const recovering = sessionLoadTarget === null
-  const { header: currentSession, read: headerRead, isFetching, isError } = useSessionPresentation(sessionLoadTarget)
-  useSessionStartupQueryFailure(currentSessionId, sessionLoadTarget, isError && !currentSession)
+  const {
+    header: currentSession,
+    read: headerRead,
+    isFetching,
+    isError,
+    error,
+  } = useSessionPresentation(sessionLoadTarget)
+  useSessionStartupQueryFailure(currentSessionId, sessionLoadTarget, isError && !currentSession, error)
   const sessionLoadSettled = currentSession?.id === currentSessionId || (!isFetching && !isError)
   useSessionStartupGuard(currentSessionId, sessionLoadSettled, recovering)
   const messageListRef = useRef<MessageListRef>(null)
@@ -303,8 +312,7 @@ function RouteComponent() {
   const licensePlanName = useSettingsStore((s) => s.licensePlanName)
   const hasExpiredLicense = useSettingsStore((s) => s.hasExpiredLicense)
   const autoScrollNewMessagesToTop = useSettingsStore((s) => s.autoScrollNewMessagesToTop)
-  const isLoggedIn = useAuthInfoStore((s) => Boolean(s.accessToken && s.refreshToken))
-  const { isExceeded, isExceededResolved } = useVersion()
+  const defaultPanelWidthPercent = useSettingsStore((s) => (s.messageLayout === 'bubble' ? 45 : 36))
   const widthFull = useUIStore((s) => s.widthFull)
   const isSmallScreen = useIsSmallScreen()
   const setLastUsedChatModel = useStore(lastUsedModelStore, (state) => state.setChatModel)
@@ -335,6 +343,9 @@ function RouteComponent() {
     height: 0,
     top: 0,
   })
+  const [panelHeight, setPanelHeight] = useState<number>()
+  const [expandedHeight, setExpandedHeight] = useState<number>()
+  const [panelTopOffset, setPanelTopOffset] = useState(0)
   const [livePanelRect, setLivePanelRect] = useState<{ left: number; top: number; width: number } | null>(null)
 
   useLayoutEffect(() => {
@@ -398,6 +409,7 @@ function RouteComponent() {
   )
 
   const handleFloatingPlacementChange = useCallback((next: BuiltInBrowserFloatingPlacement) => {
+    setPanelTopOffset(0)
     uiStore.getState().setFloatingChatPlacement(next)
   }, [])
 
@@ -412,13 +424,19 @@ function RouteComponent() {
     const availableWidth = Math.max(240, Math.floor(containerBox.width - FLOATING_PANEL_MARGIN * 2))
     const minWidth = Math.min(availableWidth, FLOATING_PANEL_MIN_WIDTH)
     const maxWidth = Math.min(availableWidth, Math.max(960, Math.round(containerBox.width * 0.85)))
-    const defaultWidth = Math.min(availableWidth, Math.min(684, Math.max(450, Math.round(containerBox.width * 0.36))))
+    const defaultWidth = Math.min(
+      availableWidth,
+      Math.min(684, Math.max(450, Math.round((containerBox.width * defaultPanelWidthPercent) / 100)))
+    )
     const width =
       floatingChatPlacement.customWidth !== null
         ? clampFloatingValue(Math.round(floatingChatPlacement.customWidth), minWidth, maxWidth)
         : defaultWidth
-    const maxHeight = Math.max(280, Math.floor(containerBox.height - topInset - FLOATING_PANEL_MARGIN))
-    const height = Math.min(maxHeight, Math.min(780, Math.max(540, Math.round(containerBox.height * 0.74))))
+    const maxHeight = Math.max(1, Math.floor(containerBox.height - topInset - FLOATING_PANEL_MARGIN))
+    const height = clampFloatingChatHeight(
+      panelHeight ?? Math.min(780, Math.max(540, Math.round(containerBox.height * 0.74))),
+      maxHeight
+    )
     const minLeft = FLOATING_PANEL_MARGIN
     const maxLeft = Math.max(minLeft, Math.round(containerBox.width - width - FLOATING_PANEL_MARGIN))
     const left = Math.round(
@@ -426,9 +444,17 @@ function RouteComponent() {
     )
     const topY = topInset
     const bottomY = Math.max(topY, Math.round(containerBox.height - height - FLOATING_PANEL_MARGIN))
-    const top = floatingChatPlacement.verticalSnap === 'top' ? topY : bottomY
+    const top = floatingChatPlacement.verticalSnap === 'top' ? Math.min(topY + panelTopOffset, bottomY) : bottomY
     return { left, top, width, height, topY, bottomY, minLeft, maxLeft, minWidth, maxWidth }
-  }, [isCompactFloatingPanel, containerBox, browserViewport, floatingChatPlacement])
+  }, [
+    isCompactFloatingPanel,
+    containerBox,
+    browserViewport,
+    floatingChatPlacement,
+    defaultPanelWidthPercent,
+    panelHeight,
+    panelTopOffset,
+  ])
 
   const expandedFloatingDialogRect = useMemo(() => {
     if (
@@ -440,12 +466,15 @@ function RouteComponent() {
       return null
     const availableWidth = Math.max(240, Math.floor(containerBox.width - 40))
     const width = Math.min(availableWidth, Math.min(1152, Math.max(774, Math.round(containerBox.width * 0.684))))
-    const availableHeight = Math.max(320, Math.floor(containerBox.height - 32))
-    const height = Math.min(availableHeight, Math.min(920, Math.max(640, Math.round(containerBox.height * 0.88))))
+    const availableHeight = Math.max(1, Math.floor(containerBox.height - 16 - FLOATING_PANEL_MARGIN))
+    const height = clampFloatingChatHeight(
+      expandedHeight ?? Math.min(920, Math.max(640, Math.round(containerBox.height * 0.88))),
+      availableHeight
+    )
     const left = Math.max(20, Math.round((containerBox.width - width) / 2))
     const top = Math.max(16, Math.round(containerBox.height - height - FLOATING_PANEL_MARGIN))
     return { left, top, width, height }
-  }, [isFloatingPanelOpen, fullscreenChatDock, containerBox])
+  }, [isFloatingPanelOpen, fullscreenChatDock, containerBox, expandedHeight])
 
   const activeFloatingRect =
     fullscreenChatDock === 'expanded'
@@ -507,6 +536,7 @@ function RouteComponent() {
           else horizontalRatio = clampFloatingValue((latest.left - anchor.minLeft) / spanX, 0, 1)
         }
         setLivePanelRect(null)
+        setPanelTopOffset(0)
         uiStore.getState().setFloatingChatPlacement({ verticalSnap, horizontalRatio })
       }
       window.addEventListener('pointermove', onMove)
@@ -551,13 +581,14 @@ function RouteComponent() {
         try {
           handle.releasePointerCapture(pointerId)
         } catch {}
+        setLivePanelRect(null)
+        if (latest.width === anchor.width) return
         const nextMaxLeft = Math.max(
           anchor.minLeft,
           Math.round(containerBox.width - latest.width - FLOATING_PANEL_MARGIN)
         )
         const spanX = nextMaxLeft - anchor.minLeft
         const horizontalRatio = spanX > 0 ? clampFloatingValue((latest.left - anchor.minLeft) / spanX, 0, 1) : 1
-        setLivePanelRect(null)
         uiStore.getState().setFloatingChatPlacement({
           customWidth: latest.width,
           horizontalRatio,
@@ -607,17 +638,7 @@ function RouteComponent() {
     return () => setOnScreenSession(null)
   }, [currentSessionId])
 
-  const welcomeCardMode = useMemo(
-    () =>
-      getHomeWelcomeCardMode({
-        providerCount: providers.length,
-        isLoggedIn,
-        hasLicense,
-        hasExpiredLicense,
-        hideForStoreReview: isExceeded || !isExceededResolved,
-      }),
-    [providers.length, isLoggedIn, hasLicense, hasExpiredLicense, isExceeded, isExceededResolved]
-  )
+  const welcomeCardMode = useHomeWelcomeCardMode()
 
   const shouldShowTemplateWelcomeCard = useMemo(
     () => Boolean(currentSession && builtInTemplateSessionIds.has(currentSession.id) && welcomeCardMode !== 'none'),
@@ -809,15 +830,40 @@ function RouteComponent() {
                   ? !livePanelRect && 'chatbox-floating-panel-morph'
                   : fullscreenChatDock === 'expanded'
                     ? 'inset-x-0 bottom-6 mx-auto h-[min(calc(100%-32px),clamp(640px,88%,920px))] w-[min(calc(100%-40px),clamp(774px,68.4%,1152px))]'
-                    : 'right-6 bottom-6 h-[min(calc(100%-64px),clamp(540px,74%,780px))] w-[min(calc(100%-40px),clamp(450px,36%,684px))]'
+                    : 'right-6 bottom-6 h-[min(calc(100%-64px),clamp(540px,74%,780px))]'
               )
             : isBrowserFullscreen
               ? 'hidden'
               : 'relative flex-1 h-full',
           contentColumnContainerClassName(widthFull)
         )}
-        style={isFloatingPanelOpen && activeFloatingRect ? activeFloatingRect : undefined}
+        style={
+          activeFloatingRect ??
+          (isCompactFloatingPanel
+            ? {
+                width: `min(calc(100% - ${FLOATING_PANEL_MARGIN * 2}px), clamp(450px, ${defaultPanelWidthPercent}%, 684px))`,
+              }
+            : undefined)
+        }
       >
+        {isFloatingPanelOpen && activeFloatingRect && (
+          <FloatingChatHeightHandle
+            height={activeFloatingRect.height}
+            maxHeight={activeFloatingRect.top + activeFloatingRect.height - (floatingPanelLayout?.topY ?? 16)}
+            onResize={(height) => {
+              if (fullscreenChatDock === 'expanded') {
+                setExpandedHeight(height)
+              } else if (floatingPanelLayout) {
+                setPanelHeight(height)
+                if (floatingChatPlacement.verticalSnap === 'top') {
+                  setPanelTopOffset(
+                    floatingPanelLayout.top + floatingPanelLayout.height - height - floatingPanelLayout.topY
+                  )
+                }
+              }
+            }}
+          />
+        )}
         {isCompactFloatingPanel && (
           <>
             <div
@@ -866,7 +912,7 @@ function RouteComponent() {
           />
         )}
 
-        <Box className={cn('relative', isFloatingPanelOpen && 'w-full shrink-0')}>
+        <Box className={cn('relative', isFloatingPanelOpen && 'max-h-[75%] w-full shrink-0 overflow-y-auto')}>
           {!isBrowserFullscreen && shouldShowTemplateWelcomeCard && (
             // absolute — taken out of flow, doesn't affect layout of siblings
             // bottom: '100%' — positioned right above the parent box's top edge (like a tooltip anchoring upward)

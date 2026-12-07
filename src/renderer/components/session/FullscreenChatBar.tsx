@@ -12,7 +12,7 @@ import {
   IconMessageCircle,
 } from '@tabler/icons-react'
 import clsx from 'clsx'
-import type { PointerEvent } from 'react'
+import { type PointerEvent, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ICON_SIZE, ICON_STROKE_WIDTH, IconButton } from '@/components/common/IconButton'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
@@ -63,6 +63,61 @@ function StatusIcon({ activity, hasPendingAction }: { activity: SessionActivity;
       strokeWidth={ICON_STROKE_WIDTH}
       className="shrink-0 text-chatbox-tint-tertiary"
     />
+  )
+}
+
+const MIN_FLOATING_CHAT_HEIGHT = 280
+
+export function clampFloatingChatHeight(height: number, maxHeight: number) {
+  return Math.min(maxHeight, Math.max(MIN_FLOATING_CHAT_HEIGHT, Math.round(height)))
+}
+
+export function FloatingChatHeightHandle({
+  height,
+  maxHeight,
+  onResize,
+}: {
+  height: number
+  maxHeight: number
+  onResize: (height: number) => void
+}) {
+  const { t } = useTranslation()
+  const drag = useRef<{ pointerId: number; y: number; height: number } | null>(null)
+  const minHeight = Math.min(MIN_FLOATING_CHAT_HEIGHT, maxHeight)
+  const resize = (next: number) => onResize(clampFloatingChatHeight(next, maxHeight))
+  return (
+    <div
+      role="separator"
+      tabIndex={0}
+      aria-label={t('Resize panel') ?? undefined}
+      aria-orientation="horizontal"
+      aria-valuemin={minHeight}
+      aria-valuemax={maxHeight}
+      aria-valuenow={height}
+      className="group/edge absolute inset-x-4 top-0 z-20 flex h-2.5 touch-none cursor-ns-resize justify-center"
+      onPointerDown={(event) => {
+        if (event.button !== 0 || !event.isPrimary || drag.current) return
+        event.preventDefault()
+        drag.current = { pointerId: event.pointerId, y: event.clientY, height }
+        event.currentTarget.setPointerCapture(event.pointerId)
+      }}
+      onPointerMove={(event) => {
+        if (drag.current?.pointerId === event.pointerId) {
+          resize(drag.current.height + drag.current.y - event.clientY)
+        }
+      }}
+      onLostPointerCapture={(event) => {
+        if (drag.current?.pointerId === event.pointerId) drag.current = null
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+        event.preventDefault()
+        event.stopPropagation()
+        resize(height + (event.key === 'ArrowUp' ? 16 : -16))
+      }}
+    >
+      <span className="h-[3px] w-14 rounded-full bg-chatbox-border-brand opacity-0 group-hover/edge:opacity-90 group-focus-visible/edge:opacity-90 group-active/edge:opacity-90" />
+    </div>
   )
 }
 

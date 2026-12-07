@@ -934,6 +934,7 @@ export class FloatingBrowserChatOverlay {
       this.interaction = null
       const resized = computeResizedFloatingBounds(this.pageBounds, anchor, event.edge, event.dx)
       this.setBounds(resized)
+      if (resized.width === anchor.width) return
       const nextPlacement = placementFromResizedBounds(this.pageBounds, resized, this.placement.verticalSnap)
       this.placement = nextPlacement
       this.forwardAction({ kind: 'placement-change', placement: nextPlacement })

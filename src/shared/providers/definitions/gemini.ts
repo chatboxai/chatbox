@@ -22,9 +22,7 @@ export const geminiProvider = defineProvider({
     'gemini-3-flash-preview',
     'gemini-3-pro-image',
     'gemini-3.1-flash-image',
-    'gemini-2.5-flash',
     'gemini-2.5-flash-lite',
-    'gemini-2.5-pro',
     'gemini-2.5-flash-image',
   ],
   urls: {
@@ -119,19 +117,7 @@ export const geminiProvider = defineProvider({
         maxOutput: 32_768,
       },
       {
-        modelId: 'gemini-2.5-flash',
-        capabilities: ['vision', 'reasoning', 'tool_use'],
-        contextWindow: 1_048_576,
-        maxOutput: 65_536,
-      },
-      {
         modelId: 'gemini-2.5-flash-lite',
-        capabilities: ['vision', 'reasoning', 'tool_use'],
-        contextWindow: 1_048_576,
-        maxOutput: 65_536,
-      },
-      {
-        modelId: 'gemini-2.5-pro',
         capabilities: ['vision', 'reasoning', 'tool_use'],
         contextWindow: 1_048_576,
         maxOutput: 65_536,

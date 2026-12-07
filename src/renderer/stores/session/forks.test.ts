@@ -80,7 +80,6 @@ describe('fork row command effects', () => {
   })
   it('submits a switch without a storage pre-check and gates it inside the row command', async () => {
     runtime.start('session', 'streaming')
-    mocks.compacting.mockReturnValue(true)
     mocks.execute.mockResolvedValue({ applied: true, cancelMessageIds: [] })
     await switchFork('session', 'pivot', 'next')
     expect(mocks.guard).not.toHaveBeenCalled()
@@ -89,10 +88,25 @@ describe('fork row command effects', () => {
       expect.objectContaining({
         action: 'fork-switch',
         target: 'next',
-        guard: { action: 'switch-fork', compactionRunning: true, activeGenerationMessageIds: new Set(['streaming']) },
+        guard: {
+          action: 'switch-fork',
+          compactionRunning: expect.any(Function),
+          activeGenerationMessageIds: new Set(['streaming']),
+        },
       }),
       undefined
     )
+  })
+  it('reads the compaction lock when the queued switch runs', async () => {
+    mocks.execute.mockResolvedValue({ applied: true, cancelMessageIds: [] })
+    await switchFork('session', 'pivot', 'next')
+    const operation = mocks.execute.mock.calls[0][1]
+    const compactionRunning = 'guard' in operation ? operation.guard?.compactionRunning : undefined
+    if (typeof compactionRunning !== 'function') throw new Error('Expected a deferred compaction lock')
+    expect(compactionRunning()).toBe(false)
+    mocks.compacting.mockReturnValue(true)
+    expect(compactionRunning()).toBe(true)
+    expect(mocks.compacting).toHaveBeenLastCalledWith('session')
   })
   it('shows the lock notice when the row command refuses a switch', async () => {
     mocks.execute.mockRejectedValue(new SessionActionBlockedError('switch-fork', 'generating'))

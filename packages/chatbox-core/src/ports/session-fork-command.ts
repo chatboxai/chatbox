@@ -1,4 +1,5 @@
 import type { SessionAction } from '../session/action-gates'
+import type { StructureGuardFlag } from './session-structure-command'
 import type { Message } from '../types'
 import type { SessionBranchPageRequest } from './session-transcript-source'
 
@@ -12,7 +13,7 @@ export interface ForkCommandIdentity {
 interface ForkCommandGuard {
   guard?: {
     action: SessionAction
-    compactionRunning?: boolean
+    compactionRunning?: StructureGuardFlag
     activeGenerationMessageIds?: ReadonlySet<string>
   }
 }

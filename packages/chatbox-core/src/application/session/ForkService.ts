@@ -33,7 +33,11 @@ export class ForkService {
       action: 'fork-switch',
       pivotId,
       target,
-      guard: { action: 'switch-fork', ...this.runtime(sessionId) },
+      guard: {
+        action: 'switch-fork',
+        activeGenerationMessageIds: this.runtime(sessionId).activeGenerationMessageIds,
+        compactionRunning: () => this.runtime(sessionId).compactionRunning ?? false,
+      },
     })
   }
 

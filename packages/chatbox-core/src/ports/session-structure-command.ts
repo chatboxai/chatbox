@@ -36,9 +36,11 @@ export type SessionThreadOperation =
       onlyEmpty?: boolean
     }
 
+export type StructureGuardFlag = boolean | (() => boolean)
+
 export interface SessionMessageStructureGuard {
   action: SessionAction
-  compactionRunning?: boolean
+  compactionRunning?: StructureGuardFlag
   activeGenerationMessageIds?: ReadonlySet<string>
 }
 

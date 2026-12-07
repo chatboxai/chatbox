@@ -12,7 +12,7 @@ import { TestId } from '@shared/automation/testids'
 import { supportsSessionGeneration } from '@shared/session/capabilities'
 import type { SessionType } from '@shared/types'
 import { IconAlignRight, IconChevronLeft, IconChevronRight, IconFold, IconTrash } from '@tabler/icons-react'
-import { useForkSwitchTargets } from '@chatbox/react/query'
+import { useForkSwitchTarget } from '@chatbox/react/query'
 import { type UseQueryResult, useQueries, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -91,8 +91,7 @@ export default function ForkGroup(props: ForkGroupProps) {
     [props.liveMessages, fork.pivotId, fork.selectedBranchId]
   )
   const forkKey = `${sessionId}\0${fork.pivotId}`
-  const switchTargets = useForkSwitchTargets(rendererApplication.forkSwitches, sessionId)
-  const shownPosition = switchTargets.get(fork.pivotId) ?? fork.position
+  const shownPosition = useForkSwitchTarget(rendererApplication.forkSwitches, sessionId, fork.pivotId) ?? fork.position
   const [saved] = useState(() => forkViewStates.get(forkKey))
   // A view kept for another selected branch is reset, as a mounted group resets when the selection changes.
   const kept = saved?.selectedBranchId === fork.selectedBranchId ? saved : undefined

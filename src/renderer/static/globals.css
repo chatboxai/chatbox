@@ -693,3 +693,9 @@ div[data-vaul-drawer] {
   -webkit-mask-image: linear-gradient(to bottom, transparent, black 12px);
   mask-image: linear-gradient(to bottom, transparent, black 12px);
 }
+
+[data-branch-switching="row"],
+[data-branch-switching="head"] .msg-block > :not([data-fork-switcher]) {
+  opacity: 0.5;
+  transition: opacity 200ms ease 150ms;
+}

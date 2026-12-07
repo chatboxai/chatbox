@@ -1,5 +1,5 @@
 import type { MessageRow } from '@chatbox/core/session/session-tree'
-import { useRef, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useMemo, useSyncExternalStore } from 'react'
 
 export type ForkSwitchTarget = 'next' | 'prev' | { position: number }
 
@@ -75,38 +75,90 @@ export class ForkSwitchProgress {
   }
 }
 
-export function useForkSwitchTargets(progress: ForkSwitchProgress, sessionId: string): ReadonlyMap<string, number> {
-  return useSyncExternalStore(
-    progress.subscribe,
-    () => progress.targetPositions(sessionId),
-    () => progress.targetPositions(sessionId)
-  )
-}
-
-export interface ForkSwitchView {
-  targets: ReadonlyMap<string, number>
-  switchingPivotIds: ReadonlySet<string>
-}
-
-export function useForkSwitchView(
+export function useForkSwitchTarget(
   progress: ForkSwitchProgress,
   sessionId: string,
-  rows: readonly Pick<MessageRow, 'messageId' | 'fork'>[],
-  branchReading: boolean
-): ForkSwitchView {
-  const targets = useForkSwitchTargets(progress, sessionId)
-  const recent = useRef<ReadonlySet<string>>(NO_PIVOTS)
-  if (targets.size) recent.current = new Set(targets.keys())
-  else if (!branchReading) recent.current = NO_PIVOTS
-  const candidates = targets.size ? targets : recent.current
-  if (!candidates.size) return { targets, switchingPivotIds: NO_PIVOTS }
-  const shown = new Map(rows.flatMap((row) => (row.fork ? [[row.messageId, row.fork.position] as const] : [])))
-  const switchingPivotIds = new Set(
-    [...candidates.keys()].filter(
-      (pivotId) => branchReading || (targets.has(pivotId) && targets.get(pivotId) !== shown.get(pivotId))
-    )
+  pivotId: string
+): number | undefined {
+  return useSyncExternalStore(
+    progress.subscribe,
+    () => progress.targetPositions(sessionId).get(pivotId),
+    () => progress.targetPositions(sessionId).get(pivotId)
   )
-  return { targets, switchingPivotIds: switchingPivotIds.size ? switchingPivotIds : NO_PIVOTS }
+}
+
+type BranchSwitchRow = Pick<MessageRow, 'messageId' | 'fork'>
+
+const NO_MESSAGES: ReadonlySet<string> = new Set()
+
+export class BranchSwitchRows {
+  private rows: readonly BranchSwitchRow[] = []
+  private reading = false
+  private recent: ReadonlySet<string> = NO_PIVOTS
+  private switching: ReadonlySet<string> = NO_MESSAGES
+  private readonly listeners = new Set<() => void>()
+  private release: (() => void) | null = null
+
+  constructor(
+    private readonly progress: ForkSwitchProgress,
+    private readonly sessionId: string
+  ) {}
+
+  update(rows: readonly BranchSwitchRow[], branchReading: boolean): void {
+    this.rows = rows
+    this.reading = branchReading
+    this.recompute()
+  }
+
+  isSwitching = (messageId: string): boolean => this.switching.has(messageId)
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    this.release ??= this.progress.subscribe(() => this.recompute())
+    return () => {
+      this.listeners.delete(listener)
+      if (this.listeners.size || !this.release) return
+      this.release()
+      this.release = null
+    }
+  }
+
+  private recompute(): void {
+    const targets = this.progress.targetPositions(this.sessionId)
+    if (targets.size) this.recent = new Set(targets.keys())
+    else if (!this.reading) this.recent = NO_PIVOTS
+    const candidates = targets.size ? [...targets.keys()] : [...this.recent]
+    const shown = new Map(this.rows.flatMap((row) => (row.fork ? [[row.messageId, row.fork.position] as const] : [])))
+    const pivots = new Set(
+      candidates.filter(
+        (pivotId) => this.reading || (targets.has(pivotId) && targets.get(pivotId) !== shown.get(pivotId))
+      )
+    )
+    const first = firstSwitchingRowIndex(this.rows, pivots)
+    const next = first === null ? NO_MESSAGES : new Set(this.rows.slice(first).map((row) => row.messageId))
+    if (next.size === this.switching.size && [...next].every((id) => this.switching.has(id))) return
+    this.switching = next
+    for (const listener of this.listeners) listener()
+  }
+}
+
+export function useBranchSwitchRows(
+  progress: ForkSwitchProgress,
+  sessionId: string,
+  rows: readonly BranchSwitchRow[],
+  branchReading: boolean
+): BranchSwitchRows {
+  const store = useMemo(() => new BranchSwitchRows(progress, sessionId), [progress, sessionId])
+  useLayoutEffect(() => store.update(rows, branchReading), [store, rows, branchReading])
+  return store
+}
+
+export function useIsBranchSwitching(store: BranchSwitchRows, messageId: string): boolean {
+  return useSyncExternalStore(
+    store.subscribe,
+    () => store.isSwitching(messageId),
+    () => store.isSwitching(messageId)
+  )
 }
 
 export function firstSwitchingRowIndex(

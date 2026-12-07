@@ -105,7 +105,6 @@ import { getMessageActionVisibilityClass, type MessageButtonGroup } from './mess
 import { resolveRequestId } from './message-error-presentation'
 import { formatMessageTimestamp, getMessageHeader, getMessageHeaderTitle } from './message-header'
 import {
-  BLANK_REPLY_PRESS_TARGET_CLASS,
   getConversationContentClassName,
   getConversationRowLayout,
   getForkControlsInset,
@@ -197,12 +196,12 @@ interface Props {
   sessionPicUrl?: string
   /** Assistant name set for the chat or taken from its copilot; it replaces the provider as the bold name in the header row. */
   assistantName?: string
+  /** Fork controls of the branch this message heads, shown above the message and aligned with its content. */
+  forkSwitcher?: React.ReactNode
   /** The message follows every summary of the active conversation, so it can take a new compaction point. */
   compactHereAvailable?: boolean
   atForkPoint?: boolean
 }
-
-const stopPropagation = (event: React.SyntheticEvent) => event.stopPropagation()
 
 const BackgroundTaskNotificationUI: FC<{ task: MessageBackgroundTask; className?: string }> = ({ task, className }) => {
   const { t } = useTranslation()
@@ -250,6 +249,7 @@ const _Message: FC<Props> = (props) => {
     assistantAvatarKey,
     sessionPicUrl,
     assistantName,
+    forkSwitcher,
     compactHereAvailable = false,
     atForkPoint = false,
   } = props
@@ -1473,7 +1473,7 @@ const _Message: FC<Props> = (props) => {
 
   if (conversationRole) {
     const isUser = conversationRole === 'user'
-    const forkControlsInset = getForkControlsInset(conversationRole, rowLayout, shouldShowAvatar)
+    const forkControlsInset = getForkControlsInset(conversationRole, rowLayout, shouldShowAvatar, messageLayoutValue)
     const avatar = shouldShowAvatar && (
       <Box className="relative shrink-0" title={isUser || isSmallScreen ? undefined : getMessageHeaderTitle(header)}>
         {isUser ? (
@@ -1528,14 +1528,10 @@ const _Message: FC<Props> = (props) => {
         }}
       >
         {forkSwitcher && (
-          // Presses on the fork controls and branch previews must not open this message's long-press menu.
           <Box
             mb="4px"
+            data-fork-switcher
             style={{ paddingLeft: forkControlsInset.paddingLeft, paddingRight: forkControlsInset.paddingRight }}
-            onTouchStart={stopPropagation}
-            onTouchMove={stopPropagation}
-            onTouchEnd={stopPropagation}
-            onContextMenu={stopPropagation}
           >
             <div style={{ maxWidth: forkControlsInset.maxWidth }}>{forkSwitcher}</div>
           </Box>
@@ -1544,7 +1540,7 @@ const _Message: FC<Props> = (props) => {
           justify={isRightAlignedMessage ? 'flex-end' : 'flex-start'}
           align="flex-start"
           gap={rowLayout.avatarGap}
-          className={cn('relative w-full min-w-0', contentClassName)}
+          className="relative w-full min-w-0"
           style={
             isRightAlignedMessage
               ? { paddingLeft: rowLayout.userFarSideSpace }
@@ -1553,7 +1549,6 @@ const _Message: FC<Props> = (props) => {
         >
           {(isUser ? !isRightAlignedMessage : !rowLayout.assistantAvatarAbove) && avatar}
           <Flex
-            ref={isUser ? swipeRingRef : undefined}
             direction="column"
             align={isRightAlignedMessage ? 'flex-end' : 'flex-start'}
             className={cn('relative min-w-0', !isUser && 'flex-1')}
@@ -1593,7 +1588,6 @@ const _Message: FC<Props> = (props) => {
         msg.generating ? 'rendering' : 'render-done',
         messageRoleClass,
         className,
-        contentClassName,
         'w-full'
       )}
       sx={{

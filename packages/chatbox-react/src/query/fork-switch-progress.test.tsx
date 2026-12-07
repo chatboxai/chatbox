@@ -2,7 +2,13 @@
 import type { MessageRow } from '@chatbox/core/session/session-tree'
 import { act, renderHook } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { ForkSwitchProgress, firstSwitchingRowIndex, useForkSwitchView } from './fork-switch-progress'
+import {
+  BranchSwitchRows,
+  ForkSwitchProgress,
+  firstSwitchingRowIndex,
+  useForkSwitchTarget,
+  useIsBranchSwitching,
+} from './fork-switch-progress'
 
 type Row = Pick<MessageRow, 'messageId' | 'fork'>
 
@@ -69,54 +75,82 @@ describe('ForkSwitchProgress', () => {
   })
 })
 
-describe('useForkSwitchView', () => {
-  it('marks a fork as switching until its shown branch and the branch read both settle', async () => {
+describe('BranchSwitchRows', () => {
+  function watch(store: BranchSwitchRows, messageId: string) {
+    return renderHook(() => useIsBranchSwitching(store, messageId))
+  }
+
+  it('marks the rows after the branch point until the shown branch and the branch read both settle', async () => {
     const progress = new ForkSwitchProgress()
     const pending = deferred()
-    const { result, rerender } = renderHook(
-      ({ shown, reading }: { shown: number; reading: boolean }) =>
-        useForkSwitchView(progress, 's', rows(shown), reading),
-      { initialProps: { shown: 0, reading: false } }
-    )
-    expect(result.current.switchingPivotIds.size).toBe(0)
+    const store = new BranchSwitchRows(progress, 's')
+    store.update(rows(0), false)
+    const answer = watch(store, 'answer')
+    const question = watch(store, 'user')
+    expect(answer.result.current).toBe(false)
 
     let switching!: Promise<void>
     act(() => {
       switching = progress.run('s', 'user', { position: 0, count: 4 }, 'next', () => pending.promise)
     })
-    expect(result.current.targets.get('user')).toBe(1)
-    expect([...result.current.switchingPivotIds]).toEqual(['user'])
+    expect(answer.result.current).toBe(true)
+    expect(question.result.current).toBe(false)
 
-    rerender({ shown: 1, reading: true })
-    expect([...result.current.switchingPivotIds]).toEqual(['user'])
+    act(() => store.update(rows(1), true))
+    expect(answer.result.current).toBe(true)
     await act(async () => {
       pending.resolve()
       await switching
     })
-    expect([...result.current.switchingPivotIds]).toEqual(['user'])
+    expect(answer.result.current).toBe(true)
 
-    rerender({ shown: 1, reading: false })
-    expect(result.current.switchingPivotIds.size).toBe(0)
+    act(() => store.update(rows(1), false))
+    expect(answer.result.current).toBe(false)
   })
 
   it('ends the switch in the projection that shows the selected branch', async () => {
     const progress = new ForkSwitchProgress()
     const pending = deferred()
-    const { result, rerender } = renderHook(
-      ({ shown }: { shown: number }) => useForkSwitchView(progress, 's', rows(shown), false),
-      { initialProps: { shown: 0 } }
-    )
+    const store = new BranchSwitchRows(progress, 's')
+    store.update(rows(0), false)
+    const answer = watch(store, 'answer')
     let switching!: Promise<void>
     act(() => {
       switching = progress.run('s', 'user', { position: 0, count: 4 }, 'next', () => pending.promise)
     })
-    rerender({ shown: 1 })
-    expect(result.current.targets.get('user')).toBe(1)
-    expect(result.current.switchingPivotIds.size).toBe(0)
+    act(() => store.update(rows(1), false))
+    expect(progress.targetPositions('s').get('user')).toBe(1)
+    expect(answer.result.current).toBe(false)
     await act(async () => {
       pending.resolve()
       await switching
     })
+  })
+
+  it('notifies only the rows whose switching state changes', () => {
+    const progress = new ForkSwitchProgress()
+    const store = new BranchSwitchRows(progress, 's')
+    store.update(rows(0), false)
+    let renders = 0
+    renderHook(() => {
+      renders++
+      return useIsBranchSwitching(store, 'system')
+    })
+    const before = renders
+    act(() => {
+      void progress.run('s', 'user', { position: 0, count: 4 }, 'next', () => new Promise<void>(() => {}))
+    })
+    expect(renders).toBe(before)
+  })
+
+  it('follows the counter target for one fork', () => {
+    const progress = new ForkSwitchProgress()
+    const { result } = renderHook(() => useForkSwitchTarget(progress, 's', 'user'))
+    expect(result.current).toBeUndefined()
+    act(() => {
+      void progress.run('s', 'user', { position: 0, count: 4 }, 'prev', () => new Promise<void>(() => {}))
+    })
+    expect(result.current).toBe(3)
   })
 })
 

@@ -161,22 +161,16 @@ vi.mock('./Message', () => ({
     msg,
     readOnly,
     forkSwitcher,
-    contentClassName,
     atForkPoint,
   }: {
     msg: Body
     readOnly?: boolean
     forkSwitcher?: ReactNode
-    contentClassName?: string
     atForkPoint?: boolean
   }) => {
     h.bodyModes.push({ id: msg.id, readOnly })
     return (
-      <div
-        data-testid={`message-${msg.id}`}
-        data-at-fork-point={String(Boolean(atForkPoint))}
-        data-content-class={contentClassName}
-      >
+      <div data-testid={`message-${msg.id}`} data-at-fork-point={String(Boolean(atForkPoint))}>
         {forkSwitcher}
         {msg.role}
       </div>
@@ -794,6 +788,67 @@ describe('row transcript host', () => {
       return result
     }
   }
+  test('shows a reply switcher above the reply and a version switcher above the user message', async () => {
+    h.read.mockImplementation(withForks([{ pivot: 'm2' }, { pivot: 'm3' }]))
+    const view = render(<Host search="m0" />)
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    const replySwitcher = view.getByTestId('fork-m2')
+    const versionSwitcher = view.getByTestId('fork-m3')
+    expect(view.getByTestId('message-m3').firstElementChild).toBe(replySwitcher)
+    expect(replySwitcher.dataset.headRole).toBe('assistant')
+    expect(view.getByTestId('message-m4').firstElementChild).toBe(versionSwitcher)
+    expect(versionSwitcher.dataset.headRole).toBe('user')
+  })
+  test('offers the fork-point delete confirmation on both the pivot and the branch head', async () => {
+    h.read.mockImplementation(withForks([{ pivot: 'm2' }]))
+    const view = render(<Host search="m0" />)
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    expect(view.getByTestId('message-m2').dataset.atForkPoint).toBe('true')
+    expect(view.getByTestId('message-m3').dataset.atForkPoint).toBe('true')
+    expect(view.getByTestId('message-m1').dataset.atForkPoint).toBe('false')
+    expect(view.getByTestId('message-m4').dataset.atForkPoint).toBe('false')
+  })
+  test('finds the head through the branch point when it differs from the pivot', async () => {
+    h.read.mockImplementation(withForks([{ pivot: 'm2', branchPoint: 'm3' }]))
+    const view = render(<Host search="m0" />)
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    expect(view.getByTestId('message-m4').firstElementChild).toBe(view.getByTestId('fork-m2'))
+  })
+  test('marks the rows after the fork point while a switch is pending, keeping the prefix and the head counter', async () => {
+    h.read.mockImplementation(withForks([{ pivot: 'm2' }]))
+    const view = render(<Host search="m0" />)
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    const controller = h.controller!
+    const pivot = controller.getSnapshot().rows.find((row) => row.messageId === 'm2')!
+    const row = (id: string) => view.getByTestId(`message-${id}`).closest('[data-transcript-message]') as HTMLElement
+    let settle!: () => void
+    act(() => {
+      void h.forkSwitches!.run(
+        pivot.sessionId,
+        'm2',
+        pivot.fork!,
+        'next',
+        () =>
+          new Promise<void>((resolve) => {
+            settle = resolve
+          })
+      )
+    })
+    for (const id of ['m1', 'm2']) {
+      expect(row(id).dataset.branchSwitching).toBeUndefined()
+      expect(row(id).getAttribute('aria-busy')).toBeNull()
+    }
+    expect(row('m3').dataset.branchSwitching).toBe('head')
+    expect(row('m4').dataset.branchSwitching).toBe('row')
+    expect(row('m4').getAttribute('aria-busy')).toBe('true')
+
+    const { message: _message, ...metadata } = pivot
+    act(() => controller.updateMetadata([{ ...metadata, fork: { ...pivot.fork!, position: 0 } }], []))
+    expect(row('m3').dataset.branchSwitching).toBeUndefined()
+    expect(row('m4').dataset.branchSwitching).toBeUndefined()
+    expect(row('m4').getAttribute('aria-busy')).toBeNull()
+    await act(async () => settle())
+  })
   test.each([
     ['the selected branch is empty', null],
     ['the head is outside the loaded window', 'm999'],

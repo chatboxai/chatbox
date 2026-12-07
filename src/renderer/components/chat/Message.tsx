@@ -97,7 +97,7 @@ import {
 import { getMessagePreviewText } from './message-navigation-utils'
 import { getMessageRoleClass } from './message-role-class'
 import { createCollapsedDisplayGroups, createMessageTimelineLayout } from './message-timeline'
-import { getMessageTokenDisplay } from './message-token-display'
+import { getMessageTokenDisplay, getMessageTokensPerSecond } from './message-token-display'
 import { PictureGallery } from './PictureGallery'
 import { useProcessTimelineCollapse } from './useProcessTimelineCollapse'
 import { useReplyBelowAction } from './useReplyBelowAction'
@@ -213,6 +213,7 @@ const _Message: FC<Props> = (props) => {
   const showWordCount = useSettingsStore((state) => state.showWordCount)
   const showTokenUsed = useSettingsStore((state) => state.showTokenUsed)
   const showFirstTokenLatency = useSettingsStore((state) => state.showFirstTokenLatency)
+  const showTokensPerSecond = useSettingsStore((state) => state.showTokensPerSecond)
   const enableMarkdownRendering = useSettingsStore((state) => state.enableMarkdownRendering)
   const enableLaTeXRendering = useSettingsStore((state) => state.enableLaTeXRendering)
   const enableMermaidRendering = useSettingsStore((state) => state.enableMermaidRendering)
@@ -529,6 +530,15 @@ const _Message: FC<Props> = (props) => {
           label: `${(msg.firstTokenLatency / 1000).toFixed(1)}s`,
           tooltip: t('First token latency') as string,
         })
+    }
+    if (showTokensPerSecond && msg.role === 'assistant' && !msg.generating) {
+      const tokensPerSecond = getMessageTokensPerSecond(msg)
+      if (tokensPerSecond !== undefined) {
+        tips.push({
+          label: `${tokensPerSecond.toFixed(1)} tok/s`,
+          tooltip: t('Tokens per second') as string,
+        })
+      }
     }
   } else if (props.sessionType === 'picture') {
     if (props.msg.role === 'assistant' && props.msg.style) {

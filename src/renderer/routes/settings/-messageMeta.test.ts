@@ -18,6 +18,7 @@ describe('Message info chips', () => {
       showWordCount: false,
       showTokenUsed: true,
       showFirstTokenLatency: false,
+      showTokensPerSecond: false,
     })
   })
 })

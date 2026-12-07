@@ -7,6 +7,7 @@ import {
   useSettingsStore as useSharedSettingsStore,
 } from '@chatbox/react/stores'
 import type { DocumentParserConfig } from '@shared/types/settings'
+import { setForceReasoningControls } from '@shared/utils/reasoning-control'
 import { getLogger } from '@/lib/utils'
 import platform from '@/platform'
 import { settingsService, settingsStore } from '@/settings-runtime'
@@ -25,6 +26,14 @@ export function getPlatformDefaultDocumentParser(): DocumentParserConfig {
 
 let initSettingsStorePromise: Promise<SettingsStoreState> | null = null
 
+function applyReasoningControlMode(state: Pick<SettingsStoreState, 'forceReasoningControls'>) {
+  setForceReasoningControls(state.forceReasoningControls ?? false)
+}
+
+// Apply the default immediately so an early generation never misses the mode.
+applyReasoningControlMode(settingsStore.getState())
+settingsStore.subscribe((state) => applyReasoningControlMode(state))
+
 export function initSettingsStore() {
   if (!initSettingsStorePromise) {
     initSettingsStorePromise = settingsStore
@@ -32,6 +41,7 @@ export function initSettingsStore() {
       .hydrate()
       .then(() => {
         const state = settingsStore.getState()
+        applyReasoningControlMode(state)
         const providers = state.providers
         const providersCount =
           providers && typeof providers === 'object' && !Array.isArray(providers) ? Object.keys(providers).length : 0

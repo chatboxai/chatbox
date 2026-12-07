@@ -24,6 +24,8 @@ export function createDefaultSettings(): Settings {
     showModelName: true,
     showMessageTimestamp: false,
     showFirstTokenLatency: false,
+    showTokensPerSecond: false,
+    forceReasoningControls: false,
     showAvatar: true,
     hideSystemPromptMessage: false,
     messageLayout: 'classic',

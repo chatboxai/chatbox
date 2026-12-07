@@ -21,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   message: vi.fn(),
   subscribeCommits: vi.fn(),
   commitListener: null as ((delta: SessionCommandDelta) => void) | null,
+  forkSwitches: null as import('@chatbox/react/query').ForkSwitchProgress | null,
 }))
 vi.mock('@/hooks/useScreenChange', () => ({ useIsSmallScreen: mocks.isSmallScreen }))
 vi.mock('@/stores/session/forks', () => ({
@@ -45,6 +46,9 @@ vi.mock('@/app/renderer-application', () => ({
       useSessionHeader: () => ({ session: { id: 's', name: 'Chat' }, revision: 1 }),
       useSessionForks: mocks.options,
       useSessionMessage: mocks.message,
+    },
+    get forkSwitches() {
+      return mocks.forkSwitches
     },
     sessionQueryBridge: {
       subscribeCommits: mocks.subscribeCommits,
@@ -97,6 +101,7 @@ vi.mock('./Message', () => ({
   ),
 }))
 
+import { ForkSwitchProgress } from '@chatbox/react/query'
 import ForkGroup from './ForkGroup'
 
 type Fork = React.ComponentProps<typeof ForkGroup>['fork']
@@ -220,6 +225,7 @@ beforeEach(() => {
   previews.clear()
   mocks.isSmallScreen.mockReturnValue(false)
   mocks.commitListener = null
+  mocks.forkSwitches = new ForkSwitchProgress()
   mocks.subscribeCommits.mockImplementation((_sessionId: string, listener: (delta: SessionCommandDelta) => void) => {
     mocks.commitListener = listener
     return () => {
@@ -551,6 +557,38 @@ test('keeps the arrows responsive while a switch is persisting and retains navig
   })
   expect(screen.getByRole('alert').textContent).toBe('Storage is unavailable')
   expect(screen.getByTestId(TestId.message.forkCounter).textContent).toBe('1 / 2')
+})
+
+test('shows the clicked branch in the counter before the switch commits', async () => {
+  let commit!: () => void
+  mocks.switchFork.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      commit = resolve
+    })
+  )
+  mocks.switchFork.mockResolvedValueOnce(undefined)
+  const fork = { ...defaultFork, count: 4 }
+  const view = renderGroup({ fork })
+  const counter = () => screen.getByTestId(TestId.message.forkCounter).textContent
+  fireEvent.click(screen.getByTestId(TestId.message.forkNext))
+  expect(counter()).toBe('2 / 4')
+  fireEvent.click(screen.getByTestId(TestId.message.forkNext))
+  expect(counter()).toBe('3 / 4')
+  view.update({ fork: { ...fork, selectedBranchId: 'second', position: 1 }, mount: 'second-head' })
+  expect(counter()).toBe('3 / 4')
+  view.update({ fork: { ...fork, selectedBranchId: 'third', position: 2 }, mount: 'third-head' })
+  await act(async () => commit())
+  expect(counter()).toBe('3 / 4')
+  expect(mocks.forkSwitches?.targetPositions('s').size).toBe(0)
+})
+
+test('shows the chosen preview branch in the counter while it switches', async () => {
+  mocks.switchForkTo.mockReturnValueOnce(new Promise<void>(() => {}))
+  renderGroup()
+  fireEvent.click(screen.getByRole('button', { name: 'Expand view' }))
+  await screen.findByTestId('message-saved-first')
+  fireEvent.click(screen.getByRole('button', { name: 'Switch to this branch' }))
+  expect(screen.getByTestId(TestId.message.forkCounter).textContent).toBe('2 / 2')
 })
 
 describe('fork controls above the branch head', () => {

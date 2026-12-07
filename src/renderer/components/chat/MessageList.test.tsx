@@ -6,7 +6,7 @@ import type {
   SessionTranscriptPage,
   SessionTranscriptRequest,
 } from '@chatbox/core/ports'
-import { useSessionTranscript } from '@chatbox/react/query'
+import { ForkSwitchProgress, useSessionTranscript } from '@chatbox/react/query'
 import { MantineProvider } from '@mantine/core'
 import type { Message as Body } from '@shared/types'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
@@ -55,11 +55,15 @@ const h = vi.hoisted(() => ({
   starts: [] as Array<() => void>,
   minimapProps: null as MessageMinimapRailProps | null,
   bodyModes: [] as Array<{ id: string; readOnly: boolean | undefined }>,
+  forkSwitches: null as ForkSwitchProgress | null,
 }))
 vi.mock('@/app/renderer-application', () => ({
   rendererApplication: {
     sessions: { readSessionTranscriptWindow: h.read, shouldConfirmPromptCacheDelete: vi.fn(async () => false) },
     sessionQueryBridge: { registerWindow: h.registerWindow },
+    get forkSwitches() {
+      return h.forkSwitches
+    },
     sessionHooks: {
       useSessionThreads: () => ({
         threads: [
@@ -157,16 +161,22 @@ vi.mock('./Message', () => ({
     msg,
     readOnly,
     forkSwitcher,
+    contentClassName,
     atForkPoint,
   }: {
     msg: Body
     readOnly?: boolean
     forkSwitcher?: ReactNode
+    contentClassName?: string
     atForkPoint?: boolean
   }) => {
     h.bodyModes.push({ id: msg.id, readOnly })
     return (
-      <div data-testid={`message-${msg.id}`} data-at-fork-point={String(Boolean(atForkPoint))}>
+      <div
+        data-testid={`message-${msg.id}`}
+        data-at-fork-point={String(Boolean(atForkPoint))}
+        data-content-class={contentClassName}
+      >
         {forkSwitcher}
         {msg.role}
       </div>
@@ -460,6 +470,7 @@ beforeEach(() => {
   h.starts.length = 0
   h.minimapProps = null
   h.bodyModes.length = 0
+  h.forkSwitches = new ForkSwitchProgress()
   h.scrollTo.mockReset().mockImplementation(({ top }: { top: number }) => {
     if (h.currentScroller) h.currentScroller.scrollTop = top
   })

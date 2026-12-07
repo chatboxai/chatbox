@@ -12,6 +12,7 @@ import { TestId } from '@shared/automation/testids'
 import { supportsSessionGeneration } from '@shared/session/capabilities'
 import type { SessionType } from '@shared/types'
 import { IconAlignRight, IconChevronLeft, IconChevronRight, IconFold, IconTrash } from '@tabler/icons-react'
+import { useForkSwitchTargets } from '@chatbox/react/query'
 import { type UseQueryResult, useQueries, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -90,6 +91,8 @@ export default function ForkGroup(props: ForkGroupProps) {
     [props.liveMessages, fork.pivotId, fork.selectedBranchId]
   )
   const forkKey = `${sessionId}\0${fork.pivotId}`
+  const switchTargets = useForkSwitchTargets(rendererApplication.forkSwitches, sessionId)
+  const shownPosition = switchTargets.get(fork.pivotId) ?? fork.position
   const [saved] = useState(() => forkViewStates.get(forkKey))
   // A view kept for another selected branch is reset, as a mounted group resets when the selection changes.
   const kept = saved?.selectedBranchId === fork.selectedBranchId ? saved : undefined
@@ -222,7 +225,7 @@ export default function ForkGroup(props: ForkGroupProps) {
   }, [newBranchStart, options.branches, options.isLoading, options.hasNextPage, options.isError, fork.count])
 
   const switchTo = useCallback(
-    async (target: 'next' | 'prev' | { branchId: string }) => {
+    async (target: 'next' | 'prev' | { branchId: string; position: number }) => {
       if (!switchGate.allowed) {
         void notifySessionLockBlocked(switchGate.reason, t)
         return
@@ -237,8 +240,16 @@ export default function ForkGroup(props: ForkGroupProps) {
       setPendingSwitches((count) => count + 1)
       setSwitchError(null)
       try {
-        if (typeof target === 'string') await switchFork(sessionId, fork.pivotId, target)
-        else await switchForkTo(sessionId, fork.pivotId, target.branchId)
+        await rendererApplication.forkSwitches.run(
+          sessionId,
+          fork.pivotId,
+          fork,
+          typeof target === 'string' ? target : { position: target.position },
+          () =>
+            typeof target === 'string'
+              ? switchFork(sessionId, fork.pivotId, target)
+              : switchForkTo(sessionId, fork.pivotId, target.branchId)
+        )
       } catch (error) {
         const pending = pendingSwitchFocus.get(forkKey)
         if (pending) pending.failed = true
@@ -247,7 +258,7 @@ export default function ForkGroup(props: ForkGroupProps) {
         setPendingSwitches((count) => count - 1)
       }
     },
-    [switchGate, t, sessionId, fork.pivotId, fork.selectedBranchId, forkKey]
+    [switchGate, t, sessionId, fork, forkKey]
   )
 
   const alternativeEntries = options.branches
@@ -386,7 +397,7 @@ export default function ForkGroup(props: ForkGroupProps) {
           size="xs"
           className="cursor-pointer"
         >
-          {fork.position + 1} / {fork.count}
+          {shownPosition + 1} / {fork.count}
         </Text>
       </ActionMenu>
       <ActionIcon
@@ -436,7 +447,7 @@ export default function ForkGroup(props: ForkGroupProps) {
           index={index}
           query={query}
           revealedMessageIds={[...(revealedMessages.get(branch.branchId) ?? [])]}
-          switchTo={() => switchTo({ branchId: branch.branchId })}
+          switchTo={() => switchTo({ branchId: branch.branchId, position: index })}
           forkControlsLocked={forkControlsLocked}
           lockReason={lockReason}
           isSmallScreen={isSmallScreen}

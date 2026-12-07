@@ -54,6 +54,10 @@ export function useSessionTranscript(options: SessionTranscriptOptions) {
     isLoadingOlder: state.operation?.kind === 'older' && state.operation.phase === 'reading',
     isLoadingNewer: state.operation?.kind === 'newer' && state.operation.phase === 'reading',
     isJumping: state.operation?.kind === 'navigate' && state.operation.phase !== 'error',
+    isSwitchingBranch:
+      state.operation?.kind === 'branch' &&
+      state.operation.branchMode !== 'create' &&
+      state.operation.phase === 'reading',
     error: state.operation?.error ?? null,
     retry: state.controller.retry,
     retryPreparation: state.controller.retryPreparation,

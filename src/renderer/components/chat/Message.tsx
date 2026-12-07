@@ -1544,7 +1544,7 @@ const _Message: FC<Props> = (props) => {
           justify={isRightAlignedMessage ? 'flex-end' : 'flex-start'}
           align="flex-start"
           gap={rowLayout.avatarGap}
-          className="relative w-full min-w-0"
+          className={cn('relative w-full min-w-0', contentClassName)}
           style={
             isRightAlignedMessage
               ? { paddingLeft: rowLayout.userFarSideSpace }
@@ -1593,6 +1593,7 @@ const _Message: FC<Props> = (props) => {
         msg.generating ? 'rendering' : 'render-done',
         messageRoleClass,
         className,
+        contentClassName,
         'w-full'
       )}
       sx={{

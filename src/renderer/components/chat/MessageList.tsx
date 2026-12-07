@@ -2,6 +2,7 @@ import type { SessionHeaderRead } from '@chatbox/core/ports'
 import { getSessionActionGate } from '@chatbox/core/session/action-gates'
 import { isActionAvailableInMode, resolveSessionMode, type SessionMode } from '@chatbox/core/session/mode-policy'
 import type { PromptCacheDeleteTarget } from '@chatbox/core/session/prompt-cache-policy'
+import { firstSwitchingRowIndex, useForkSwitchView } from '@chatbox/react/query'
 import NiceModal from '@ebay/nice-modal-react'
 import { Button, Flex, Loader, Stack, Text, Transition } from '@mantine/core'
 import { useThrottledCallback } from '@mantine/hooks'
@@ -59,6 +60,7 @@ import { ScalableIcon } from '../common/ScalableIcon'
 import Loading from '../icons/Loading'
 import { measureTitleBarOverlayInset, TITLE_BAR_OVERLAY_HEIGHT } from '../layout/title-bar-overlay'
 import { BlockCodeCollapsedStateProvider } from '../Markdown'
+import { BRANCH_SWITCH_FADE_CLASS } from './branch-switch-fade'
 import ForkGroup from './ForkGroup'
 import ForkMarkerMessage from './ForkMarkerMessage'
 import Message from './Message'
@@ -712,9 +714,11 @@ const MessageList = forwardRef<
       assistantName,
     } as const
     const headFork = forkByHeadId.get(message.id)
+    const switchingBranch = switchingMessageIds?.has(message.id) ?? false
     const renderMessageItem = (forkSwitcher?: ReactNode) => (
       <Message
         id={message.id}
+        contentClassName={switchingBranch && forkSwitcher ? BRANCH_SWITCH_FADE_CLASS : undefined}
         msg={message}
         sessionId={session.id}
         sessionType={session.type || 'chat'}
@@ -739,6 +743,12 @@ const MessageList = forwardRef<
         gap={0}
         pt={message.role === 'user' && !isSmallScreen ? 4 : 0}
         data-transcript-message={message.id}
+        data-branch-switching={switchingBranch || undefined}
+        className={
+          switchingBranch && (!headFork || hidden || message.isForkMarker || message.isSummary)
+            ? BRANCH_SWITCH_FADE_CLASS
+            : undefined
+        }
       >
         {showThread && (
           <ThreadLabel
@@ -895,7 +905,7 @@ const MessageList = forwardRef<
           data-transcript-last-message-id={transcript.rows.at(-1)?.messageId}
           data-transcript-window-epoch={transcript.windowEpoch}
           className={cn('overflow-hidden relative min-h-0 flex-1', !isSmallScreen && 'px-[28px]')}
-          aria-busy={!!transcript.operation && transcript.operation.phase !== 'error'}
+          aria-busy={(!!transcript.operation && transcript.operation.phase !== 'error') || switchingMessageIds !== null}
           onPointerDownCapture={(event) => {
             synchronizeBrowseIntent()
             const element = scroller.current

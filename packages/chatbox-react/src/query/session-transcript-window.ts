@@ -1682,6 +1682,9 @@ export class SessionTranscriptWindowController {
     const left = this.leftBranch
     if (
       !left ||
+      !commit.branchPage ||
+      !('retained' in commit.branchPage) ||
+      commit.branchPage.firstMessageId !== left.firstMessageId ||
       left.revision !== commit.revision ||
       !commit.origin ||
       typeof commit.origin !== 'object' ||
@@ -1706,6 +1709,7 @@ export class SessionTranscriptWindowController {
     const selected = commit.branchPage
     if (
       !selected ||
+      !('page' in selected) ||
       !commit.origin ||
       typeof commit.origin !== 'object' ||
       !('messageId' in commit.origin) ||

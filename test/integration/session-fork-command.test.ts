@@ -2,6 +2,7 @@ import { ForkService } from '@chatbox/core/application/session'
 import { ChatMessageService, saveAndResendMessage } from '@chatbox/core/application/chat'
 import type { SessionForkOperation } from '../../packages/chatbox-core/src/ports/session-fork-command'
 import type { Message, Session } from '@chatbox/core'
+import { SessionRowConflictError } from '@chatbox/core/ports'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { drivers, type Driver, message, setupRows, source } from './session-rows-harness'
 
@@ -289,6 +290,59 @@ describe.each(drivers)('fork row commands on %s', (driver) => {
     await vi.waitFor(() => {
       expect(window.getSnapshot().rows.map((row) => row.messageId)).toEqual(['system', 'user', 'other-answer'])
     })
+  })
+
+  it('reads the selected branch again when another writer commits before the window applies the switch', async () => {
+    const h = await harness(driver, branchSource())
+    const window = await h.openWindow()
+    const elsewhere = h.createRepository()
+    const projectMeta = h.repository.meta.update.bind(h.repository.meta)
+    vi.spyOn(h.repository.meta, 'update').mockImplementationOnce(async (...args) => {
+      await elsewhere.executeSessionCommand('s', {
+        type: 'update',
+        messageId: 'other-answer',
+        updater: (current) => ({ ...current, contentParts: [{ type: 'text', text: 'written elsewhere' }] }),
+      })
+      return projectMeta(...args)
+    })
+
+    await h.forks.switch('s', 'user', 'next')
+
+    await vi.waitFor(() => expect(window.getSnapshot().operation?.error).toBeInstanceOf(SessionRowConflictError))
+    expect(ids(window)).toEqual(['system', 'user', 'answer'])
+    await window.retry()
+    expect(ids(window).slice(-3)).toEqual(['user', 'other-answer', 'other-tail'])
+    expect(window.getSnapshot().rows.at(-2)?.message.contentParts).toEqual([
+      { type: 'text', text: 'written elsewhere' },
+    ])
+    expect(window.getSnapshot().revision).toBe(await h.rows.getRevision('s'))
+  })
+
+  it('restores the left branch only while no other writer has committed', async () => {
+    const h = await harness(driver, branchSource())
+    const window = await h.openWindow()
+    await h.forks.switch('s', 'user', 'next')
+    const elsewhere = h.createRepository()
+    const projectMeta = h.repository.meta.update.bind(h.repository.meta)
+    vi.spyOn(h.repository.meta, 'update').mockImplementationOnce(async (...args) => {
+      await elsewhere.executeSessionCommand('s', {
+        type: 'update',
+        messageId: 'answer',
+        updater: (current) => ({ ...current, contentParts: [{ type: 'text', text: 'written elsewhere' }] }),
+      })
+      return projectMeta(...args)
+    })
+
+    await h.forks.switch('s', 'user', 'prev')
+
+    await vi.waitFor(() => expect(window.getSnapshot().operation?.error).toBeInstanceOf(SessionRowConflictError))
+    expect(ids(window)).toEqual(['system', 'user', 'other-answer', 'other-tail'])
+    await window.retry()
+    expect(ids(window).slice(-2)).toEqual(['user', 'answer'])
+    expect(window.getSnapshot().rows.at(-1)?.message.contentParts).toEqual([
+      { type: 'text', text: 'written elsewhere' },
+    ])
+    expect(window.getSnapshot().revision).toBe(await h.rows.getRevision('s'))
   })
 
   it('removes only the selected subtree including nested branch rows', async () => {

@@ -486,6 +486,10 @@ export class CurrentSessionRepository implements SessionRepositoryPort {
     return this.withForegroundSessionWork(() => this.getData().deleteSession(...args))
   }
 
+  readSessionRevision(sessionId: string): Promise<number | null> {
+    return this.getData().readSessionRevision(sessionId)
+  }
+
   projectLatestSession<T>(sessionId: string, project: (current: SessionHeaderRead | null) => Promise<T>): Promise<T> {
     return this.getData().projectLatestSession(sessionId, project)
   }

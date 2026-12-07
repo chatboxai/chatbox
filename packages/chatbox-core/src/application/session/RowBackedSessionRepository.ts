@@ -207,6 +207,11 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
     }
   }
 
+  async readSessionRevision(sessionId: string): Promise<number | null> {
+    await this.initialize()
+    return this.rows.getRevision(sessionId)
+  }
+
   async getSessionHeader(sessionId: string): Promise<SessionHeaderRead | null> {
     const commit = await this.ensureRows(sessionId)
     return commit ? this.readHeader(commit) : null
@@ -980,7 +985,7 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
     const navigation = delta.structureResult?.navigation
     if (navigation?.type !== 'branch' || navigation.mode !== 'select' || !navigation.firstMessageId) return undefined
     const firstMessageId = navigation.firstMessageId
-    if (request.retainedFirstMessageIds?.includes(firstMessageId)) return undefined
+    if (request.retainedFirstMessageIds?.includes(firstMessageId)) return { firstMessageId, retained: true }
     try {
       const page = await this.rows.readTranscriptWindow({
         sessionId: delta.sessionId,

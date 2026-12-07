@@ -142,6 +142,7 @@ export interface SessionRowRepositoryPort
   }): Promise<SessionMessagesSource | null>
   getCurrentThreadIdentity(sessionId: string): Promise<CurrentThreadIdentity | null>
   getSessionHeader(sessionId: string): Promise<SessionHeaderRead | null>
+  readSessionRevision?(sessionId: string): Promise<number | null>
   /** Serialize a repairable external projection with commands and deletion; the callback must not reenter this owner. */
   projectLatestSession<T>(sessionId: string, project: (current: SessionHeaderRead | null) => Promise<T>): Promise<T>
   /** Metadata-only recovery must serialize without reading or migrating unreadable content. */

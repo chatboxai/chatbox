@@ -67,12 +67,9 @@ export interface SessionBranchPageRequest {
   retainedFirstMessageIds?: readonly string[]
 }
 
-export interface SessionBranchPage {
-  firstMessageId: string
-  limit: number
-  maxBytes: number
-  page: SessionTranscriptPage
-}
+export type SessionBranchPage =
+  | { firstMessageId: string; limit: number; maxBytes: number; page: SessionTranscriptPage }
+  | { firstMessageId: string; retained: true }
 
 export interface SessionThreadRequest {
   sessionId: string

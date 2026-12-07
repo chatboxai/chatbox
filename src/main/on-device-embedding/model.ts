@@ -60,11 +60,6 @@ export interface OnDeviceEmbeddingDirs {
   runtimeDir: string
 }
 
-/** Knowledge bases, and so their embedding model, are unavailable on Windows on ARM. */
-export function isOnDeviceEmbeddingPlatform() {
-  return !(process.platform === 'win32' && process.arch === 'arm64')
-}
-
 export function getOnDeviceEmbeddingDirs(): OnDeviceEmbeddingDirs {
   const root = path.join(app.getPath('userData'), 'models')
   return {

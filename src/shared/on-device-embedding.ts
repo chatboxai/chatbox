@@ -17,7 +17,6 @@ export const ON_DEVICE_EMBEDDING_MODEL = {
 export const ON_DEVICE_EMBEDDING_MODEL_STRING = `${ON_DEVICE_PROVIDER_ID}:${ON_DEVICE_EMBEDDING_MODEL.id}`
 
 export interface OnDeviceEmbeddingStatus {
-  /** False where knowledge bases are unavailable (Windows on ARM). */
   supported: boolean
   installed: boolean
   /** From 0 to 1 while a download runs. */

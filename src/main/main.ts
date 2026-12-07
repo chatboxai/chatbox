@@ -180,11 +180,13 @@ process.on('uncaughtException', (error) => {
 
 const knowledgeBaseInitPromise =
   IS_HARMONY_BUILD && !IS_HARMONY_KB_ENABLED
-    ? Promise.resolve()
+    ? Promise.resolve(false)
     : import('./knowledge-base/index.js')
         .then((mod) => mod.getInitPromise())
+        .then(() => true)
         .catch((error) => {
           log.error('[KB] Failed to initialize knowledge base during bootstrap:', error)
+          return false
         })
 
 const TRUTHY_ENV_VALUES = new Set(['1', 'true', 'yes', 'on'])
@@ -758,6 +760,7 @@ if (quitForInstallRequested) {
   app
     .whenReady()
     .then(async () => {
+      void mainModelRegistry.prefetchModelRegistry()
       // Main is a separate JS context from the renderer, so it selects its own Chatbox API origin.
       startChatboxAPIOriginProbing({ fetch: mainFetch })
       await knowledgeBaseInitPromise
@@ -1258,7 +1261,7 @@ registerSkillsHandlers()
 registerOAuthHandlers()
 registerAgentPersonaHandlers()
 registerSpeechHandlers()
-registerOnDeviceEmbeddingHandlers()
+registerOnDeviceEmbeddingHandlers(knowledgeBaseInitPromise)
 if (!IS_HARMONY_BUILD) {
   registerDesktopDirectRequestHandlers()
   registerBuiltInBrowserHandlers()

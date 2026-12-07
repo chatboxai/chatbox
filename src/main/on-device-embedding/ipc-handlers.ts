@@ -11,7 +11,6 @@ import {
   downloadOnDeviceEmbeddingModel,
   getOnDeviceEmbeddingDirs,
   isOnDeviceEmbeddingInstalled,
-  isOnDeviceEmbeddingPlatform,
   removeOnDeviceEmbeddingModel,
 } from './model'
 import { stopEmbeddingWorker } from './process'
@@ -40,10 +39,10 @@ async function countKnowledgeBasesUsingModel() {
   return Number(result.rows[0]?.count ?? 0)
 }
 
-export function registerOnDeviceEmbeddingHandlers() {
+export function registerOnDeviceEmbeddingHandlers(knowledgeBaseReady: Promise<boolean>) {
   ipcMain.handle('on-device-embedding:status', async (): Promise<OnDeviceEmbeddingStatus> => {
     const status = {
-      supported: isOnDeviceEmbeddingPlatform(),
+      supported: await knowledgeBaseReady,
       installed: await isOnDeviceEmbeddingInstalled(getOnDeviceEmbeddingDirs()),
     }
     return operation?.kind === 'download' ? { ...status, downloadProgress } : status

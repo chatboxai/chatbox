@@ -5,7 +5,6 @@ const handlers = vi.hoisted(() => new Map<string, (...args: unknown[]) => unknow
 const download = vi.hoisted(() => vi.fn())
 const remove = vi.hoisted(() => vi.fn())
 const installed = vi.hoisted(() => vi.fn())
-const supported = vi.hoisted(() => vi.fn(() => true))
 const stopWorker = vi.hoisted(() => vi.fn())
 const execute = vi.hoisted(() => vi.fn())
 
@@ -16,17 +15,15 @@ vi.mock('../main-fetch', () => ({ desktopSessionFetch: vi.fn() }))
 vi.mock('../util', () => ({ getLogger: () => ({ error: vi.fn() }) }))
 vi.mock('../knowledge-base/db', () => ({ getDatabase: () => ({ execute }) }))
 vi.mock('./process', () => ({ stopEmbeddingWorker: stopWorker }))
-vi.mock('./model', () => ({
+vi.mock('./model', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./model')>()),
   getOnDeviceEmbeddingDirs: () => ({ modelDir: '/models/e5', runtimeDir: '/models/ort' }),
-  isOnDeviceEmbeddingPlatform: supported,
   isOnDeviceEmbeddingInstalled: installed,
   downloadOnDeviceEmbeddingModel: download,
   removeOnDeviceEmbeddingModel: remove,
 }))
 
 import { registerOnDeviceEmbeddingHandlers } from './ipc-handlers'
-
-registerOnDeviceEmbeddingHandlers()
 
 function sender() {
   return { send: vi.fn(), isDestroyed: () => false }
@@ -54,11 +51,20 @@ beforeEach(() => {
   remove.mockReset()
   stopWorker.mockReset()
   installed.mockReset().mockResolvedValue(false)
-  supported.mockReturnValue(true)
+  registerOnDeviceEmbeddingHandlers(Promise.resolve(true))
   execute.mockReset().mockResolvedValue({ rows: [{ count: 0 }] })
 })
 
 describe('on-device-embedding:status', () => {
+  it('supports Windows ARM64 when the knowledge base is available', async () => {
+    vi.stubGlobal('process', Object.create(process, { platform: { value: 'win32' }, arch: { value: 'arm64' } }))
+    try {
+      expect(await invoke('status')).toEqual({ supported: true, installed: false })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('reports the installed state and a running download', async () => {
     expect(await invoke('status')).toEqual({ supported: true, installed: false })
     const running = startDownload()
@@ -70,7 +76,7 @@ describe('on-device-embedding:status', () => {
   })
 
   it('reports devices without knowledge bases as unsupported', async () => {
-    supported.mockReturnValue(false)
+    registerOnDeviceEmbeddingHandlers(Promise.resolve(false))
     expect(await invoke('status')).toEqual({ supported: false, installed: false })
   })
 })

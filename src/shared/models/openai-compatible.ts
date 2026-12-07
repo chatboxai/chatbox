@@ -20,6 +20,12 @@ export interface OpenAICompatibleSettings {
   stream?: boolean
   customFetch?: typeof globalThis.fetch
   listModelsFallback?: ProviderModelInfo[]
+  /**
+   * Ask the server to include a token-usage block in the final stream chunk
+   * (`stream_options.include_usage`). Needed for token counters and tokens/s on
+   * OpenAI-compatible servers that only report usage when asked.
+   */
+  includeUsage?: boolean
 }
 
 export default abstract class OpenAICompatible extends AbstractAISDKModel implements ModelInterface {
@@ -63,6 +69,7 @@ export default abstract class OpenAICompatible extends AbstractAISDKModel implem
       name: this.name,
       apiKey: this.options.apiKey,
       baseURL: this.options.apiHost,
+      includeUsage: this.options.includeUsage,
       fetch: createOpenAIChatCompletionSseFetch(fetch),
     })
   }

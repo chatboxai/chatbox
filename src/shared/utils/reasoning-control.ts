@@ -104,6 +104,17 @@ const DEFAULT_CAPABILITIES: ReasoningControlCapabilities = {
   kind: 'toggle',
 }
 
+/**
+ * When enabled, every chat model gets a thinking control even if it is not in the
+ * built-in model lists. 'default' still sends no parameters, so a model without
+ * reasoning support is unaffected until the user explicitly picks off/on.
+ */
+let forceReasoningControls = false
+
+export function setForceReasoningControls(enabled: boolean) {
+  forceReasoningControls = enabled
+}
+
 type ReasoningEffortLevel = Exclude<ReasoningControlLevel, 'default' | 'off'>
 type DeepSeekReasoningEffort = 'low' | 'high' | 'max'
 
@@ -182,8 +193,14 @@ function matchesAny(modelId: string, patterns: RegExp[]): boolean {
 function supportsExplicitDisable(
   kind: ReasoningControlCapabilities['kind'],
   effectiveProvider: ModelProvider | undefined,
-  modelId: string
+  model: ProviderModelInfo | null | undefined
 ): boolean {
+  const modelId = model?.modelId || ''
+  // LM Studio reports the settings the loaded template accepts; only offer "off"
+  // when it is actually one of them (always-on models expose just ["on"]).
+  if (effectiveProvider === ModelProviderEnum.LMStudio && model?.reasoningOptions) {
+    return model.reasoningOptions.includes('off')
+  }
   if (effectiveProvider === ModelProviderEnum.Gemini && !canDisableGoogleThinking(modelId)) {
     return false
   }
@@ -601,6 +618,20 @@ export function getReasoningControlCapabilities(
   }
 
   const effectiveProvider = getEffectiveProvider(provider, model)
+
+  // LM Studio serves arbitrary local model ids, so provider+id matching cannot work.
+  // Its native model list carries the reasoning options the loaded template supports.
+  if (effectiveProvider === ModelProviderEnum.LMStudio) {
+    return getLMStudioReasoningCapabilities(model)
+  }
+
+  // Opt-in "all models" mode: expose a plain on/off control for every text model,
+  // including ones the hardcoded lists do not know about. No parameters are sent
+  // while the level is 'default'.
+  if (forceReasoningControls) {
+    return getForcedReasoningCapabilities(model)
+  }
+
   const isChatboxDeepSeek = isChatboxAIDeepSeekWithOfficialApiStyle(provider, model)
   const disabledReason = getApiStyleDisabledReason(provider, effectiveProvider, model)
   if (disabledReason) {
@@ -650,6 +681,35 @@ export function getReasoningControlCapabilities(
   }
 
   return DEFAULT_CAPABILITIES
+}
+
+function getLMStudioReasoningCapabilities(model: ProviderModelInfo | null | undefined): ReasoningControlCapabilities {
+  // Embedding/image targets have no reasoning phase; never offer the control for them.
+  if (model?.type && model.type !== 'chat') return DEFAULT_CAPABILITIES
+
+  // Without the "all models" opt-in, only show models that advertise reasoning (or
+  // whose capabilities predate the native model list, where the list is unknown).
+  const knownCapabilities = model?.capabilities
+  if (
+    !forceReasoningControls &&
+    knownCapabilities &&
+    knownCapabilities.length > 0 &&
+    !knownCapabilities.includes('reasoning')
+  ) {
+    return DEFAULT_CAPABILITIES
+  }
+
+  const options = model?.reasoningOptions
+  if (options && options.length > 0) {
+    const graded = options.some((option) => option === 'low' || option === 'medium' || option === 'high')
+    return { supported: true, kind: graded ? 'level' : 'toggle' }
+  }
+  return { supported: true, kind: 'toggle' }
+}
+
+function getForcedReasoningCapabilities(model: ProviderModelInfo | null | undefined): ReasoningControlCapabilities {
+  if (model?.type && model.type !== 'chat') return DEFAULT_CAPABILITIES
+  return { supported: true, kind: 'toggle' }
 }
 
 function getApiStyleDisabledReason(
@@ -713,13 +773,20 @@ export function getReasoningControlLevel(
   providerOptions?: ProviderOptions
 ): ReasoningControlLevel {
   const level = deriveReasoningControlLevel(provider, model, providerOptions)
-  if (level !== 'off') return level
+  const capabilities = getReasoningControlCapabilities(provider, model)
+  if (level !== 'off') {
+    // Toggle-style models have a single enabled option; report any enabled effort
+    // as that option so the control reflects what was selected.
+    if (capabilities.kind === 'toggle' && (level === 'low' || level === 'medium' || level === 'high')) {
+      return 'high'
+    }
+    return level
+  }
   // Stale options (written by older versions or under another model) can read back as
   // 'off' on a model that no longer offers an off option; report them as 'default' so
   // the displayed level always exists in getReasoningControlOptions.
-  const capabilities = getReasoningControlCapabilities(provider, model)
   const effectiveProvider = getEffectiveProvider(provider, model)
-  return supportsExplicitDisable(capabilities.kind, effectiveProvider, model?.modelId || '') ? 'off' : 'default'
+  return supportsExplicitDisable(capabilities.kind, effectiveProvider, model) ? 'off' : 'default'
 }
 
 function deriveReasoningControlLevel(
@@ -731,6 +798,15 @@ function deriveReasoningControlLevel(
   if (!capabilities.supported) return 'default'
 
   const effectiveProvider = getEffectiveProvider(provider, model)
+  if (effectiveProvider === ModelProviderEnum.LMStudio) {
+    const level = normalizeEffortToLevel(providerOptions?.openaiCompatible?.reasoningEffort)
+    // A toggle-style model has a single "on" option, which is written as "medium";
+    // report any enabled effort as "on" so the control reflects the selection.
+    if (capabilities.kind === 'toggle' && (level === 'low' || level === 'medium' || level === 'high')) {
+      return 'high'
+    }
+    return level
+  }
   if (isChatboxAIDeepSeekWithOfficialApiStyle(provider, model)) {
     const modelId = model?.modelId || ''
     if (model?.apiStyle === 'anthropic') {
@@ -807,6 +883,37 @@ function deriveReasoningControlLevel(
     if (budget !== undefined && budget >= QWEN_THINKING_BUDGET_BY_LEVEL.medium) return 'medium'
     return 'low'
   }
+  if (forceReasoningControls) {
+    return deriveForcedReasoningLevel(providerOptions)
+  }
+  return 'default'
+}
+
+function deriveForcedReasoningLevel(providerOptions: ProviderOptions | undefined): ReasoningControlLevel {
+  const openaiCompatible = providerOptions?.openaiCompatible
+  if (openaiCompatible?.reasoningEffort !== undefined) {
+    return normalizeEffortToLevel(openaiCompatible.reasoningEffort)
+  }
+  if (openaiCompatible?.enable_thinking !== undefined) {
+    return openaiCompatible.enable_thinking ? 'high' : 'off'
+  }
+  const thinking = providerOptions?.claude?.thinking
+  if (thinking) return thinking.type === 'disabled' ? 'off' : 'high'
+  const googleConfig = providerOptions?.google?.thinkingConfig
+  if (googleConfig) {
+    if (googleConfig.includeThoughts === false || googleConfig.thinkingBudget === 0) return 'off'
+    return 'high'
+  }
+  const deepseekThinking = providerOptions?.deepseek?.thinking
+  if (deepseekThinking) return deepseekThinking.type === 'disabled' ? 'off' : 'high'
+  if (providerOptions?.openai?.reasoningEffort !== undefined) {
+    return normalizeEffortToLevel(providerOptions.openai.reasoningEffort)
+  }
+  const reasoning = providerOptions?.openrouter?.reasoning
+  if (reasoning) {
+    if (reasoning.enabled === false) return 'off'
+    if (reasoning.enabled) return 'high'
+  }
   return 'default'
 }
 
@@ -820,7 +927,7 @@ export function getReasoningControlOptions(
   const offOption: ReasoningControlOption[] = supportsExplicitDisable(
     capabilities.kind,
     getEffectiveProvider(provider, model),
-    model?.modelId || ''
+    model
   )
     ? [{ level: 'off', label: 'off' }]
     : []
@@ -854,7 +961,7 @@ export function getReasoningProviderOptions(
   // thinking cannot be explicitly disabled.
   if (
     level === 'default' ||
-    (level === 'off' && !supportsExplicitDisable(capabilities.kind, effectiveProvider, model?.modelId || ''))
+    (level === 'off' && !supportsExplicitDisable(capabilities.kind, effectiveProvider, model))
   ) {
     return stripReasoningProviderOptions(previous)
   }
@@ -896,6 +1003,12 @@ export function getReasoningProviderOptions(
       next.deepseek = { thinking: { type: 'disabled' } }
     } else if (effectiveProvider === ModelProviderEnum.Qwen || effectiveProvider === ModelProviderEnum.QwenPortal) {
       next.openaiCompatible = { enable_thinking: false }
+    } else if (effectiveProvider === ModelProviderEnum.LMStudio) {
+      // LM Studio accepts OpenAI's reasoning_effort on /v1/chat/completions;
+      // "none" is the documented way to turn thinking off.
+      next.openaiCompatible = { reasoningEffort: 'none' }
+    } else if (forceReasoningControls) {
+      applyForcedReasoningOptions(next, effectiveProvider, model, 'off')
     }
     return compactProviderOptions(next)
   }
@@ -966,6 +1079,13 @@ export function getReasoningProviderOptions(
       enable_thinking: true,
       thinking_budget: QWEN_THINKING_BUDGET_BY_LEVEL[level],
     }
+  } else if (effectiveProvider === ModelProviderEnum.LMStudio) {
+    // Binary-thinking models ignore graded values; "medium" simply means enabled.
+    next.openaiCompatible = {
+      reasoningEffort: capabilities.kind === 'toggle' ? 'medium' : level,
+    }
+  } else if (forceReasoningControls) {
+    applyForcedReasoningOptions(next, effectiveProvider, model, level)
   }
 
   return compactProviderOptions(next)
@@ -1057,6 +1177,57 @@ function normalizeEffortToLevel(effort: string | undefined): ReasoningControlLev
   if (effort === 'none' || effort === 'minimal') return 'off'
   if (effort === 'low' || effort === 'medium' || effort === 'high') return effort
   return 'high'
+}
+
+/**
+ * Writes a conservative enable/disable parameter for a model the built-in lists do
+ * not know about, using the wire format its API style understands. Only reached in
+ * "all models" mode and only after the user picks off/on (the default sends nothing).
+ */
+function applyForcedReasoningOptions(
+  next: ProviderOptions,
+  effectiveProvider: ModelProvider | undefined,
+  model: ProviderModelInfo | null | undefined,
+  level: ReasoningControlLevel
+) {
+  const enabled = level !== 'off'
+  const apiStyle = model?.apiStyle
+
+  if (apiStyle === 'anthropic' || effectiveProvider === ModelProviderEnum.Claude) {
+    next.claude = enabled
+      ? { thinking: { type: 'enabled', budgetTokens: CLAUDE_BUDGET_BY_LEVEL.low } }
+      : { thinking: { type: 'disabled' } }
+    return
+  }
+  if (apiStyle === 'google' || effectiveProvider === ModelProviderEnum.Gemini) {
+    next.google = enabled
+      ? { thinkingConfig: { thinkingBudget: GEMINI_BUDGET_BY_LEVEL.low, includeThoughts: true } }
+      : { thinkingConfig: { thinkingBudget: 0, includeThoughts: false } }
+    return
+  }
+  if (effectiveProvider === ModelProviderEnum.Qwen || effectiveProvider === ModelProviderEnum.QwenPortal) {
+    next.openaiCompatible = { enable_thinking: enabled }
+    return
+  }
+  if (effectiveProvider === ModelProviderEnum.DeepSeek) {
+    next.deepseek = { thinking: { type: enabled ? 'enabled' : 'disabled' } }
+    return
+  }
+  if (effectiveProvider === ModelProviderEnum.OpenRouter) {
+    next.openrouter = { reasoning: { enabled, exclude: !enabled } }
+    return
+  }
+  if (
+    apiStyle === 'openai-responses' ||
+    effectiveProvider === ModelProviderEnum.OpenAIResponses ||
+    effectiveProvider === ModelProviderEnum.OpenAI ||
+    effectiveProvider === ModelProviderEnum.Azure ||
+    effectiveProvider === ModelProviderEnum.XAI
+  ) {
+    next.openai = { reasoningEffort: enabled ? 'medium' : 'none', forceReasoning: true }
+    return
+  }
+  next.openaiCompatible = { reasoningEffort: enabled ? 'medium' : 'none' }
 }
 
 function compactProviderOptions(options: ProviderOptions): ProviderOptions | undefined {

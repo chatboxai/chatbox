@@ -194,6 +194,12 @@ export function RouteComponent() {
           }
         />
         <SettingSwitchRow
+          settingId="force-reasoning-controls"
+          label={t('Show thinking controls for all models')}
+          checked={settings.forceReasoningControls ?? false}
+          onChange={(checked) => setSettings({ forceReasoningControls: checked })}
+        />
+        <SettingSwitchRow
           settingId="show-avatar"
           label={t('Show Avatar')}
           checked={settings.showAvatar ?? true}

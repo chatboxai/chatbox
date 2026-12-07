@@ -14,6 +14,7 @@ import {
   normalizeOpenAIReasoningOptions,
   resolveReasoningProviderOptions,
   resolveReasoningReplayPolicy,
+  setForceReasoningControls,
   setReasoningProviderOptionsForModel,
   shouldDisableClaudeThinkingForUnsignedResume,
   shouldPreserveDeepSeekReasoning,
@@ -177,6 +178,122 @@ describe('reasoning-control', () => {
       'high'
     )
     expect(qwen?.openaiCompatible).toEqual({ enable_thinking: true, thinking_budget: 8192 })
+  })
+
+  it('maps LM Studio reasoning_effort and derives toggle vs level from native capabilities', () => {
+    const binaryModel: ProviderModelInfo = {
+      modelId: 'qwen/qwen3-8b',
+      capabilities: ['reasoning'],
+      reasoningOptions: ['off', 'on'],
+    }
+    const gradedModel: ProviderModelInfo = {
+      modelId: 'openai/gpt-oss-20b',
+      capabilities: ['reasoning'],
+      reasoningOptions: ['off', 'low', 'medium', 'high'],
+    }
+
+    expect(getReasoningControlCapabilities(ModelProviderEnum.LMStudio, binaryModel)).toEqual({
+      supported: true,
+      kind: 'toggle',
+    })
+    expect(getReasoningControlOptions(ModelProviderEnum.LMStudio, binaryModel)).toEqual([
+      { level: 'default', label: 'default' },
+      { level: 'off', label: 'off' },
+      { level: 'high', label: 'on' },
+    ])
+
+    const off = getReasoningProviderOptions(ModelProviderEnum.LMStudio, binaryModel, 'off')
+    expect(off).toEqual({ openaiCompatible: { reasoningEffort: 'none' } })
+    expect(getReasoningControlLevel(ModelProviderEnum.LMStudio, binaryModel, off)).toBe('off')
+
+    const on = getReasoningProviderOptions(ModelProviderEnum.LMStudio, binaryModel, 'high')
+    expect(on).toEqual({ openaiCompatible: { reasoningEffort: 'medium' } })
+    expect(getReasoningControlLevel(ModelProviderEnum.LMStudio, binaryModel, on)).toBe('high')
+
+    expect(getReasoningControlCapabilities(ModelProviderEnum.LMStudio, gradedModel)).toEqual({
+      supported: true,
+      kind: 'level',
+    })
+    for (const level of ['low', 'medium', 'high'] as const) {
+      const options = getReasoningProviderOptions(ModelProviderEnum.LMStudio, gradedModel, level)
+      expect(options?.openaiCompatible).toEqual({ reasoningEffort: level })
+      expect(getReasoningControlLevel(ModelProviderEnum.LMStudio, gradedModel, options)).toBe(level)
+    }
+    expect(getReasoningProviderOptions(ModelProviderEnum.LMStudio, gradedModel, 'off')).toEqual({
+      openaiCompatible: { reasoningEffort: 'none' },
+    })
+  })
+
+  it('forces a thinking toggle for models outside the built-in lists', () => {
+    setForceReasoningControls(true)
+    try {
+      const unknown = model('some-local-model')
+      expect(getReasoningControlCapabilities('ollama', unknown)).toEqual({ supported: true, kind: 'toggle' })
+      expect(getReasoningControlOptions('ollama', unknown).map((option) => option.level)).toEqual([
+        'default',
+        'off',
+        'high',
+      ])
+
+      const on = getReasoningProviderOptions('ollama', unknown, 'high')
+      expect(on?.openaiCompatible).toEqual({ reasoningEffort: 'medium' })
+      expect(getReasoningControlLevel('ollama', unknown, on)).toBe('high')
+
+      const off = getReasoningProviderOptions('ollama', unknown, 'off')
+      expect(off?.openaiCompatible).toEqual({ reasoningEffort: 'none' })
+      expect(getReasoningControlLevel('ollama', unknown, off)).toBe('off')
+
+      const anthropicUnknown = model('some-claude-proxy', 'anthropic')
+      const anthropicOn = getReasoningProviderOptions('my-proxy', anthropicUnknown, 'high')
+      expect(anthropicOn?.claude?.thinking?.type).toBe('enabled')
+      expect(getReasoningControlLevel('my-proxy', anthropicUnknown, anthropicOn)).toBe('high')
+
+      // In all-models mode, LM Studio non-reasoning models get the plain toggle too.
+      const lmStudioVisionOnly: ProviderModelInfo = {
+        modelId: 'some/vision-model',
+        capabilities: ['vision', 'tool_use'],
+      }
+      expect(getReasoningControlCapabilities(ModelProviderEnum.LMStudio, lmStudioVisionOnly)).toEqual({
+        supported: true,
+        kind: 'toggle',
+      })
+    } finally {
+      setForceReasoningControls(false)
+    }
+  })
+
+  it('does not offer "off" for an LM Studio model whose template is always on', () => {
+    const alwaysOn: ProviderModelInfo = {
+      modelId: 'openai/gpt-oss-20b',
+      capabilities: ['reasoning'],
+      reasoningOptions: ['on'],
+    }
+
+    expect(getReasoningControlOptions(ModelProviderEnum.LMStudio, alwaysOn).map((option) => option.level)).toEqual([
+      'default',
+      'high',
+    ])
+    expect(getReasoningProviderOptions(ModelProviderEnum.LMStudio, alwaysOn, 'off')).toBeUndefined()
+  })
+
+  it('hides LM Studio reasoning controls for a model known not to reason', () => {
+    const visionOnly: ProviderModelInfo = {
+      modelId: 'some/vision-model',
+      capabilities: ['vision', 'tool_use'],
+    }
+    const embedding: ProviderModelInfo = {
+      modelId: 'text-embedding-nomic-embed-text-v1.5',
+      type: 'embedding',
+    }
+
+    expect(getReasoningControlCapabilities(ModelProviderEnum.LMStudio, visionOnly)).toEqual({
+      supported: false,
+      kind: 'toggle',
+    })
+    expect(getReasoningControlCapabilities(ModelProviderEnum.LMStudio, embedding)).toEqual({
+      supported: false,
+      kind: 'toggle',
+    })
   })
 
   it('adapts selectable levels to the model thinking format', () => {

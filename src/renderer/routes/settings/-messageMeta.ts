@@ -6,6 +6,7 @@ export type MessageMetaKey =
   | 'showWordCount'
   | 'showTokenUsed'
   | 'showFirstTokenLatency'
+  | 'showTokensPerSecond'
 
 /** Message info chips, with the value each item takes when the setting is unset, matching how messages read it. */
 export const MESSAGE_META_OPTIONS: { key: MessageMetaKey; label: string; defaultValue: boolean }[] = [
@@ -14,6 +15,7 @@ export const MESSAGE_META_OPTIONS: { key: MessageMetaKey; label: string; default
   { key: 'showWordCount', label: 'Word count', defaultValue: false },
   { key: 'showTokenUsed', label: 'Token usage', defaultValue: true },
   { key: 'showFirstTokenLatency', label: 'First token latency', defaultValue: false },
+  { key: 'showTokensPerSecond', label: 'Tokens per second', defaultValue: false },
 ]
 
 export function getSelectedMessageMeta(settings: Partial<Pick<Settings, MessageMetaKey>>): MessageMetaKey[] {

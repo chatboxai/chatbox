@@ -56,6 +56,15 @@ export const ProviderModelInfoSchema = z.object({
     .array(z.enum(['vision', 'reasoning', 'tool_use', 'web_search']))
     .optional()
     .catch([]),
+  /**
+   * Reasoning settings the provider advertises for this model, when it exposes them.
+   * LM Studio returns these from `GET /api/v1/models` (`capabilities.reasoning.allowed_options`);
+   * other providers leave it undefined and fall back to `capabilities` alone.
+   */
+  reasoningOptions: z
+    .array(z.enum(['off', 'on', 'low', 'medium', 'high']))
+    .optional()
+    .catch(undefined),
   contextWindow: z.number().optional().catch(undefined),
   maxOutput: z.number().optional().catch(undefined),
 })
@@ -543,6 +552,9 @@ export const SettingsSchema = GlobalSessionSettingsSchema.extend({
   showModelName: z.boolean().optional().catch(true),
   showMessageTimestamp: z.boolean().optional().catch(undefined),
   showFirstTokenLatency: z.boolean().optional().catch(undefined),
+  showTokensPerSecond: z.boolean().optional().catch(undefined),
+  /** Show the thinking control for every text model, not only recognized reasoning models. */
+  forceReasoningControls: z.boolean().optional().catch(undefined),
 
   showAvatar: z.boolean().optional().catch(undefined),
   hideSystemPromptMessage: z.boolean().optional().catch(undefined),

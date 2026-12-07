@@ -94,7 +94,7 @@ export default function ForkGroup(props: ForkGroupProps) {
   // A view kept for another selected branch is reset, as a mounted group resets when the selection changes.
   const kept = saved?.selectedBranchId === fork.selectedBranchId ? saved : undefined
   const [expanded, setExpanded] = useState(kept?.expanded ?? false)
-  const [switching, setSwitching] = useState(false)
+  const [pendingSwitches, setPendingSwitches] = useState(0)
   const [switchError, setSwitchError] = useState<string | null>(null)
   const [flash, setFlash] = useState(false)
   const [revealedBranchIds, setRevealedBranchIds] = useState(
@@ -194,13 +194,13 @@ export default function ForkGroup(props: ForkGroupProps) {
 
   // Focus returns once these controls show the branch the switch reached, or right away when it failed.
   useEffect(() => {
-    if (switching) return
+    if (pendingSwitches > 0) return
     const pending = pendingSwitchFocus.get(forkKey) ?? inheritedFocus.current
     if (!pending || (!pending.failed && pending.from === fork.selectedBranchId)) return
     pendingSwitchFocus.delete(forkKey)
     inheritedFocus.current = undefined
     ;(pending.target === 'next' ? nextButton : previousButton).current?.focus({ preventScroll: true })
-  }, [switching, forkKey, fork.selectedBranchId])
+  }, [pendingSwitches, forkKey, fork.selectedBranchId])
 
   useEffect(() => {
     if (needOptions && options.hasNextPage && !options.isFetchingNextPage && !options.isError)
@@ -223,7 +223,6 @@ export default function ForkGroup(props: ForkGroupProps) {
 
   const switchTo = useCallback(
     async (target: 'next' | 'prev' | { branchId: string }) => {
-      if (switching) return
       if (!switchGate.allowed) {
         void notifySessionLockBlocked(switchGate.reason, t)
         return
@@ -235,7 +234,7 @@ export default function ForkGroup(props: ForkGroupProps) {
         focused === (target === 'next' ? nextButton : previousButton).current
       )
         pendingSwitchFocus.set(forkKey, { target, from: fork.selectedBranchId, failed: false })
-      setSwitching(true)
+      setPendingSwitches((count) => count + 1)
       setSwitchError(null)
       try {
         if (typeof target === 'string') await switchFork(sessionId, fork.pivotId, target)
@@ -245,10 +244,10 @@ export default function ForkGroup(props: ForkGroupProps) {
         if (pending) pending.failed = true
         setSwitchError(error instanceof Error ? error.message : String(error))
       } finally {
-        setSwitching(false)
+        setPendingSwitches((count) => count - 1)
       }
     },
-    [switchGate, t, sessionId, fork.pivotId, fork.selectedBranchId, forkKey, switching]
+    [switchGate, t, sessionId, fork.pivotId, fork.selectedBranchId, forkKey]
   )
 
   const alternativeEntries = options.branches
@@ -330,8 +329,6 @@ export default function ForkGroup(props: ForkGroupProps) {
       <ActionIcon
         ref={previousButton}
         data-testid={TestId.message.forkPrevious}
-        loading={switching}
-        aria-busy={switching || undefined}
         variant="subtle"
         size={isSmallScreen ? 28 : 20}
         radius="lg"
@@ -395,8 +392,6 @@ export default function ForkGroup(props: ForkGroupProps) {
       <ActionIcon
         ref={nextButton}
         data-testid={TestId.message.forkNext}
-        loading={switching}
-        aria-busy={switching || undefined}
         variant="subtle"
         size={isSmallScreen ? 28 : 20}
         radius="lg"

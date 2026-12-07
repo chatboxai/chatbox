@@ -527,23 +527,28 @@ describe('row branch previews', () => {
   })
 })
 
-test('shows progress during a cold branch switch and retains navigation after a failed write', async () => {
+test('keeps the arrows responsive while a switch is persisting and retains navigation after a failed write', async () => {
   let reject!: (error: Error) => void
   mocks.switchFork.mockReturnValueOnce(
     new Promise<void>((_resolve, fail) => {
       reject = fail
     })
   )
+  mocks.switchFork.mockResolvedValueOnce(undefined)
   renderGroup()
-  const button = screen.getByTestId(TestId.message.forkNext) as HTMLButtonElement
-  fireEvent.click(button)
-  expect(button.getAttribute('aria-busy')).toBe('true')
-  expect(button.disabled).toBe(true)
+  const next = screen.getByTestId(TestId.message.forkNext) as HTMLButtonElement
+  const previous = screen.getByTestId(TestId.message.forkPrevious) as HTMLButtonElement
+  fireEvent.click(next)
+  for (const button of [next, previous]) {
+    expect(button.getAttribute('aria-busy')).toBeNull()
+    expect(button.disabled).toBe(false)
+    expect(button.hasAttribute('data-loading')).toBe(false)
+  }
+  fireEvent.click(next)
+  expect(mocks.switchFork).toHaveBeenCalledTimes(2)
   await act(async () => {
     reject(new Error('Storage is unavailable'))
   })
-  expect(button.disabled).toBe(false)
-  expect(button.getAttribute('aria-busy')).toBeNull()
   expect(screen.getByRole('alert').textContent).toBe('Storage is unavailable')
   expect(screen.getByTestId(TestId.message.forkCounter).textContent).toBe('1 / 2')
 })

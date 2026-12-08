@@ -28,6 +28,15 @@
 - 开发环境：pnpm patch `patches/libsql@0.5.22.patch`。根 `package.json` 的 `optionalDependencies` 以 `link:native/libsql-win32-arm64-msvc` 安装 `@libsql/win32-arm64-msvc`，走第 1 步。
 - 安装包：`beforePack` 用 `npm ci` 重新安装 `release/app` 依赖（未打补丁），`afterPack` 中 `.erb/scripts/copy-libsql-native.cjs` 仅对 `win32` + `arm64` 把二进制复制到 `resources/libsql/win32-arm64-msvc.node`，随后 `.erb/scripts/patch-libsql.cjs` 改写 `app.asar.unpacked` 中的 loader，走第 2 步。
 
+## VC++ 运行库
+
+x64 与 ARM64 的 libsql 二进制都导入 `VCRUNTIME140.dll`。安装器不再下载 Visual C++ Redistributable，`afterPack` 中 `.erb/scripts/copy-vc-runtime.cjs` 从 Visual Studio 的可再分发目录（或 `VCToolsRedistDir`）取对应架构的 `vcruntime140.dll`，复制到 libsql 二进制所在目录：
+
+- x64：`resources/app.asar.unpacked/node_modules/@libsql/win32-x64-msvc/`
+- ARM64：`resources/libsql/`
+
+Node 以 `LoadLibraryExW(LOAD_WITH_ALTERED_SEARCH_PATH)` 加载原生模块，依赖 DLL 从模块所在目录解析，不查 `Chatbox.exe` 所在目录，所以运行库必须与二进制放在一起。打包机缺少对应架构的运行库或 libsql 二进制时，打包直接失败。
+
 ## 升级 libsql
 
 升级 `libsql` 版本时必须同步重建本二进制，否则 JS 层与原生模块的导出函数可能不匹配：

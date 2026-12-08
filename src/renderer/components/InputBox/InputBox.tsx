@@ -804,6 +804,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
       sessionId: currentSessionId || null,
       revision: headerRead?.revision,
       enabled: tokenEstimationEnabled,
+      historyPaused: sessionLocks.anyReplyGenerating,
       settings: currentSessionMergedSettings || {},
       model,
       modelSupportToolUseForFile,

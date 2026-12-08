@@ -324,3 +324,30 @@ describe('independent row token subscription', () => {
     expect(signal?.aborted).toBe(true)
   })
 })
+
+describe('row token estimate while a reply is generating', () => {
+  it('keeps the last result and defers history work until the reply settles', async () => {
+    const events = new SessionEventBus()
+    const estimate = vi
+      .fn<TokenEstimationService['estimate']>()
+      .mockResolvedValueOnce(result(10))
+      .mockResolvedValueOnce(result(25))
+    const service = { estimate }
+    const view = renderHook(
+      ({ paused }) => useRowTokenHistory({ service, events, enabled: true, paused, request: { sessionId: 's' } }),
+      { initialProps: { paused: false } }
+    )
+    await tick()
+    expect(view.result.current.result?.contextTokens).toBe(10)
+    view.rerender({ paused: true })
+    await act(async () => publish(events, 2, false))
+    await tick()
+    expect(estimate).toHaveBeenCalledTimes(1)
+    expect(view.result.current).toMatchObject({ calculating: false, result: { contextTokens: 10 } })
+    view.rerender({ paused: false })
+    await tick()
+    expect(estimate).toHaveBeenCalledTimes(2)
+    expect(view.result.current).toMatchObject({ calculating: false, result: { contextTokens: 25 } })
+    view.unmount()
+  })
+})

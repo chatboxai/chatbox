@@ -11,6 +11,7 @@ import { Box, Grid } from '@mui/material'
 import CssBaseline from '@mui/material/CssBaseline'
 import { ThemeProvider } from '@mui/material/styles'
 import { shouldNavigateToStartPage, shouldSkipOnboardingGuide, splitLaunchPath } from '@shared/dev-launch'
+import type { SessionHeaderRead } from '@chatbox/core/ports'
 import { type RemoteConfig, Theme } from '@shared/types'
 import { useQuery } from '@tanstack/react-query'
 import { createRootRoute, Outlet, useLocation } from '@tanstack/react-router'
@@ -57,7 +58,10 @@ import * as atoms from '@/stores/atoms'
 import { LAST_SESSION_ID_STORAGE_KEY } from '@/stores/atoms/sessionAtoms'
 import { getRendererDevLaunchOptions, isRendererCleanScreenshotMode } from '@/utils/dev-launch'
 
-const useSessionHeader = (sessionId: string | null) => rendererApplication.sessionHooks.useSessionHeader(sessionId)
+type SessionBackgroundImage = NonNullable<SessionHeaderRead['header']>['backgroundImage']
+
+const selectBackgroundImage = (header: SessionHeaderRead['header'] | null): SessionBackgroundImage | null =>
+  header?.backgroundImage ?? null
 
 function getSessionIdFromPathname(pathname: string): string | null {
   if (!pathname.startsWith('/session/')) return null
@@ -82,11 +86,14 @@ function useChatWallpaperUrl(): string | undefined {
   const isSessionPage = location.pathname.startsWith('/session/') && location.pathname.length > '/session/'.length
   const sessionId = getSessionIdFromPathname(location.pathname)
   const sessionLoadTarget = useSessionStartupLoadTarget(sessionId)
-  const { session } = useSessionHeader(sessionLoadTarget)
+  const backgroundImage = rendererApplication.sessionHooks.useSessionHeaderValue(
+    sessionLoadTarget,
+    selectBackgroundImage
+  )
   const effectiveKey =
-    session?.backgroundImage?.type === 'storage-key'
-      ? session?.backgroundImage?.storageKey
-      : session?.backgroundImage?.type === 'url'
+    backgroundImage?.type === 'storage-key'
+      ? backgroundImage.storageKey
+      : backgroundImage?.type === 'url'
         ? undefined
         : globalBackgroundImageKey
   const { data: blob } = useQuery({
@@ -102,7 +109,7 @@ function useChatWallpaperUrl(): string | undefined {
   const storedImageUrl = useMemo(() => (effectiveKey && blob ? blobToDataUrl(blob) : undefined), [effectiveKey, blob])
 
   if (!isRootPage && !isSessionPage) return undefined
-  return session?.backgroundImage?.type === 'url' ? session.backgroundImage.url || undefined : storedImageUrl
+  return backgroundImage?.type === 'url' ? backgroundImage.url || undefined : storedImageUrl
 }
 
 function BackgroundImageOverlay({ imageUrl }: { imageUrl: string }) {

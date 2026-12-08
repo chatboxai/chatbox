@@ -4,7 +4,7 @@ import { isActionAvailableInMode, resolveSessionMode, type SessionMode } from '@
 import type { PromptCacheDeleteTarget } from '@chatbox/core/session/prompt-cache-policy'
 import { type BranchSwitchRows, useBranchSwitchRows, useIsBranchSwitching } from '@chatbox/react/query'
 import NiceModal from '@ebay/nice-modal-react'
-import { Button, Flex, Loader, Stack, Text, Transition } from '@mantine/core'
+import { Button, Flex, Loader, Stack, Transition } from '@mantine/core'
 import { useThrottledCallback } from '@mantine/hooks'
 import { TestId } from '@shared/automation/testids'
 import type { Message as SessionMessage, SessionThreadBrief } from '@shared/types'
@@ -54,8 +54,7 @@ import { uiStore, useUIStore } from '@/stores/uiStore'
 import { notifySessionLockBlocked } from '@/utils/session-lock-copy'
 import ActionMenu from '../ActionMenu'
 import { ErrorBoundary } from '../common/ErrorBoundary'
-import { ErrorNotice } from '../common/ErrorNotice'
-import errorNoticeClasses from '../common/ErrorNotice.module.css'
+import { ErrorNotice, ErrorNoticeAction, ErrorNoticeActions, ErrorNoticeDetails } from '../common/ErrorNotice'
 import { ScalableIcon } from '../common/ScalableIcon'
 import Loading from '../icons/Loading'
 import { measureTitleBarOverlayInset, TITLE_BAR_OVERLAY_HEIGHT } from '../layout/title-bar-overlay'
@@ -134,6 +133,37 @@ const MessageList = forwardRef<
     [transcript.rows, transcript.threads, showThreadLabels]
   )
   const rowsById = useMemo(() => new Map(transcript.rows.map((row) => [row.messageId, row])), [transcript.rows])
+  const branchSwitch = useBranchSwitchRows(
+    rendererApplication.forkSwitches,
+    session.id,
+    transcript.rows,
+    transcript.isSwitchingBranch
+  )
+  // Fork controls sit above the branch head shown after the branch point, the message they switch. While a switch
+  // loads the selected branch, the previous head stays shown and keeps the controls. They stay under the pivot when
+  // no head is loaded after the branch point (outside the window or an empty branch) or it is not a conversation message.
+  const forkByHeadId = useMemo(() => {
+    const result = new Map<string, { pivotId: string; fork: NonNullable<(typeof transcript.rows)[number]['fork']> }>()
+    const shownChildIds = new Map<string, string>()
+    for (const row of transcript.rows)
+      if (row.parentMessageId && !shownChildIds.has(row.parentMessageId))
+        shownChildIds.set(row.parentMessageId, row.messageId)
+    for (const row of transcript.rows) {
+      if (!row.fork || row.fork.count <= 1) continue
+      const branchPoint = rowsById.get(row.fork.branchPointId)
+      const activeId = branchPoint?.activeChildId
+      const headId =
+        activeId && rowsById.has(activeId)
+          ? activeId
+          : branchPoint
+            ? shownChildIds.get(branchPoint.messageId)
+            : undefined
+      const head = headId ? rowsById.get(headId)?.message : undefined
+      if (!head || !canHostForkControls(head)) continue
+      result.set(head.id, { pivotId: row.messageId, fork: row.fork })
+    }
+    return result
+  }, [transcript.rows, rowsById])
   // A new compaction point may only follow every summary of the active conversation: inserting one before an
   // existing summary would cover part of that summary's prefix twice. Archived threads are read-only history.
   const compactHereIds = useMemo(() => {
@@ -145,6 +175,10 @@ const MessageList = forwardRef<
     }
     return ids
   }, [transcript.rows, headerRead.activeThreadId])
+  const attachedForkPivotIds = useMemo(
+    () => new Set([...forkByHeadId.values()].map(({ pivotId }) => pivotId)),
+    [forkByHeadId]
+  )
   const threadById = useMemo(
     () => new Map(transcript.threads.map((thread) => [thread.threadId, thread])),
     [transcript.threads]
@@ -731,6 +765,8 @@ const MessageList = forwardRef<
         sessionPicUrl={session.picUrl}
         assistantName={assistantName}
         forkSwitcher={forkSwitcher}
+        compactHereAvailable={compactHereIds.has(message.id)}
+        atForkPoint={Boolean(headFork) || (row.fork?.count ?? 0) > 1}
       />
     )
     // Small screens let each message own the 20px gap above it; wide layouts add space around user turns here.
@@ -792,24 +828,7 @@ const MessageList = forwardRef<
                 {renderMessageItem}
               </ForkGroup>
             ) : (
-              <Message
-                id={message.id}
-                msg={message}
-                sessionId={session.id}
-                sessionType={session.type || 'chat'}
-                readOnly={session.type === 'picture'}
-                className={spacing}
-                collapseThreshold={message.role === 'system' ? 150 : undefined}
-                buttonGroup={last && message.role === 'assistant' ? 'always' : 'auto'}
-                sessionLocks={sessionLocks}
-                sessionMode={sessionMode}
-                shouldConfirmPromptCacheDelete={shouldConfirmPromptCacheDelete}
-                allowGeneratingStop
-                assistantAvatarKey={session.assistantAvatarKey}
-                sessionPicUrl={session.picUrl}
-                assistantName={assistantName}
-                compactHereAvailable={compactHereIds.has(message.id)}
-              />
+              renderMessageItem()
             )}
           </ErrorBoundary>
         )}
@@ -830,25 +849,43 @@ const MessageList = forwardRef<
         ? transcript.operation.kind
         : 'navigate'
   const transcriptErrorNotice = transcript.error && transcriptErrorAt && (
-    <ErrorNotice icon="error">
-      <Text fw={600} fz={14} lh="20px" c="chatbox-primary">
+    <ErrorNotice
+      icon="error"
+      title={
         {
-          {
-            open: t('This conversation could not be loaded'),
-            older: t('Earlier messages could not be loaded'),
-            newer: t('Later messages could not be loaded'),
-            navigate: t('Some messages could not be loaded'),
-          }[transcriptErrorAt]
-        }
-      </Text>
-      <div className={errorNoticeClasses.details}>
-        <div className={errorNoticeClasses.detailText}>{transcript.error.message}</div>
-      </div>
-      <button type="button" className={errorNoticeClasses.retry} onClick={() => void transcript.retry()}>
-        {t('Try Again')}
-        <IconReload size={14} />
-      </button>
+          open: t('This conversation could not be loaded'),
+          older: t('Earlier messages could not be loaded'),
+          newer: t('Later messages could not be loaded'),
+          navigate: t('Some messages could not be loaded'),
+        }[transcriptErrorAt]
+      }
+    >
+      <ErrorNoticeDetails text={transcript.error.message} />
+      <ErrorNoticeActions>
+        <ErrorNoticeAction icon={IconReload} onClick={() => void transcript.retry()}>
+          {t('Try Again')}
+        </ErrorNoticeAction>
+      </ErrorNoticeActions>
     </ErrorNotice>
+  )
+  const layoutOnScrollerAttach = useCallback(
+    (element: HTMLElement | Window | null) => {
+      scroller.current = element instanceof HTMLElement ? element : null
+      setViewportHeight(scroller.current?.clientHeight ?? 0)
+      if (scroller.current) applyLayout()
+    },
+    [applyLayout]
+  )
+  const listContext = useMemo<TranscriptListContext>(
+    () => ({
+      topInset: isSmallScreen,
+      columnClassName: paddedContentColumnClassName(widthFull),
+      hasOlder: transcript.hasOlder,
+      hasNewer: transcript.hasNewer,
+      olderNotice: transcriptErrorAt === 'older' ? transcriptErrorNotice : null,
+      newerNotice: transcriptErrorAt === 'newer' ? transcriptErrorNotice : null,
+    }),
+    [isSmallScreen, widthFull, transcript.hasOlder, transcript.hasNewer, transcriptErrorAt, transcriptErrorNotice]
   )
   const preparation = transcript.preparation
   // Before the first window the status replaces the hidden list; afterwards (a retry) it stays above the list.
@@ -1016,20 +1053,8 @@ const MessageList = forwardRef<
                 skipAnimationFrameInResizeObserver
                 initialTopMostItemIndex={position.initialLocation}
                 components={transcriptListComponents}
-                context={{
-                  topInset: isSmallScreen,
-                  columnClassName: paddedContentColumnClassName(widthFull),
-                  hasOlder: transcript.hasOlder,
-                  hasNewer: transcript.hasNewer,
-                  olderNotice: transcriptErrorAt === 'older' ? transcriptErrorNotice : null,
-                  newerNotice: transcriptErrorAt === 'newer' ? transcriptErrorNotice : null,
-                }}
-                scrollerRef={(element) => {
-                  scroller.current = element instanceof HTMLElement ? element : null
-                  setViewportHeight(scroller.current?.clientHeight ?? 0)
-                  // Virtuoso attaches the scroller after this component's layout effects, and an empty list reports no range.
-                  if (scroller.current) applyLayout()
-                }}
+                context={listContext}
+                scrollerRef={layoutOnScrollerAttach}
                 onScroll={onScroll}
                 isScrolling={(value) => {
                   scrolling.current = value

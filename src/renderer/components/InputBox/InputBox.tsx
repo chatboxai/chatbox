@@ -143,7 +143,7 @@ import { QueuedMessagesBar } from './QueuedMessagesBar'
 import ReasoningControlButton from './ReasoningControlButton'
 import { mergeSessionAttachmentStatesIntoFiles, shouldRefetchSessionAttachmentStates } from './sessionAttachmentState'
 import { getTrailingSkillCommand, insertSkillCommandText } from './skillCommand'
-import { getComposerPlaceholder, getSubmitAction, getSubmitControl } from './submitAction'
+import { getComposerPlaceholder, getSubmitAction, getSubmitControl, type SubmitOptions } from './submitAction'
 import TokenCountMenu from './TokenCountMenu'
 import { useModelToolCapabilities } from './useModelToolCapabilities'
 import { useReasoningControlState } from './useReasoningControlState'
@@ -804,7 +804,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
       sessionId: currentSessionId || null,
       revision: headerRead?.revision,
       enabled: tokenEstimationEnabled,
-      historyPaused: sessionLocks.anyReplyGenerating,
+      historyPaused: isSubmitting || sessionLocks.anyReplyGenerating,
       settings: currentSessionMergedSettings || {},
       model,
       modelSupportToolUseForFile,
@@ -949,13 +949,21 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
     const { addInputBoxHistory, getPreviousHistoryInput, getNextHistoryInput, resetHistoryIndex } = useInputBoxHistory()
     resetHistoryIndexRef.current = resetHistoryIndex
 
-    type SubmitOptions = { allowUnreadySessionAttachments?: boolean; steer?: boolean }
     type InsertFilesOptions = { source?: 'pasted-text' }
     const modelSelectorControllerRef = useRef<ModelSelectorController>(null)
     const missingModelPromptOpenRef = useRef(false)
     const missingModelPromptAbortRef = useRef<AbortController>()
     useEffect(() => () => missingModelPromptAbortRef.current?.abort(), [currentSessionId])
     const handleSubmitRef = useRef<(needGenerating?: boolean, options?: SubmitOptions) => void>(() => {})
+    const missingModelPromptMountedRef = useRef(true)
+    const missingModelPromptSessionRef = useRef(currentSessionId)
+    missingModelPromptSessionRef.current = currentSessionId
+    useEffect(() => {
+      missingModelPromptMountedRef.current = true
+      return () => {
+        missingModelPromptMountedRef.current = false
+      }
+    }, [])
     const getPreviousHistoryInputRef = useRef(getPreviousHistoryInput)
     getPreviousHistoryInputRef.current = getPreviousHistoryInput
     const getNextHistoryInputRef = useRef(getNextHistoryInput)
@@ -1002,7 +1010,9 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
             missingModelPromptOpenRef.current = true
             const controller = new AbortController()
             missingModelPromptAbortRef.current = controller
-            const isPromptCurrent = () => !controller.signal.aborted
+            const promptSessionId = currentSessionId
+            const isPromptCurrent = () =>
+              missingModelPromptMountedRef.current && missingModelPromptSessionRef.current === promptSessionId
             try {
               await promptForMissingModel({
                 providerCount: providers.length,
@@ -1034,9 +1044,6 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
         activeSubmitRef.current = null
         setIsSubmitting(false)
       }
-      // Cancel any pending debounce so it won't overwrite the reset after send
-      clearTimeout(debouncedUpdateTimerRef.current)
-
       setIsSubmitting(true)
       try {
         let preprocessedFilesForSubmit = preConstructedMessage.preprocessedFiles
@@ -1062,7 +1069,10 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
             (file.sessionAttachmentIndexStatus ?? 'pending') !== 'ready'
         )
         if (unreadySessionAttachments.length > 0 && !options.allowUnreadySessionAttachments) {
-          setUnreadyAttachmentSubmitPrompt({ opened: true, count: unreadySessionAttachments.length })
+          setUnreadyAttachmentSubmitPrompt({
+            opened: true,
+            count: unreadySessionAttachments.length,
+          })
           return
         }
 
@@ -1090,6 +1100,18 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
           ])
           await capacitorWorkspace.preflight(sessionId || 'new', [outgoingMessage], currentBlobStorage)
         }
+
+        if (
+          (submitAction === 'queue' || submitAction === 'queue-resume') &&
+          currentSessionId &&
+          (messageQueueStore.getState().queues[currentSessionId]?.length ?? 0) >= MAX_QUEUED_MESSAGES
+        ) {
+          toastActions.add(t('Message queue is full'))
+          return
+        }
+
+        // Cancel any pending debounce so it won't overwrite the reset after send
+        clearTimeout(debouncedUpdateTimerRef.current)
 
         const messageTextForHistory = latestMessage.contentParts.find((p) => p.type === 'text')?.text || ''
 
@@ -1178,6 +1200,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
       }
     }
     handleSubmitRef.current = handleSubmit
+    const handleSendButtonClick = () => void handleSubmitRef.current()
 
     useEffect(() => {
       if (!pendingDraftSubmit || (pendingDraftSubmit.text.trim() && !hasTextContent)) return
@@ -1792,7 +1815,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
                 voice={voice}
                 draft={latestInputRef.current}
                 hasDraft={Boolean(hasTextContent || attachments?.length || pictureKeys?.length)}
-                onSend={() => handleSubmit()}
+                onSend={handleSendButtonClick}
               />
             ) : (
               VOICE_INPUT_PLATFORMS.has(platform.type) && <VoiceInputPanel voice={voice} />
@@ -1845,7 +1868,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
                   variant="filled"
                   color={showingStopControl ? 'dark' : 'chatbox-brand'}
                   radius="xl"
-                  onClick={showingStopControl ? onStopGenerating : () => handleSubmit()}
+                  onClick={showingStopControl ? onStopGenerating : handleSendButtonClick}
                   className={cn('shrink-0 mb-1', !showingStopControl && submitBlocked && SEND_BUTTON_BLOCKED_CLASS)}
                 >
                   {showingStopControl ? (
@@ -2317,7 +2340,9 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
               <Button
                 onClick={() => {
                   setUnreadyAttachmentSubmitPrompt((prev) => ({ ...prev, opened: false }))
-                  void handleSubmit(true, { allowUnreadySessionAttachments: true })
+                  void handleSubmit(true, {
+                    allowUnreadySessionAttachments: true,
+                  })
                 }}
               >
                 {t('Send anyway')}

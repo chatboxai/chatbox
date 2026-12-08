@@ -69,6 +69,22 @@ describe('row context and independent token pages', () => {
     expect(new Set(batches.flat())).toEqual(new Set(f.messages.map((message) => message.id)))
   })
 
+  test('issues every generation context batch before the first one resolves', async () => {
+    const f = await fixture(SESSION_TOKEN_PAGE_MESSAGES * 3 + 1)
+    const original = f.store.readMessages.bind(f.store)
+    let inFlight = 0
+    let peak = 0
+    vi.spyOn(f.store, 'readMessages').mockImplementation(async (request) => {
+      peak = Math.max(peak, ++inFlight)
+      await new Promise((resolve) => setTimeout(resolve, 1))
+      inFlight--
+      return original(request)
+    })
+    const source = await readRowContextSource(f.store, { sessionId: 's', targetMessageId: f.messages.at(-1)!.id })
+    expect(source?.candidateMessages).toEqual(f.messages.slice(0, -1))
+    expect(peak).toBe(4)
+  })
+
   test.each([0, 20, 50, undefined])('token identities match send selection for history limit %s', async (limit) => {
     const f = await fixture(80, true)
     const read = vi.spyOn(f.store, 'readMessages')

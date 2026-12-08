@@ -749,7 +749,7 @@ it('migrates a legacy-only conversation for export and reuses the published head
     if (record.type !== 'warning' && record.type !== 'skipped-session') records.push(record)
   }
   expect(ensure).toHaveBeenCalledExactlyOnceWith(legacy.id)
-  expect(header).toHaveBeenCalledExactlyOnceWith(legacy.id)
+  expect(header.mock.calls).toEqual([[legacy.id], [legacy.id]])
   expect(commit).not.toHaveBeenCalled()
   expect(readLegacy).toHaveBeenCalledExactlyOnceWith(legacy.id)
   expect(publish).toHaveBeenCalledTimes(1)

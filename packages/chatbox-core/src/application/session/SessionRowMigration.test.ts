@@ -132,6 +132,16 @@ describe('row publication and migration', () => {
     expect(rows.writeRows).not.toHaveBeenCalled()
   })
 
+  it('opens published rows without waiting behind queued writes of the session', async () => {
+    const { storage, writes, migration } = setup()
+    await storage.writeRows(snapshot())
+    let releaseWrite!: () => void
+    const queuedWrite = writes.run(source.id, () => new Promise<void>((resolve) => (releaseWrite = resolve)))
+    await expect(migration.ensureRows(source.id)).resolves.toMatchObject({ revision: 1 })
+    releaseWrite()
+    await queuedWrite
+  })
+
   it('keeps committed rows authoritative over the unchanged source record', async () => {
     const { records, rows, storage, migration } = setup()
     await records.setRecord(source)

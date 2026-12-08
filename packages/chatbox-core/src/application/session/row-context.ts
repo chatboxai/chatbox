@@ -276,12 +276,15 @@ async function readWindowContextSource(
   })
   const ids = [...new Set([...candidates.map((entry) => entry.id), ...(targetId ? [targetId] : [])])]
   const messages = new Map<string, Message>()
-  for (let index = 0; index < ids.length; index += SESSION_TOKEN_PAGE_MESSAGES) {
-    const selection = await rows.readMessages({
-      sessionId: request.sessionId,
-      messageIds: ids.slice(index, index + SESSION_TOKEN_PAGE_MESSAGES),
-      expectedRevision: bounded.revision,
-    })
+  const batches = Array.from({ length: Math.ceil(ids.length / SESSION_TOKEN_PAGE_MESSAGES) }, (_, batch) =>
+    ids.slice(batch * SESSION_TOKEN_PAGE_MESSAGES, (batch + 1) * SESSION_TOKEN_PAGE_MESSAGES)
+  )
+  const selections = await Promise.all(
+    batches.map((messageIds) =>
+      rows.readMessages({ sessionId: request.sessionId, messageIds, expectedRevision: bounded.revision })
+    )
+  )
+  for (const selection of selections) {
     if (!selection) throw new SessionRowConflictError(request.sessionId, bounded.revision, null)
     for (const row of selection.messages) messages.set(row.messageId, row.message)
   }

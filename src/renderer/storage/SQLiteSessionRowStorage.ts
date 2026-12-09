@@ -37,6 +37,12 @@ import type {
 import type { SessionResourceLibraryCommit } from '@chatbox/core/session/resource-library'
 import type { MessageRowStatus, SessionRecordV2 } from '@chatbox/core/session/session-tree'
 import { getLogger } from '@/lib/utils'
+import {
+  errorMessageOf,
+  extractSqliteErrorCode,
+  isSqliteCorruptionError,
+  salvageCorruptRowTables,
+} from './sqlite-row-table-salvage'
 
 const log = getLogger('sqlite-session-row-storage')
 const DB_NAME = 'chatbox-messages'
@@ -62,22 +68,6 @@ interface NativeStatement {
 interface SqliteFailureContext {
   mode?: SessionRowSqlBatchOptions['mode']
   sessionId?: string
-}
-
-function errorMessageOf(error: unknown): string {
-  if (error instanceof Error) return error.message
-  return typeof error === 'string' ? error : String(error)
-}
-
-function extractSqliteErrorCode(message: string): number | null {
-  const match = /\b(?:rc|code)\s*[:=]\s*(\d+)\b/i.exec(message)
-  return match ? Number(match[1]) : null
-}
-
-function isSqliteCorruptionError(error: unknown): boolean {
-  const message = errorMessageOf(error)
-  if (/\b(?:database disk image is malformed|SQLITE_CORRUPT)\b/i.test(message)) return true
-  return extractSqliteErrorCode(message) === 11
 }
 
 function formatSqliteFailure(stage: string, error: unknown, context?: SqliteFailureContext) {
@@ -207,6 +197,7 @@ class CapacitorSessionRowSqlDatabase implements SessionRowSqlDatabase {
   readonly maxStatementBytes = BRIDGE_CALL_LIMIT - 1024
   private operationTail: Promise<void> = Promise.resolve()
   private reindexAttempted = false
+  private salvageAttempted = false
 
   constructor(private readonly connect: () => Promise<SQLiteDBConnection>) {}
 
@@ -490,24 +481,76 @@ class CapacitorSessionRowSqlDatabase implements SessionRowSqlDatabase {
       return await action()
     } catch (error) {
       if (error instanceof SessionRowConflictError) throw error
-      if (!isSqliteCorruptionError(error) || this.reindexAttempted) {
+      if (!isSqliteCorruptionError(error) || (this.reindexAttempted && this.salvageAttempted)) {
         log.error('SQLite session row store operation failed', formatSqliteFailure(stage, error, context))
         throw error
       }
-      this.reindexAttempted = true
-      const reindexed = await this.tryReindex(database, stage, error, context)
-      if (!reindexed) throw error
+      let corruption = error
+      if (!this.reindexAttempted) {
+        this.reindexAttempted = true
+        if (await this.tryReindex(database, stage, error, context)) {
+          try {
+            return await action()
+          } catch (retryError) {
+            if (retryError instanceof SessionRowConflictError) throw retryError
+            log.error(
+              'SQLite session row store operation failed',
+              formatSqliteFailure(`${stage}:after-reindex`, retryError, context)
+            )
+            if (!isSqliteCorruptionError(retryError)) throw retryError
+            corruption = retryError
+          }
+        }
+      }
+      if (this.salvageAttempted) throw corruption
+      this.salvageAttempted = true
+      if (!(await this.trySalvage(database, stage, corruption, context))) throw corruption
       try {
         return await action()
       } catch (retryError) {
         if (!(retryError instanceof SessionRowConflictError)) {
           log.error(
             'SQLite session row store operation failed',
-            formatSqliteFailure(`${stage}:after-reindex`, retryError, context)
+            formatSqliteFailure(`${stage}:after-rebuild`, retryError, context)
           )
         }
         throw retryError
       }
+    }
+  }
+
+  private async trySalvage(
+    database: SQLiteDBConnection,
+    stage: string,
+    error: unknown,
+    context?: SqliteFailureContext
+  ): Promise<boolean> {
+    log.warn(
+      'SQLite session row store corruption persists; rebuilding corrupt row tables',
+      formatSqliteFailure(stage, error, context)
+    )
+    try {
+      const tables = await salvageCorruptRowTables(database, { maxBatchBytes: BRIDGE_BATCH_TARGET })
+      if (tables.length === 0) {
+        log.error(
+          'SQLite session row store found no corrupt row table to rebuild',
+          formatSqliteFailure(stage, error, context)
+        )
+        return false
+      }
+      log.info('SQLite session row store rebuilt corrupt row tables', {
+        stage,
+        ...(context?.mode ? { mode: context.mode } : {}),
+        ...(context?.sessionId ? { sessionId: context.sessionId } : {}),
+        tables,
+      })
+      return true
+    } catch (salvageError) {
+      log.error('SQLite session row store table rebuild failed', {
+        ...formatSqliteFailure(stage, error, context),
+        rebuildError: errorMessageOf(salvageError).slice(0, MAX_LOG_ERROR_MESSAGE_LENGTH),
+      })
+      return false
     }
   }
 

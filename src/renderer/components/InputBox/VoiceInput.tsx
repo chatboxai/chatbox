@@ -227,7 +227,7 @@ export function VoiceInputPanel({ voice }: { voice: VoiceInputController }) {
       const error = voice.error
       return (
         <PanelShell tone="error">
-          <Text size="xs" c="chatbox-error" fw={500} className="w-full">
+          <Text size="xs" c="chatbox-error" fw={500} className="w-full" title={error?.detail}>
             {error?.message}
           </Text>
           {(error?.action === 'microphone-settings' || error?.action === 'speech-settings') && (
@@ -346,7 +346,7 @@ export function MobileVoiceInputPanel({
             </Text>
           )}
         </Flex>
-        <Text size="xs" c="chatbox-tertiary" truncate>
+        <Text size="xs" c="chatbox-tertiary" truncate title={error?.detail}>
           {error?.message}
         </Text>
       </>

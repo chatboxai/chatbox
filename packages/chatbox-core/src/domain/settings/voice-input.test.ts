@@ -1,9 +1,11 @@
+import { NetworkError } from '@shared/models/errors'
 import { createAfetch } from '@shared/request/request'
 import { describe, expect, it } from 'vitest'
 import {
   appendTranscript,
   CHATBOX_VOICE_INPUT,
   cloudLanguageHint,
+  describeSpeechDownloadError,
   describeSystemSpeechUnsupported,
   describeVoiceInputError,
   effectiveVoiceInputSelection,
@@ -13,8 +15,10 @@ import {
   resolveVoiceInputEngine,
   resolveVoiceInputLanguage,
   SYSTEM_VOICE_INPUT,
+  speechLanguageName,
   type SystemSpeechStatus,
   systemSpeechStatusFromLocales,
+  TranscriptionUnsupportedError,
   UNSUPPORTED_SYSTEM_SPEECH,
 } from './voice-input'
 
@@ -81,6 +85,18 @@ describe('cloudLanguageHint', () => {
 
 describe('describeVoiceInputError', () => {
   const platformInfo = { type: 'desktop', platform: 'darwin', os: 'darwin', version: 'test' }
+  const zh: Record<string, string> = {
+    'Chatbox AI online transcription requires the Lite plan or higher. You can also choose another speech recognition service.':
+      'Chatbox AI 在线转写需要 Lite 或更高套餐。你也可以更换语音识别服务。',
+    'Your Chatbox AI license is missing, invalid or expired. Check your license in Settings, or choose another speech recognition service.':
+      'Chatbox AI 许可证缺失、无效或已过期。请在设置中检查许可证，或更换语音识别服务。',
+    'You have used up your monthly Chatbox AI quota. Please <OpenSettingButton>go to Settings</OpenSettingButton> to view your quota usage or upgrade your plan.':
+      '您已用完本月 Chatbox AI 额度，请<OpenSettingButton>前往设置</OpenSettingButton>查看用量或升级套餐。',
+    'The selected model does not support speech transcription. Choose another model in Default Models.':
+      '所选模型不支持语音转写，请在默认模型中选择其他模型。',
+    'Network error. Check your connection and try again.': '网络错误，请检查网络连接后重试。',
+  }
+  const t = (key: string) => zh[key] ?? key
 
   async function chatboxError(status: number, body: object) {
     const afetch = createAfetch(platformInfo, async () => new Response(JSON.stringify(body), { status }))
@@ -93,17 +109,7 @@ describe('describeVoiceInputError', () => {
     ).catch((error: unknown) => error)
   }
 
-  it('offers plan actions for the free-tier restriction', async () => {
-    const error = await chatboxError(450, {
-      error: { code: 'free_tier_feature_restricted', message: 'Speech recognition requires a paid plan.' },
-    })
-    expect(describeVoiceInputError(error, 'chatbox-ai')).toEqual({
-      message: 'Speech recognition requires a paid plan.',
-      chatboxPlan: true,
-    })
-  })
-
-  it('shows the detail of a free-tier restriction instead of the raw response', async () => {
+  it('localizes the free-tier restriction and keeps the service text as detail', async () => {
     const error = await chatboxError(450, {
       error: {
         code: 'free_tier_feature_restricted',
@@ -113,51 +119,82 @@ describe('describeVoiceInputError', () => {
         title: 'Feature Not Available',
       },
     })
-    expect(describeVoiceInputError(error, 'chatbox-ai')).toEqual({
-      message: 'This feature is not available on the free plan. Please upgrade your license to access this feature.',
+    expect(describeVoiceInputError(error, t, 'chatbox-ai')).toEqual({
+      message: 'Chatbox AI 在线转写需要 Lite 或更高套餐。你也可以更换语音识别服务。',
+      detail: 'This feature is not available on the free plan. Please upgrade your license to access this feature.',
       chatboxPlan: true,
     })
   })
 
-  it('skips blank or non-text error fields when choosing the readable message', async () => {
+  it('tells a license problem apart from the plan restriction', async () => {
+    const error = await chatboxError(401, { error: { message: 'Unauthorized' } })
+    expect(describeVoiceInputError(error, t, 'chatbox-ai')).toEqual({
+      message: 'Chatbox AI 许可证缺失、无效或已过期。请在设置中检查许可证，或更换语音识别服务。',
+      detail: 'Unauthorized',
+      chatboxPlan: true,
+    })
+  })
+
+  it('shows the localized text of coded Chatbox AI errors without their link markup', async () => {
+    const error = await chatboxError(499, {
+      error: { code: 'token_quota_exhausted', message: 'You have used up your monthly quota.' },
+    })
+    expect(describeVoiceInputError(error, t, 'chatbox-ai')).toEqual({
+      message: '您已用完本月 Chatbox AI 额度，请前往设置查看用量或升级套餐。',
+      detail: 'You have used up your monthly quota.',
+      chatboxPlan: true,
+    })
+  })
+
+  it('picks the first readable service field as detail', async () => {
     const blankMessage = await chatboxError(450, {
       error: { code: 'free_tier_feature_restricted', message: '  ', detail: 'Upgrade to use voice input.' },
     })
-    expect(describeVoiceInputError(blankMessage, 'chatbox-ai')).toEqual({
-      message: 'Upgrade to use voice input.',
-      chatboxPlan: true,
-    })
+    expect(describeVoiceInputError(blankMessage, t, 'chatbox-ai').detail).toBe('Upgrade to use voice input.')
 
     const unusableDetail = await chatboxError(450, {
       error: { code: 'free_tier_feature_restricted', detail: { reason: 'plan' } },
       message: 'Voice input needs a paid plan.',
     })
-    expect(describeVoiceInputError(unusableDetail, 'chatbox-ai')).toEqual({
-      message: 'Voice input needs a paid plan.',
-      chatboxPlan: true,
-    })
-
-    const emptyDetail = await chatboxError(450, {
-      error: { code: 'free_tier_feature_restricted', detail: '' },
-      message: 'Voice input needs a paid plan.',
-    })
-    expect(describeVoiceInputError(emptyDetail, 'chatbox-ai').message).toBe('Voice input needs a paid plan.')
+    expect(describeVoiceInputError(unusableDetail, t, 'chatbox-ai').detail).toBe('Voice input needs a paid plan.')
   })
 
-  it('shows the service message for coded Chatbox AI errors such as exhausted quota', async () => {
-    const error = await chatboxError(499, {
-      error: { code: 'token_quota_exhausted', message: 'You have used up your monthly quota.' },
+  it('localizes a model without transcription and network failures', () => {
+    expect(describeVoiceInputError(new TranscriptionUnsupportedError('GPT'), t, 'openai')).toEqual({
+      message: '所选模型不支持语音转写，请在默认模型中选择其他模型。',
+      detail: 'GPT does not support speech recognition',
+      chatboxPlan: false,
     })
-    expect(describeVoiceInputError(error, 'chatbox-ai')).toEqual({
-      message: 'You have used up your monthly quota.',
-      chatboxPlan: true,
-    })
+    expect(describeVoiceInputError(new NetworkError('fetch failed', 'api.openai.com'), t).message).toBe(
+      '网络错误，请检查网络连接后重试。'
+    )
   })
 
   it('keeps provider errors retryable', async () => {
     const error = await chatboxError(403, { error: { message: 'Invalid API key' } })
-    expect(describeVoiceInputError(error, 'fish-audio')).toEqual({ message: 'Invalid API key', chatboxPlan: false })
-    expect(describeVoiceInputError(new Error('offline'))).toEqual({ message: 'offline', chatboxPlan: false })
+    expect(describeVoiceInputError(error, t, 'fish-audio')).toEqual({
+      message: 'Invalid API key',
+      detail: 'Invalid API key',
+      chatboxPlan: false,
+    })
+    expect(describeVoiceInputError(new Error('offline'), t)).toMatchObject({ message: 'offline', chatboxPlan: false })
+  })
+})
+
+describe('describeSpeechDownloadError', () => {
+  const DOWNLOAD_FAILED =
+    'Failed to download speech recognition for {{language}}. Check your network connection and try again.'
+  const t = (key: string, options?: Record<string, string>) =>
+    key === DOWNLOAD_FAILED ? `${options?.language}语音识别资源下载失败，请检查网络连接后重试。` : key
+
+  it('names the language in the interface language', () => {
+    const message = describeSpeechDownloadError('ko-KR', 'zh-Hans', t)
+    expect(message).toBe('韩语语音识别资源下载失败，请检查网络连接后重试。')
+    expect(speechLanguageName('ko-KR', 'en')).toBe('Korean')
+  })
+
+  it('keeps the script-specific name for Chinese', () => {
+    expect(speechLanguageName('zh-TW', 'en')).toBe('繁體中文')
   })
 })
 

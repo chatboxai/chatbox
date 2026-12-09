@@ -1,4 +1,4 @@
-import { ChatboxAIAPIError } from '@shared/models/errors'
+import { ChatboxAIAPIError, NetworkError } from '@shared/models/errors'
 import { ModelProviderEnum } from '../../types/provider'
 
 export type VoiceInputSelection = { provider: string; model: string }
@@ -259,33 +259,91 @@ export class SystemSpeechError extends Error {
   }
 }
 
-/** Chatbox AI statuses whose fix is a plan change or another provider: invalid license and free-tier restriction. */
-const CHATBOX_PLAN_STATUSES: ReadonlySet<number> = new Set([401, 403, 450])
+export type VoiceInputTranslate = (key: string, options?: Record<string, string>) => string
 
-/**
- * Readable message for a failed transcription, and whether it is a Chatbox AI account problem that retrying will
- * not fix. Service errors carry their JSON body in `responseBody`, or in `message` for coded Chatbox AI errors; Chatbox
- * AI states the reason in `error.detail`.
- */
-export function describeVoiceInputError(error: unknown, provider?: string): { message: string; chatboxPlan: boolean } {
+export class TranscriptionUnsupportedError extends Error {
+  constructor(modelName: string) {
+    super(`${modelName} does not support speech recognition`)
+  }
+}
+
+const CHATBOX_PLAN_STATUSES: ReadonlySet<number> = new Set([401, 403, 450])
+const CHATBOX_PLAN_RESTRICTED_STATUS = 450
+const CHATBOX_PLAN_RESTRICTED_CODE = 'free_tier_feature_restricted'
+const I18N_MARKUP = /<\/?[A-Za-z]+>/g
+
+function parseServiceBody(raw: string | undefined): { message?: string; code?: string } {
+  if (!raw) return {}
+  try {
+    const body = JSON.parse(raw)
+    const message = [body?.error?.message, body?.error?.detail, body?.message].find(
+      (candidate): candidate is string => typeof candidate === 'string' && candidate.trim() !== ''
+    )
+    const code = [body?.error?.code, body?.code].find((candidate): candidate is string => typeof candidate === 'string')
+    return { message, code }
+  } catch {
+    return {}
+  }
+}
+
+function describeChatboxPlanError(error: unknown, code: string | undefined, t: VoiceInputTranslate) {
+  if (error instanceof ChatboxAIAPIError) return t(error.detail.i18nKey).replace(I18N_MARKUP, '')
+  const status = (error as { statusCode?: number }).statusCode
+  if (code === CHATBOX_PLAN_RESTRICTED_CODE || status === CHATBOX_PLAN_RESTRICTED_STATUS) {
+    return t(
+      'Chatbox AI online transcription requires the Lite plan or higher. You can also choose another speech recognition service.'
+    )
+  }
+  return t(
+    'Your Chatbox AI license is missing, invalid or expired. Check your license in Settings, or choose another speech recognition service.'
+  )
+}
+
+export function describeVoiceInputError(
+  error: unknown,
+  t: VoiceInputTranslate,
+  provider?: string
+): { message: string; detail: string; chatboxPlan: boolean } {
   const raw =
     (error as { responseBody?: string }).responseBody ??
     (error instanceof ChatboxAIAPIError ? error.message : undefined)
-  let message = error instanceof Error ? error.message : String(error)
-  if (raw) {
-    try {
-      const body = JSON.parse(raw)
-      const serviceMessage = [body?.error?.message, body?.error?.detail, body?.message].find(
-        (candidate): candidate is string => typeof candidate === 'string' && candidate.trim() !== ''
-      )
-      if (serviceMessage) message = serviceMessage
-    } catch {
-      // Not JSON; keep the error message.
-    }
-  }
+  const service = parseServiceBody(raw)
+  const detail = service.message ?? (error instanceof Error ? error.message : String(error))
   const status = (error as { statusCode?: number }).statusCode
   const chatboxPlan =
     provider === ModelProviderEnum.ChatboxAI &&
     (error instanceof ChatboxAIAPIError || (status !== undefined && CHATBOX_PLAN_STATUSES.has(status)))
-  return { message, chatboxPlan }
+  if (chatboxPlan) return { message: describeChatboxPlanError(error, service.code, t), detail, chatboxPlan }
+  if (error instanceof TranscriptionUnsupportedError) {
+    return {
+      message: t('The selected model does not support speech transcription. Choose another model in Default Models.'),
+      detail,
+      chatboxPlan,
+    }
+  }
+  if (error instanceof NetworkError) {
+    return { message: t('Network error. Check your connection and try again.'), detail, chatboxPlan }
+  }
+  return { message: detail, detail, chatboxPlan }
+}
+
+export function describeSystemSpeechFailure(t: VoiceInputTranslate) {
+  return t('Speech recognition failed. Please try again.')
+}
+
+export function speechLanguageName(locale: string, interfaceLanguage: string) {
+  const fallback = VOICE_INPUT_LANGUAGES.find((item) => item.value === locale)?.label ?? locale
+  const { language } = parseSpeechLocale(locale)
+  if (language === 'zh') return fallback
+  try {
+    return new Intl.DisplayNames([interfaceLanguage], { type: 'language' }).of(language) ?? fallback
+  } catch {
+    return fallback
+  }
+}
+
+export function describeSpeechDownloadError(locale: string, interfaceLanguage: string, t: VoiceInputTranslate) {
+  return t('Failed to download speech recognition for {{language}}. Check your network connection and try again.', {
+    language: speechLanguageName(locale, interfaceLanguage),
+  })
 }

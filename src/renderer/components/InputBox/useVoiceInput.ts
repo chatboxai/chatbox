@@ -2,6 +2,8 @@ import {
   CHATBOX_VOICE_INPUT,
   cloudLanguageHint,
   correctTranscript,
+  describeSpeechDownloadError,
+  describeSystemSpeechFailure,
   describeVoiceInputError,
   effectiveVoiceInputSelection,
   hasPaidChatboxAIPlan,
@@ -16,6 +18,7 @@ import {
   SystemSpeechError,
   type SystemSpeechStatus,
   TRANSCRIPT_CORRECTION_TIMEOUT_MS,
+  TranscriptionUnsupportedError,
   UNSUPPORTED_SYSTEM_SPEECH,
   VOICE_INPUT_LANGUAGES,
   type VoiceInputEngine,
@@ -43,6 +46,7 @@ export type VoiceInputPhase =
 
 export interface VoiceInputError {
   message: string
+  detail?: string
   /** Follow-up the error bar offers besides retrying or dismissing. */
   action?: 'microphone-settings' | 'speech-settings' | 'chatbox-plan' | 'choose-engine'
   /** The text recognized before the failure was added to the draft. */
@@ -93,10 +97,14 @@ function toVoiceInputError(error: unknown, engine: VoiceInputEngine, t: TFunctio
         action: 'choose-engine',
       }
     }
-    return { message: error.message }
+    return { message: describeSystemSpeechFailure(t), detail: error.message }
   }
-  const { message, chatboxPlan } = describeVoiceInputError(error, engine.kind === 'cloud' ? engine.provider : undefined)
-  return chatboxPlan ? { message, action: 'chatbox-plan' } : { message }
+  const { message, detail, chatboxPlan } = describeVoiceInputError(
+    error,
+    t,
+    engine.kind === 'cloud' ? engine.provider : undefined
+  )
+  return chatboxPlan ? { message, detail, action: 'chatbox-plan' } : { message, detail }
 }
 
 async function transcribe(engine: VoiceInputEngine, wav: Uint8Array, signal: AbortSignal) {
@@ -108,7 +116,7 @@ async function transcribe(engine: VoiceInputEngine, wav: Uint8Array, signal: Abo
     return platform.systemSpeech.transcribe(wav, { locale: language, signal })
   }
   const model = await createModel({ provider: engine.provider, modelId: engine.model })
-  if (!model.transcribe) throw new Error(`${model.name} does not support speech recognition`)
+  if (!model.transcribe) throw new TranscriptionUnsupportedError(model.name)
   return model.transcribe(wav, { mediaType: 'audio/wav', language: cloudLanguageHint(language), signal })
 }
 
@@ -394,9 +402,9 @@ export function useVoiceInput(
       } catch (e) {
         if (op !== opRef.current) return
         const denied = e instanceof DOMException && e.name === 'NotAllowedError'
-        setError({
-          message: denied ? t('Microphone access is turned off for Chatbox.') : describeVoiceInputError(e).message,
-        })
+        setError(
+          denied ? { message: t('Microphone access is turned off for Chatbox.') } : describeVoiceInputError(e, t)
+        )
         setPhase('error')
         return
       }
@@ -517,7 +525,10 @@ export function useVoiceInput(
       )
     } catch (e) {
       if (op !== opRef.current) return
-      setError({ message: describeVoiceInputError(e).message })
+      setError({
+        message: describeSpeechDownloadError(locale, settingsStore.getState().language, t),
+        detail: describeVoiceInputError(e, t).detail,
+      })
       setPhase('error')
     }
   }, [assetsLocale, t])

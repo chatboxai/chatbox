@@ -264,6 +264,23 @@ describe('voice input with live system recognition', () => {
     )
   })
 
+  it('reports a failed language download in the interface language and keeps the system error', async () => {
+    mocks.status = { ...mocks.status, engine: 'android-speech-recognizer', assetsInstalled: false }
+    mocks.systemSpeech.prepare = vi.fn(async () => {
+      throw new Error('transcription.ko asset unavailable after attempted download, final state: Network Error')
+    })
+    await act(async () => voice.toggle())
+    await flush()
+    await act(async () => voice.downloadAssets())
+    await flush()
+
+    expect(voice.phase).toBe('error')
+    expect(voice.error).toEqual({
+      message: 'Failed to download speech recognition for {{language}}. Check your network connection and try again.',
+      detail: 'transcription.ko asset unavailable after attempted download, final state: Network Error',
+    })
+  })
+
   it('aborts a pending start when canceled, so it cannot take over the recognizer', async () => {
     await act(async () => voice.toggle())
     await act(async () => voice.cancel())
@@ -463,7 +480,10 @@ describe('on-device recognition of a finished recording', () => {
 
     expect(onTranscript).toHaveBeenCalledWith('第一段。', false, undefined)
     expect(voice.phase).toBe('error')
-    expect(voice.error?.message).toBe('decoder failed')
+    expect(voice.error).toMatchObject({
+      message: 'Speech recognition failed. Please try again.',
+      detail: 'decoder failed',
+    })
 
     await act(async () => voice.retry())
     await flush()

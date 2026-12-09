@@ -25,8 +25,11 @@ vi.mock('@/hooks/useProviders', () => ({ useProviders: () => ({ providers: [] })
 vi.mock('@/hooks/useScreenChange', () => ({ useIsSmallScreen: () => mocks.isSmallScreen }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
+import { deepseekProvider } from '@shared/providers/definitions/deepseek'
+import { ModelProviderEnum } from '@shared/types'
+import { SYSTEM_SPEECH_STATUS_KEY } from '@/packages/voice-input/useSystemSpeechStatus'
 import { settingsStore } from '@/stores/settingsStore'
-import { VoiceInputSlotSelector } from './-voiceInputSlot'
+import { transcriptionModelOptions, VoiceInputSlotSelector } from './-voiceInputSlot'
 
 beforeEach(() => {
   mocks.isSmallScreen = false
@@ -54,13 +57,16 @@ afterEach(cleanup)
 
 function renderSelector(queryClient = new QueryClient()) {
   render(
-      <QueryClientProvider client={queryClient}>
-        <MantineProvider>
-          <VoiceInputSlotSelector />
-        </MantineProvider>
-      </QueryClientProvider>
+    <QueryClientProvider client={queryClient}>
+      <MantineProvider>
+        <VoiceInputSlotSelector />
+      </MantineProvider>
+    </QueryClientProvider>
   )
 }
+
+const DOWNLOAD_FAILED =
+  'Failed to download speech recognition for {{language}}. Check your network connection and try again.'
 
 const UNSUPPORTED = { engine: null, available: false, localeSupported: false, assetsInstalled: false }
 
@@ -93,7 +99,6 @@ describe('VoiceInputSlotSelector', () => {
       cleanup()
     }
   })
-
 
   it('shows a Chatbox AI choice saved before a downgrade as Auto', async () => {
     mocks.systemSpeech.getStatus.mockResolvedValue(UNSUPPORTED)
@@ -197,7 +202,7 @@ describe('VoiceInputSlotSelector', () => {
       expect(screen.queryByRole('button', { name: 'Download' })).toBeNull()
     })
 
-    it('shows why a download failed and retries it', async () => {
+    it('shows a localized download failure, keeps the system error for diagnosis and retries it', async () => {
       settingsStore.getState().setSettings({ voiceInputModel: undefined })
       mocks.systemSpeech.getStatus.mockResolvedValue(NEEDS_DOWNLOAD)
       mocks.systemSpeech.prepare.mockReset()
@@ -205,7 +210,9 @@ describe('VoiceInputSlotSelector', () => {
       renderSelector()
 
       fireEvent.click(await screen.findByRole('button', { name: 'Download' }))
-      expect(await screen.findByText('The network connection was lost.')).toBeTruthy()
+      const message = await screen.findByText(DOWNLOAD_FAILED)
+      expect(message.getAttribute('title')).toBe('The network connection was lost.')
+      expect(screen.queryByText('The network connection was lost.')).toBeNull()
       mocks.systemSpeech.prepare.mockResolvedValueOnce(undefined)
       fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
       await waitFor(() => expect(mocks.systemSpeech.prepare).toHaveBeenCalledTimes(2))
@@ -240,7 +247,7 @@ describe('VoiceInputSlotSelector', () => {
 
       await act(async () => failDownload(new Error('The network connection was lost.')))
       expect(screen.getByText('Ready')).toBeTruthy()
-      expect(screen.queryByText('The network connection was lost.')).toBeNull()
+      expect(screen.queryByText(DOWNLOAD_FAILED)).toBeNull()
       expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
       expect(mocks.systemSpeech.prepare).toHaveBeenCalledTimes(1)
     })
@@ -295,5 +302,18 @@ describe('VoiceInputSlotSelector', () => {
     expect(disabledButton.textContent).toContain('Requires Lite or higher plan')
     fireEvent.click(disabledButton)
     expect(settingsStore.getState().voiceInputModel).toBeUndefined()
+  })
+})
+
+describe('transcriptionModelOptions', () => {
+  it('lists a configured DeepSeek ASR model without the DeepSeek chat models', () => {
+    const models = [
+      ...(deepseekProvider.defaultSettings?.models ?? []),
+      { modelId: 'deepseek-asr', nickname: 'DeepSeek ASR', type: 'transcription' as const },
+    ]
+    const labels = transcriptionModelOptions([
+      { id: ModelProviderEnum.DeepSeek, name: 'DeepSeek', type: deepseekProvider.type, models },
+    ]).map((option) => option.label)
+    expect(labels).toEqual(['DeepSeek / DeepSeek ASR'])
   })
 })

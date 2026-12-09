@@ -70,7 +70,7 @@ export function transcriptionModelOptions(providers: ProviderInfo[]) {
 function SystemSpeechLanguageStatus({ status }: { status: SystemSpeechStatus }) {
   const { t } = useTranslation()
   const locale = useSettingsStore((state) => resolveVoiceInputLanguage(state.voiceInputLanguage, state.language))
-  const { progress, error, download } = useSystemSpeechDownload(locale)
+  const { progress, error, errorDetail, download } = useSystemSpeechDownload(locale)
   const reason = getSystemSpeechUnsupportedReason(status)
 
   let content: ReactNode
@@ -86,7 +86,7 @@ function SystemSpeechLanguageStatus({ status }: { status: SystemSpeechStatus }) 
   } else if (error) {
     content = (
       <>
-        <Text fz={12} c="chatbox-error">
+        <Text fz={12} c="chatbox-error" title={errorDetail}>
           {error}
         </Text>
         <Button size="compact-xs" variant="default" onClick={() => void download()}>

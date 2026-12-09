@@ -11,7 +11,7 @@ import type { LiveSpeechSession, LiveSystemSpeech } from './interfaces'
 /** The app's `SystemSpeech` plugin (`ios/App/App/SystemSpeechPlugin.swift`, `android/.../SystemSpeechPlugin.java`). */
 interface SystemSpeechPlugin {
   getSupportedLocales(): Promise<Omit<SystemSpeechLocales, 'engine'>>
-  requestAccess(): Promise<{ granted: boolean }>
+  requestAccess(options?: { headset?: boolean }): Promise<{ granted: boolean }>
   start(options: { id: string; locale: string }): Promise<void>
   stop(options: { id: string }): Promise<void>
   cancel(options: { id: string }): Promise<void>
@@ -41,6 +41,10 @@ function toSpeechError(error: unknown): SystemSpeechError {
     message || String(error),
     code && ERROR_CODES.has(code) ? (code as SystemSpeechErrorCode) : 'failed'
   )
+}
+
+export async function requestRecordingAccess(): Promise<boolean> {
+  return (await plugin.requestAccess({ headset: true })).granted
 }
 
 export function createMobileSystemSpeech(): LiveSystemSpeech {

@@ -31,7 +31,7 @@ vi.mock('@capacitor/core', () => ({
   registerPlugin: () => mocks.plugin,
 }))
 
-import { createMobileSystemSpeech } from './mobile_system_speech'
+import { createMobileSystemSpeech, requestRecordingAccess } from './mobile_system_speech'
 
 function emit(event: string, data: Record<string, unknown>) {
   mocks.listeners.get(event)?.(data as never)
@@ -186,5 +186,23 @@ describe('createMobileSystemSpeech', () => {
     expect(mocks.listeners.size).toBe(0)
     const { id } = mocks.plugin.cancel.mock.calls[0][0]
     expect(id).toEqual(expect.any(String))
+  })
+
+  it('asks for the headset microphone along with the microphone before the web view records', async () => {
+    expect(await requestRecordingAccess()).toBe(true)
+    expect(mocks.plugin.requestAccess).toHaveBeenCalledWith({ headset: true })
+
+    mocks.plugin.requestAccess.mockResolvedValueOnce({ granted: false })
+    expect(await requestRecordingAccess()).toBe(false)
+  })
+
+  it('asks for the microphone only before on-device recognition', async () => {
+    await createMobileSystemSpeech().listen({
+      locale: 'zh-CN',
+      onPartial: vi.fn(),
+      onLevel: vi.fn(),
+      signal: new AbortController().signal,
+    })
+    expect(mocks.plugin.requestAccess).toHaveBeenCalledWith()
   })
 })

@@ -20,7 +20,7 @@ import type { Platform, PlatformType } from './interfaces'
 import type { KnowledgeBaseController } from './knowledge-base/interface'
 import MobileExporter from './mobile_exporter'
 import mobileLogger from './mobile_logger'
-import { createMobileSystemSpeech } from './mobile_system_speech'
+import { createMobileSystemSpeech, requestRecordingAccess } from './mobile_system_speech'
 import type { SessionAttachmentRagController } from './session-attachment-rag/interface'
 import { MobileSQLiteStorage } from './storages'
 import { parseFileLocallyInBrowser } from './web_platform_utils'
@@ -31,6 +31,7 @@ export default class MobilePlatform extends MobileSQLiteStorage implements Platf
 
   public exporter = new MobileExporter()
   public systemSpeech = createMobileSystemSpeech()
+  public requestMicrophoneAccess = CHATBOX_BUILD_PLATFORM === 'android' ? requestRecordingAccess : undefined
 
   private navigationCallback: ((path: string) => void) | null = null
   private _imageGenerationStorage: ImageGenerationStorage | null = null

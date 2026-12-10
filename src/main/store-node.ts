@@ -78,6 +78,23 @@ export function getSettings(): Settings {
   return settings
 }
 
+/**
+ * Language stored in the settings, read straight from the persisted object.
+ *
+ * `getSettings()` merges in the defaults, whose `language` is `'en'`, so it cannot tell
+ * "the user picked English" from "nothing has been stored yet" (first run, before the
+ * renderer saved its settings). Native menus need that distinction to fall back on the OS
+ * locale instead of showing English.
+ */
+export function getStoredLanguage(): string | undefined {
+  const settings = store.get<'settings'>('settings')
+  if (!settings || typeof settings !== 'object' || Array.isArray(settings)) {
+    return undefined
+  }
+  const language = (settings as Settings).language
+  return typeof language === 'string' && language.trim() ? language : undefined
+}
+
 export function getConfig(): Config {
   let configs = store.get<'configs'>('configs')
   if (!configs) {

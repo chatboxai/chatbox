@@ -86,3 +86,43 @@ describe('main-process settings boundary', () => {
     expect(mocks.set).not.toHaveBeenCalled()
   })
 })
+
+describe('stored language', () => {
+  it('reports no language on an empty store, so the OS locale can be used', async () => {
+    // `getSettings()` fills in `language: 'en'`; native menus must see `undefined` here.
+    const { getSettings, getStoredLanguage } = await import('./store-node')
+    expect(getSettings().language).toBe('en')
+    expect(getStoredLanguage()).toBeUndefined()
+  })
+
+  it('returns the language the user stored', async () => {
+    mocks.persistedSettings = { ...defaults.settings(), language: 'nb-NO' }
+    const { getStoredLanguage } = await import('./store-node')
+    expect(getStoredLanguage()).toBe('nb-NO')
+  })
+
+  it('ignores a missing, empty or invalid language', async () => {
+    const { getStoredLanguage } = await import('./store-node')
+
+    mocks.persistedSettings = { ...defaults.settings(), language: '' }
+    expect(getStoredLanguage()).toBeUndefined()
+
+    mocks.persistedSettings = { ...defaults.settings(), language: '   ' }
+    expect(getStoredLanguage()).toBeUndefined()
+
+    mocks.persistedSettings = { ...defaults.settings(), language: undefined }
+    expect(getStoredLanguage()).toBeUndefined()
+
+    mocks.persistedSettings = { ...defaults.settings(), language: 42 }
+    expect(getStoredLanguage()).toBeUndefined()
+  })
+
+  it.each([null, false, true, 0, '', 'invalid', []])(
+    'reports no language for invalid settings (%j)',
+    async (value) => {
+      mocks.persistedSettings = value
+      const { getStoredLanguage } = await import('./store-node')
+      expect(getStoredLanguage()).toBeUndefined()
+    }
+  )
+})

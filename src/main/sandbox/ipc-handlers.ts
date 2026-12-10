@@ -1,5 +1,6 @@
 import { ipcMain } from 'electron'
 import type { SandboxExecLanguage } from '../../shared/sandbox-provider'
+import { readCommandOutputCapture } from '../command-output-capture'
 import { getLogger } from '../util'
 import {
   checkAvailability,
@@ -331,6 +332,11 @@ export function registerSandboxIPCHandlers() {
       const msg = error instanceof Error ? error.message : String(error)
       return { success: false, error: msg }
     }
+  })
+
+  ipcMain.handle('sandbox:read-command-output', (_event, params?: { filePath?: unknown; toolCallId?: unknown }) => {
+    if (typeof params?.filePath !== 'string' || typeof params.toolCallId !== 'string') return null
+    return readCommandOutputCapture(params.filePath, params.toolCallId)
   })
 
   ipcMain.handle('sandbox:create-html-preview', async (_event, params: { filePath: string }) => {

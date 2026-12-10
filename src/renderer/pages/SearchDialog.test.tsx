@@ -166,6 +166,20 @@ describe('SearchDialog', () => {
     expect(mocks.setOpen).toHaveBeenCalledWith(false)
   })
 
+  test('searches tool records within the selected conversation and opens the source message', async () => {
+    mocks.globalOnly = false
+    mocks.searchSessions.mockResolvedValue(
+      result({ ...hit('E_ACCESS_DENIED', 'current', 'command-message'), toolCallId: 'run-2', toolName: 'user_exec' })
+    )
+    render(<SearchDialog />)
+    fireEvent.input(screen.getByTestId(TestId.session.searchInput), { target: { value: 'denied' } })
+    fireEvent.click(screen.getByText('Search tool records in current conversation "denied"'))
+    expect(options()).toMatchObject({ sessionId: 'current', toolRecords: { readOutput: expect.any(Function) } })
+    expect(await screen.findByText('user_exec')).toBeTruthy()
+    fireEvent.click(screen.getByText('E_ACCESS_DENIED'))
+    expect(mocks.openSearch).toHaveBeenCalledWith('command-message')
+  })
+
   test('prepares a message target before switching to another conversation', async () => {
     mocks.searchSessions.mockResolvedValue(result(hit('other hit', 'other', 'message')))
     render(<SearchDialog />)

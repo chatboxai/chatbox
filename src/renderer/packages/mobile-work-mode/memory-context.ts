@@ -12,6 +12,7 @@ import { languageNameMap } from '@/i18n/locales'
 import { buildAgentMemoryTools } from '@/packages/model-calls/toolsets/agent-memory'
 import {
   buildConversationHistorySearchTool,
+  buildReadConversationToolOutput,
   conversationHistorySearchInstructions,
 } from '@/packages/model-calls/toolsets/conversation-history-search'
 import { getCopilotMemorySelection } from '@/stores/copilotStore'
@@ -57,6 +58,7 @@ export async function prepareCapacitorMemoryContext(
       .slice(0, request.targetMessageIndex)
       .findLast((message) => message.role === 'user')?.id
     tools.search_conversation_history = buildConversationHistorySearchTool(request.session.id, currentUserMessageId)
+    tools.read_conversation_tool_output = buildReadConversationToolOutput(request.session.id)
   }
   const memories =
     enabled && snapshot ? buildMemoriesSection(snapshot.memories, { includeToolGuidance: toolsAvailable }) : ''

@@ -401,6 +401,7 @@ describe('buildToolsForSession', () => {
     options.globalSettings = { memoryEnabled: false, conversationHistorySearchEnabled: true, language: 'en' }
     const enabled = await buildToolsForSession(model, options)
     expect(enabled.tools.search_conversation_history?.execute).toBeDefined()
+    expect(enabled.tools.read_conversation_tool_output?.execute).toBeDefined()
     expect(enabled.instructions).toContain('call search_conversation_history')
     expect(enabled.tools.save_memory).toBeUndefined()
     expect(

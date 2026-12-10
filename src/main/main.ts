@@ -76,6 +76,7 @@ import {
   getConfig,
   getSettings,
   getStoreBlob,
+  getStoredLanguage,
   listStoreBlobKeys,
   setStoreBlob,
   store,
@@ -412,7 +413,9 @@ function buildTrayContextMenu(): Menu {
   const settings = getSettings()
   return Menu.buildFromTemplate(
     buildTrayMenuTemplate({
-      language: settings.language,
+      // Read the raw value: `getSettings()` always returns a language, so it would hide the
+      // "nothing stored yet" case and never let the tray fall back on the OS locale.
+      language: getStoredLanguage(),
       quickToggleAccelerator: settings.shortcuts?.quickToggle,
       onToggleWindow: showOrHideWindow,
       onQuit: () => app.quit(),
@@ -422,8 +425,7 @@ function buildTrayContextMenu(): Menu {
 
 /** Values the tray menu is built from: a change in either one needs a rebuild. */
 function trayMenuSignature(): string {
-  const settings = getSettings()
-  return `${settings.language ?? ''}|${settings.shortcuts?.quickToggle ?? ''}`
+  return `${getStoredLanguage() ?? ''}|${getSettings().shortcuts?.quickToggle ?? ''}`
 }
 
 /**

@@ -1,6 +1,6 @@
 import { app, type BrowserWindow, Menu, type MenuItemConstructorOptions, shell } from 'electron'
 import Locale from './locales'
-import { getSettings } from './store-node'
+import { getStoredLanguage } from './store-node'
 
 interface DarwinMenuItemConstructorOptions extends MenuItemConstructorOptions {
   selector?: string
@@ -17,8 +17,9 @@ export default class MenuBuilder {
   buildMenu(): Menu {
     // 监听右键菜单
     this.mainWindow.webContents.on('context-menu', (event, props) => {
-      // 使用应用内设置的语言（而不是操作系统语言）来构建原生菜单
-      const locale = new Locale(getSettings().language)
+      // 使用应用内设置的语言（而不是操作系统语言）来构建原生菜单；
+      // 尚未存储语言时，由 Locale 回退到操作系统语言
+      const locale = new Locale(getStoredLanguage())
       const hasSelection = Boolean(props.selectionText?.trim())
 
       // 没有选中文本且不是可编辑区域：禁止右键菜单

@@ -71,6 +71,12 @@ describe('Locale', () => {
     expect(locale.t('Copy')).toBe('Copy')
   })
 
+  it('uses Norwegian bokmål, not Swedish, for the Norwegian zoom labels', () => {
+    expect(new Locale('nb-NO').t('ZoomIn')).toBe('Zoom inn')
+    expect(new Locale('nb-NO').t('ZoomOut')).toBe('Zoom ut')
+    expect(new Locale('sv').t('ZoomIn')).toBe('Zooma in')
+  })
+
   it('provides every label in every supported language', () => {
     for (const language of supportedLanguages) {
       const locale = new Locale(language)

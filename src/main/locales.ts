@@ -390,7 +390,7 @@ const translations: Record<TranslationKey, Record<AppLanguage, string>> = {
     ar: 'تكبير',
     'it-IT': 'Zoom avanti',
     sv: 'Zooma in',
-    'nb-NO': 'Zooma inn',
+    'nb-NO': 'Zoom inn',
     tr: 'Yakınlaştır',
   },
   ZoomOut: {
@@ -407,7 +407,7 @@ const translations: Record<TranslationKey, Record<AppLanguage, string>> = {
     ar: 'تصغير',
     'it-IT': 'Zoom indietro',
     sv: 'Zooma ut',
-    'nb-NO': 'Zooma ut',
+    'nb-NO': 'Zoom ut',
     tr: 'Uzaklaştır',
   },
 }

@@ -102,9 +102,10 @@ describe('Capacitor Work memory integration', () => {
     input.globalSettings.conversationHistorySearchEnabled = true
     const prepared = await prepare(input)
     expect(prepared.tools.search_conversation_history?.execute).toBeDefined()
+    expect(prepared.tools.read_conversation_tool_output?.execute).toBeDefined()
     expect(JSON.stringify(prepared.promptMessages)).toContain('call search_conversation_history')
-    expect((await prepared.chatOptions.prepareStep({ messages: [] })).activeTools).toContain(
-      'search_conversation_history'
+    expect((await prepared.chatOptions.prepareStep({ messages: [] })).activeTools).toEqual(
+      expect.arrayContaining(['search_conversation_history', 'read_conversation_tool_output'])
     )
   })
 

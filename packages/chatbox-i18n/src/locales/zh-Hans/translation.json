@@ -1026,6 +1026,8 @@
   "Search File Content": "搜索文件内容",
   "Search Files": "搜索文件",
   "Search in Current Conversation": "在当前对话中搜索",
+  "Read tool output": "读取工具输出",
+  "Search tool records in current conversation": "搜索当前会话的工具记录",
   "Search models": "搜索模型",
   "Search models...": "搜索模型...",
   "Search Provider": "搜索提供方",

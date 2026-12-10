@@ -293,6 +293,7 @@ export interface Platform extends Storage {
     /** Reject files larger than this many bytes before reading them into memory. */
     maxBytes?: number
   }): Promise<{ success: boolean; bytes?: ArrayBuffer; error?: string }>
+  readCommandOutputCapture?(filePath: string, toolCallId: string): Promise<string | null>
   sandboxCreateHtmlPreview?(params: { filePath: string }): Promise<{ success: boolean; url?: string; error?: string }>
 
   // Directory dialog (Desktop only)

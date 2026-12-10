@@ -5,6 +5,10 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { checkArchitectureBoundaries, formatViolation } from './check-shared-boundaries.mjs'
 
+function reportedFiles(violations) {
+  return violations.map(({ file }) => file.replaceAll('\\', '/')).sort()
+}
+
 function sourceInterpolation(expression) {
   return `\${${expression}}`
 }
@@ -61,7 +65,7 @@ test('enforces row-only dependencies across both hosts and shared business modul
     Object.fromEntries(files.map((file) => [file, "import type { Session as Chat } from '@chatbox/core'"])),
     (root) => {
       const violations = checkArchitectureBoundaries(root).filter(({ type }) => type === 'session-aggregate')
-      assert.deepEqual(violations.map(({ file }) => file).sort(), [...files].sort())
+      assert.deepEqual(reportedFiles(violations), [...files].sort())
     }
   )
 })
@@ -270,7 +274,7 @@ test('restricts raw renderer storage capability imports to exact owner files', (
       const violations = checkArchitectureBoundaries(root).filter(
         ({ boundary }) => boundary === 'Raw renderer storage capability import'
       )
-      assert.deepEqual(violations.map(({ file }) => file).sort(), [
+      assert.deepEqual(reportedFiles(violations), [
         'src/renderer/adapters/copy/CurrentBlobStorage.ts',
         'src/renderer/feature/computed-destructuring.cjs',
         'src/renderer/feature/computed-member.cjs',
@@ -342,7 +346,7 @@ test('rejects direct, variable, literal, template, bulk, and dynamic Session-cap
       const violations = checkArchitectureBoundaries(root).filter(
         ({ boundary }) => boundary === 'Session-capable storage writer'
       )
-      assert.deepEqual(violations.map(({ file }) => file).sort(), [
+      assert.deepEqual(reportedFiles(violations), [
         'packages/feature/variable.ts',
         'src/main/literal.ts',
         'src/preload/template.ts',
@@ -508,7 +512,7 @@ test('rejects common same-file exports of the raw renderer storage instance', ()
       const violations = checkArchitectureBoundaries(root).filter(
         ({ boundary }) => boundary === 'Raw renderer storage export (bounded single-file check)'
       )
-      assert.deepEqual(violations.map(({ file }) => file).sort(), [
+      assert.deepEqual(reportedFiles(violations), [
         'src/renderer/setup/cjs-class-wrapper.cjs',
         'src/renderer/setup/cjs-define-property.cjs',
         'src/renderer/setup/cjs-destructuring.cjs',
@@ -578,7 +582,7 @@ test('does not allow similarly named files to impersonate Session-capable storag
       const violations = checkArchitectureBoundaries(root).filter(
         ({ boundary }) => boundary === 'Session-capable storage writer'
       )
-      assert.deepEqual(violations.map(({ file }) => file).sort(), [
+      assert.deepEqual(reportedFiles(violations), [
         'src/renderer/adapters/copy/CurrentSessionRepository.ts',
         'src/renderer/packages/backup/copy/legacy-import.ts',
         'src/renderer/packages/backup/import-backup-copy.ts',

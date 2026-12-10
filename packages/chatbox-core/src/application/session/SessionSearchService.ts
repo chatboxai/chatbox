@@ -1,9 +1,9 @@
 import { escapeSearchInput } from '@shared/services/native-session-search'
 import { getMessageText } from '@shared/utils/message'
-import type { SessionSearchRepositoryPort, SessionSearchWindowRequest } from '../../ports/session-search-source'
 import { SessionRowConflictError } from '../../ports/session-row-store'
+import type { SessionSearchRepositoryPort, SessionSearchWindowRequest } from '../../ports/session-search-source'
 import { isActionAvailableInMode, resolveSessionMode } from '../../session/mode-policy'
-import type { Message, SessionHeader, SessionMetaPage } from '../../types'
+import type { Message, MessageContentToolCallPart, SessionHeader, SessionMetaPage } from '../../types'
 
 export interface SessionSearchPort extends SessionSearchRepositoryPort {
   listSessionsMetaPage(cursor: number, limit?: number): Promise<SessionMetaPage>
@@ -14,6 +14,9 @@ export interface SessionSearchHit {
   sessionName: string
   messageId?: string
   preview: string
+  toolCallId?: string
+  toolName?: string
+  outputOffset?: number
 }
 
 export interface SessionSearchResult {
@@ -29,6 +32,7 @@ export interface SessionSearchOptions {
   matchAllTerms?: boolean
   includeSessionTitle?: boolean
   excludeMessageId?: string
+  toolRecords?: { readOutput(part: MessageContentToolCallPart, signal?: AbortSignal): Promise<string | null> }
   limit?: number
   signal?: AbortSignal
   onProgress?(result: SessionSearchResult): void
@@ -36,6 +40,15 @@ export interface SessionSearchOptions {
 
 function checkAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw signal.reason ?? new Error('Search canceled')
+}
+
+function toolValueText(value: unknown): string {
+  if (typeof value === 'string') return value
+  try {
+    return JSON.stringify(value) ?? ''
+  } catch {
+    return String(value)
+  }
 }
 
 function previewAt(text: string, index: number): string {
@@ -99,22 +112,59 @@ export class SessionSearchService {
               !(options.conversationOnly && (hasBackgroundTask || (role !== 'user' && role !== 'assistant')))
             )
           }
-          const matchMessage = (message: Message, header: SessionHeader): SessionSearchHit | undefined => {
+          const matchMessage = async (
+            message: Message,
+            header: SessionHeader,
+            maxHits: number,
+            toolCallId?: string
+          ): Promise<SessionSearchHit[]> => {
             checkAborted(options.signal)
-            if (message.id === options.excludeMessageId) return
-            if (!visible(message.role, Boolean(message.backgroundTask), header)) return
-            const text = getMessageText(message)
-            const match = findMatch(text)
-            if (match !== undefined)
-              return {
-                sessionId,
-                sessionName: header.name,
-                messageId: message.id,
-                preview: previewAt(text, match),
+            if (message.id === options.excludeMessageId) return []
+            if (!visible(message.role, Boolean(message.backgroundTask), header)) return []
+            const base = { sessionId, sessionName: header.name, messageId: message.id }
+            if (!options.toolRecords) {
+              const text = getMessageText(message)
+              const match = findMatch(text)
+              return match === undefined ? [] : [{ ...base, preview: previewAt(text, match) }]
+            }
+
+            const results: SessionSearchHit[] = []
+            for (const part of message.contentParts) {
+              if (part.type !== 'tool-call' || (toolCallId !== undefined && part.toolCallId !== toolCallId)) continue
+              checkAborted(options.signal)
+              const input = [part.toolName, toolValueText(part.args)].join('\n')
+              let text = [input, toolValueText(part.result)].join('\n')
+              let match = findMatch(text)
+              let outputOffset: number | undefined
+              if (match === undefined) {
+                const output = await options.toolRecords.readOutput(part, options.signal)
+                checkAborted(options.signal)
+                if (output !== null) {
+                  text = [input, output].join('\n')
+                  match = findMatch(text)
+                  if (match !== undefined && match > input.length) {
+                    outputOffset = Math.max(0, match - input.length - 1 - 80)
+                  }
+                }
               }
+              if (match !== undefined) {
+                results.push({
+                  ...base,
+                  preview: previewAt(text, match),
+                  toolCallId: part.toolCallId,
+                  toolName: part.toolName,
+                  ...(outputOffset === undefined ? {} : { outputOffset }),
+                })
+                if (results.length >= maxHits) break
+              }
+            }
+            return results
           }
           const full = () => hits.length + pending.length >= limit
-          const titleMatch = options.includeSessionTitle === false ? undefined : findMatch(initial.current.header.name)
+          const titleMatch =
+            options.toolRecords || options.includeSessionTitle === false
+              ? undefined
+              : findMatch(initial.current.header.name)
           if (titleMatch !== undefined)
             pending.push({
               sessionId,
@@ -130,8 +180,12 @@ export class SessionSearchService {
             if (!batch?.page) throw new Error('Conversation disappeared while searching')
             const window = batch.page
             for (let index = window.messages.length - 1; index >= 0 && !full(); index--) {
-              const hit = matchMessage(window.messages[index].message, batch.current.header)
-              if (hit && !pending.some((candidate) => candidate.messageId === hit.messageId)) pending.push(hit)
+              const { message } = window.messages[index]
+              if (!pending.some((candidate) => candidate.messageId === message.id)) {
+                pending.push(
+                  ...(await matchMessage(message, batch.current.header, limit - hits.length - pending.length))
+                )
+              }
               if (index % 50 === 0) {
                 options.onProgress?.(snapshot(pending))
                 await this.yieldControl()
@@ -149,7 +203,7 @@ export class SessionSearchService {
           // Recheck bodies one at a time so even a page of oversized matches cannot
           // retain an unbounded body batch or hold the command queue for the scan.
           const checked: Array<{
-            hit: SessionSearchHit
+            hit: SessionSearchHit & { messageId: string }
             role: Message['role']
             hasBackgroundTask: boolean
           }> = []
@@ -164,14 +218,20 @@ export class SessionSearchService {
             checkAborted(options.signal)
             const message = batch?.page?.messages.find((row) => row.messageId === candidate.messageId)?.message
             if (message && batch) {
-              const hit = matchMessage(message, batch.current.header)
-              if (hit) checked.push({ hit, role: message.role, hasBackgroundTask: Boolean(message.backgroundTask) })
+              const [hit] = await matchMessage(message, batch.current.header, 1, candidate.toolCallId)
+              if (hit) {
+                checked.push({
+                  hit: { ...hit, messageId: message.id },
+                  role: message.role,
+                  hasBackgroundTask: Boolean(message.backgroundTask),
+                })
+              }
             }
             await this.yieldControl()
           }
           const final = await this.sessions.readSessionSearchCandidates({
             sessionId,
-            messageIds: checked.map(({ hit }) => hit.messageId!),
+            messageIds: checked.map(({ hit }) => hit.messageId),
             signal: options.signal,
           })
           checkAborted(options.signal)
@@ -188,7 +248,7 @@ export class SessionSearchService {
           const selected = new Set(final.selectedMessageIds)
           for (const candidate of checked) {
             if (
-              selected.has(candidate.hit.messageId!) &&
+              selected.has(candidate.hit.messageId) &&
               visible(candidate.role, candidate.hasBackgroundTask, final.current.header)
             )
               pending.push({ ...candidate.hit, sessionName: final.current.header.name })

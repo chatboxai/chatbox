@@ -536,6 +536,10 @@ export default class DesktopPlatform implements Platform {
     return this.ipc.invoke('sandbox:read-file-bytes', params)
   }
 
+  public readCommandOutputCapture(filePath: string, toolCallId: string): Promise<string | null> {
+    return this.ipc.invoke('sandbox:read-command-output', { filePath, toolCallId })
+  }
+
   public async sandboxCreateHtmlPreview(params: { filePath: string }) {
     return this.ipc.invoke('sandbox:create-html-preview', params)
   }

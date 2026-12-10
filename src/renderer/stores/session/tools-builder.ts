@@ -26,6 +26,7 @@ import { buildChatboxCliToolSet } from '@/packages/model-calls/toolsets/chatbox-
 import { buildCodeExecutionTools } from '@/packages/model-calls/toolsets/code-execution'
 import {
   buildConversationHistorySearchTool,
+  buildReadConversationToolOutput,
   conversationHistorySearchInstructions,
 } from '@/packages/model-calls/toolsets/conversation-history-search'
 import { buildFileTools, fileToolSetDescription } from '@/packages/model-calls/toolsets/file'
@@ -660,6 +661,7 @@ When you create a Git commit that includes code changes, append this exact trail
   ) {
     const currentUserMessageId = fileMessages.findLast((message) => message.role === 'user')?.id
     tools.search_conversation_history = buildConversationHistorySearchTool(options.sessionId, currentUserMessageId)
+    tools.read_conversation_tool_output = buildReadConversationToolOutput(options.sessionId)
     instructions += conversationHistorySearchInstructions
   }
 

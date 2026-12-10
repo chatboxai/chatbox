@@ -58,6 +58,7 @@ describe('desktop update checks', () => {
     autoUpdater.emit('download-progress', {
       percent: 50,
       bytesPerSecond: 100,
+      delta: 100,
       transferred: 500,
       total: 1000,
     })

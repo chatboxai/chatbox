@@ -1732,6 +1732,7 @@ export class SessionTranscriptWindowController {
     this.leftBranch =
       page &&
       head &&
+      (!page.newer || page.messages.length === this.options.pageSize) &&
       commit.diff &&
       keepsRows(commit.diff, commit.structureResult?.navigation, messageIds) &&
       head.threadId === commit.sharedPrefixEnd.threadId &&

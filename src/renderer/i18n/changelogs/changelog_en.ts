@@ -9,11 +9,11 @@ const changelog = `
 7. Added Knowledge Base support on Windows ARM64
 8. Swipe your own message right on mobile to edit it
 9. Added an option when deleting a message at a branch point to remove only that message or all following messages
-10. Improved code blocks with live syntax highlighting while replies stream
+10. Added live syntax highlighting for supported code languages while replies stream
 11. Improved Mermaid diagram rendering speed and theme switching
 12. Improved reply branch switching with faster response and placed the branch switcher above the message
-13. Fixed new conversations failing to save when local data is corrupted
-14. Fixed startup errors and Knowledge Base failures on some Windows devices
+13. Fixed new conversations failing to save when the local conversation database is damaged on some mobile devices
+14. Fixed startup and Knowledge Base failures on some Windows devices missing the Visual C++ runtime
 15. Fixed errors when Groq reasoning models use web search or other tools
 16. Fixed Gemini thinking settings not taking effect over OpenAI-compatible APIs
 17. Fixed the message input not following the Font Size setting

@@ -1,7 +1,6 @@
 import type { SessionSearchHit } from '@chatbox/core/application/session'
 import { Dialog, DialogContent, useTheme } from '@mui/material'
-import { TestId } from '@shared/automation/testids'
-import { useAtomValue } from 'jotai'
+import { AutomationAdjacentAttr, TestId } from '@shared/automation/testids'
 import { Loader2, ScanSearch } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -9,7 +8,7 @@ import Mark from '@/components/common/Mark'
 import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { useIsSmallScreen } from '@/hooks/useScreenChange'
 import { cn } from '@/lib/utils'
-import { currentSessionIdAtom } from '@/stores/atoms'
+import { useRouteSessionId } from '@/navigation'
 import { switchCurrentSession } from '@/stores/session/crud'
 import { prepareSessionSearchTarget } from '@/stores/session-search-target'
 import { searchSessions } from '@/stores/sessionHelpers'
@@ -31,7 +30,7 @@ export default function SearchDialog() {
   const theme = useTheme()
   const { t } = useTranslation()
   const ref = useRef<HTMLInputElement>(null)
-  const currentSessionId = useAtomValue(currentSessionIdAtom)
+  const currentSessionId = useRouteSessionId()
   const hideSystemPromptMessage = useSettingsStore((s) => s.hideSystemPromptMessage)
   const groups = new Map<string, SessionSearchHit[]>()
   for (const hit of searchResult) {
@@ -189,6 +188,8 @@ export default function SearchDialog() {
                         <CommandItem
                           key={JSON.stringify([hit.sessionId, hit.messageId])}
                           value={`result-${groupIndex}-${hitIndex}`}
+                          data-testid={TestId.session.searchResult}
+                          {...{ [AutomationAdjacentAttr.sessionId]: hit.sessionId }}
                           className={cn(
                             theme.palette.mode === 'dark'
                               ? 'bg-slate-600 aria-selected:bg-slate-500'

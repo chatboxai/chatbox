@@ -1,4 +1,4 @@
-import { validatedToolSchema } from './validated-tool-schema'
+import { validatedToolSchema } from '@chatbox/core/mcp/schema'
 import type { ToolSet } from 'ai'
 
 // The web_search tool definition shared between the renderer

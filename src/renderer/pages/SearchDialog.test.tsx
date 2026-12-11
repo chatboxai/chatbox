@@ -30,9 +30,9 @@ vi.mock('react-i18next', () => ({
   initReactI18next: { type: '3rdParty', init: vi.fn() },
   useTranslation: () => ({ t: (key: string) => key }),
 }))
-vi.mock('jotai', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('jotai')>()),
-  useAtomValue: () => mocks.currentSessionId,
+vi.mock('@/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/navigation')>()),
+  useRouteSessionId: () => mocks.currentSessionId,
 }))
 vi.mock('@/hooks/useScreenChange', () => ({ useIsSmallScreen: () => false }))
 vi.mock('@/stores/uiStore', () => ({

@@ -7,8 +7,10 @@
  * those attributes is a contract change, same as renaming a TestId.
  */
 
+import type { MessageFeedbackReason } from '../types/session'
+
 export const AUTOMATION_CONTRACT_ID = 'chatbox-ui'
-export const AUTOMATION_CONTRACT_VERSION = '1.23.0'
+export const AUTOMATION_CONTRACT_VERSION = '1.28.0'
 export const AUTOMATION_CONTRACT_VERSION_ATTRIBUTE = 'data-automation-contract-version'
 
 /** Adjacent identity attributes hosted on TestId elements. */
@@ -50,6 +52,7 @@ export const TestId = {
     attachmentImageInput: 'attachment-image-input',
     attachmentFileInput: 'attachment-file-input',
     attachmentImagePreview: 'attachment-image-preview',
+    attachmentFilePreview: 'attachment-file-preview',
     webSearchToggle: 'web-search-toggle',
     queuedMessageEnqueue: 'queued-message-enqueue',
     queuedMessageBar: 'queued-message-bar',
@@ -67,6 +70,11 @@ export const TestId = {
     newThread: 'new-thread-button',
     rollbackThread: 'rollback-thread-button',
     sessionSettings: 'session-settings-trigger',
+  },
+  imageCreator: {
+    referenceInput: 'image-creator-reference-input',
+    referencePreview: 'image-creator-reference-preview',
+    submit: 'image-creator-submit',
   },
   model: {
     selectorTrigger: 'model-selector-trigger',
@@ -98,6 +106,7 @@ export const TestId = {
   },
   sidebar: {
     root: 'sidebar',
+    open: 'sidebar-open',
     scrollDivider: 'sidebar-scroll-divider',
     clearSessionList: 'clear-session-list-button',
     chatsSectionMenu: 'sidebar-chats-section-menu',
@@ -125,11 +134,13 @@ export const TestId = {
     searchInput: 'session-search-input',
     searchCurrent: 'session-search-current',
     searchAll: 'session-search-all',
+    searchResult: 'session-search-result',
     headerMenu: 'session-header-menu',
     headerMenuTrigger: 'session-header-menu-trigger',
     threadHistory: 'session-thread-history',
     threadHistoryList: 'session-thread-history-list',
     export: 'session-export',
+    exportDialog: 'session-export-dialog',
     duplicate: 'session-duplicate',
     widthToggle: 'session-width-toggle',
     clearMessages: 'session-clear-messages',
@@ -146,6 +157,12 @@ export const TestId = {
     tabThreads: 'session-panel-tab-threads',
     tabWeb: 'session-panel-tab-web',
     newWebTab: 'session-panel-new-web-tab',
+    browserFullscreenToggle: 'session-panel-browser-fullscreen-toggle',
+    fullscreenChatBar: 'session-panel-fullscreen-chat-bar',
+    fullscreenChatBackdrop: 'session-panel-fullscreen-chat-backdrop',
+    fullscreenChatCollapse: 'session-panel-fullscreen-chat-collapse',
+    fullscreenChatExpand: 'session-panel-fullscreen-chat-expand',
+    fullscreenChatSplitLayout: 'session-panel-fullscreen-chat-split-layout',
     settings: 'session-panel-settings',
     inheritMaxContext: 'session-panel-inherit-max-context',
     inheritTemperature: 'session-panel-inherit-temperature',
@@ -159,10 +176,18 @@ export const TestId = {
     actionBar: 'message-action-bar',
     actionMenu: 'message-action-menu',
     deleteConfirmation: 'message-delete-confirmation',
+    deleteScopeDialog: 'message-delete-scope-dialog',
     actionBarRetry: 'message-action-bar-retry',
     actionBarRetryBelow: 'message-action-bar-retry-below',
     actionBarEdit: 'message-action-bar-edit',
     actionBarCopy: 'message-action-bar-copy',
+    actionBarLike: 'message-action-bar-like',
+    actionBarDislike: 'message-action-bar-dislike',
+    actionBarFeedback: 'message-action-bar-feedback',
+    feedbackModal: 'message-feedback-modal',
+    feedbackReason: (reason: MessageFeedbackReason) => `message-feedback-reason-${reason}`,
+    feedbackComment: 'message-feedback-comment',
+    feedbackSubmit: 'message-feedback-submit',
     actionMenuRetry: 'message-action-menu-retry',
     actionMenuRetryBelow: 'message-action-menu-retry-below',
     actionMenuEdit: 'message-action-menu-edit',
@@ -171,6 +196,7 @@ export const TestId = {
     actionQuote: 'message-action-quote',
     actionDelete: 'message-action-delete',
     actionDeleteConfirm: 'message-action-delete-confirm',
+    actionDeleteFollowingConfirm: 'message-action-delete-following-confirm',
     errorTips: 'message-error-tips',
     errorRetry: 'message-error-retry',
     threadLabel: 'thread-label',
@@ -192,6 +218,15 @@ export const TestId = {
     actionBarView: 'tool-call-action-bar-view',
     actionBarProgress: 'tool-call-action-bar-progress',
     actionBarCountdown: 'tool-call-action-bar-countdown',
+  },
+  archive: {
+    root: 'archive-page',
+    list: 'archive-list',
+    row: 'archive-session',
+    restore: 'archive-session-restore',
+    delete: 'archive-session-delete',
+    deleteAll: 'archive-delete-all',
+    empty: 'archive-empty',
   },
   settings: {
     pauseOnToolCallLimitSwitch: 'settings-pause-on-tool-call-limit',

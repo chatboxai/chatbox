@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import type { MCPServerConfig } from '@/packages/mcp/types'
+import type { MCPServerConfig } from '@chatbox/core/mcp'
 import {
   getConfigFromFormValues,
   getFormValuesFromConfig,
   type MCPServerConfigFormValues,
   parseServerFromJson,
   parseServersFromJson,
-} from './utils'
+} from '@chatbox/core/mcp'
 
 function createFormValues(command: string): MCPServerConfigFormValues {
   return {

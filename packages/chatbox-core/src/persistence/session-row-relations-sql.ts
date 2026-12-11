@@ -1,9 +1,9 @@
-import { ThreadLinksBuilder, type ThreadLinks, type ThreadLink } from '../session/thread-links'
-import { queryRowMetadata } from './session-row-metadata-sql'
 import type { MessageRowMetadata } from '../session/session-tree/types'
-import type { SessionRowSqlBindValue, SessionRowSqlDatabase } from './session-row-sql'
-import type { SessionRelationReader } from './session-row-relations-read'
+import { type ThreadLink, type ThreadLinks, ThreadLinksBuilder } from '../session/thread-links'
+import { queryRowMetadata } from './session-row-metadata-sql'
 import { parseRowExtra } from './session-row-projection-sql'
+import type { SessionRelationReader } from './session-row-relations-read'
+import type { SessionRowSqlBindValue, SessionRowSqlDatabase } from './session-row-sql-encoding'
 
 interface RelationRecord {
   session_id: string

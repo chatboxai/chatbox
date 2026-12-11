@@ -1,4 +1,5 @@
 import type { ModelStreamPart } from '@shared/models/types'
+import { convertToModelMessages } from '@shared/services/model-message-converter'
 import type {
   AppActionApprovalDetails,
   FileMutationApprovalStats,
@@ -7,7 +8,8 @@ import type {
   MessageContentToolCallPart,
   MessageToolCallPart,
 } from '@shared/types'
-import type { ToolSet } from 'ai'
+import { sequenceMessages } from '@shared/utils/message'
+import type { ModelMessage, ToolSet } from 'ai'
 import { isApprovalPauseReason } from '../message-approval'
 import type { StreamProcessorState } from './stream-chunk-processor'
 
@@ -62,6 +64,29 @@ export function createPausedToolCallExecutionContext(
     approvalDetails:
       approved && part.pauseReason?.type === 'app_action_approval' ? part.pauseReason.details : undefined,
   }
+}
+
+/**
+ * The conversation a resumed tool call answers to: the context before the target and the target's
+ * steps before the call's own step, as streaming execution passes it in `messages`.
+ */
+export function toolCallExecutionHistory(
+  previous: Message[],
+  message: Message,
+  toolCallId: string
+): Promise<ModelMessage[]> {
+  const parts = message.contentParts
+  const index = parts.findIndex((part) => part.type === 'tool-call' && part.toolCallId === toolCallId)
+  const call = parts[index]
+  const stepIndex = call?.type === 'tool-call' ? call.stepIndex : undefined
+  const stepStart =
+    stepIndex === undefined ? index : parts.findIndex((part) => 'stepIndex' in part && part.stepIndex === stepIndex)
+  const earlierSteps = parts.slice(0, Math.max(stepStart, 0))
+  return convertToModelMessages(
+    sequenceMessages(earlierSteps.length > 0 ? [...previous, { ...message, contentParts: earlierSteps }] : previous),
+    async () => null,
+    { modelSupportVision: false }
+  )
 }
 
 export class ToolCallLimitPausedError extends Error {

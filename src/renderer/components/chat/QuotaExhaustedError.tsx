@@ -1,12 +1,15 @@
+import { getExpansionPackPath } from '@chatbox/core/domain/settings'
 import type { ChatboxAIPlanType, Message } from '@shared/types'
-import { useCallback, useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
 import type { ChatTrackingContext } from '@/analytics/chat'
 import { trackTokenExhaustedCard } from '@/analytics/token-exhausted-card'
 import { rendererApplication } from '@/app/renderer-application'
 import { navigateToSettings } from '@/modals/settings-navigation'
+import { openLinkWithAuth } from '@/packages/openLinkWithAuth'
 import { buildChatboxUrl } from '@/packages/remote'
 import platform from '@/platform'
-import { useLanguage } from '@/stores/settingsStore'
+import { useLanguage, useSettingsStore } from '@/stores/settingsStore'
 import type { MessageErrorPresentation } from './message-error-presentation'
 import { QuotaExhaustedCard } from './QuotaExhaustedCard'
 
@@ -22,6 +25,10 @@ export function QuotaExhaustedError(props: {
 }) {
   const { msg, sessionId, licensePlan, presentation } = props
   const language = useLanguage()
+  const { t } = useTranslation()
+  const licenseKey = useSettingsStore((state) => state.licenseKey)
+  const [linkState, setLinkState] = useState<'idle' | 'opening' | 'failed'>('idle')
+  const liteQuota = licensePlan === 'lite' && presentation.cardKind === 'quota-exhausted' && licenseKey
   const sessionQuery = useSessionHeader(sessionId ?? null)
   const trackingMode = sessionQuery.isFetched
     ? sessionQuery.session?.settings?.agentMode?.value === 'on'
@@ -76,6 +83,39 @@ export function QuotaExhaustedError(props: {
       kind={presentation.cardKind}
       action={presentation.action}
       onAction={handleAction}
+      actionError={liteQuota && linkState === 'failed' ? t<string>('Failed to open link') : undefined}
+      description={
+        liteQuota
+          ? t<string>(
+              'You have used all your points for this period. Upgrade your plan for more points and access to advanced models, or keep your current plan and buy more points to continue.'
+            )
+          : undefined
+      }
+      secondaryActions={
+        liteQuota
+          ? [
+              {
+                label: t<string>('Buy more points'),
+                loading: linkState === 'opening',
+                onClick: async () => {
+                  setLinkState('opening')
+                  try {
+                    if (trackingContext)
+                      trackTokenExhaustedCard('click', {
+                        ...trackingContext,
+                        action: 'buy-expansion-pack',
+                        plan: licensePlan,
+                      })
+                    await openLinkWithAuth(buildChatboxUrl(getExpansionPackPath(liteQuota, language)))
+                    setLinkState('idle')
+                  } catch {
+                    setLinkState('failed')
+                  }
+                },
+              },
+            ]
+          : undefined
+      }
       onConfigureOcr={handleConfigureOcr}
     />
   )

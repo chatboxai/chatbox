@@ -4,13 +4,12 @@ import {
   ASSISTANT_CONTENT_MAX_WIDTH,
   getConversationContentClassName,
   getConversationRowLayout,
+  getForkControlsInset,
   isErrorOnlyMessage,
   isUserMessageOnRight,
 } from './message-layout'
 import { getMessageRoleClass } from './message-role-class'
 import { getMessageTokenDisplay } from './message-token-display'
-
-vi.mock('@/stores/session', async () => vi.importActual('@/stores/session/message-success'))
 
 function assistantMessage(overrides: Partial<Message> = {}): Message {
   return {
@@ -88,6 +87,9 @@ describe('Conversation row layout', () => {
         expect(hidden.assistantFarSideSpace).toBe(shown.assistantFarSideSpace)
         expect(hidden.assistantContentMaxWidth).toBe(shown.assistantContentMaxWidth)
         expect(hidden.spansColumn).toBe(shown.spansColumn)
+        expect(getForkControlsInset('assistant', hidden, false, 'classic')).toEqual(
+          getForkControlsInset('assistant', shown, true, 'classic')
+        )
       }
     }
   })
@@ -113,6 +115,76 @@ describe('Conversation row layout', () => {
         )
       }
     }
+  })
+})
+
+describe('Fork controls inset', () => {
+  test('lines bubble-layout reply controls up with the bubble, past the avatar column', () => {
+    expect(getForkControlsInset('assistant', getConversationRowLayout(false, true, 'bubble'), true, 'bubble')).toEqual({
+      paddingLeft: 38,
+      paddingRight: 64,
+      maxWidth: ASSISTANT_CONTENT_MAX_WIDTH,
+    })
+    expect(getForkControlsInset('assistant', getConversationRowLayout(true, true, 'bubble'), true, 'bubble')).toEqual({
+      paddingLeft: 32,
+      paddingRight: 0,
+      maxWidth: ASSISTANT_CONTENT_MAX_WIDTH,
+    })
+    expect(getForkControlsInset('assistant', getConversationRowLayout(true, false, 'bubble'), false, 'bubble')).toEqual(
+      { paddingLeft: 0, paddingRight: 0, maxWidth: ASSISTANT_CONTENT_MAX_WIDTH }
+    )
+  })
+
+  test('lines classic reply controls up with the reply edge below the avatar', () => {
+    expect(
+      getForkControlsInset('assistant', getConversationRowLayout(false, true, 'classic'), true, 'classic')
+    ).toEqual({ paddingLeft: 0, paddingRight: 0, maxWidth: ASSISTANT_CONTENT_MAX_WIDTH })
+  })
+
+  test('lines reply controls up with a reply spanning the full-width column', () => {
+    expect(
+      getForkControlsInset('assistant', getConversationRowLayout(false, true, 'bubble', true), true, 'bubble')
+    ).toEqual({
+      paddingLeft: 38,
+      paddingRight: 0,
+      maxWidth: undefined,
+    })
+    expect(getForkControlsInset('user', getConversationRowLayout(false, true, 'bubble', true), true, 'bubble')).toEqual(
+      {
+        paddingLeft: 0,
+        paddingRight: 38,
+      }
+    )
+  })
+
+  test('lines version controls up with the right edge of a bubble-layout user bubble', () => {
+    expect(getForkControlsInset('user', getConversationRowLayout(false, true, 'bubble'), true, 'bubble')).toEqual({
+      paddingLeft: 64,
+      paddingRight: 38,
+    })
+    expect(getForkControlsInset('user', getConversationRowLayout(true, true, 'bubble'), true, 'bubble')).toEqual({
+      paddingLeft: 0,
+      paddingRight: 32,
+    })
+    expect(getForkControlsInset('user', getConversationRowLayout(true, false, 'bubble'), false, 'bubble')).toEqual({
+      paddingLeft: 0,
+      paddingRight: 0,
+    })
+  })
+
+  test('lines version controls up with the left edge of a classic user bubble beside its avatar', () => {
+    expect(getForkControlsInset('user', getConversationRowLayout(false, true, 'classic'), true, 'classic')).toEqual({
+      paddingLeft: 38,
+      paddingRight: 64,
+    })
+    expect(getForkControlsInset('user', getConversationRowLayout(true, true, 'classic'), true, 'classic')).toEqual({
+      paddingLeft: 32,
+      paddingRight: 0,
+    })
+    expect(getForkControlsInset('user', getConversationRowLayout(true, false, 'classic'), false, 'classic')).toEqual({
+      paddingLeft: 0,
+      paddingRight: 0,
+    })
   })
 })
 
@@ -230,16 +302,30 @@ describe('Message token display', () => {
     }
   )
 
-  test('hides token metadata for canceled and blank replies', () => {
+  test('shows usage reported before the user stopped the reply', () => {
     expect(
       getMessageTokenDisplay(
         assistantMessage({
           finishReason: 'canceled',
-          usage: { totalTokens: 15 },
+          usage: { totalTokens: 15, cachedInputTokens: 8 },
           tokensUsed: 999,
         })
       )
-    ).toBeNull()
+    ).toEqual({ totalTokens: 15, cachedInputTokens: 8 })
+    expect(
+      getMessageTokenDisplay(
+        assistantMessage({ contentParts: [], finishReason: 'canceled', usage: { totalTokens: 15 } })
+      )
+    ).toEqual({
+      totalTokens: 15,
+    })
+  })
+
+  test('hides estimates for a stopped reply without provider usage', () => {
+    expect(getMessageTokenDisplay(assistantMessage({ finishReason: 'canceled', tokensUsed: 999 }))).toBeNull()
+  })
+
+  test('hides token metadata for blank replies', () => {
     expect(
       getMessageTokenDisplay(
         assistantMessage({

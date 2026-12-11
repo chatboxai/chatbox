@@ -121,4 +121,23 @@ describe('AttachmentService', () => {
     expect(readBytes).not.toHaveBeenCalled()
     expect(blobs.values.has('file:notes.txt-4-10_raw')).toBe(false)
   })
+
+  test('keeps the original HTML next to its plain-text content', async () => {
+    const blobs = createMemoryStorage()
+    const html = new TextEncoder().encode('<p>Hi</p>')
+    const service = new AttachmentService({
+      blobs,
+      metadata: createMemoryStorage(),
+      content: { readBytes: () => Promise.resolve(html) },
+      parser: { parse: () => Promise.resolve({ content: 'Hi', parserType: 'local' }) },
+      analysis: { analyze: () => Promise.resolve(analysis) },
+    })
+
+    const result = await service.prepare(
+      asset({ id: 'file:page.html-9-10', name: 'page.html', mimeType: 'text/html', size: 9 })
+    )
+
+    expect(result).toMatchObject({ content: 'Hi', rawStorageKey: 'file:page.html-9-10_raw' })
+    expect(blobs.values.get('file:page.html-9-10_raw')).toBe(`data:text/html;base64,${encodeBase64(html)}`)
+  })
 })

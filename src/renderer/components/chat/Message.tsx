@@ -1,4 +1,5 @@
-import { isRetryableToolCallStep } from '@chatbox/core/generation'
+import { findLastRetryableToolCallPart } from '@chatbox/core/generation'
+import type { MessageRemovalScope } from '@chatbox/core/ports'
 import {
   getSessionActionGate,
   IDLE_SESSION_LOCK_STATE,
@@ -16,12 +17,21 @@ import {
   shouldRestrictMessageEditToLastOutput,
 } from '@chatbox/core/session/mode-policy'
 import type { PromptCacheDeleteTarget } from '@chatbox/core/session/prompt-cache-policy'
+import { selectIsSignedIn } from '@chatbox/react/stores'
 import NiceModal from '@ebay/nice-modal-react'
 import { ActionIcon, type ActionIconProps, Anchor, Button, Flex, Loader, Modal, Stack, Text } from '@mantine/core'
 import { Box, Grid, useTheme } from '@mui/material'
 import { AutomationStateAttr, TestId } from '@shared/automation/testids'
+import { getAcceptedImageBackgroundTaskResult } from '@shared/image-background-task-result'
 import { getProviderDisplayName } from '@shared/providers'
-import type { Message, MessageBackgroundTask, MessageTextPart, MessageToolCallPart, SessionType } from '@shared/types'
+import type {
+  Message,
+  MessageBackgroundTask,
+  MessageRating,
+  MessageTextPart,
+  MessageToolCallPart,
+  SessionType,
+} from '@shared/types'
 import { getMessageText } from '@shared/utils/message'
 import {
   IconArrowDown,
@@ -42,11 +52,15 @@ import {
   IconQuoteFilled,
   IconReload,
   IconRobot,
+  IconThumbDown,
+  IconThumbDownFilled,
+  IconThumbUp,
+  IconThumbUpFilled,
   IconTrash,
 } from '@tabler/icons-react'
 import clsx from 'clsx'
 import type React from 'react'
-import { type FC, forwardRef, type MouseEventHandler, memo, useCallback, useMemo, useRef, useState } from 'react'
+import { type FC, forwardRef, type MouseEventHandler, memo, useCallback, useId, useMemo, useRef, useState } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import { trackAgentModeSuggestionAction } from '@/analytics/agent-mode'
 import { trackJkClickEvent } from '@/analytics/jk'
@@ -59,10 +73,11 @@ import { useMessageGenerationStop } from '@/hooks/useGenerationStop'
 import { useIsSmallScreen } from '@/hooks/useScreenChange'
 import { formatElapsedTime } from '@/hooks/useThinkingTimer'
 import { cn } from '@/lib/utils'
+import type { DeleteMessageScopeResult } from '@/modals/DeleteMessageScope'
 import { navigateToSettings } from '@/modals/settings-navigation'
-import { getAcceptedImageBackgroundTaskResult } from '@/packages/chatbox-cli/background-task-result'
 import { copyToClipboard } from '@/packages/navigator'
 import { countWord } from '@/packages/word-count'
+import { useAuthInfoStore } from '@/stores/authInfoStore'
 import { lockSessionAgentMode, setSessionAgentMode } from '@/stores/session/agent-mode'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { uiStore, useUIStore } from '@/stores/uiStore'
@@ -87,10 +102,12 @@ import { MessageAttachmentGrid } from './MessageAttachmentGrid'
 import MessageErrTips from './MessageErrTips'
 import MessageStatuses, { PreparingToolCallStatus } from './MessageLoading'
 import { getMessageActionVisibilityClass, type MessageButtonGroup } from './message-action-state'
+import { resolveRequestId } from './message-error-presentation'
 import { formatMessageTimestamp, getMessageHeader, getMessageHeaderTitle } from './message-header'
 import {
   getConversationContentClassName,
   getConversationRowLayout,
+  getForkControlsInset,
   isErrorOnlyMessage,
   isUserMessageOnRight,
 } from './message-layout'
@@ -109,6 +126,35 @@ const useIsGenerationRuntimeActive = (sessionId: string, messageId: string) =>
 // Collapsed messages render as a single `truncate` line; this bound only keeps
 // huge prompts out of that line's layout — the CSS ellipsis marks the cut.
 const COLLAPSED_PREVIEW_MAX_LENGTH = 600
+
+const THUMB_GLYPH_SCALE = 0.8
+const THUMB_UP_TRANSFORM = `translate(-0.7 -1.9) scale(${THUMB_GLYPH_SCALE})`
+const THUMB_DOWN_TRANSFORM = `translate(24.7 6.4) scale(${-THUMB_GLYPH_SCALE} ${THUMB_GLYPH_SCALE})`
+
+const IconThumbUpDown = forwardRef<SVGSVGElement, IconProps>(
+  ({ size = 24, stroke = 2, strokeWidth = stroke, ...others }, ref) => {
+    const maskId = `thumb-up-down-${useId().replace(/:/g, '')}`
+    const glyphStrokeWidth = Number(strokeWidth) / THUMB_GLYPH_SCALE
+    return (
+      <svg ref={ref} width={size} height={size} viewBox="0 0 24 24" {...others}>
+        <mask id={maskId}>
+          <rect width={24} height={24} fill="white" />
+          <g transform={THUMB_UP_TRANSFORM}>
+            <IconThumbUp strokeWidth={glyphStrokeWidth * 2} color="black" fill="black" />
+          </g>
+        </mask>
+        <g mask={`url(#${maskId})`}>
+          <g transform={THUMB_DOWN_TRANSFORM}>
+            <IconThumbDown strokeWidth={glyphStrokeWidth} />
+          </g>
+        </g>
+        <g transform={THUMB_UP_TRANSFORM}>
+          <IconThumbUp strokeWidth={glyphStrokeWidth} />
+        </g>
+      </svg>
+    )
+  }
+)
 
 // Reset an assistant message back to a clean generating state, reusing the same
 // message slot (e.g. when acting on an agent-mode suggestion callout).
@@ -150,8 +196,11 @@ interface Props {
   sessionPicUrl?: string
   /** Assistant name set for the chat or taken from its copilot; it replaces the provider as the bold name in the header row. */
   assistantName?: string
+  /** Fork controls of the branch this message heads, shown above the message and aligned with its content. */
+  forkSwitcher?: React.ReactNode
   /** The message follows every summary of the active conversation, so it can take a new compaction point. */
   compactHereAvailable?: boolean
+  atForkPoint?: boolean
 }
 
 const BackgroundTaskNotificationUI: FC<{ task: MessageBackgroundTask; className?: string }> = ({ task, className }) => {
@@ -200,7 +249,9 @@ const _Message: FC<Props> = (props) => {
     assistantAvatarKey,
     sessionPicUrl,
     assistantName,
+    forkSwitcher,
     compactHereAvailable = false,
+    atForkPoint = false,
   } = props
 
   const { t } = useTranslation()
@@ -377,18 +428,7 @@ const _Message: FC<Props> = (props) => {
     }
   }, [trackAgentModeSuggestionActionAsync, msg, sessionId])
 
-  const lastStepForRetry = useMemo(() => {
-    for (let index = msg.contentParts.length - 1; index >= 0; index -= 1) {
-      const part = msg.contentParts[index]
-      if (part.type === 'tool-call') {
-        const toolCallPart = part as MessageToolCallPart
-        if (isRetryableToolCallStep(toolCallPart)) {
-          return toolCallPart
-        }
-      }
-    }
-    return undefined
-  }, [msg.contentParts])
+  const lastStepForRetry = useMemo(() => findLastRetryableToolCallPart(msg), [msg])
 
   const handleRetryWholeMessage = useCallback(async () => {
     setRetryChoiceOpened(false)
@@ -453,19 +493,83 @@ const _Message: FC<Props> = (props) => {
     await NiceModal.show('report-content', { contentId: getMessageText(msg) || msg.id })
   }, [msg])
 
-  const onDelMsg = useCallback(async () => {
-    const shouldConfirmCacheBreak =
-      confirmCacheBreakingDelete || (await shouldConfirmPromptCacheDelete?.(msg.id, 'message')) === true
-    if (shouldConfirmCacheBreak && !(await confirmPromptCacheBreakingAction('delete-historical-message'))) {
-      return
-    }
-    // Deleting a still-streaming reply must stop it first: the stream writes by
-    // message id and would keep running invisibly after the message is gone.
-    if (msg.generating) {
-      if (!(await handleStop())) return
-    }
-    await removeMessage(sessionId, msg.id)
-  }, [confirmCacheBreakingDelete, handleStop, msg, sessionId, shouldConfirmPromptCacheDelete])
+  const isSignedIn = useAuthInfoStore(selectIsSignedIn)
+  const licenseKey = useSettingsStore((state) => state.licenseKey)
+  const canSendFeedback = isSignedIn || Boolean(licenseKey)
+
+  const onFeedback = useCallback(
+    (rating: MessageRating) => {
+      if (msg.feedback === rating) return
+      const messageError = msg.error || (msg.errorCode !== undefined ? String(msg.errorCode) : undefined)
+      void NiceModal.show('message-feedback', {
+        rating,
+        messageId: msg.id,
+        sessionId,
+        messageTimestamp: msg.timestamp,
+        modelId: msg.modelId,
+        aiProvider: msg.aiProvider,
+        error: messageError,
+        requestId: messageError ? resolveRequestId({ errorExtra: msg.errorExtra }) : undefined,
+      })
+    },
+    [
+      msg.aiProvider,
+      msg.error,
+      msg.errorCode,
+      msg.errorExtra,
+      msg.feedback,
+      msg.id,
+      msg.modelId,
+      msg.timestamp,
+      sessionId,
+    ]
+  )
+  const feedbackOptions = [
+    {
+      rating: 'like',
+      label: t('Good response'),
+      testId: TestId.message.actionBarLike,
+      icon: IconThumbUp,
+      activeIcon: IconThumbUpFilled,
+    },
+    {
+      rating: 'dislike',
+      label: t('Bad response'),
+      testId: TestId.message.actionBarDislike,
+      icon: IconThumbDown,
+      activeIcon: IconThumbDownFilled,
+    },
+  ] as const satisfies readonly {
+    rating: MessageRating
+    label: string
+    testId: string
+    icon: React.ElementType<IconProps>
+    activeIcon: React.ElementType<IconProps>
+  }[]
+
+  const stopStreamingReplyBeforeRemoval = useCallback(
+    async () => !msg.generating || (await handleStop()),
+    [handleStop, msg.generating]
+  )
+
+  const onDelMsg = useCallback(
+    async (scope: MessageRemovalScope = 'message') => {
+      const shouldConfirmCacheBreak =
+        confirmCacheBreakingDelete || (await shouldConfirmPromptCacheDelete?.(msg.id, 'message')) === true
+      if (shouldConfirmCacheBreak && !(await confirmPromptCacheBreakingAction('delete-historical-message'))) {
+        return
+      }
+      if (!(await stopStreamingReplyBeforeRemoval())) return
+      await removeMessage(sessionId, msg.id, scope)
+    },
+    [confirmCacheBreakingDelete, msg.id, sessionId, shouldConfirmPromptCacheDelete, stopStreamingReplyBeforeRemoval]
+  )
+
+  const onDelForkMsg = useCallback(() => {
+    void NiceModal.show<DeleteMessageScopeResult>('delete-message-scope').then((scope) => {
+      if (scope) return onDelMsg(scope)
+    })
+  }, [onDelMsg])
 
   const onEditClick = useCallback(async () => {
     // The UI hides the edit entry for a streaming message, but guard anyway:
@@ -634,10 +738,11 @@ const _Message: FC<Props> = (props) => {
   )
   const showWorkSummary =
     msg.role === 'assistant' && !msg.generating && !awaitingDecision && hasFoldableProcess && workStepCount > 1
+  const workStepLabel = t('{{count}} steps', { count: workStepCount })
   const workSummaryLabel =
     workDurationMs >= 1000
-      ? t('Worked for {{time}}', { time: formatElapsedTime(workDurationMs) })
-      : t('{{count}} steps', { count: workStepCount })
+      ? `${t('Worked for {{time}}', { time: formatElapsedTime(workDurationMs) })} · ${workStepLabel}`
+      : workStepLabel
   const [processCollapsed, setProcessCollapsed] = useProcessTimelineCollapse(props.sessionMode, msg.generating)
 
   // When collapsed, hide the process and show the final answer. The answer can span
@@ -792,14 +897,14 @@ const _Message: FC<Props> = (props) => {
       ...(canDeleteMessage
         ? [
             {
-              doubleCheck: !confirmCacheBreakingDelete,
+              doubleCheck: !atForkPoint && !confirmCacheBreakingDelete,
               text: t('delete'),
               icon: IconTrash,
               color: 'chatbox-error',
               testId: TestId.message.actionDelete,
               confirmTestId: TestId.message.actionDeleteConfirm,
               confirmPanelTestId: TestId.message.deleteConfirmation,
-              onClick: onDelMsg,
+              onClick: atForkPoint ? onDelForkMsg : () => onDelMsg(),
             },
           ]
         : []),
@@ -825,9 +930,12 @@ const _Message: FC<Props> = (props) => {
       canDeleteMessage,
       confirmCacheBreakingDelete,
       compactHereMenuItem,
+      onDelForkMsg,
+      atForkPoint,
     ]
   )
   const [actionMenuOpened, setActionMenuOpened] = useState(false)
+  const [feedbackMenuOpened, setFeedbackMenuOpened] = useState(false)
   const actionMenuRequest = useRef(0)
   const handleActionMenuChange = useCallback(
     (opened: boolean) => {
@@ -1210,7 +1318,7 @@ const _Message: FC<Props> = (props) => {
       m="4px -4px -4px -4px"
       className={clsx(
         'transition-opacity',
-        getMessageActionVisibilityClass(actionMenuOpened || buttonGroup === 'always'),
+        getMessageActionVisibilityClass(actionMenuOpened || feedbackMenuOpened || buttonGroup === 'always'),
         actionBarStickyClass
       )}
       align="center"
@@ -1252,6 +1360,42 @@ const _Message: FC<Props> = (props) => {
             onClick={onCopyMsg}
           />
         )}
+        {!msg.generating &&
+          msg.role === 'assistant' &&
+          canSendFeedback &&
+          (isSmallScreen ? (
+            <ActionMenu
+              type="desktop"
+              position="top-start"
+              items={feedbackOptions.map((option) => ({
+                text: option.label,
+                testId: option.testId,
+                icon: msg.feedback === option.rating ? option.activeIcon : option.icon,
+                onClick: () => onFeedback(option.rating),
+              }))}
+              opened={feedbackMenuOpened}
+              onChange={setFeedbackMenuOpened}
+            >
+              <MessageActionIcon
+                testId={TestId.message.actionBarFeedback}
+                icon={feedbackOptions.find((option) => option.rating === msg.feedback)?.activeIcon ?? IconThumbUpDown}
+                color={msg.feedback ? 'chatbox-brand' : 'chatbox-secondary'}
+                tooltip={t('Feedback')}
+              />
+            </ActionMenu>
+          ) : (
+            feedbackOptions.map((option) => (
+              <MessageActionIcon
+                key={option.rating}
+                testId={option.testId}
+                icon={msg.feedback === option.rating ? option.activeIcon : option.icon}
+                color={msg.feedback === option.rating ? 'chatbox-brand' : 'chatbox-secondary'}
+                aria-pressed={msg.feedback === option.rating}
+                tooltip={option.label}
+                onClick={() => onFeedback(option.rating)}
+              />
+            ))
+          ))}
         {!msg.generating && props.sessionType === 'picture' && msg.role === 'assistant' && (
           <MessageActionIcon icon={IconPhotoPlus} tooltip={t('Generate More Images Below')} onClick={onGenerateMore} />
         )}
@@ -1329,6 +1473,7 @@ const _Message: FC<Props> = (props) => {
 
   if (conversationRole) {
     const isUser = conversationRole === 'user'
+    const forkControlsInset = getForkControlsInset(conversationRole, rowLayout, shouldShowAvatar, messageLayoutValue)
     const avatar = shouldShowAvatar && (
       <Box className="relative shrink-0" title={isUser || isSmallScreen ? undefined : getMessageHeaderTitle(header)}>
         {isUser ? (
@@ -1382,6 +1527,15 @@ const _Message: FC<Props> = (props) => {
           paddingX: '1rem',
         }}
       >
+        {forkSwitcher && (
+          <Box
+            mb="4px"
+            data-fork-switcher
+            style={{ paddingLeft: forkControlsInset.paddingLeft, paddingRight: forkControlsInset.paddingRight }}
+          >
+            <div style={{ maxWidth: forkControlsInset.maxWidth }}>{forkSwitcher}</div>
+          </Box>
+        )}
         <Flex
           justify={isRightAlignedMessage ? 'flex-end' : 'flex-start'}
           align="flex-start"

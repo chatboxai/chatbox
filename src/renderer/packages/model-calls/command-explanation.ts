@@ -1,4 +1,5 @@
-import { validatedToolSchema } from '@shared/validated-tool-schema'
+import { validatedToolSchema } from '@chatbox/core/mcp/schema'
+import { throwAbortErrorIfAborted } from '@chatbox/core/utils/abort'
 import type { Message, MessageContentToolCallPart, SessionSettings } from '@shared/types'
 import type { ToolSet } from 'ai'
 import { z } from 'zod'
@@ -113,7 +114,7 @@ export async function generateCommandExplanation(
   onStreamUpdate?: (text: string) => void,
   signal?: AbortSignal
 ): Promise<CommandExplanationResult> {
-  throwIfAborted(signal)
+  throwAbortErrorIfAborted(signal)
   const model = await createModel(settings)
   if (!model.isSupportSystemMessage()) {
     throw new Error('Command safety assessment requires system message support')
@@ -128,7 +129,7 @@ export async function generateCommandExplanation(
     tools: commandAssessmentTools,
     maxSteps: 1,
   })
-  throwIfAborted(signal)
+  throwAbortErrorIfAborted(signal)
   const assessmentCalls =
     result.contentParts?.filter(
       (part): part is MessageContentToolCallPart =>
@@ -149,8 +150,4 @@ export async function generateCommandExplanation(
     explanation,
     safe: isCommandAssessmentSafe(assessment),
   }
-}
-
-function throwIfAborted(signal?: AbortSignal): void {
-  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
 }

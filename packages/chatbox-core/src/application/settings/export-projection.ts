@@ -1,12 +1,11 @@
 import type { Settings } from '../../domain/settings'
 
+/** Provider fields that authenticate together; a backup without credentials omits all of them. */
+export const PROVIDER_CREDENTIAL_KEYS = ['apiKey', 'oauth', 'accessKey', 'secretKey', 'sessionToken'] as const
+
 function withoutProviderCredentials(provider: object): Record<string, unknown> {
   const cleanedProvider: Record<string, unknown> = { ...provider }
-  delete cleanedProvider.apiKey
-  delete cleanedProvider.oauth
-  delete cleanedProvider.accessKey
-  delete cleanedProvider.secretKey
-  delete cleanedProvider.sessionToken
+  for (const key of PROVIDER_CREDENTIAL_KEYS) delete cleanedProvider[key]
   return cleanedProvider
 }
 

@@ -162,7 +162,7 @@ async function findNewestStorage(oldStorages: Storage[]): Promise<[number, Stora
   let configVersion = 0
   let newestStorage: Storage | null = null
   for (const oldStorage of oldStorages) {
-    const version = await oldStorage.getStoreValue(StorageKey.ConfigVersion)
+    const version = (await oldStorage.getStoreValue(StorageKey.ConfigVersion)) as number | null | undefined
     if (version && version > configVersion) {
       configVersion = version
       newestStorage = oldStorage
@@ -201,7 +201,7 @@ async function migrateStorage() {
     needMigration = true
   }
 
-  const [oldConfigVersion, oldStorage] = await findNewestStorage(getOldVersionStorages())
+  const [oldConfigVersion, oldStorage] = await findNewestStorage(getOldVersionStorages(platform))
 
   if (!needMigration) {
     log.info(

@@ -1,9 +1,12 @@
-import { escapeSearchInput } from '@shared/services/native-session-search'
 import { getMessageText } from '@shared/utils/message'
-import type { SessionSearchRepositoryPort, SessionSearchWindowRequest } from '../../ports/session-search-source'
 import { SessionRowConflictError } from '../../ports/session-row-store'
+import type { SessionSearchRepositoryPort, SessionSearchWindowRequest } from '../../ports/session-search-source'
 import { isActionAvailableInMode, resolveSessionMode } from '../../session/mode-policy'
 import type { Message, SessionHeader, SessionMetaPage } from '../../types'
+
+function escapeSearchInput(input: string): string {
+  return input.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&')
+}
 
 export interface SessionSearchPort extends SessionSearchRepositoryPort {
   listSessionsMetaPage(cursor: number, limit?: number): Promise<SessionMetaPage>

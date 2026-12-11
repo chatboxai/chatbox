@@ -1,13 +1,13 @@
 import type { EmbeddingModel } from 'ai'
 import { CohereClient } from 'cohere-ai'
-import { getProviderSettings } from '../../shared/models'
-import { DashScopeRerankClient, isDashScopeHost } from '../knowledge-base/dashscope-rerank-client'
+import { getProviderSettings } from '../../shared/providers'
 import { getChatboxAPIOrigin } from '../../shared/request/chatboxai_pool'
 import { parseKnowledgeBaseModelString } from '../../shared/utils/knowledge-base-model-parser'
 import { sentry } from '../adapters/sentry'
 import { cache } from '../cache'
+import { DashScopeRerankClient, isDashScopeHost } from '../knowledge-base/dashscope-rerank-client'
 import { createEmbeddingProviderFromModelString } from '../knowledge-base/model-providers'
-import { getDefaultEmbeddingModelString, getDefaultRerankModelString } from '../rag-default-models'
+import { getDefaultEmbeddingModelString } from '../rag-default-models'
 import { getSettings, store } from '../store-node'
 import { getLogger } from '../util'
 
@@ -60,12 +60,6 @@ export async function getSessionAttachmentEmbeddingProviderWithResolution(): Pro
 
 export async function getSessionAttachmentEmbeddingProvider(): Promise<EmbeddingModel> {
   return (await getSessionAttachmentEmbeddingProviderWithResolution()).provider
-}
-
-export function getDefaultSessionAttachmentRerankModelString(): string | undefined {
-  const rerankModel = getDefaultRerankModelString(getSettings())
-  log.debug(`[MODEL] Default session attachment rerank model: ${rerankModel ?? 'none'}`)
-  return rerankModel
 }
 
 export async function getSessionAttachmentRerankProvider(modelString?: string | null) {

@@ -228,7 +228,7 @@ export default function Sidebar() {
               gap="xs"
               miw={0}
               flex={1}
-              onClick={() => navigate({ to: '/about' })}
+              onClick={() => navigateToSettings('/about')}
               className="cursor-pointer"
             >
               <Image src={icon} w={20} h={20} />
@@ -354,7 +354,7 @@ export default function Sidebar() {
               size={footerButtonSize}
               iconSize={footerIconSize}
               onClick={() => {
-                navigate({ to: '/about' })
+                navigateToSettings('/about')
                 closeOnSmallScreen()
               }}
             />

@@ -4,17 +4,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRowMigration } from '../application/session/SessionRowMigration'
 import { SessionRowWriteQueue } from '../application/session/SessionRowWriteQueue'
 import { createSessionMetaRecord } from '../application/session/session-metadata'
+import { type BackupExportFormat, exportBackup } from '../backup-export'
 import { importBackup } from '../backup-import'
 import { importBackupV3 } from '../backup-v3/archive'
 import { getBackupImportPartialResult } from '../backup-v3/errors'
 import { toBackupMessage, toBackupSession, toBackupThread } from '../backup-v3/records'
 import type {
   BackupBusinessRecord,
+  BackupExportSourceRecord,
   BackupImportIssue,
   BackupImportProjections,
   BackupManifest,
   BackupResourceRecord,
-  BackupWarningRecord,
   BackupWorkspace,
 } from '../backup-v3/types'
 import { mergeSettingsWithDefaults } from '../domain/settings'
@@ -647,7 +648,7 @@ describe('incremental backup host import', () => {
     vi.spyOn(f.storage, 'set').mockImplementation((key, value) =>
       key === GLOBAL_KEYS.settings
         ? commitBackupSettings(value, {
-            settings: { replaceSettings },
+            settings: { getSettings: f.options.getSettings, replaceSettings },
             write: (encoded) => set(key, encoded),
             isDesktopLike: true,
           })
@@ -701,7 +702,7 @@ it('reuses the prepared export header while streaming complete rows', async () =
     ...manifest.selection,
     sessionIds: ['chosen'],
   })) {
-    if (record.type !== 'warning') records.push(record)
+    if (record.type !== 'warning' && record.type !== 'skipped-session') records.push(record)
   }
   expect(records).toEqual([
     { ...backupRecords(snapshot)[0], meta: { sortOrder: 5, createdAt: 123 } },
@@ -745,10 +746,10 @@ it('migrates a legacy-only conversation for export and reuses the published head
     ...manifest.selection,
     sessionIds: [legacy.id],
   })) {
-    if (record.type !== 'warning') records.push(record)
+    if (record.type !== 'warning' && record.type !== 'skipped-session') records.push(record)
   }
   expect(ensure).toHaveBeenCalledExactlyOnceWith(legacy.id)
-  expect(header).toHaveBeenCalledExactlyOnceWith(legacy.id)
+  expect(header.mock.calls).toEqual([[legacy.id], [legacy.id]])
   expect(commit).not.toHaveBeenCalled()
   expect(readLegacy).toHaveBeenCalledExactlyOnceWith(legacy.id)
   expect(publish).toHaveBeenCalledTimes(1)
@@ -843,7 +844,7 @@ describe('backup folder selection', () => {
       { id: 'work', name: 'Work' },
       { id: 'empty', name: 'Empty' },
     ])
-    const exported: Array<BackupBusinessRecord | BackupWarningRecord> = []
+    const exported: BackupExportSourceRecord[] = []
     for await (const row of createBackupExportSource(f.options).records({
       ...manifest.selection,
       sessionIds: selected,
@@ -1012,5 +1013,229 @@ describe('backup import with invalid settings', () => {
     expect(getBackupImportPartialResult(error)?.importReport).toMatchObject({ importedSessions: 0 })
     expect(await f.metadata.getById('v3')).toBeNull()
     expect(await f.storage.get(GLOBAL_KEYS.settings)).toBeNull()
+  })
+})
+
+describe('backup export error policy', () => {
+  function memoryWorkspace(): BackupWorkspace {
+    const files = new Map<string, Uint8Array>()
+    const tables = new Map<string, Map<string, string>>()
+    const table = (name: string) => {
+      let entries = tables.get(name)
+      if (!entries) {
+        entries = new Map()
+        tables.set(name, entries)
+      }
+      return entries
+    }
+    return {
+      async createFile(name) {
+        const chunks: Uint8Array[] = []
+        return {
+          write: async (bytes) => {
+            chunks.push(new Uint8Array(bytes))
+          },
+          close: async () => {
+            const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0)
+            const combined = new Uint8Array(total)
+            let offset = 0
+            for (const chunk of chunks) {
+              combined.set(chunk, offset)
+              offset += chunk.length
+            }
+            files.set(name, combined)
+          },
+          abort: async () => {
+            files.delete(name)
+          },
+        }
+      },
+      async openFile(name) {
+        const bytes = files.get(name) ?? new Uint8Array()
+        return {
+          size: bytes.length,
+          readBytes: async (offset, length) => bytes.slice(offset, offset + length),
+          close: async () => {},
+        }
+      },
+      async put(name, key, value) {
+        const entries = table(name)
+        if (entries.has(key)) return false
+        entries.set(key, value)
+        return true
+      },
+      async get(name, key) {
+        return table(name).get(key) ?? null
+      },
+      async *entries(name) {
+        for (const [key, value] of table(name)) yield { key, value }
+      },
+      async dispose() {
+        files.clear()
+        tables.clear()
+      },
+    }
+  }
+
+  function memoryOutput() {
+    const chunks: Uint8Array[] = []
+    let aborted = false
+    return {
+      sink: {
+        write: async (bytes: Uint8Array) => {
+          chunks.push(new Uint8Array(bytes))
+        },
+        close: async () => {},
+        abort: async () => {
+          aborted = true
+        },
+      },
+      bytes: () => {
+        const total = chunks.reduce((sum, chunk) => sum + chunk.length, 0)
+        const combined = new Uint8Array(total)
+        let offset = 0
+        for (const chunk of chunks) {
+          combined.set(chunk, offset)
+          offset += chunk.length
+        }
+        return combined
+      },
+      isAborted: () => aborted,
+    }
+  }
+
+  it('aborts the export by default when a conversation fails to read', async () => {
+    const f = setup()
+    await f.seed(fixture('healthy'))
+    await f.seed(fixture('broken'))
+    const brokenError = new Error('database disk image is malformed')
+    const options: BackupHostOptions = {
+      ...f.options,
+      ensureRows: async (id) => {
+        if (id === 'broken') throw brokenError
+        return f.options.ensureRows(id)
+      },
+    }
+    const output = memoryOutput()
+    await expect(
+      exportBackup({
+        format: 'v3',
+        archiveId: 'abort-default',
+        producer: 'test',
+        selection: { sessions: true, settings: false, copilots: false, credentials: false },
+        source: createBackupExportSource(options),
+        workspace: memoryWorkspace(),
+        output: output.sink,
+      })
+    ).rejects.toThrow('database disk image is malformed')
+    expect(output.isAborted()).toBe(true)
+  })
+
+  it.each(['v3', 'v2', 'v1'] as const satisfies readonly BackupExportFormat[])(
+    'skips conversations that fail during header read or mid-stream row iteration in %s when onConversationError is skip',
+    async (format) => {
+      const f = setup()
+      const healthy = fixture('healthy')
+      healthy.record.name = 'Healthy Chat'
+      const brokenHeader = fixture('broken-header')
+      brokenHeader.record.name = 'Corrupt Header Chat'
+      const brokenRows = fixture('broken-rows')
+      brokenRows.record.name = 'Corrupt Rows Chat'
+      await f.seed(healthy)
+      await f.seed(brokenHeader)
+      await f.seed(brokenRows)
+
+      const originalIterateRows = f.rows.iterateRows.bind(f.rows)
+      vi.spyOn(f.rows, 'iterateRows').mockImplementation(async function* (request) {
+        if (request.sessionId === 'broken-rows') {
+          let count = 0
+          for await (const row of originalIterateRows(request)) {
+            yield row
+            count++
+            if (count === 1) throw new Error('rows rc: 11 database disk image is malformed')
+          }
+        }
+        yield* originalIterateRows(request)
+      })
+      const options: BackupHostOptions = {
+        ...f.options,
+        ensureRows: async (id) => {
+          if (id === 'broken-header') throw new Error('header rc: 11 database disk image is malformed')
+          return f.options.ensureRows(id)
+        },
+      }
+      const output = memoryOutput()
+      const result = await exportBackup({
+        format,
+        archiveId: `skip-${format}`,
+        producer: 'test',
+        selection: {
+          sessions: true,
+          sessionIds: ['healthy', 'broken-header', 'broken-rows'],
+          settings: false,
+          copilots: false,
+          credentials: false,
+        },
+        source: createBackupExportSource(options, { includeGlobals: format !== 'v1', onConversationError: 'skip' }),
+        workspace: memoryWorkspace(),
+        output: output.sink,
+        onConversationError: 'skip',
+      })
+
+      expect(result.complete.counts.session).toBe(1)
+      expect(result.complete.counts.warning).toBe(0)
+      expect(result.skippedSessions).toEqual([
+        {
+          id: 'broken-header',
+          name: 'Corrupt Header Chat',
+          message: 'header rc: 11 database disk image is malformed',
+        },
+        {
+          id: 'broken-rows',
+          name: 'Corrupt Rows Chat',
+          message: 'rows rc: 11 database disk image is malformed',
+        },
+      ])
+
+      const restored = setup()
+      const bytes = output.bytes()
+      const imported = await importBackup({
+        archiveId: `verify-${format}`,
+        source: { size: bytes.length, readBytes: async (offset, length) => bytes.slice(offset, offset + length) },
+        workspace: memoryWorkspace(),
+        target: createBackupImportTarget(restored.options),
+      })
+      expect(imported.importReport?.importedSessions).toBe(1)
+      expect((await restored.rows.readCommit('healthy'))?.record.name).toBe('Healthy Chat')
+      expect(await restored.rows.readCommit('broken-header')).toBeNull()
+      expect(await restored.rows.readCommit('broken-rows')).toBeNull()
+    }
+  )
+
+  it('never swallows AbortError even when onConversationError is skip', async () => {
+    const f = setup()
+    await f.seed(fixture('a'))
+    const controller = new AbortController()
+    const options: BackupHostOptions = {
+      ...f.options,
+      ensureRows: async () => {
+        controller.abort()
+        throw new DOMException('Aborted', 'AbortError')
+      },
+    }
+    const output = memoryOutput()
+    await expect(
+      exportBackup({
+        format: 'v3',
+        archiveId: 'skip-abort',
+        producer: 'test',
+        selection: { sessions: true, settings: false, copilots: false, credentials: false },
+        source: createBackupExportSource(options, { onConversationError: 'skip' }),
+        workspace: memoryWorkspace(),
+        output: output.sink,
+        signal: controller.signal,
+        onConversationError: 'skip',
+      })
+    ).rejects.toMatchObject({ name: 'AbortError' })
   })
 })

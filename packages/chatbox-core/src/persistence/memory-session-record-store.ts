@@ -1,19 +1,5 @@
 import type { SessionRecordStorePort, StoredSessionRecord } from '../ports/session-record-store'
-
-function cloneValue(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map((item) => cloneValue(item))
-  }
-  if (typeof value !== 'object' || value === null) {
-    return value
-  }
-  const source = value as Record<string, unknown>
-  const copy: Record<string, unknown> = {}
-  for (const key of Object.keys(source)) {
-    copy[key] = cloneValue(source[key])
-  }
-  return copy
-}
+import { cloneValue } from '../utils/clone-value'
 
 function clone<Value>(value: Value): Value {
   return cloneValue(value) as Value

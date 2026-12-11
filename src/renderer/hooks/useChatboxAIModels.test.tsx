@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+
 import type { ProviderSettings } from '@shared/types'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
@@ -6,6 +7,7 @@ import { createElement, type ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isChatboxAIModelLocked } from '@/components/ModelSelectorV2/chatboxCatalog'
 import type { ChatboxAIModelList } from '@/packages/remote'
+import { chatboxAccountQueryKeys } from '@/packages/chatbox-account-queries'
 import { useLicenseActivation } from '@/routes/settings/provider/chatbox-ai/-components/useLicenseActivation'
 import useChatboxAIModels, { useRefreshChatboxAIModelsOnLicenseChange } from './useChatboxAIModels'
 
@@ -22,7 +24,7 @@ vi.mock('@/packages/remote', () => ({
   getChatboxAIModelList: mocks.getChatboxAIModelList,
   getLicenseDetailRealtime: mocks.getLicenseDetailRealtime,
 }))
-vi.mock('@/stores/premiumActions', () => ({ useAutoValidate: () => true }))
+vi.mock('@/stores/premiumActions', () => ({ useHasValidatedLicense: () => true }))
 vi.mock('@/stores/settingsStore', () => ({
   useLanguage: () => 'en',
   useSettingsStore: (selector: (state: typeof mocks.settings) => unknown) => selector(mocks.settings),
@@ -169,7 +171,7 @@ describe('Chatbox AI entitlement refresh', () => {
     serverPlan = 'pro'
     mocks.getLicenseDetailRealtime.mockResolvedValue({ data: proDetail })
     await act(async () => {
-      await client.refetchQueries({ queryKey: ['license-detail', 'active-key'] })
+      await client.refetchQueries({ queryKey: chatboxAccountQueryKeys.licenseDetail('active-key') })
     })
     await waitFor(() => expect(result.current.chatboxAIModelList?.license.plan).toBe('pro'))
   })

@@ -6,12 +6,16 @@ const mocks = vi.hoisted(() => ({
   set: vi.fn<(key: string, data: string) => Promise<void>>(),
   remove: vi.fn<(key: string) => Promise<void>>(),
   key: 0,
+  normalize: vi.fn<(data: string) => Promise<string>>(),
+  toast: vi.fn(),
 }))
 
 vi.mock('@/stores/imageGenerationActions', () => ({
   getImageGenerationService: () => ({ protectReferences: () => () => {} }),
 }))
 vi.mock('@/adapters/CurrentBlobStorage', () => ({ currentBlobStorage: mocks }))
+vi.mock('@/packages/normalizeReferenceImage', () => ({ normalizeReferenceImage: mocks.normalize }))
+vi.mock('@/stores/toastActions', () => ({ add: mocks.toast }))
 vi.mock('@/stores/queryClient', () => ({ queryClient: { setQueryData: vi.fn() } }))
 vi.mock('@/lib/utils', () => ({ getLogger: () => ({ error: vi.fn() }) }))
 vi.mock('@/storage/StoreStorage', () => ({
@@ -30,8 +34,28 @@ async function uploadedDraft() {
 describe('reference image draft ownership', () => {
   beforeEach(() => {
     mocks.key = 0
+    mocks.normalize.mockReset().mockImplementation(async (data) => data)
+    mocks.toast.mockReset()
     mocks.set.mockReset().mockResolvedValue(undefined)
     mocks.remove.mockReset().mockResolvedValue(undefined)
+  })
+
+  it('stores the normalized reference image for submission', async () => {
+    mocks.normalize.mockResolvedValueOnce('data:image/png;base64,cG5n')
+    const { result } = renderHook(() => useReferenceImageDraft())
+    act(() => result.current.upload([new File(['bmp'], 'ref.bmp', { type: 'image/bmp' })]))
+    await waitFor(() => expect(result.current.images).toHaveLength(1))
+    expect(mocks.normalize).toHaveBeenCalledWith(expect.stringMatching(/^data:image\/bmp;base64,/))
+    expect(mocks.set).toHaveBeenCalledWith(expect.any(String), 'data:image/png;base64,cG5n')
+  })
+
+  it('reports undecodable reference images immediately', async () => {
+    mocks.normalize.mockRejectedValueOnce(new Error('decode failed'))
+    const { result } = renderHook(() => useReferenceImageDraft())
+    act(() => result.current.upload([new File(['bad'], 'ref.bmp', { type: 'image/bmp' })]))
+    await waitFor(() => expect(mocks.toast).toHaveBeenCalledOnce())
+    expect(mocks.set).not.toHaveBeenCalled()
+    expect(result.current.images).toEqual([])
   })
 
   it('cleans up an unsubmitted upload when starting a new draft', async () => {
@@ -106,7 +130,7 @@ describe('reference image draft ownership', () => {
     await waitFor(() => expect(mocks.remove).toHaveBeenCalledWith(mocks.set.mock.calls[0][0]))
   })
 
-  it('preserves record-owned references and passes their unique parent IDs to submissions', () => {
+  it('keeps submitted references in the composer and passes their unique parent IDs', () => {
     const { result } = renderHook(() => useReferenceImageDraft())
     act(() => {
       result.current.addReference('output-a', 'parent')
@@ -117,7 +141,7 @@ describe('reference image draft ownership', () => {
     expect(submission.parentIds).toEqual(['parent'])
     submission.commit()
     act(() => expect(submission.complete()).toBe(true))
-    expect(result.current.images).toEqual([])
+    expect(result.current.images.map((image) => image.storageKey)).toEqual(['output-a', 'output-b'])
     expect(mocks.remove).not.toHaveBeenCalled()
   })
 })

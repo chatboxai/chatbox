@@ -18,13 +18,11 @@ const localStorageMock = {
   length: 0,
   key: vi.fn(() => null),
 }
-;(globalThis as any).localStorage = localStorageMock
+Object.assign(globalThis, { localStorage: localStorageMock })
 
 // Mock window（某些模块可能依赖 window）
 if (typeof globalThis.window === 'undefined') {
-  ;(globalThis as any).window = {
-    localStorage: localStorageMock,
-  }
+  Object.assign(globalThis, { window: { localStorage: localStorageMock } })
 }
 
 // Mock settingActions（避免依赖真实的 store）
@@ -59,15 +57,15 @@ vi.mock('@/stores/uiStore', () => ({
 // Mock mcp controller（避免 MCP 服务器初始化）
 vi.mock('@/packages/mcp/controller', () => ({
   mcpController: {
-    getAvailableTools: () => ({}),
+    getAvailableToolGroups: () => [],
   },
 }))
 
 // Mock router
-vi.mock('@/router', () => ({
-  router: {
+vi.mock('@/navigation', () => ({
+  getRouter: () => ({
     navigate: vi.fn(),
-  },
+  }),
 }))
 
 // Mock tracking

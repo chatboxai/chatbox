@@ -1,7 +1,11 @@
 import { ForkService } from '@chatbox/core/application/session'
+import { SessionActionBlockedError } from '@chatbox/core/session/action-gates'
 import type { Message } from '@shared/types'
+import { t } from 'i18next'
 import { v4 as uuidv4 } from 'uuid'
 import { rendererApplication } from '@/app/renderer-application'
+import { isCompactionInProgress } from '@/packages/context-management/compaction-progress'
+import { notifySessionLockBlocked } from '@/utils/session-lock-copy'
 import { guardSessionAction } from './action-guard'
 import { cleanupSessionAttachments } from './attachment-cleanup'
 
@@ -17,6 +21,7 @@ const forkService = new ForkService(
   },
   forkIdentity,
   (sessionId) => ({
+    compactionRunning: isCompactionInProgress(sessionId),
     activeGenerationMessageIds: new Set(
       rendererApplication.generationRuntime.list(sessionId).map((entry) => entry.messageId)
     ),
@@ -57,18 +62,21 @@ export async function createSaveAndResendFork(
 
 /** Switch between fork branches. */
 export async function switchFork(sessionId: string, forkMessageId: string, direction: 'next' | 'prev') {
-  if (!(await guardSessionAction(sessionId, 'switch-fork'))) {
-    return
-  }
-  return forkService.switch(sessionId, forkMessageId, direction)
+  await notifyBlockedSwitch(forkService.switch(sessionId, forkMessageId, direction))
 }
 
 /** Switch directly to a saved fork branch by its stable identity. */
 export async function switchForkTo(sessionId: string, forkMessageId: string, branchId: string) {
-  if (!(await guardSessionAction(sessionId, 'switch-fork'))) {
-    return
+  await notifyBlockedSwitch(forkService.switch(sessionId, forkMessageId, { branchId }))
+}
+
+async function notifyBlockedSwitch(switched: Promise<void>) {
+  try {
+    await switched
+  } catch (error) {
+    if (!(error instanceof SessionActionBlockedError)) throw error
+    await notifySessionLockBlocked(error.reason, t)
   }
-  await forkService.switch(sessionId, forkMessageId, { branchId })
 }
 
 /** Delete the current fork branch. */
@@ -81,9 +89,4 @@ export async function deleteFork(sessionId: string, forkMessageId: string) {
       rendererApplication.generationRuntime.discard(sessionId, messageId, 'fork-deleted')
     if (result.applied) void cleanupSessionAttachments(sessionId)
   })
-}
-
-/** Expand all fork branches into the current message list. @deprecated */
-export function expandFork(sessionId: string, forkMessageId: string) {
-  return forkService.expand(sessionId, forkMessageId)
 }

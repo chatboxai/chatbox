@@ -98,6 +98,9 @@ export function getToolName(toolName: string, input?: unknown): string {
     user_exec: t('Run Command'),
     parse_file: t('Parse File'),
     view_image: t('View Image'),
+    tool_search: t('Search Tools'),
+    tool_inspect: t('Inspect Tool'),
+    tool_invoke: t('Call Tool'),
   }
 
   return toolNames[toolName] || toolName

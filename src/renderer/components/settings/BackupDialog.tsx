@@ -1,5 +1,6 @@
 import { type ModalProps, Text } from '@mantine/core'
 import { useMediaQuery } from '@mantine/hooks'
+import clsx from 'clsx'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Modal } from '@/components/layout/Overlay'
@@ -9,6 +10,7 @@ type BackupDialogProps = Omit<ModalProps, 'children'> & {
   children: ReactNode
   footer?: ReactNode
   status?: boolean
+  compact?: boolean
 }
 
 export function BackupDialog({
@@ -18,6 +20,7 @@ export function BackupDialog({
   children,
   footer,
   status = false,
+  compact = false,
   ...props
 }: BackupDialogProps) {
   const { t } = useTranslation()
@@ -37,7 +40,11 @@ export function BackupDialog({
           {title}
         </Text>
       }
-      classNames={{ content: classes.content, header: classes.header, body: classes.body }}
+      classNames={{
+        content: clsx(classes.content, compact && classes.compact),
+        header: classes.header,
+        body: classes.body,
+      }}
     >
       <div className={status ? `${classes.scrollArea} ${classes.status}` : classes.scrollArea}>{children}</div>
       {footer && <div className={classes.footer}>{footer}</div>}

@@ -3,7 +3,16 @@ import { Loader, Text } from '@mantine/core'
 import { AutomationAdjacentAttr, TestId } from '@shared/automation/testids'
 import { BUILT_IN_BROWSER_MAX_TABS, type BuiltInBrowserTabs } from '@shared/built-in-browser'
 import type { SessionHeader } from '@shared/types'
-import { IconAdjustmentsHorizontal, IconHistory, IconPlus, type IconProps, IconWorld, IconX } from '@tabler/icons-react'
+import {
+  IconAdjustmentsHorizontal,
+  IconHistory,
+  IconMaximize,
+  IconMinimize,
+  IconPlus,
+  type IconProps,
+  IconWorld,
+  IconX,
+} from '@tabler/icons-react'
 import clsx from 'clsx'
 import {
   type ElementType,
@@ -16,7 +25,11 @@ import {
 } from 'react'
 import { useTranslation } from 'react-i18next'
 import { rendererApplication } from '@/app/renderer-application'
-import { BuiltInBrowserView, useBuiltInBrowserTabs } from '@/components/chat/BuiltInBrowserPanel'
+import {
+  BuiltInBrowserView,
+  type BuiltInBrowserViewport,
+  useBuiltInBrowserTabs,
+} from '@/components/chat/BuiltInBrowserPanel'
 import { ICON_SIZE, ICON_STROKE_WIDTH, IconButton } from '@/components/common/IconButton'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
 import { SettingsDensityProvider } from '@/components/settings/SettingsLayout'
@@ -82,6 +95,14 @@ export function closeSessionPanel(sessionId: string) {
 export function toggleSessionPanel(sessionId: string) {
   if (uiStore.getState().sessionPanels[sessionId]?.open) closeSessionPanel(sessionId)
   else uiStore.getState().openSessionPanel(sessionId)
+}
+
+export function toggleBrowserFullscreen(sessionId: string) {
+  uiStore.getState().toggleBrowserFullscreen(sessionId)
+}
+
+function isBackslashKey(event: globalThis.KeyboardEvent): boolean {
+  return event.code === 'Backslash' || event.key === '\\' || event.key === '|'
 }
 
 function PanelTab({
@@ -202,12 +223,18 @@ function useResizeHandle(container: React.RefObject<HTMLElement>) {
 export function SessionSidePanel({
   session,
   builtInBrowser,
+  onBrowserViewportChange,
 }: {
   session: SessionHeader
   builtInBrowser?: BuiltInBrowser
+  onBrowserViewportChange?: (viewport: BuiltInBrowserViewport | null) => void
 }) {
   return builtInBrowser ? (
-    <BrowserBackedSessionPanel session={session} builtInBrowser={builtInBrowser} />
+    <BrowserBackedSessionPanel
+      session={session}
+      builtInBrowser={builtInBrowser}
+      onBrowserViewportChange={onBrowserViewportChange}
+    />
   ) : (
     <SessionPanelHost session={session} />
   )
@@ -216,12 +243,21 @@ export function SessionSidePanel({
 function BrowserBackedSessionPanel({
   session,
   builtInBrowser,
+  onBrowserViewportChange,
 }: {
   session: SessionHeader
   builtInBrowser: BuiltInBrowser
+  onBrowserViewportChange?: (viewport: BuiltInBrowserViewport | null) => void
 }) {
   const browserTabs = useBuiltInBrowserTabs(builtInBrowser)
-  return <SessionPanelHost session={session} builtInBrowser={builtInBrowser} browserTabs={browserTabs} />
+  return (
+    <SessionPanelHost
+      session={session}
+      builtInBrowser={builtInBrowser}
+      browserTabs={browserTabs}
+      onBrowserViewportChange={onBrowserViewportChange}
+    />
+  )
 }
 
 /**
@@ -262,27 +298,55 @@ function SessionPanelHost({
   session,
   builtInBrowser,
   browserTabs,
+  onBrowserViewportChange,
 }: {
   session: SessionHeader
   builtInBrowser?: BuiltInBrowser
   browserTabs?: BuiltInBrowserTabs
+  onBrowserViewportChange?: (viewport: BuiltInBrowserViewport | null) => void
 }) {
   const open = useUIStore((s) => s.sessionPanels[session.id]?.open ?? false)
   useBrowserTabPanelSync(session.id, browserTabs)
 
   useEffect(() => {
+    if (!open) onBrowserViewportChange?.(null)
+  }, [open, onBrowserViewportChange])
+
+  useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key === '\\') {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || !isBackslashKey(event)) return
+      if (!event.shiftKey) {
         event.preventDefault()
         toggleSessionPanel(session.id)
+        return
+      }
+      if (event.repeat || !builtInBrowser) return
+      const current = uiStore.getState().sessionPanels[session.id]
+      if (current?.open && current.tab === 'web') {
+        event.preventDefault()
+        toggleBrowserFullscreen(session.id)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [session.id])
+  }, [session.id, builtInBrowser])
+
+  useEffect(() => {
+    if (!builtInBrowser?.onShortcut) return
+    return builtInBrowser.onShortcut((action) => {
+      if (action === 'toggle-fullscreen') toggleBrowserFullscreen(session.id)
+    })
+  }, [builtInBrowser, session.id])
 
   if (!open) return null
-  return <OpenSessionPanel session={session} builtInBrowser={builtInBrowser} browserTabs={browserTabs} />
+  return (
+    <OpenSessionPanel
+      session={session}
+      builtInBrowser={builtInBrowser}
+      browserTabs={browserTabs}
+      onBrowserViewportChange={onBrowserViewportChange}
+    />
+  )
 }
 
 /** Panel tab keys: the pinned tools, then `web:<browser tab id>` for each page. */
@@ -292,10 +356,12 @@ function OpenSessionPanel({
   session,
   builtInBrowser,
   browserTabs,
+  onBrowserViewportChange,
 }: {
   session: SessionHeader
   builtInBrowser?: BuiltInBrowser
   browserTabs?: BuiltInBrowserTabs
+  onBrowserViewportChange?: (viewport: BuiltInBrowserViewport | null) => void
 }) {
   const { t } = useTranslation()
   const panel = useSessionPanel(session.id)
@@ -319,6 +385,10 @@ function OpenSessionPanel({
   const loadingPages = Boolean(builtInBrowser) && !browserTabs && panel.tab === 'web'
   const activeTab: PanelTabKey = tabs.includes(requested) || loadingPages ? requested : 'settings'
   const activePage = pages.find((page) => activeTab === `web:${page.id}`)
+  const isFullscreen = Boolean(
+    builtInBrowser && panel.tab === 'web' && activeTab.startsWith('web:') && panel.browserFullscreen
+  )
+  const fullscreenShortcut = navigator.platform.toLowerCase().includes('mac') ? '⌘⇧\\' : 'Ctrl+Shift+\\'
 
   useLayoutEffect(() => {
     const strip = tabStripRef.current
@@ -373,26 +443,36 @@ function OpenSessionPanel({
     <aside
       ref={ref}
       data-testid={TestId.sessionPanel.root}
+      data-browser-fullscreen={isFullscreen || undefined}
       aria-label={t('Conversation panel') ?? undefined}
       onKeyDown={onKeyDown}
       className={clsx(
-        'relative flex h-full shrink-0 flex-col border-0 border-l border-solid border-chatbox-border-primary bg-chatbox-background-primary',
+        'relative flex flex-col bg-chatbox-background-primary',
+        isFullscreen
+          ? 'order-1 h-full min-h-0 w-full flex-1'
+          : 'h-full shrink-0 border-0 border-l border-solid border-chatbox-border-primary',
         GLASS_SURFACE_CLASS
       )}
-      style={{
-        width: width ?? 'min(560px, 45%)',
-        minWidth: SESSION_PANEL_MIN_WIDTH,
-        maxWidth: `${SESSION_PANEL_MAX_RATIO * 100}%`,
-      }}
+      style={
+        isFullscreen
+          ? undefined
+          : {
+              width: width ?? 'min(560px, 45%)',
+              minWidth: SESSION_PANEL_MIN_WIDTH,
+              maxWidth: `${SESSION_PANEL_MAX_RATIO * 100}%`,
+            }
+      }
     >
-      <div
-        role="separator"
-        aria-orientation="vertical"
-        aria-label={t('Resize panel') ?? undefined}
-        onPointerDown={startResize}
-        onDoubleClick={() => uiStore.getState().setSessionPanelWidth(null)}
-        className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize hover:bg-chatbox-background-brand-secondary"
-      />
+      {!isFullscreen && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t('Resize panel') ?? undefined}
+          onPointerDown={startResize}
+          onDoubleClick={() => uiStore.getState().setSessionPanelWidth(null)}
+          className="absolute inset-y-0 -left-1 z-10 w-2 cursor-col-resize hover:bg-chatbox-background-brand-secondary"
+        />
+      )}
       <div
         role="tablist"
         aria-label={t('Conversation panel') ?? undefined}
@@ -458,6 +538,24 @@ function OpenSessionPanel({
             onClick={() => void openPage()}
           />
         )}
+        {builtInBrowser && activePage && (
+          <Tooltip
+            label={`${isFullscreen ? t('Exit browser fullscreen') : t('Browser fullscreen')} ${fullscreenShortcut}`}
+            position="bottom"
+            withArrow
+          >
+            <IconButton
+              icon={isFullscreen ? IconMinimize : IconMaximize}
+              iconSize={ICON_SIZE.inline}
+              className="shrink-0"
+              aria-label={isFullscreen ? t('Exit browser fullscreen') : t('Browser fullscreen')}
+              aria-pressed={isFullscreen}
+              data-testid={TestId.sessionPanel.browserFullscreenToggle}
+              color={isFullscreen ? 'chatbox-brand' : undefined}
+              onClick={() => toggleBrowserFullscreen(session.id)}
+            />
+          </Tooltip>
+        )}
         <IconButton
           icon={IconX}
           iconSize={ICON_SIZE.inline}
@@ -468,7 +566,12 @@ function OpenSessionPanel({
         />
       </div>
       {activePage && builtInBrowser ? (
-        <BuiltInBrowserView key={activePage.id} builtInBrowser={builtInBrowser} tab={activePage} />
+        <BuiltInBrowserView
+          key={activePage.id}
+          builtInBrowser={builtInBrowser}
+          tab={activePage}
+          onViewportChange={onBrowserViewportChange}
+        />
       ) : loadingPages ? (
         <div className="min-h-0 flex-1" role="tabpanel" />
       ) : (

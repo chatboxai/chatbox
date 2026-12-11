@@ -1,15 +1,16 @@
+import { SessionNotFoundError } from '@chatbox/core'
 import type {
   SessionAttachmentOwnershipClaim,
   SessionAttachmentRagMaintenanceResult,
   SessionAttachmentRagMaintenanceScope,
   SessionMetaPage,
 } from '@shared/types'
+import type { SessionOwnership } from '@/adapters/session-ownership'
 import { rendererApplication, sessionRepository } from '@/app/renderer-application'
 import { getLogger } from '@/lib/utils'
 import { sessionStartupRecovery } from '@/packages/session-startup-recovery'
 import platform from '@/platform'
 import { SESSION_ATTACHMENT_RAG_LOG_PREFIX } from '../../shared/session-attachment-rag/logging'
-import type { SessionOwnership } from '@/adapters/session-ownership'
 
 const log = getLogger('session-attachment-rag-maintenance')
 const ORPHAN_CLEANUP_INTERVAL_MS = 30 * 60 * 1000
@@ -44,6 +45,25 @@ type SessionAttachmentRagMaintenanceTask = {
   run: () => Promise<SessionAttachmentRagMaintenanceResult>
 }
 
+/**
+ * Reads one session's ownership, treating a deleted session as an empty scope. Any other
+ * failure still aborts the pass: an unreadable session could own live attachment rows.
+ */
+async function readOwnership(
+  source: SessionAttachmentRagMaintenanceSource,
+  sessionId: string
+): Promise<SessionOwnership | null> {
+  try {
+    return await source.getSessionOwnership(sessionId)
+  } catch (error) {
+    if (error instanceof SessionNotFoundError) {
+      log.warn(`${SESSION_ATTACHMENT_RAG_LOG_PREFIX} [MAINTENANCE] Skipping deleted session ${sessionId}`)
+      return null
+    }
+    throw error
+  }
+}
+
 async function collectMaintenanceScope(
   source: SessionAttachmentRagMaintenanceSource
 ): Promise<SessionAttachmentRagMaintenanceScope | null> {
@@ -65,8 +85,11 @@ async function collectMaintenanceScope(
       if (sessionStartupRecovery.isRecoveryRequired(sessionMeta.id)) {
         return null
       }
+      const ownership = await readOwnership(source, sessionMeta.id)
+      // A session whose data is gone cannot own live messages, and its stale metadata must
+      // not keep the whole sweep from reclaiming rows nothing reaches any more.
+      if (!ownership) continue
       sessionIds.push(sessionMeta.id)
-      const ownership = await source.getSessionOwnership(sessionMeta.id)
       for (const id of ownership.messageIds) messageIds.add(id)
       for (const reference of ownership.attachmentReferences) attachmentReferences.push(reference)
     }

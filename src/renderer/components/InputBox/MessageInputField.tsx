@@ -18,7 +18,8 @@ export type MessageInputFieldRef = {
 }
 
 type MessageInputFieldProps = {
-  isNewSession: boolean
+  /** Storage key of the draft, from `messageDraftStorageKey`. */
+  draftKey: string
   viewportHeight: number
   isReadOnly: boolean
   placeholder: string
@@ -36,7 +37,7 @@ export const MessageInputField = memo(
   forwardRef<MessageInputFieldRef, MessageInputFieldProps>(
     (
       {
-        isNewSession,
+        draftKey,
         viewportHeight,
         isReadOnly,
         placeholder,
@@ -49,7 +50,7 @@ export const MessageInputField = memo(
       },
       ref
     ) => {
-      const { messageInput, setMessageInput, clearDraft } = useMessageInput('', { isNewSession })
+      const { messageInput, setMessageInput, clearDraft } = useMessageInput(draftKey)
       const fontSize = useSettingsStore((state) => state.fontSize)
       const inputRef = useRef<HTMLTextAreaElement | null>(null)
       const messageInputRef = useRef(messageInput)

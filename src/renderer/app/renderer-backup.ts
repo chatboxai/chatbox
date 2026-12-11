@@ -9,12 +9,14 @@ import {
 } from '@chatbox/core/backup-host'
 import { importBackup } from '@chatbox/core/backup-import'
 import {
+  type BackupExportErrorPolicy,
   type BackupProgress,
   type BackupResult,
   type BackupSelection,
   getBackupImportPartialResult,
 } from '@chatbox/core/backup-v3'
 import {
+  type DeepSeekImportFolder,
   type DeepSeekImportProgress,
   type DeepSeekImportResult,
   importDeepSeekArchive,
@@ -24,7 +26,17 @@ import type { KeyValueStoragePort } from '@chatbox/core/ports'
 import { v4 as uuid } from 'uuid'
 import { createRendererBackupResources } from '@/adapters/backup-resources'
 import { CurrentSessionRecordStore } from '@/adapters/CurrentSessionRecordStore'
-import { type ArchiveSource, type DownloadProgress, downloadDeepSeekArchive } from '@/adapters/deepseek-download'
+import {
+  type ArchiveSource,
+  type DownloadProgress,
+  downloadDeepSeekArchive,
+  validateDeepSeekDownloadUrl,
+} from '@/adapters/deepseek-download'
+import {
+  type DeepSeekImportSource,
+  trackDeepSeekImportClick,
+  trackDeepSeekImportResult,
+} from '@/analytics/deepseek-import'
 import platform from '@/platform'
 import { IndexedDBBackupWorkspace } from '@/storage/BackupWorkspace'
 import { reloadCopilotDefinitions, rendererMemoryService } from '@/stores/memoryRuntime'
@@ -35,9 +47,13 @@ export interface RendererBackupSnapshot {
   progress: BackupProgress
   cancelling: boolean
   deepSeek?: DeepSeekImportProgress
+  deepSeekSource?: DeepSeekImportSource
   download?: DownloadProgress
 }
-type RendererBackupSelection = BackupSelection & { excludedSessionIds?: readonly string[] }
+type RendererBackupSelection = BackupSelection & {
+  excludedSessionIds?: readonly string[]
+  onConversationError?: BackupExportErrorPolicy
+}
 const rawKV: KeyValueStoragePort = {
   get: async <T>(key: string) => ((await platform.getStoreValue(key)) ?? null) as T | null,
   set: (key, value) => platform.setStoreValue(key, value),
@@ -174,7 +190,7 @@ class RendererBackupService {
     }
   }
   async export(selection: RendererBackupSelection, format: BackupExportFormat = 'v3'): Promise<BackupExportResult> {
-    const { excludedSessionIds, ...included } = selection
+    const { excludedSessionIds, onConversationError, ...included } = selection
     const excluded = new Set(excludedSessionIds)
     const sessionIds = included.sessionIds?.filter((id) => !excluded.has(id))
     const exportSelection: BackupSelection =
@@ -202,10 +218,14 @@ class RendererBackupService {
             archiveId: options.jobId,
             producer: 'Chatbox',
             selection: exportSelection,
-            source: createBackupExportSource(sourceOptions, { includeGlobals: format !== 'v1' }),
+            source: createBackupExportSource(sourceOptions, {
+              includeGlobals: format !== 'v1',
+              onConversationError,
+            }),
             workspace: options.workspace,
             signal,
             onProgress: rendererBackupService.onProgress,
+            onConversationError,
           })
           try {
             while (true) {
@@ -261,8 +281,19 @@ class RendererBackupService {
       })
     )
   }
-  importDeepSeek(input: ByteSource | string, failureLabel: string): Promise<DeepSeekImportResult> {
-    return this.run('deepseek', async (options, signal) => {
+  async importDeepSeek(
+    input: ByteSource | string,
+    failureLabel: string,
+    folder?: DeepSeekImportFolder,
+    total?: number
+  ): Promise<DeepSeekImportResult> {
+    if (typeof input === 'string') validateDeepSeekDownloadUrl(input)
+    const source: DeepSeekImportSource = typeof input === 'string' ? 'link' : 'zip'
+    let importSignal: AbortSignal | undefined
+    const result = await this.run('deepseek', async (options, signal) => {
+      importSignal = signal
+      if (this.snapshot) this.update({ ...this.snapshot, deepSeekSource: source })
+      trackDeepSeekImportClick({ content: 'deepseek_import_start', type: source })
       let downloaded: ArchiveSource | undefined
       let result: DeepSeekImportResult | undefined
       try {
@@ -273,10 +304,12 @@ class RendererBackupService {
         if (this.snapshot) this.update({ ...this.snapshot, download: undefined })
         result = await importDeepSeekArchive({
           source: downloaded?.source ?? (input as ByteSource),
-          host: options,
+          host: { ...options, folders: rendererApplication.sessions },
           createId: uuid,
           signal,
           failureLabel,
+          folder,
+          total,
           onProgress: (deepSeek) => {
             if (this.snapshot) this.update({ ...this.snapshot, deepSeek })
           },
@@ -287,6 +320,8 @@ class RendererBackupService {
         if (result && cleanup.some((entry) => entry.status === 'rejected')) result.cleanupPending = true
       }
     })
+    if (importSignal && !importSignal.aborted) trackDeepSeekImportResult(source, result)
+    return result
   }
   private async run<T extends Partial<Pick<BackupResult, 'cleanupPending' | 'refreshPending'>>>(
     operation: RendererBackupSnapshot['operation'],
@@ -314,9 +349,13 @@ class RendererBackupService {
       }
       if (operation !== 'export') {
         const refreshes = await Promise.allSettled([
-          rendererApplication.settings.reloadFromStorage(),
-          reloadCopilotDefinitions(),
-          rendererMemoryService.reload(),
+          ...(operation === 'import'
+            ? [
+                rendererApplication.settings.reloadFromStorage(),
+                reloadCopilotDefinitions(),
+                rendererMemoryService.reload(),
+              ]
+            : []),
           rendererApplication.sessions.reloadFromStorage(),
         ])
         const imported = result ?? partial

@@ -70,9 +70,6 @@ export default class WebPlatform extends IndexedDBStorage implements Platform {
   public async isWindowFocused(): Promise<boolean> {
     return document.visibilityState === 'visible' && document.hasFocus()
   }
-  public onUpdateDownloaded(callback: () => void): () => void {
-    return () => null
-  }
   public async openLink(url: string): Promise<void> {
     window.open(url)
   }
@@ -175,10 +172,6 @@ export default class WebPlatform extends IndexedDBStorage implements Platform {
 
   getLocalFilePath(file: File): string {
     return file.path || ''
-  }
-
-  public async parseUrl(url: string): Promise<{ key: string; title: string }> {
-    throw new Error('Not implemented')
   }
 
   public async isFullscreen() {

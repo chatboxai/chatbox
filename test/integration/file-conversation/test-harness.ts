@@ -75,9 +75,13 @@ export interface TestResult {
   /** 工具调用记录 */
   toolCalls: Array<{
     toolName: string
-    args: any
-    result: any
+    args: unknown
+    result: unknown
   }>
+}
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
 
 // ============ 测试上下文 ============
@@ -225,7 +229,7 @@ export class FileConversationTestRunner {
       const dependencies = await this.context.createModelDependencies()
 
       // 动态导入模型相关模块（避免在模块加载时就初始化 platform）
-      const { getModel } = await import('../../../src/shared/models')
+      const { getModel } = await import('../../../src/shared/providers')
       const { streamText } = await import('../../../src/renderer/packages/model-calls/stream-text')
       const { genMessageContext } = await import('../../../src/renderer/stores/session/generation')
 
@@ -274,7 +278,7 @@ export class FileConversationTestRunner {
               if (result.contentParts) {
                 for (const part of result.contentParts) {
                   if (part.type === 'tool-call' && part.state === 'result') {
-                    const tc = part as any
+                    const tc = part
                     // 使用 toolCallId 避免重复添加
                     if (tc.toolCallId && !processedToolCallIds.has(tc.toolCallId)) {
                       processedToolCallIds.add(tc.toolCallId)
@@ -324,9 +328,9 @@ export class FileConversationTestRunner {
       if (testCase.validate) {
         try {
           testCase.validate(result)
-        } catch (validationError: any) {
+        } catch (validationError: unknown) {
           result.success = false
-          result.error = `Validation failed: ${validationError.message}`
+          result.error = `Validation failed: ${getErrorMessage(validationError)}`
         }
       }
 
@@ -336,14 +340,14 @@ export class FileConversationTestRunner {
       }
 
       return result
-    } catch (error: any) {
+    } catch (error: unknown) {
       const duration = Date.now() - startTime
-      console.error(`  ✗ Failed: ${error.message}`)
+      console.error(`  ✗ Failed: ${getErrorMessage(error)}`)
 
       return {
         testName: testCase.name,
         success: false,
-        error: error.message,
+        error: getErrorMessage(error),
         messages: [],
         duration,
         toolCalls,
@@ -423,7 +427,7 @@ export class FileConversationTestRunner {
           role: m.role,
           content: m.contentParts
             .filter((p) => p.type === 'text')
-            .map((p) => (p as any).text)
+            .map((p) => p.text)
             .join(''),
           files: m.files?.map((f) => ({ name: f.name, storageKey: f.storageKey })),
         })),
@@ -468,7 +472,7 @@ export class FileConversationTestRunner {
    * 替换 platform 用于测试
    * 返回原始 platform 以便恢复
    */
-  private async replacePlatformForTest(): Promise<any> {
+  private async replacePlatformForTest(): Promise<unknown> {
     // 这里需要动态修改 platform 模块的默认导出
     // 由于 ES modules 的限制，我们通过修改 file tool set 使用的 platform 来实现
     // 实际上 file tool set 直接 import platform，所以我们需要确保在测试时使用 TestPlatform
@@ -483,7 +487,7 @@ export class FileConversationTestRunner {
   /**
    * 恢复原始 platform
    */
-  private async restorePlatform(original: any): Promise<void> {
+  private async restorePlatform(original: unknown): Promise<void> {
     // no-op for now
   }
 }
@@ -574,7 +578,7 @@ export async function runConversationTest(options: RunConversationTestOptions): 
     const config = await testPlatform.getConfig()
 
     // 动态导入模型相关模块
-    const { getModel } = await import('../../../src/shared/models')
+    const { getModel } = await import('../../../src/shared/providers')
     const { streamText } = await import('../../../src/renderer/packages/model-calls/stream-text')
     const { genMessageContext } = await import('../../../src/renderer/stores/session/generation')
 
@@ -612,8 +616,8 @@ export async function runConversationTest(options: RunConversationTestOptions): 
           // 收集工具调用
           if (result.contentParts) {
             for (const part of result.contentParts) {
-              if (part.type === 'tool-call' && (part as any).state === 'result') {
-                const tc = part as any
+              if (part.type === 'tool-call' && part.state === 'result') {
+                const tc = part
                 // 使用 toolCallId 避免重复添加
                 if (tc.toolCallId && !processedToolCallIds.has(tc.toolCallId)) {
                   processedToolCallIds.add(tc.toolCallId)
@@ -659,9 +663,9 @@ export async function runConversationTest(options: RunConversationTestOptions): 
     if (validate) {
       try {
         validate(result)
-      } catch (err: any) {
+      } catch (err: unknown) {
         result.success = false
-        result.error = `Validation failed: ${err.message}`
+        result.error = `Validation failed: ${getErrorMessage(err)}`
       }
     }
 
@@ -671,14 +675,14 @@ export async function runConversationTest(options: RunConversationTestOptions): 
     }
 
     return result
-  } catch (error: any) {
+  } catch (error: unknown) {
     const duration = Date.now() - startTime
-    console.error(`  ✗ Failed: ${error.message}`)
+    console.error(`  ✗ Failed: ${getErrorMessage(error)}`)
 
     return {
       testName,
       success: false,
-      error: error.message,
+      error: getErrorMessage(error),
       messages: [],
       duration,
       toolCalls,

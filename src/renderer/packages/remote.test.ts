@@ -1,25 +1,33 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildChatboxAIGroupViews } from '@/components/ModelSelectorV2/chatboxCatalog'
 import {
-  checkLoginStatus,
   getChatboxAIModelList,
   getModelManifest,
   getUserProfile,
   getWebAuthToken,
   listLicensesByUser,
   loginOrSignupWithEmailCode,
+  recordMessageFeedback,
   refreshAccessToken,
-  requestLoginTicketId,
   sendEmailLoginCode,
   uploadAndCreateUserFile,
   uploadAndParseUserFile,
 } from './remote'
 
-const { afetch, upload, setBlob } = vi.hoisted(() => ({ afetch: vi.fn(), upload: vi.fn(), setBlob: vi.fn() }))
+const { afetch, authenticatedAfetch, authTokens, upload, setBlob } = vi.hoisted(() => {
+  const afetch = vi.fn()
+  return {
+    afetch,
+    authenticatedAfetch: vi.fn((...args: unknown[]) => afetch(...args)),
+    authTokens: { current: null as { accessToken: string; refreshToken: string } | null },
+    upload: vi.fn(),
+    setBlob: vi.fn(),
+  }
+})
 
 vi.mock('@shared/request/request', () => ({
   createAfetch: () => afetch,
-  createAuthenticatedAfetch: () => afetch,
+  createAuthenticatedAfetch: () => authenticatedAfetch,
   uploadFile: upload,
 }))
 vi.mock('@shared/request/chatboxai_pool', () => ({ getChatboxAPIOrigin: () => 'https://example.test' }))
@@ -33,7 +41,9 @@ vi.mock('@/platform', () => ({
     setStoreBlob: setBlob,
   },
 }))
-vi.mock('@/stores/authInfoStore', () => ({ authInfoStore: {} }))
+vi.mock('@/stores/authInfoStore', () => ({
+  authInfoStore: { getState: () => ({ getTokens: () => authTokens.current }) },
+}))
 vi.mock('@/variables', () => ({ CHATBOX_BUILD_CHANNEL: 'test', USE_BETA_CHATBOX: false, USE_LOCAL_CHATBOX: false }))
 vi.mock('./navigator', () => ({ getOS: () => 'Unknown' }))
 
@@ -57,7 +67,7 @@ const image = {
 }
 
 function respond(data: unknown) {
-  afetch.mockResolvedValue({ json: async () => ({ success: true, data }) })
+  afetch.mockResolvedValue({ ok: true, headers: new Headers(), json: async () => ({ success: true, data }) })
 }
 
 describe('remote model catalog compatibility', () => {
@@ -128,7 +138,11 @@ describe('remote model catalog compatibility', () => {
 
 describe('account API origin', () => {
   beforeEach(() => {
-    afetch.mockReset().mockResolvedValue({ json: async () => ({ data: {} }), headers: { get: () => 'token' } })
+    afetch.mockReset().mockResolvedValue({
+      ok: true,
+      json: async () => ({ data: { access_token: 'access', refresh_token: 'refresh' } }),
+      headers: { get: () => 'token' },
+    })
   })
 
   it('passes the email-code abort signal to the request', async () => {
@@ -138,14 +152,12 @@ describe('account API origin', () => {
   })
 
   it.each([
-    ['/api/auth/request_login_ticket', () => requestLoginTicketId()],
     ['/api/auth/send_email_login_code', () => sendEmailLoginCode({ email: 'user@example.test' })],
     [
       '/api/auth/login_or_signup_with_email_code',
       () => loginOrSignupWithEmailCode({ email: 'user@example.test', code: '1' }),
     ],
     ['/api/auth/web_auth_token/generate', () => getWebAuthToken()],
-    ['/api/auth/login_status', () => checkLoginStatus('ticket')],
     ['/api/auth/token_refresh', () => refreshAccessToken({ refreshToken: 'refresh' })],
     ['/api/user/profile', () => getUserProfile()],
     ['/api/license/list_by_user', () => listLicensesByUser()],
@@ -168,9 +180,10 @@ describe('cloud file parsing transport', () => {
       .mockResolvedValueOnce({ json: async () => ({ data: { uuid: 'fixture', content: 'Parsed text' } }) })
   })
 
-  it('passes cancellation through URL, raw upload, and parsing without persisting content', async () => {
+  it('passes a signal without throwIfAborted through uploaded document parsing', async () => {
     const file = new File(['fixture'], 'report.doc', { type: 'application/msword' })
-    const signal = new AbortController().signal
+    const { signal } = new AbortController()
+    Object.defineProperty(signal, 'throwIfAborted', { value: undefined })
     expect(await uploadAndParseUserFile('test-license', file, signal)).toBe('Parsed text')
     expect(afetch).toHaveBeenCalledTimes(2)
     expect(afetch.mock.calls.every((call) => call[1].signal === signal)).toBe(true)
@@ -184,10 +197,11 @@ describe('cloud file parsing transport', () => {
 
   it('does not start parsing when canceled during the upload', async () => {
     const controller = new AbortController()
+    Object.defineProperty(controller.signal, 'throwIfAborted', { value: undefined })
     upload.mockImplementationOnce(async () => controller.abort())
     await expect(
       uploadAndParseUserFile('test-license', new File(['fixture'], 'report.doc'), controller.signal)
-    ).rejects.toThrow()
+    ).rejects.toMatchObject({ name: 'AbortError' })
     expect(afetch).toHaveBeenCalledTimes(1)
     expect(setBlob).not.toHaveBeenCalled()
   })
@@ -199,5 +213,105 @@ describe('cloud file parsing transport', () => {
     )
     expect(key).toBe('parseFile-report.doc_fixture.msword.txt')
     expect(setBlob).toHaveBeenCalledWith(key, 'Parsed text')
+  })
+})
+
+describe('refreshAccessToken', () => {
+  beforeEach(() => afetch.mockReset())
+
+  function refreshResponse(accessToken: string, refreshToken: string) {
+    const headers = new Headers({ 'x-chatbox-access-token': accessToken, 'x-chatbox-refresh-token': refreshToken })
+    return { ok: true, headers, json: async () => ({ data: { result: 'ok' } }) }
+  }
+
+  it('shares one in-flight refresh per refresh token', async () => {
+    let resolve: (value: unknown) => void = () => undefined
+    afetch.mockReturnValueOnce(
+      new Promise((done) => {
+        resolve = done
+      })
+    )
+
+    const first = refreshAccessToken({ refreshToken: 'refresh-a' })
+    const second = refreshAccessToken({ refreshToken: 'refresh-a' })
+    resolve(refreshResponse('access-b', 'refresh-b'))
+
+    await expect(Promise.all([first, second])).resolves.toEqual([
+      { accessToken: 'access-b', refreshToken: 'refresh-b' },
+      { accessToken: 'access-b', refreshToken: 'refresh-b' },
+    ])
+    expect(afetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('starts a new refresh once the previous one settled', async () => {
+    afetch
+      .mockResolvedValueOnce(refreshResponse('access-b', 'refresh-b'))
+      .mockRejectedValueOnce(new Error('network down'))
+      .mockResolvedValueOnce(refreshResponse('access-c', 'refresh-c'))
+
+    await refreshAccessToken({ refreshToken: 'refresh-a' })
+    await expect(refreshAccessToken({ refreshToken: 'refresh-a' })).rejects.toThrow('network down')
+    await expect(refreshAccessToken({ refreshToken: 'refresh-a' })).resolves.toEqual({
+      accessToken: 'access-c',
+      refreshToken: 'refresh-c',
+    })
+    expect(afetch).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe('account requests', () => {
+  beforeEach(() => afetch.mockReset())
+
+  it('keeps the transport error, so callers can classify Chatbox API failures', async () => {
+    const transportError = new Error('invalid_code')
+    afetch.mockRejectedValueOnce(transportError)
+
+    await expect(loginOrSignupWithEmailCode({ email: 'user@example.test', code: '1' })).rejects.toBe(transportError)
+    expect(afetch.mock.calls[0][2]).toEqual({ parseChatboxRemoteError: true, retry: 1 })
+  })
+})
+
+describe('recordMessageFeedback', () => {
+  const metadata = {
+    message_id: 'm1',
+    conversation_id: 's1',
+    message_timestamp: 1700000000000,
+    reasons: ['other' as const],
+  }
+
+  beforeEach(() => {
+    afetch.mockReset().mockResolvedValue({ ok: true })
+    authenticatedAfetch.mockClear()
+    authTokens.current = null
+  })
+
+  it('sends nothing without a sign-in or license', async () => {
+    await recordMessageFeedback({ event: 'like', metadata })
+    expect(afetch).not.toHaveBeenCalled()
+  })
+
+  it('reports with the license alone, without the token-carrying client', async () => {
+    await recordMessageFeedback({ event: 'dislike', licenseKey: 'lic', metadata })
+    expect(authenticatedAfetch).not.toHaveBeenCalled()
+    expect(afetch.mock.calls[0][0]).toBe('https://example.test/api/user/behavior_events/record')
+    expect(JSON.parse(afetch.mock.calls[0][1].body)).toEqual({ event: 'dislike', license_key: 'lic', metadata })
+  })
+
+  it('reports through the signed-in client when the user is signed in', async () => {
+    authTokens.current = { accessToken: 'a', refreshToken: 'r' }
+    await recordMessageFeedback({ event: 'like', metadata })
+    expect(authenticatedAfetch).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(afetch.mock.calls[0][1].body)).toEqual({ event: 'like', metadata })
+  })
+
+  it('includes error and request_id metadata when provided', async () => {
+    authTokens.current = { accessToken: 'a', refreshToken: 'r' }
+    const errorMetadata = {
+      ...metadata,
+      error: 'API Error: Status Code 500',
+      request_id: 'req-123',
+    }
+    await recordMessageFeedback({ event: 'dislike', metadata: errorMetadata })
+    expect(JSON.parse(afetch.mock.calls[0][1].body)).toEqual({ event: 'dislike', metadata: errorMetadata })
   })
 })

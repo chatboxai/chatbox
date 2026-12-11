@@ -72,27 +72,6 @@ let autoScrollTask: {
   }
 } | null = null
 
-export function startAutoScroll(
-  msgId: string,
-  align: 'start' | 'center' | 'end' = 'start',
-  behavior: 'auto' | 'smooth' = 'auto' // 'auto' 立即滚动到指定位置，'smooth' 平滑滚动到指定位置
-): string {
-  const newTask = { msgId, align, behavior }
-  const newId = JSON.stringify(newTask)
-  if (autoScrollTask) {
-    if (autoScrollTask.id === newId) {
-      return autoScrollTask.id
-    } else {
-      clearAutoScroll()
-    }
-  }
-  autoScrollTask = {
-    id: newId,
-    task: newTask,
-  }
-  return newId
-}
-
 export function clearAutoScroll(id?: string) {
   if (!autoScrollTask) {
     return true
@@ -102,12 +81,4 @@ export function clearAutoScroll(id?: string) {
   }
   autoScrollTask = null
   return true
-}
-
-export function getMessageListViewportHeight() {
-  const messageListElement = uiStore.getState().messageListElement
-  if (!messageListElement) {
-    return 0
-  }
-  return messageListElement.current?.clientHeight ?? 0
 }

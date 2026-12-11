@@ -1,32 +1,38 @@
 import type { Message } from '@shared/types'
-import { validatedToolSchema } from '@shared/validated-tool-schema'
 import {
-  readFileSchema,
-  uploadedFileSearchSchema,
-  uploadedFilePath,
   isUploadedFilePath,
   READ_FILE_DEFAULT_LINES,
   READ_FILE_MAX_LINES,
+  readFileSchema,
+  uploadedFilePath,
+  uploadedFileSearchSchema,
 } from '@shared/uploaded-file-tools'
+import { validatedToolSchema } from '@chatbox/core/mcp/schema'
+import { fitLines, getToolOutputBudget } from '@chatbox/core/generation/tool-output-budget'
 import type { ToolSet } from 'ai'
 import platform from '@/platform'
 import { asRecord, contentOrErrorText, numberField, stringField, toTextModelOutput } from './model-output'
 
 const DEFAULT_LINES = READ_FILE_DEFAULT_LINES
 const MAX_LINES = READ_FILE_MAX_LINES
-const MAX_LINE_LENGTH = 2000
+/**
+ * Uploaded-file lines wrap at this length, so one numbered line fits the smallest call budget even at the
+ * estimator's densest rate (1.5 tokens per UTF-16 unit, astral CJK).
+ */
+const MAX_LINE_LENGTH = 300
 
-const truncateLine = (line: string) => {
-  if (line.length <= MAX_LINE_LENGTH) {
-    return line
-  }
+/** How many numbered lines an original line wraps onto. */
+const wrappedLineCount = (line: string) => Math.max(1, Math.ceil(line.length / MAX_LINE_LENGTH))
 
-  if (MAX_LINE_LENGTH <= 3) {
-    return line.slice(0, MAX_LINE_LENGTH)
-  }
-
-  return `${line.slice(0, MAX_LINE_LENGTH - 3)}...`
-}
+/** Splits content into lines, wrapping long lines so offset paging reaches every character. */
+const splitLines = (content: string) =>
+  content
+    .split('\n')
+    .flatMap((line) =>
+      Array.from({ length: wrappedLineCount(line) }, (_, index) =>
+        line.slice(index * MAX_LINE_LENGTH, (index + 1) * MAX_LINE_LENGTH)
+      )
+    )
 
 const formatLineWithNumber = (line: string, lineNumber: number) => {
   const lineNumberStr = String(lineNumber).padStart(6, ' ')
@@ -90,7 +96,7 @@ Read requested text directly from <FILE_CONTENT> when present. A <TRUNCATED> mar
 ## read_file
 Reads file content with line numbers (like \`cat -n\`).
 - Returns up to ${DEFAULT_LINES} lines by default, max ${MAX_LINES} lines per call
-- Lines exceeding ${MAX_LINE_LENGTH} characters are truncated with "..."
+- Uploaded <FILE_PATH> content: lines longer than ${MAX_LINE_LENGTH} characters continue on the next numbered line
 - Use \`offset\` and \`limit\` to read specific portions
 - For virtual paths in <FILE_PATH>, prefer \`search_file_content\` when searching for specific content
 - Call in parallel when reading multiple files
@@ -143,17 +149,17 @@ export function buildFileTools(
       if (fileContent === null) {
         return 'File not found or inaccessible. Copy the file_path from <FILE_PATH> in this conversation.'
       }
-      const lines = fileContent.split('\n')
+      const lines = splitLines(fileContent)
       const offset = Math.max(1, Math.floor(readInput.offset ?? 1))
       const limit = Math.max(1, Math.min(Math.floor(readInput.limit ?? DEFAULT_LINES), MAX_LINES))
       const selectedLines = lines.slice(offset - 1, offset - 1 + limit)
-      const truncatedLines = selectedLines.map(truncateLine)
-      const numberedLines = truncatedLines.map((line, index) => formatLineWithNumber(line, offset + index))
+      const numberedLines = selectedLines.map((line, index) => formatLineWithNumber(line, offset + index))
+      const kept = fitLines(numberedLines, getToolOutputBudget(options))
       return {
         file_path: readInput.file_path,
-        content: numberedLines.join('\n'),
+        content: kept.join('\n'),
         offset,
-        linesRead: selectedLines.length,
+        linesRead: kept.length,
         totalLines: lines.length,
       }
     },
@@ -181,23 +187,36 @@ export function buildFileTools(
       if (fileContent === null) {
         return 'File not found or inaccessible. Copy the file_path from <FILE_PATH> in this conversation.'
       }
-      const lines = fileContent.split('\n')
+      const lines = splitLines(fileContent)
       const results: Array<{ lineNumber: number; lineContent: string; context: string[] }> = []
 
       const beforeLines = searchInput.beforeContextLines ?? 0
       const afterLines = searchInput.afterContextLines ?? 0
       const maxResults = searchInput.maxResults ?? 10
 
-      for (let i = 0; i < lines.length; i++) {
-        if (lines[i].includes(searchInput.query)) {
-          const contextStart = Math.max(0, i - beforeLines)
-          const contextEnd = Math.min(lines.length, i + afterLines + 1)
-          const context = lines.slice(contextStart, contextEnd).map(truncateLine)
-          results.push({ lineNumber: i + 1, lineContent: truncateLine(lines[i]), context })
-          if (results.length >= maxResults) {
-            break
-          }
+      // Match original lines so a query across a wrap boundary is found, then report wrapped line numbers.
+      // A long line yields at most one result per wrapped line.
+      let firstWrapped = 0
+      for (const line of fileContent.split('\n')) {
+        let index = line.indexOf(searchInput.query)
+        while (index >= 0 && results.length < maxResults) {
+          const segment = Math.floor(index / MAX_LINE_LENGTH)
+          const start = firstWrapped + segment
+          const end = Math.max(
+            start,
+            firstWrapped + Math.floor((index + searchInput.query.length - 1) / MAX_LINE_LENGTH)
+          )
+          const contextStart = Math.max(0, start - beforeLines)
+          const contextEnd = Math.min(lines.length, end + afterLines + 1)
+          const context = lines.slice(contextStart, contextEnd)
+          results.push({ lineNumber: start + 1, lineContent: lines[start], context })
+          const nextSegment = (segment + 1) * MAX_LINE_LENGTH
+          index = nextSegment < line.length ? line.indexOf(searchInput.query, nextSegment) : -1
         }
+        if (results.length >= maxResults) {
+          break
+        }
+        firstWrapped += wrappedLineCount(line)
       }
 
       return {

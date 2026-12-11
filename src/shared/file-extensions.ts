@@ -146,6 +146,12 @@ export function isSessionAttachmentRagSupportedFilePath(filePath: string) {
   return sessionAttachmentRagExts.some((ext) => filePath.toLowerCase().endsWith(ext))
 }
 
+export const htmlExts = ['.html', '.htm', '.xhtml']
+
+export function isHtmlFilePath(filePath: string) {
+  return htmlExts.some((ext) => filePath.toLowerCase().endsWith(ext))
+}
+
 export const epubExts = ['.epub']
 
 export function isEpubFilePath(filePath: string) {

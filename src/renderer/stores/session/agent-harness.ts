@@ -1,9 +1,14 @@
 import { createMemoryToolContext, type MemoryToolContext } from '@chatbox/core/application/memory'
 import type { SessionContextBeforeTarget, SessionHeader } from '@chatbox/core/ports'
+import { type SessionResourceLibraryView, sessionFileResources } from '@chatbox/core/session/resource-library'
 import { buildAgentPersonaPrompt, buildMemoriesSection } from '@shared/agent-persona/prompt'
 import { buildContext, flattenToolCallPartsToText, selectMessagesBeforeTarget } from '@shared/context'
 import type { AttachmentPolicy } from '@shared/context/attachments'
 import type { AttachmentResolver } from '@shared/context/types'
+import {
+  hasAcceptedCallbackBackgroundTask,
+  hasAcceptedCallbackBackgroundTaskResult,
+} from '@shared/image-background-task-result'
 import { ChatboxAIAPIError, OCRError } from '@shared/models/errors'
 import type { ChatStreamOptions, ModelInterface } from '@shared/models/types'
 import { extractStreamErrorMessage } from '@shared/models/utils/stream-error-message'
@@ -26,10 +31,7 @@ import type {
 import type { ModelDependencies } from '@shared/types/adapters'
 import { combineMemoryStateTokens } from '@shared/types/agent-persona'
 import { sequenceMessages } from '@shared/utils/message'
-import {
-  resolveReasoningReplayPolicy,
-  shouldDisableClaudeThinkingForUnsignedResume,
-} from '@shared/utils/reasoning-control'
+import { resolveRequestReasoningReplay } from '@shared/utils/reasoning-control'
 import {
   formatTimestampWithZone,
   insertTimeGapReminders,
@@ -38,10 +40,6 @@ import {
 import type { ToolSet } from 'ai'
 import { t } from 'i18next'
 import { getLogger } from '@/lib/utils'
-import {
-  hasAcceptedCallbackBackgroundTask,
-  hasAcceptedCallbackBackgroundTaskResult,
-} from '@/packages/chatbox-cli/background-task-result'
 import {
   buildModelSystemPrompt,
   convertToModelMessages,
@@ -83,6 +81,8 @@ export interface PrepareAgentGenerationHarnessOptions {
   targetMsgIx: number
   fileResourceKeys?: readonly string[]
   history?: SessionContextBeforeTarget
+  /** The session's shared resource library; united with the path facts when present. */
+  resources?: SessionResourceLibraryView
   model: ModelInterface
   dependencies: ModelDependencies
   knowledgeBase?: Pick<KnowledgeBase, 'id' | 'name'>
@@ -319,15 +319,15 @@ export async function prepareAgentGenerationHarness(
   })
   promptMsgs = updatedMsgs
 
+  const fileResources = sessionFileResources(options.resources, {
+    sandboxSeedAttachments:
+      history?.sandboxSeedAttachments ??
+      allMessages.flatMap((message) => message.files?.map(toSandboxSeedAttachment) || []),
+    fileResourceKeys: options.fileResourceKeys,
+  })
   const codeExecutionOption =
     canExecuteCode && sandboxProvider
-      ? {
-          sessionId: session.id,
-          provider: sandboxProvider,
-          files:
-            history?.sandboxSeedAttachments ??
-            allMessages.flatMap((message) => message.files?.map(toSandboxSeedAttachment) || []),
-        }
+      ? { sessionId: session.id, provider: sandboxProvider, files: fileResources.seeds }
       : undefined
 
   const {
@@ -340,7 +340,7 @@ export async function prepareAgentGenerationHarness(
     knowledgeBase,
     messages: promptMsgs,
     fileMessages: messagesForPrompt,
-    fileResourceKeys: options.fileResourceKeys,
+    fileResourceKeys: fileResources.keys,
     agentMode: effectiveAgentMode,
     sessionSettings: settings,
     codeExecution: codeExecutionOption,
@@ -466,28 +466,15 @@ export async function prepareAgentGenerationHarness(
 
   injectedMessages = sequenceMessages(injectedMessages)
 
-  const reasoningReplay = resolveReasoningReplayPolicy(
-    settings.provider,
-    { modelId: model.modelId, apiStyle: model.apiStyle },
-    model.reasoningReplaySource
-  )
-  // Anchored on the last surface message, before synthetic trailing time
-  // reminders: only a request that resumes an assistant tool exchange is
-  // subject to the Anthropic turn-start rule. When the resumed turn cannot
-  // open with signed thinking, this request degrades to thinking-off and must
-  // then carry no thinking blocks at all — replay is dropped alongside.
-  const disableClaudeThinkingForResume = shouldDisableClaudeThinkingForUnsignedResume(
-    promptMsgs.at(-1),
-    // Keyed on the route, not on "signed replay is on": OpenAI Responses also
-    // replays signed metadata but has no turn-start rule, and degrading it here
-    // would drop the encrypted reasoning items this request exists to replay.
-    reasoningReplay.replayNamespaces.includes('anthropic'),
-    model.modelId
-  )
+  const reasoningReplay = resolveRequestReasoningReplay({
+    provider: settings.provider,
+    model,
+    lastPromptMessage: promptMsgs.at(-1),
+    providerOptions,
+  })
   const coreMessages = await convertToModelMessages(injectedMessages, {
     modelSupportVision: model.isSupportVision(),
-    ...reasoningReplay,
-    preserveReasoning: disableClaudeThinkingForResume ? false : reasoningReplay.preserveReasoning,
+    ...reasoningReplay.conversion,
     // getModel() stamps apiStyle from the provider type (builtin/custom Gemini providers)
     // or the per-model remote config (ChatboxAI google-routed models), so it is the single
     // signal for "this request speaks the Gemini function-call protocol".
@@ -501,15 +488,7 @@ export async function prepareAgentGenerationHarness(
     sessionId: session.id,
     agentMode: effectiveAgentMode === 'on',
     signal,
-    providerOptions: disableClaudeThinkingForResume
-      ? {
-          ...providerOptions,
-          claude: {
-            ...providerOptions?.claude,
-            thinking: { type: 'disabled' },
-          },
-        }
-      : providerOptions,
+    providerOptions: reasoningReplay.providerOptions,
   }
 
   if (Object.keys(tools).length > 0) {

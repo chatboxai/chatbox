@@ -9,12 +9,13 @@ export type { LoggerPort, LogLevel } from './logger'
 export type { ModelFactoryPort } from './model-factory'
 export * from './session-context-source'
 export * from './session-message-source'
-export * from './session-read-model'
+export type { SessionHeader } from '../types/session'
 export type {
   SessionStructureOperation,
   SessionThreadOperation,
   SessionStructureResult,
   CurrentThreadIdentity,
+  MessageRemovalScope,
 } from './session-structure-command'
 export type { SessionRecordStorePort, StoredSessionRecord } from './session-record-store'
 export {

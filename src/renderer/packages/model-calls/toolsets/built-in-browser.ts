@@ -1,4 +1,10 @@
 import {
+  fitLines,
+  fitTextHead,
+  getToolOutputBudget,
+  type ToolOutputBudget,
+} from '@chatbox/core/generation/tool-output-budget'
+import {
   BUILT_IN_BROWSER_MAX_TABS,
   BUILT_IN_BROWSER_MAX_UPLOAD_FILES,
   BUILT_IN_BROWSER_TOOL_NAME,
@@ -15,7 +21,7 @@ import { TASK_SANDBOX_EXTRA_WRITE_PATHS } from '@shared/task-sandbox'
 import { VIEW_IMAGE_MAX_NORMALIZED_LENGTH } from '@shared/tools/view-image-batch'
 import type { AppActionApprovalDetails } from '@shared/types'
 import { formatFileSize } from '@shared/utils'
-import { validatedToolSchema } from '@shared/validated-tool-schema'
+import { validatedToolSchema } from '@chatbox/core/mcp/schema'
 import type { ToolSet } from 'ai'
 import { trackAgentModeFullAccessBypass } from '@/analytics/agent-mode'
 import { requestAppActionApproval } from '@/packages/app-action-approval'
@@ -27,6 +33,8 @@ import { remapPhantomHomePathForProvider } from './sandbox-paths'
 import type { ImageToolResults } from './view-image'
 
 const DEFAULT_READ_MAX_CHARS = 12_000
+/** Smallest snapshot page the main process accepts as maxLength. */
+const SNAPSHOT_MIN_PAGE_CHARS = 1000
 const INTERACTIVE_PAGE_HINT =
   'This page was read as its visible text rather than an article. The snapshot command outlines its controls, fields and links with references to act on.'
 const DEFAULT_RUN_TIMEOUT_MS = 5_000
@@ -102,9 +110,13 @@ function formatReadOutput(output: unknown): string {
     ...(record?.readMode === 'text' ? [`Hint: ${INTERACTIVE_PAGE_HINT}`] : []),
     ...(content ? ['Content:'] : []),
   ].join('\n')
+  const next =
+    record?.maxLengthLimited === true
+      ? 'Pass a larger maxLength (up to 50000) to read more.'
+      : 'read always starts at the top of the page; use snapshot with query or scope, or run, to reach the rest.'
   const truncationHint =
     truncated && originalLength !== undefined
-      ? `\n\n[Content truncated. Showing ${content.length} of ${originalLength} characters.]`
+      ? `\n\n[Content truncated. Showing ${content.length} of ${originalLength} characters. ${next}]`
       : ''
   return `${header ? `${header}\n` : ''}${content}${truncationHint}`
 }
@@ -117,6 +129,8 @@ function formatSnapshotOutput(output: unknown): string {
   const totalLines = numberField(record, 'totalLines') ?? 0
   const shownLines = content ? content.split('\n').length : 0
   const nextCursor = stringField(record, 'nextCursor')
+  const limitedLines = numberField(record, 'limitedLines')
+  const pageMaxLength = numberField(record, 'pageMaxLength')
   return [
     ...pageLines(record),
     record?.modal ? 'Snapshot of the open modal dialog; the rest of the page is inert until it closes:' : 'Snapshot:',
@@ -128,7 +142,11 @@ function formatSnapshotOutput(output: unknown): string {
       ? [
           `[Showing ${shownLines} of ${totalLines} lines. Pass cursor "${nextCursor}" with the same query and scope to continue.]`,
         ]
-      : []),
+      : limitedLines !== undefined
+        ? [
+            `[Output limit reached after ${shownLines} of the ${limitedLines} lines this snapshot returned. ${pageMaxLength !== undefined ? `Pass maxLength=${pageMaxLength} to page through them with cursors.` : 'Narrow it with query or scope to see the rest.'}]`,
+          ]
+        : []),
     ...(record?.truncated
       ? ['[The page has more elements than one snapshot outlines; narrow it with scope or query.]']
       : []),
@@ -229,7 +247,18 @@ function pageEvents(page: BuiltInBrowserPageEvents, currentDownloads: BuiltInBro
   }
 }
 
-async function snapshotPage(builtInBrowser: BuiltInBrowser, input: BrowserToolInput, signal?: AbortSignal) {
+/** Cursor that continues `cursor`'s view `offset` lines after the line it starts at. */
+function cursorAfter(cursor: string, offset: number): string {
+  const at = cursor.lastIndexOf('@')
+  return `${cursor.slice(0, at)}@${Number(cursor.slice(at + 1)) + offset}`
+}
+
+async function snapshotPage(
+  builtInBrowser: BuiltInBrowser,
+  input: BrowserToolInput,
+  budget: ToolOutputBudget,
+  signal?: AbortSignal
+) {
   const page = await builtInBrowser.request(
     {
       kind: 'snapshot',
@@ -242,26 +271,54 @@ async function snapshotPage(builtInBrowser: BuiltInBrowser, input: BrowserToolIn
     },
     { signal }
   )
-  const { totalLines, nextCursor, restarted, modal, truncated, error } = page.snapshot
+  const { totalLines, restarted, modal, truncated, error } = page.snapshot
+  let { nextCursor } = page.snapshot
+  let content = page.content
+  let limitedLines: number | undefined
+  let pageMaxLength: number | undefined
+  const lines = content.split('\n')
+  const kept = fitLines(lines, budget)
+  if (!error && kept.join('\n').length < content.length) {
+    content = kept.join('\n')
+    // A cursor names the line it continues from, so a shorter page continues sooner on the same view.
+    if (nextCursor) nextCursor = cursorAfter(nextCursor, kept.length - lines.length)
+    else if (kept.length < lines.length) {
+      if (input.cursor && !restarted) nextCursor = cursorAfter(input.cursor, kept.length)
+      else {
+        limitedLines = lines.length
+        // A smaller page size only gives cursors when it is below what this snapshot returned.
+        const pageSize = Math.max(SNAPSHOT_MIN_PAGE_CHARS, content.length)
+        if (pageSize < page.content.length) pageMaxLength = pageSize
+      }
+    }
+  }
   return {
     url: page.url,
     title: page.title,
     ...tabFields(page),
     ...(page.page ? { page: page.page } : {}),
     ...pageEvents(page),
-    ...(error ? { error } : { content: page.content, totalLines }),
+    ...(error ? { error } : { content, totalLines }),
     ...(nextCursor ? { nextCursor } : {}),
+    ...(limitedLines !== undefined ? { limitedLines } : {}),
+    ...(pageMaxLength !== undefined ? { pageMaxLength } : {}),
     ...(restarted ? { restarted } : {}),
     ...(modal ? { modal } : {}),
     ...(truncated ? { truncated } : {}),
   }
 }
 
-async function readPage(builtInBrowser: BuiltInBrowser, input: BrowserToolInput, signal?: AbortSignal) {
+async function readPage(
+  builtInBrowser: BuiltInBrowser,
+  input: BrowserToolInput,
+  budget: ToolOutputBudget,
+  signal?: AbortSignal
+) {
   const limit = Math.min(Math.max(input.maxLength ?? DEFAULT_READ_MAX_CHARS, 500), 50_000)
   const page = await builtInBrowser.request({ kind: 'read', url: input.url, ...tabTarget(input) }, { signal })
   const content = page.content.trim()
-  const shown = content.slice(0, limit)
+  const head = content.slice(0, limit)
+  const shown = head.slice(0, fitTextHead(head, budget))
   return {
     url: page.url,
     title: page.title,
@@ -271,6 +328,9 @@ async function readPage(builtInBrowser: BuiltInBrowser, input: BrowserToolInput,
     content: shown,
     originalLength: content.length,
     truncated: content.length > shown.length,
+    ...(content.length > head.length && shown.length === head.length && limit < 50_000
+      ? { maxLengthLimited: true }
+      : {}),
     ...(page.readMode === 'text' ? { readMode: page.readMode } : {}),
   }
 }
@@ -480,8 +540,13 @@ export function getBuiltInBrowserToolSet(
           Pick<ToolCallOptions, 'approved' | 'approvalDetails'>
         return uploadFiles(builtInBrowser, input, fileAccess, { abortSignal, toolCallId, approved, approvalDetails })
       }
-      if (input.command === 'snapshot') return snapshotPage(builtInBrowser, input, abortSignal)
-      if (input.command !== 'screenshot') return readPage(builtInBrowser, input, abortSignal)
+      const budget = getToolOutputBudget(toolOptions)
+      if (input.command === 'snapshot') {
+        return snapshotPage(builtInBrowser, input, budget, abortSignal)
+      }
+      if (input.command !== 'screenshot') {
+        return readPage(builtInBrowser, input, budget, abortSignal)
+      }
       if (!imageResults) return { error: 'Screenshots are not available for this model.' }
       imageResults.reserve(messages)
       const page = await builtInBrowser.request(

@@ -180,7 +180,8 @@ export async function assertStructureGuard(
     guard.action,
     {
       ...control,
-      compactionRunning: guard.compactionRunning ?? false,
+      compactionRunning:
+        typeof guard.compactionRunning === 'function' ? guard.compactionRunning() : (guard.compactionRunning ?? false),
     },
     {
       messageGenerating: target?.status === 'generating',

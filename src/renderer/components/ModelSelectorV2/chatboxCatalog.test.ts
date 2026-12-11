@@ -3,7 +3,7 @@ import type { ChatboxAIModelList } from '@/packages/remote'
 import {
   buildChatboxAIGroupViews,
   isChatboxAIModelLocked,
-  isChatboxAIProPlan,
+  isChatboxAIProCatalogPlan,
   isChatboxAIProTrialActive,
   modelMatchesSearch,
 } from './chatboxCatalog'
@@ -67,12 +67,12 @@ function createCatalog(plan: string): ChatboxAIModelList {
 
 describe('chatboxCatalog', () => {
   test('treats only pro and pro_plus as advanced plans', () => {
-    expect(isChatboxAIProPlan('free')).toBe(false)
-    expect(isChatboxAIProPlan('lite')).toBe(false)
-    expect(isChatboxAIProPlan('unknown')).toBe(false)
-    expect(isChatboxAIProPlan(undefined)).toBe(false)
-    expect(isChatboxAIProPlan('pro')).toBe(true)
-    expect(isChatboxAIProPlan('pro_plus')).toBe(true)
+    expect(isChatboxAIProCatalogPlan('free')).toBe(false)
+    expect(isChatboxAIProCatalogPlan('lite')).toBe(false)
+    expect(isChatboxAIProCatalogPlan('unknown')).toBe(false)
+    expect(isChatboxAIProCatalogPlan(undefined)).toBe(false)
+    expect(isChatboxAIProCatalogPlan('pro')).toBe(true)
+    expect(isChatboxAIProCatalogPlan('pro_plus')).toBe(true)
   })
 
   test('locks advanced models for low-tier plans', () => {

@@ -2,11 +2,7 @@ import { type ClassValue, clsx } from 'clsx'
 import dayjs from 'dayjs'
 import { getDefaultStore } from 'jotai'
 import { twMerge } from 'tailwind-merge'
-import platform from '@/platform'
 import { initLogAtom } from '@/stores/atoms/utilAtoms'
-
-// Re-export from shared layer for backward compatibility
-export { parseJsonOrEmpty } from '../../shared/utils/json_utils'
 
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
@@ -44,25 +40,27 @@ export function getLogger(logId: string) {
   // logger.transports.console.format = '{h}:{i}:{s}.{ms} › [{logId}] › {text}'
   // return logger
   return {
-    log(level: string, ...args: any[]) {
+    log(level: string, ...args: unknown[]) {
       const store = getDefaultStore()
       const now = dayjs().format('HH:mm:ss.SSS')
       const message = args.map((arg) => serializeArg(arg)).join(' ')
       store.set(initLogAtom, [...store.get(initLogAtom), `[${now}][${logId}] ${message}`])
-      platform.appLog(level, message).catch((e) => {
-        console.error('Failed to send log to main process', e)
-      })
+      import('@/platform')
+        .then(({ default: platform }) => platform.appLog(level, message))
+        .catch((e) => {
+          console.error('Failed to send log to main process', e)
+        })
     },
-    info(...args: any[]) {
+    info(...args: unknown[]) {
       this.log('info', ...args)
     },
-    warn(...args: any[]) {
+    warn(...args: unknown[]) {
       this.log('warn', ...args)
     },
-    error(...args: any[]) {
+    error(...args: unknown[]) {
       this.log('error', ...args)
     },
-    debug(...args: any[]) {
+    debug(...args: unknown[]) {
       console.debug('debug', ...args)
     },
   }

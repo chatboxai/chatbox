@@ -56,7 +56,7 @@ import { skillsController, subscribeSkillsChanged } from '@/packages/skills/cont
 import { getWebSearchConfigurationIssue } from '@/packages/web-search/configuration-issue'
 import { WEB_SEARCH_PROVIDERS, type WebSearchProviderValue } from '@/packages/web-search/constants'
 import platform from '@/platform'
-import { useAutoValidate } from '@/stores/premiumActions'
+import { useHasValidatedLicense } from '@/stores/premiumActions'
 import { setSessionAgentMode, useSessionAgentMode } from '@/stores/session/agent-mode'
 import { useMcpSettings, useSettingsStore } from '@/stores/settingsStore'
 import * as toastActions from '@/stores/toastActions'
@@ -254,7 +254,7 @@ const AgentModePanel = forwardRef<AgentModePanelHandle, AgentModePanelProps>(fun
 
   // MCP state
   const mcp = useMcpSettings()
-  const isPremium = useAutoValidate()
+  const isPremium = useHasValidatedLicense()
   const onMCPEnabledChange = useToggleMCPServer()
   const enabledMCPCount = mcp.servers.filter((s) => s.enabled).length + mcp.enabledBuiltinServers.length
 

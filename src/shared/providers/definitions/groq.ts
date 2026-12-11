@@ -26,6 +26,7 @@ export const groqProvider = defineProvider({
         maxOutput: 65_536,
         capabilities: ['reasoning', 'tool_use'],
       },
+      { modelId: 'whisper-large-v3-turbo', type: 'transcription' },
     ],
   },
   createModel: (config) => {

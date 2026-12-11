@@ -12,7 +12,13 @@ import { ScalableIcon } from '@/components/common/ScalableIcon'
 import SliderWithInput from '@/components/common/SliderWithInput'
 import { handleImageInputAndSave, ImageInStorage } from '@/components/Image'
 import { InterfaceColorPresets } from '@/components/settings/InterfaceColorPresets'
-import { SettingRow, SettingsPage, SettingsSection, useSettingsDensity } from '@/components/settings/SettingsLayout'
+import {
+  SettingRow,
+  SettingSwitchRow,
+  SettingsPage,
+  SettingsSection,
+  useSettingsDensity,
+} from '@/components/settings/SettingsLayout'
 import { languageNameMap, languages } from '@/i18n/locales'
 import { canChangeAppIcon } from '@/platform/app-icon'
 import { StorageKeyGenerator } from '@/storage/StoreStorage'
@@ -154,6 +160,12 @@ export function RouteComponent() {
                 ]}
               />
             }
+          />
+          <SettingSwitchRow
+            settingId="image-generation-game"
+            label={t('Play a mini game while images generate')}
+            checked={settings.enableImageGenerationGame}
+            onChange={(checked) => setSettings({ enableImageGenerationGame: checked })}
           />
           {canChangeAppIcon() && (
             <SettingRow

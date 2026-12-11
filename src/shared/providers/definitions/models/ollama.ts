@@ -1,44 +1,9 @@
+import { createJsonTransport, fetchOllamaModels, fetchOllamaRuntimeContextWindow } from '../../../models/ollama-models'
 import OpenAICompatible, { type OpenAICompatibleSettings } from '../../../models/openai-compatible'
 import { createFetchWithProxy } from '../../../models/utils/fetch-proxy'
 import { createOllamaReasoningFetch } from '../../../models/utils/ollama-reasoning-fetch'
 import type { ModelDependencies } from '../../../types/adapters'
 import { normalizeOpenAIApiHostAndPath } from '../../../utils/llm_utils'
-
-const helpers = {
-  isModelSupportVision: (model: string) => {
-    return [
-      'gemma3',
-      'llava',
-      'llama3.2-vision',
-      'llava-llama3',
-      'moondream',
-      'bakllava',
-      'llava-phi3',
-      'granite3.2-vision',
-      'qwen3',
-    ].some((m) => model.startsWith(m))
-  },
-  isModelSupportToolUse: (model: string) => {
-    return [
-      'qwq',
-      'llama3.3',
-      'llama3.2',
-      'llama3.1',
-      'mistral',
-      'qwen2.5',
-      'qwen2.5-coder',
-      'qwen2',
-      'mistral-nemo',
-      'mixtral',
-      'smollm2',
-      'mistral-small',
-      'command-r',
-      'hermes3',
-      'mistral-large',
-      'qwen3',
-    ].some((m) => model.startsWith(m))
-  },
-}
 
 interface OllamaOptions extends OpenAICompatibleSettings {
   ollamaHost: string
@@ -72,10 +37,29 @@ export default class Ollama extends OpenAICompatible {
       ),
     }
   }
-  public isSupportToolUse(): boolean {
-    return helpers.isModelSupportToolUse(this.options.model.modelId) || super.isSupportToolUse()
+
+  private get serviceBaseUrl() {
+    return this.options.apiHost.replace(/\/v1\/?$/, '')
   }
-  public isSupportVision(): boolean {
-    return helpers.isModelSupportVision(this.options.model.modelId) || super.isSupportVision()
+
+  public async listModels() {
+    const models = await fetchOllamaModels(
+      this.serviceBaseUrl,
+      createJsonTransport(this.dependencies.request, this.options.useProxy),
+      AbortSignal.timeout(10_000)
+    )
+    return models.map(
+      ({ sizeBytes: _sizeBytes, loaded: _loaded, runtimeContextWindow: _runtimeContextWindow, ...model }) => model
+    )
+  }
+
+  /** OpenAI-compatible requests cannot set `num_ctx`, so a model loaded with a smaller context truncates input. */
+  public getRuntimeContextWindow(signal: AbortSignal) {
+    return fetchOllamaRuntimeContextWindow(
+      this.serviceBaseUrl,
+      createJsonTransport(this.dependencies.request, this.options.useProxy),
+      this.options.model.modelId,
+      signal
+    )
   }
 }

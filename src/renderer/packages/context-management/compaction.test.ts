@@ -1,5 +1,6 @@
 vi.mock('../token-estimation/policy', () => ({
   resolveTokenEstimationPolicy: (...args: unknown[]) => resolveTokenEstimationPolicyMock(...args),
+  readRuntimeContextWindow: async () => undefined,
 }))
 vi.mock('@/stores/session/agent-mode', () => ({ getSessionAgentModeEntry: () => ({ value: 'off' }) }))
 
@@ -7,6 +8,7 @@ import { SessionEventBus, SessionService, SessionWriteCoordinator } from '@chatb
 import { hasPendingSessionGeneration, withSessionGenerationLock } from '@chatbox/core/generation'
 import { InMemorySessionRepository } from '@chatbox/core/testing'
 import { buildContext } from '@shared/context'
+import { IncompleteGenerationError } from '@shared/models/errors'
 import { estimateTokensForTokenizerType } from '@shared/token-estimation/tokenizer'
 import type { Message, Session } from '@shared/types'
 import { getDefaultStore } from 'jotai'
@@ -25,6 +27,7 @@ const {
   getSessionLockStateMock,
   enqueueCompactionRequestMock,
   hasQueuedWorkMock,
+  getEffectiveContextWindowMock,
 } = vi.hoisted(() => ({
   resolveTokenEstimationPolicyMock: vi.fn(),
   generateSummaryWithStreamMock: vi.fn(),
@@ -37,11 +40,13 @@ const {
   getSessionLockStateMock: vi.fn(),
   enqueueCompactionRequestMock: vi.fn(),
   hasQueuedWorkMock: vi.fn(),
+  getEffectiveContextWindowMock: vi.fn(),
 }))
 
 vi.mock('@/app/renderer-application', () => {
   return {
     rendererApplication: {
+      settings: { getSettings: () => ({ defaultChatModel: { model: 'test-model' } }) },
       sessions: {
         getSessionHeader: getSessionHeaderMock,
         getSessionContextSource: getSessionContextSourceMock,
@@ -53,13 +58,14 @@ vi.mock('@/app/renderer-application', () => {
 vi.mock('@/stores/session/session-settings', () => ({
   getSessionSettings: getSessionSettingsMock,
 }))
-vi.mock('@/settings-runtime', () => ({
-  settingsService: { getSettings: () => ({ defaultChatModel: { model: 'test-model' } }) },
-}))
 vi.mock('../token-estimation/row-history-service', () => ({
   rendererTokenEstimation: { estimate: estimateMock },
 }))
 vi.mock('./summary-generator', () => ({ generateSummaryWithStream: generateSummaryWithStreamMock }))
+vi.mock('./context-pressure', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./context-pressure')>()),
+  getEffectiveContextWindow: getEffectiveContextWindowMock,
+}))
 vi.mock('@/stores/session/action-guard', () => ({ getSessionLockStateNow: getSessionLockStateMock }))
 vi.mock('@/stores/session/message-queue', () => ({
   readConversationAnchorId: readConversationAnchorIdMock,
@@ -73,6 +79,8 @@ import {
   requestTargetedCompaction,
   runCompactionWithUIState,
 } from './compaction'
+import { resolveCompactionBudget } from './compaction-detector'
+
 let repository: InMemorySessionRepository
 let sessions: SessionService
 
@@ -110,7 +118,7 @@ beforeEach(async () => {
   )
   estimateMock.mockResolvedValue({ totalTokens: 0 })
   generateSummaryWithStreamMock.mockResolvedValue({ success: true, summary: 'Summary' })
-  getSessionSettingsMock.mockResolvedValue({})
+  getSessionSettingsMock.mockResolvedValue({ provider: 'chatbox-ai', modelId: 'test-model' })
   getSessionLockStateMock.mockResolvedValue({
     generatingReplyCount: 0,
     anyReplyGenerating: false,
@@ -118,6 +126,7 @@ beforeEach(async () => {
     awaitingPauseDecision: false,
   })
   hasQueuedWorkMock.mockReturnValue(false)
+  getEffectiveContextWindowMock.mockReturnValue(undefined)
   enqueueCompactionRequestMock.mockReturnValue('queued')
 })
 
@@ -129,7 +138,11 @@ afterEach(async () => {
 describe('runCompactionWithUIState', () => {
   it('decides with one estimate, plans from a separate row context, then measures the compacted size', async () => {
     const estimate = estimateMock.mockResolvedValueOnce({ totalTokens: 1_000_000 })
-    getSessionSettingsMock.mockResolvedValue({ maxContextMessageCount: 20 })
+    getSessionSettingsMock.mockResolvedValue({
+      provider: 'chatbox-ai',
+      modelId: 'test-model',
+      maxContextMessageCount: 20,
+    })
     generateSummaryWithStreamMock.mockResolvedValueOnce({ success: true, summary: 'Summary' })
     const states: string[] = []
     const unsubscribe = getDefaultStore().sub(compactionUIStateMapAtom, () =>
@@ -147,6 +160,7 @@ describe('runCompactionWithUIState', () => {
         expectedRevision: 1,
         maxContextMessageCount: 20,
         reserveCurrentInput: true,
+        includePathMessageIds: true,
       })
       expect(commitSessionCompactionMock).toHaveBeenCalledOnce()
       expect(states).toEqual(['running', 'completed'])
@@ -157,11 +171,16 @@ describe('runCompactionWithUIState', () => {
 
   it('adds the recorded tools and extra instructions to the history estimate', async () => {
     // Unknown model: 128K fallback window, 96K usable, compaction above 72K.
+    // The header leaves the model unset; the estimate counts against the merged request model.
+    getSessionSettingsMock.mockResolvedValue({ provider: 'openai', modelId: 'request-model' })
     estimateMock.mockResolvedValueOnce({ totalTokens: 70_000 })
     await expect(runCompactionWithUIState('session-1', { kind: 'automatic' })).resolves.toEqual({
       status: 'skipped',
       reason: 'not_needed',
     })
+    expect(estimateMock).toHaveBeenCalledWith(
+      expect.objectContaining({ model: { provider: 'openai', modelId: 'request-model' } })
+    )
 
     recordRequestOverhead('session-1', { toolTokens: 2_000, extraSystemTokens: 3_000 })
     estimateMock.mockResolvedValueOnce({ totalTokens: 70_000 })
@@ -200,6 +219,19 @@ describe('runCompactionWithUIState', () => {
     expect(generateSummaryWithStreamMock).toHaveBeenCalledWith(expect.objectContaining({ prompt: 'Keep exact paths.' }))
   })
 
+  it('caps the summary at the summary allowance of the model the session requests use', async () => {
+    getEffectiveContextWindowMock.mockReturnValue(16_384)
+    // The header leaves the model unset; the merged session settings name the request model.
+    getSessionSettingsMock.mockResolvedValue({ provider: 'openai', modelId: 'request-model', maxTokens: 1_024 })
+    await runCompactionWithUIState('session-1', { kind: 'manual' })
+    expect(getEffectiveContextWindowMock).toHaveBeenCalledWith(expect.anything(), 'openai', 'request-model')
+    const budget = resolveCompactionBudget('openai', 'request-model', {}, 16_384, 1_024)
+    expect(budget?.summaryAllowanceTokens).toBeLessThan(4096)
+    expect(generateSummaryWithStreamMock).toHaveBeenCalledWith(
+      expect.objectContaining({ summaryAllowanceTokens: budget?.summaryAllowanceTokens })
+    )
+  })
+
   it('keeps the custom prompt of a failed compaction for its retry', async () => {
     generateSummaryWithStreamMock.mockResolvedValue({ success: false, error: new Error('Network error') })
     await runCompactionWithUIState('session-1', { kind: 'manual' }, { prompt: 'Keep exact paths.' })
@@ -208,6 +240,24 @@ describe('runCompactionWithUIState', () => {
       error: 'Network error',
       retryPrompt: 'Keep exact paths.',
     })
+  })
+
+  it.each([
+    [
+      'content-filter',
+      'Summary generation was interrupted by the provider’s content safety filter. Try again or switch to another model.',
+    ],
+    ['error', 'Summary generation was interrupted by an error. Please try again.'],
+  ] as const)('keeps the conversation and explains a summary that stopped with %s', async (finishReason, message) => {
+    generateSummaryWithStreamMock.mockResolvedValueOnce({
+      success: false,
+      error: new IncompleteGenerationError(finishReason),
+    })
+
+    await runCompactionWithUIState('session-1', { kind: 'manual' })
+
+    expect(getCompactionUIState('session-1')).toMatchObject({ status: 'failed', error: message })
+    expect(commitSessionCompactionMock).not.toHaveBeenCalled()
   })
 
   it('keeps long-history compaction within the normal send window', async () => {

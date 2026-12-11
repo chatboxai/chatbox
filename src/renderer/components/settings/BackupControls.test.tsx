@@ -152,7 +152,7 @@ it.each(['v3', 'v2'] as const)('passes the selected conversations and categories
   await show()
   fireEvent.click(screen.getByRole('button', { name: 'Export Data' }))
   const dialog = within(screen.getByRole('dialog', { name: 'Export Data' }))
-  expect(dialog.queryByRole('radio')).toBeNull()
+  expect(dialog.queryByRole('radio', { name: 'Current format (V3)' })).toBeNull()
   if (format === 'v2') {
     fireEvent.click(dialog.getByRole('button', { name: 'Export for older versions' }))
     expect((dialog.getByRole('radio', { name: 'Current format (V3)' }) as HTMLInputElement).checked).toBe(true)
@@ -207,7 +207,7 @@ it('exports only selected conversations in V1 and preserves other format choices
   fireEvent.click(legacyOptions)
   expect(legacyOptions.getAttribute('aria-expanded')).toBe('false')
   expect(legacyOptions.textContent).toContain('V1')
-  expect(dialog.queryByRole('radio')).toBeNull()
+  expect(dialog.queryByRole('radio', { name: 'Current format (V3)' })).toBeNull()
   fireEvent.click(dialog.getByRole('button', { name: 'Export Data' }))
   const chosen = { sessions: true, sessionIds: ['b'], settings: false, copilots: false, credentials: false }
   expect(backup.getGeneratingSessionIds).toHaveBeenCalledWith(chosen)
@@ -254,14 +254,14 @@ it.each([
   expect(backup.import).not.toHaveBeenCalled()
   expect(
     dialog.getByText(
-      'Settings import also replaces saved credentials, including clearing credentials that are absent from the backup.'
+      'Credentials in the backup take precedence. Credentials missing from the backup are kept on this device. Model provider and MCP server credentials are kept only if the address is unchanged.'
     )
   ).toBeTruthy()
   fireEvent.click(dialog.getByRole('button', { name: 'Import Backup' }))
   await waitFor(() => expect(backup.import).toHaveBeenCalledWith(file))
 })
 
-it.each([1, 2])('does not warn about replacing credentials for a V%s memory-only backup', async (formatVersion) => {
+it.each([1, 2])('omits the credential notice for a V%s memory-only backup', async (formatVersion) => {
   backup.preview.mockResolvedValue({
     formatVersion,
     selection: { sessions: false, settings: true, copilots: false, credentials: false },
@@ -271,7 +271,7 @@ it.each([1, 2])('does not warn about replacing credentials for a V%s memory-only
   if (!input) throw new Error('Missing backup picker')
   fireEvent.change(input, { target: { files: [new File(['backup'], 'backup.json')] } })
   const dialog = within(await screen.findByRole('dialog', { name: 'Import Backup' }))
-  expect(dialog.queryByText(/Settings import also replaces saved credentials/)).toBeNull()
+  expect(dialog.queryByText(/Credentials in the backup take precedence/)).toBeNull()
 })
 
 it.each([1, 2])('reports %i skipped attachments that are missing locally after export', async (count) => {
@@ -464,4 +464,33 @@ it('shows cancellation feedback when import stops before its manifest is read', 
   )
   await screen.findByText('Import incomplete. Completed changes have been kept.')
   expect(screen.getByText('Import cancelled.')).toBeTruthy()
+})
+
+it('defaults export error handling to stop immediately and lets the user opt into skipping failed conversations', async () => {
+  backup.export.mockResolvedValueOnce({
+    cleanupPending: false,
+    complete: { counts: { warning: 0 } },
+    skippedSessions: [{ id: 'b', name: 'Beta', message: 'database disk image is malformed' }],
+  })
+  await show()
+  fireEvent.click(screen.getByRole('button', { name: 'Export Data' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Export Data' }))
+  const abortRadio = dialog.getByRole('radio', { name: 'Stop export immediately' }) as HTMLInputElement
+  const skipRadio = dialog.getByRole('radio', { name: 'Skip failed conversations and continue' }) as HTMLInputElement
+  expect(abortRadio.checked).toBe(true)
+  expect(skipRadio.checked).toBe(false)
+
+  fireEvent.click(dialog.getByRole('checkbox', { name: 'Conversations' }))
+  expect(dialog.queryByRole('radio', { name: 'Stop export immediately' })).toBeNull()
+  fireEvent.click(dialog.getByRole('checkbox', { name: 'Conversations' }))
+
+  fireEvent.click(dialog.getByRole('radio', { name: 'Skip failed conversations and continue' }))
+  await dialog.findByRole('checkbox', { name: 'Alpha' })
+  fireEvent.click(dialog.getByRole('button', { name: 'Export Data' }))
+
+  await waitFor(() =>
+    expect(backup.export).toHaveBeenCalledWith(expect.objectContaining({ onConversationError: 'skip' }), 'v3')
+  )
+  await screen.findByText('Skipped 1 conversations that failed to export. The rest of the backup is complete.')
+  expect(screen.getByText('Skipped conversations: Beta')).toBeTruthy()
 })

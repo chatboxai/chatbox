@@ -1,8 +1,20 @@
 import NiceModal, { useModal } from '@ebay/nice-modal-react'
-import { Avatar, Button, FileButton, Flex, Stack, Switch, Text, Textarea, TextInput } from '@mantine/core'
+import {
+  Box,
+  Button,
+  Collapse,
+  FileButton,
+  Flex,
+  Stack,
+  Switch,
+  Text,
+  Textarea,
+  TextInput,
+  UnstyledButton,
+} from '@mantine/core'
 import { COPILOT_PROMPT_MAX_CHARS, type CopilotDetail } from '@shared/types'
-import { IconMessageCircle2Filled, IconPhoto, IconUpload } from '@tabler/icons-react'
-import { useEffect, useState } from 'react'
+import { IconCamera, IconChevronDown, IconChevronRight, IconUpload } from '@tabler/icons-react'
+import { useEffect, useId, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { v4 as uuidv4 } from 'uuid'
 import { currentBlobStorage } from '@/adapters/CurrentBlobStorage'
@@ -13,6 +25,7 @@ import { useCopilotMemory } from '@/hooks/useCopilots'
 import { useIsSmallScreen } from '@/hooks/useScreenChange'
 import { trackingEvent } from '@/packages/event'
 import { StorageKeyGenerator } from '@/storage/StoreStorage'
+import CopilotAvatar from './CopilotAvatar'
 import { CopilotMemoriesList } from './CopilotMemoriesList'
 
 const MAX_IMAGE_SIZE = 5 * 1024 * 1024 // 5MB
@@ -27,12 +40,14 @@ export interface CopilotSettingsModalProps {
 const CopilotSettingsModal = NiceModal.create(
   ({ copilot, onSave, onDelete: _onDelete, mode = 'create' }: CopilotSettingsModalProps) => {
     const modal = useModal()
+    const promptId = useId()
     const { t } = useTranslation()
     const isSmallScreen = useIsSmallScreen()
     const [formData, setFormData] = useState<CopilotDetail | null>(null)
     const [errors, setErrors] = useState<Record<string, string>>({})
     const { readEnabled: readCopilotMemoryEnabled, setEnabled: setCopilotMemory } = useCopilotMemory()
     const [memoryEnabled, setMemoryEnabled] = useState<boolean>()
+    const [moreOpened, setMoreOpened] = useState(false)
 
     useEffect(() => {
       if (!modal.visible) return
@@ -41,9 +56,12 @@ const CopilotSettingsModal = NiceModal.create(
       if (copilot) {
         setFormData({ ...copilot })
         setMemoryEnabled(undefined)
+        setMoreOpened(Boolean(copilot.backgroundImage))
         readCopilotMemoryEnabled(copilot.id)
           .then((enabled) => {
-            if (active) setMemoryEnabled(enabled)
+            if (!active) return
+            setMemoryEnabled(enabled)
+            if (enabled) setMoreOpened(true)
           })
           .catch((error) => console.error('CopilotSettingsModal: failed to load memory ownership', error))
       } else {
@@ -54,6 +72,7 @@ const CopilotSettingsModal = NiceModal.create(
           description: '',
         })
         setMemoryEnabled(false)
+        setMoreOpened(false)
       }
       setErrors({})
 
@@ -151,216 +170,180 @@ const CopilotSettingsModal = NiceModal.create(
 
     if (!formData) return null
 
+    const promptLength = (formData.prompt || '').length
+
     return (
       <AdaptiveModal
         opened={modal.visible}
         onClose={handleClose}
-        title={t('Copilot Settings')}
+        title={mode === 'edit' ? t('Edit Copilot') : t('New Copilot')}
         centered
-        size="lg"
+        size={560}
+        radius={14}
         trapFocus={false}
       >
-        <Stack
-          gap="md"
-          className="max-h-[70vh] overflow-y-auto border border-solid border-chatbox-border-primary rounded-lg p-sm"
-        >
-          {/* Title */}
-          <TextInput
-            label={
-              <Text size="sm" fw={500}>
-                {t('Title')}
-                <Text component="span" c="red">
-                  *
-                </Text>
-              </Text>
-            }
-            placeholder={t('Title') || ''}
-            value={formData.name || ''}
-            onChange={(e) => updateField('name', e.currentTarget.value)}
-            error={errors.name}
-            autoFocus={!isSmallScreen}
-          />
-
-          {/* Icon and Background Image */}
-          <Flex gap="xl">
-            {/* Icon Upload */}
-            <Stack gap="xs" className="flex-1">
-              <Text size="sm" fw={500}>
-                {t('Icon')}
-              </Text>
-              <Flex align="center" gap="sm">
-                {formData.avatar?.type === 'storage-key' || formData.avatar?.type === 'url' || formData.picUrl ? (
-                  <Avatar
-                    src={formData.avatar?.type === 'url' ? formData.avatar.url : formData.picUrl || ''}
-                    alt={formData.name}
-                    size={48}
-                    radius="lg"
-                    className="flex-shrink-0 border border-solid border-chatbox-border-primary"
-                  >
-                    {formData.avatar?.type === 'storage-key' ? (
-                      <ImageInStorage
-                        storageKey={formData.avatar.storageKey}
-                        className="object-cover object-center w-full h-full"
-                      />
-                    ) : (
-                      formData.name?.charAt(0)?.toUpperCase()
-                    )}
-                  </Avatar>
-                ) : (
-                  <Stack
-                    w={48}
-                    h={48}
-                    align="center"
-                    justify="center"
-                    className="rounded-lg bg-chatbox-background-brand-secondary"
-                  >
-                    <ScalableIcon icon={IconMessageCircle2Filled} size={28} className="text-chatbox-tint-brand" />
-                  </Stack>
+        <Stack gap={18}>
+          <Stack gap={6}>
+            <Flex gap={14} align="flex-start">
+              <FileButton onChange={handleIconUpload} accept="image/png,image/jpeg">
+                {(props) => (
+                  <UnstyledButton {...props} aria-label={t('Upload icon')} className="flex-none">
+                    <CopilotAvatar copilot={formData} size={64} radius={14}>
+                      <span className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full bg-chatbox-background-primary text-chatbox-tint-secondary shadow-md">
+                        <ScalableIcon icon={IconCamera} size={13} />
+                      </span>
+                    </CopilotAvatar>
+                  </UnstyledButton>
                 )}
-                <FileButton onChange={handleIconUpload} accept="image/png,image/jpeg">
-                  {(props) => (
-                    <Button
-                      {...props}
-                      variant="outline"
-                      size="xs"
-                      leftSection={<ScalableIcon icon={IconUpload} size={14} />}
-                    >
-                      {t('Upload')}
-                    </Button>
-                  )}
-                </FileButton>
-              </Flex>
-              {errors.avatar && (
-                <Text size="xs" c="red">
-                  {errors.avatar}
-                </Text>
-              )}
-            </Stack>
-
-            {/* Background Image Upload */}
-            <Stack gap="xs" className="flex-1">
-              <Text size="sm" fw={500}>
-                {t('Set Background Image')}
-              </Text>
-              <Flex align="center" gap="sm">
-                {formData.backgroundImage ? (
-                  <Avatar
-                    src={formData.backgroundImage?.type === 'url' ? formData.backgroundImage.url : ''}
-                    size={48}
-                    radius="lg"
-                    className="flex-shrink-0 border border-solid border-chatbox-border-primary"
-                  >
-                    {formData.backgroundImage?.type === 'storage-key' && (
-                      <ImageInStorage
-                        storageKey={formData.backgroundImage.storageKey}
-                        className="object-cover object-center w-full h-full"
-                      />
-                    )}
-                  </Avatar>
-                ) : (
-                  <Stack
-                    w={48}
-                    h={48}
-                    align="center"
-                    justify="center"
-                    className="rounded-lg bg-chatbox-background-secondary border border-dashed border-chatbox-border-primary"
-                  >
-                    <ScalableIcon icon={IconPhoto} size={20} className="text-chatbox-tint-tertiary" />
-                  </Stack>
-                )}
-                <FileButton onChange={handleBackgroundUpload} accept="image/png,image/jpeg">
-                  {(props) => (
-                    <Button
-                      {...props}
-                      variant="outline"
-                      size="xs"
-                      leftSection={<ScalableIcon icon={IconUpload} size={14} />}
-                    >
-                      {t('Upload')}
-                    </Button>
-                  )}
-                </FileButton>
-              </Flex>
-              {errors.backgroundImage && (
-                <Text size="xs" c="red">
-                  {errors.backgroundImage}
-                </Text>
-              )}
-            </Stack>
-          </Flex>
-
-          {/* Description */}
-          <Textarea
-            label={
-              <Text size="sm" fw={500}>
-                {t('Description')}
-              </Text>
-            }
-            placeholder={t('Description') || ''}
-            value={formData.description || ''}
-            onChange={(e) => updateField('description', e.currentTarget.value)}
-            error={errors.description}
-            minRows={3}
-            maxRows={5}
-            autosize
-          />
-
-          {/* Prompt Content */}
-          <Textarea
-            label={
-              <Text size="sm" fw={500}>
-                {t('Prompt Content')}
-                <Text component="span" c="red">
-                  *
-                </Text>
-              </Text>
-            }
-            placeholder={t('Copilot Prompt Demo') || ''}
-            value={formData.prompt || ''}
-            onChange={(e) => updateField('prompt', e.currentTarget.value)}
-            error={errors.prompt}
-            description={t('{{count}} / {{max}} characters', {
-              count: (formData.prompt || '').length,
-              max: COPILOT_PROMPT_MAX_CHARS,
-            })}
-            maxLength={COPILOT_PROMPT_MAX_CHARS}
-            minRows={5}
-            maxRows={10}
-            autosize
-          />
-
-          {/* Memory */}
-          <Stack gap="xs">
-            <Flex justify="space-between" align="center" gap="md" wrap="nowrap">
-              <Stack gap={2} className="min-w-0">
-                <Text size="sm" fw={500}>
-                  {t('Copilot Memory')}
-                </Text>
-                <Text size="xs" c="dimmed">
-                  {t('All chats with this Copilot use its shared memory when on, or follow Global Memory when off.')}
-                </Text>
+              </FileButton>
+              <Stack gap={8} className="min-w-0 flex-1">
+                <TextInput
+                  aria-label={t('Name') || ''}
+                  placeholder={t('Name') || ''}
+                  radius="md"
+                  styles={{ input: { fontWeight: 500 } }}
+                  value={formData.name || ''}
+                  onChange={(e) => updateField('name', e.currentTarget.value)}
+                  error={errors.name}
+                  autoFocus={!isSmallScreen}
+                />
+                {/* A one-row autosizing textarea looks like an input but keeps line breaks in existing descriptions. */}
+                <Textarea
+                  aria-label={t('Description') || ''}
+                  placeholder={t('One-line description (optional)') || ''}
+                  radius="md"
+                  autosize
+                  minRows={1}
+                  maxRows={4}
+                  value={formData.description || ''}
+                  onChange={(e) => updateField('description', e.currentTarget.value)}
+                />
               </Stack>
-              <Switch
-                checked={memoryEnabled ?? false}
-                disabled={memoryEnabled === undefined}
-                onChange={(e) => setMemoryEnabled(e.currentTarget.checked)}
-              />
             </Flex>
-            {mode === 'edit' && <CopilotMemoriesList copilotId={formData.id} />}
+            {errors.avatar && (
+              <Text size="xs" c="chatbox-error">
+                {errors.avatar}
+              </Text>
+            )}
+          </Stack>
+
+          <Stack gap={6}>
+            <Text fz={13} fw={600} component="label" htmlFor={promptId}>
+              {t('Prompt')}
+            </Text>
+            <Box className="relative">
+              <Textarea
+                id={promptId}
+                placeholder={t('Copilot Prompt Demo') || ''}
+                radius="md"
+                value={formData.prompt || ''}
+                onChange={(e) => updateField('prompt', e.currentTarget.value)}
+                error={errors.prompt}
+                maxLength={COPILOT_PROMPT_MAX_CHARS}
+                minRows={8}
+                maxRows={14}
+                autosize
+                styles={{ input: { paddingBottom: 24, lineHeight: 1.6 } }}
+              />
+              {!errors.prompt && (
+                <Text
+                  fz={11}
+                  c="chatbox-tertiary"
+                  className="pointer-events-none absolute bottom-2 right-2.5 tabular-nums"
+                >
+                  {t('{{count}} characters', { count: promptLength })}
+                </Text>
+              )}
+            </Box>
+            <Text fz={12} c="chatbox-tertiary">
+              {t('The copilot starts every chat with this text as its system prompt.')}
+            </Text>
+          </Stack>
+
+          <Stack gap={12} pt={12} className="border-0 border-t border-solid border-chatbox-border-primary">
+            <UnstyledButton
+              onClick={() => setMoreOpened((value) => !value)}
+              aria-expanded={moreOpened}
+              className="flex items-center gap-1 self-start text-chatbox-tint-secondary"
+            >
+              <ScalableIcon icon={moreOpened ? IconChevronDown : IconChevronRight} size={14} />
+              <Text span fz={13} fw={500} c="inherit">
+                {t('More settings')}
+              </Text>
+            </UnstyledButton>
+            <Collapse in={moreOpened}>
+              <Stack gap={12}>
+                <Flex justify="space-between" align="center" gap="md" wrap="nowrap">
+                  <Stack gap={2} className="min-w-0">
+                    <Text fz={14}>{t('Copilot Memory')}</Text>
+                    <Text fz={12} c="chatbox-tertiary">
+                      {t(
+                        'All chats with this Copilot use its shared memory when on, or follow Global Memory when off.'
+                      )}
+                    </Text>
+                  </Stack>
+                  <Switch
+                    checked={memoryEnabled ?? false}
+                    disabled={memoryEnabled === undefined}
+                    onChange={(e) => setMemoryEnabled(e.currentTarget.checked)}
+                  />
+                </Flex>
+                {mode === 'edit' && <CopilotMemoriesList copilotId={formData.id} />}
+
+                <Flex justify="space-between" align="center" gap="md" wrap="nowrap">
+                  <Stack gap={2} className="min-w-0">
+                    <Text fz={14}>{t('Chat background')}</Text>
+                    <Text fz={12} c="chatbox-tertiary">
+                      {t('Shown behind messages while this copilot is in use')}
+                    </Text>
+                    {errors.backgroundImage && (
+                      <Text size="xs" c="chatbox-error">
+                        {errors.backgroundImage}
+                      </Text>
+                    )}
+                  </Stack>
+                  <Flex align="center" gap={8} className="flex-none">
+                    {formData.backgroundImage && (
+                      <div className="h-7 w-7 overflow-hidden rounded-md border border-solid border-chatbox-border-primary">
+                        {formData.backgroundImage.type === 'storage-key' ? (
+                          <ImageInStorage
+                            storageKey={formData.backgroundImage.storageKey}
+                            className="h-full w-full object-cover object-center"
+                          />
+                        ) : (
+                          <img src={formData.backgroundImage.url} alt="" className="h-full w-full object-cover" />
+                        )}
+                      </div>
+                    )}
+                    <FileButton onChange={handleBackgroundUpload} accept="image/png,image/jpeg">
+                      {(props) => (
+                        <Button
+                          {...props}
+                          variant="default"
+                          size="compact-sm"
+                          radius="md"
+                          fz={12}
+                          leftSection={<ScalableIcon icon={IconUpload} size={13} />}
+                        >
+                          {t('Upload')}
+                        </Button>
+                      )}
+                    </FileButton>
+                  </Flex>
+                </Flex>
+              </Stack>
+            </Collapse>
           </Stack>
         </Stack>
 
-        {/* Footer Actions */}
-        <Flex justify="flex-end" align="center" mt="lg">
-          <Flex gap="sm">
-            <Button variant="outline" onClick={handleClose}>
-              {t('cancel')}
-            </Button>
+        <div className="sticky bottom-0 z-[1] bg-chatbox-background-primary pb-xxs">
+          <AdaptiveModal.Actions>
+            <AdaptiveModal.CloseButton variant="default" color="chatbox-gray" onClick={handleClose} />
             <Button disabled={memoryEnabled === undefined} onClick={handleSave}>
-              {t('save')}
+              {mode === 'edit' ? t('Save') : t('Create')}
             </Button>
-          </Flex>
-        </Flex>
+          </AdaptiveModal.Actions>
+        </div>
       </AdaptiveModal>
     )
   }

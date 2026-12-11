@@ -2,14 +2,8 @@ import './setup'
 import { InMemorySessionRepository } from '@chatbox/core/testing'
 import { v4 as uuidv4 } from 'uuid'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  buildContextForAI,
-  checkOverflow,
-  DEFAULT_COMPACTION_THRESHOLD,
-  isAutoCompactionEnabled,
-  OUTPUT_RESERVE_TOKENS,
-} from '../../../src/renderer/packages/context-management'
-import { buildContext } from '../../../src/shared/context'
+import { isAutoCompactionEnabled } from '../../../src/renderer/packages/context-management'
+import { buildContext, selectContextMessages } from '../../../src/shared/context'
 import type {
   CompactionPoint,
   Message,
@@ -18,26 +12,7 @@ import type {
   Session,
   SessionThread,
 } from '../../../src/shared/types/session'
-
-/** Usable window when the reply limit is unknown: the reservation is capped at a quarter of the window. */
-function usableWindow(contextWindow: number): number {
-  return contextWindow - Math.min(OUTPUT_RESERVE_TOKENS, Math.floor(contextWindow * 0.25))
-}
 import type { SessionSettings, Settings } from '../../../src/shared/types/settings'
-
-vi.mock('../../../src/renderer/packages/model-registry', () => ({
-  getModelContextWindowSync: vi.fn((modelId: string) => {
-    const contextWindows: Record<string, number> = {
-      'gpt-4o': 128_000,
-      'gpt-4o-mini': 128_000,
-      'claude-3-5-sonnet-20241022': 200_000,
-      'gemini-1.5-pro': 1_000_000,
-      'deepseek-chat': 64_000,
-      'small-context-model': 48_000,
-    }
-    return contextWindows[modelId] ?? null
-  }),
-}))
 
 function createTestMessage(
   role: MessageRole,
@@ -125,7 +100,7 @@ async function seedContextRows(fixture: Session) {
 async function selectRowContext(repository: InMemorySessionRepository, sessionId: string, threadId?: string) {
   const source = await repository.getSessionContextSource({ sessionId, threadId })
   if (!source) throw new Error('Missing context source')
-  return buildContextForAI({ messages: source.candidateMessages, compactionPoints: source.compactionPoints })
+  return selectContextMessages(source.candidateMessages, { compactionPoints: source.compactionPoints })
 }
 
 describe('Context Management Integration Tests', () => {
@@ -142,7 +117,7 @@ describe('Context Management Integration Tests', () => {
         createTestMessage('assistant', 'I am doing well.'),
       ]
 
-      const result = buildContextForAI({ messages })
+      const result = selectContextMessages(messages)
 
       expect(result).toHaveLength(4)
       expect(result[0].contentParts[0]).toEqual({ type: 'text', text: 'Hello' })
@@ -160,7 +135,7 @@ describe('Context Management Integration Tests', () => {
       const messages = [msg1, msg2, msg3, msg4, summaryMsg]
       const compactionPoints = [createCompactionPoint(summaryMsg.id, msg2.id)]
 
-      const result = buildContextForAI({ messages, compactionPoints })
+      const result = selectContextMessages(messages, { compactionPoints })
 
       // Should include: summary, msg3, msg4 (after boundary msg2)
       expect(result).toHaveLength(3)
@@ -189,7 +164,7 @@ describe('Context Management Integration Tests', () => {
         createCompactionPoint(summary2.id, msg4.id, Date.now()), // Newer
       ]
 
-      const result = buildContextForAI({ messages, compactionPoints })
+      const result = selectContextMessages(messages, { compactionPoints })
 
       // Should use summary2 and start from msg5 (after msg4)
       expect(result).toHaveLength(3)
@@ -208,7 +183,7 @@ describe('Context Management Integration Tests', () => {
       // Compaction point references a non-existent summary
       const compactionPoints = [createCompactionPoint('non-existent-summary-id', msg2.id)]
 
-      const result = buildContextForAI({ messages, compactionPoints })
+      const result = selectContextMessages(messages, { compactionPoints })
 
       // A point is only valid when both its summary and boundary exist on the
       // current path. Otherwise retain the full non-summary history.
@@ -224,7 +199,7 @@ describe('Context Management Integration Tests', () => {
       // Boundary references non-existent message
       const compactionPoints = [createCompactionPoint(summary.id, 'non-existent-boundary-id')]
 
-      const result = buildContextForAI({ messages, compactionPoints })
+      const result = selectContextMessages(messages, { compactionPoints })
 
       // Falls back to all messages, but the summary of the torn point may only
       // enter context as the stand-in of an applied compaction point
@@ -245,7 +220,7 @@ describe('Context Management Integration Tests', () => {
       // Compaction point at msg2
       const compactionPoints = [createCompactionPoint(summary2.id, msg2.id)]
 
-      const result = buildContextForAI({ messages, compactionPoints })
+      const result = selectContextMessages(messages, { compactionPoints })
 
       // Should include summary2 + msg3 + msg4 (summary1 should be filtered out)
       expect(result).toHaveLength(3)
@@ -269,7 +244,7 @@ describe('Context Management Integration Tests', () => {
 
       const messages = [msg1, msg2, msg3, msg4]
 
-      const result = buildContextForAI({ messages })
+      const result = selectContextMessages(messages)
 
       expect(result).toHaveLength(4)
 
@@ -388,85 +363,6 @@ describe('Context Management Integration Tests', () => {
     })
   })
 
-  describe('Compaction Trigger Detection (Overflow)', () => {
-    it('should detect overflow when tokens exceed threshold', () => {
-      // gpt-4o has 128k context
-      // Usable = 128000 - 32000 = 96000
-      // Threshold at 0.75 = 72000
-      const highTokens = 80_000 // Above threshold
-
-      const result = checkOverflow({ tokens: highTokens, modelId: 'gpt-4o' })
-
-      expect(result.isOverflow).toBe(true)
-      expect(result.contextWindow).toBe(128_000)
-      expect(result.thresholdTokens).toBe(Math.floor(usableWindow(128_000) * DEFAULT_COMPACTION_THRESHOLD))
-    })
-
-    it('should not detect overflow when tokens are below threshold', () => {
-      const lowTokens = 30_000 // Below threshold
-
-      const result = checkOverflow({ tokens: lowTokens, modelId: 'gpt-4o' })
-
-      expect(result.isOverflow).toBe(false)
-    })
-
-    it('should assume a fallback window for unknown models', () => {
-      // Fallback window 128k: threshold = (128k − 32k) × 0.75 = 72k
-      const result = checkOverflow({ tokens: 100_000, modelId: 'unknown-model' })
-
-      expect(result.isOverflow).toBe(true)
-      expect(result.contextWindow).toBe(128_000)
-    })
-
-    it('should use custom compactionThreshold from settings', () => {
-      // With 0.9 threshold: 96000 * 0.9 = 86400
-      const tokens = 80_000 // Would overflow at 0.75, but not at 0.9
-
-      const resultDefault = checkOverflow({ tokens, modelId: 'gpt-4o' })
-      const resultHigh = checkOverflow({
-        tokens,
-        modelId: 'gpt-4o',
-        settings: { compactionThreshold: 0.9 },
-      })
-
-      expect(resultDefault.isOverflow).toBe(true)
-      expect(resultHigh.isOverflow).toBe(false)
-    })
-
-    it('should handle models with different context windows', () => {
-      // Claude 3.5 has 200k context
-      // Usable = 200000 - 32000 = 168000
-      // Threshold at 0.75 = 126000
-      const result = checkOverflow({ tokens: 90_000, modelId: 'claude-3-5-sonnet-20241022' })
-
-      expect(result.isOverflow).toBe(false) // 90000 < 126000
-      expect(result.contextWindow).toBe(200_000)
-    })
-
-    it('should handle models with small context windows', () => {
-      // small-context-model has 48k
-      // The reply reservation is capped at a quarter: Usable = 48000 - 12000 = 36000
-      // Threshold at 0.75 = 27000
-      const contextWindow = 48_000
-      const availableWindow = usableWindow(contextWindow)
-      const result = checkOverflow({ tokens: 10_000, modelId: 'small-context-model' })
-
-      expect(result.isOverflow).toBe(false) // 10000 < 27000
-      expect(result.thresholdTokens).toBe(Math.floor(availableWindow * DEFAULT_COMPACTION_THRESHOLD))
-    })
-
-    it('should correctly compute threshold at boundary', () => {
-      // gpt-4o: threshold = 72000
-      const threshold = Math.floor(usableWindow(128_000) * DEFAULT_COMPACTION_THRESHOLD)
-
-      const atThreshold = checkOverflow({ tokens: threshold, modelId: 'gpt-4o' })
-      const aboveThreshold = checkOverflow({ tokens: threshold + 1, modelId: 'gpt-4o' })
-
-      expect(atThreshold.isOverflow).toBe(false)
-      expect(aboveThreshold.isOverflow).toBe(true)
-    })
-  })
-
   describe('Tool call parts (shared buildContext)', () => {
     const attachmentResolver = { read: async () => null }
 
@@ -514,7 +410,7 @@ describe('Context Management Integration Tests', () => {
         createCompactionPoint(summary2.id, msg4.id, Date.now() - 10000), // Latest
       ]
 
-      const result = buildContextForAI({ messages, compactionPoints })
+      const result = selectContextMessages(messages, { compactionPoints })
 
       // Should use latest compaction point (summary2), include msg5, msg6
       expect(result).toHaveLength(3)

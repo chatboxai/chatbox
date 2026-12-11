@@ -1,8 +1,10 @@
-import { tool, type ToolSet } from 'ai'
+import { fitTextHead, getToolOutputBudget } from '@chatbox/core/generation/tool-output-budget'
+import { type ToolSet, tool } from 'ai'
 import { z } from 'zod'
+import { textToBase64 } from '../utils/base64'
 import { throwIfWorkAborted } from './abort'
+import { workspacePath } from './workspace-path'
 import type { LocalWorkspacePort } from './workspace-port'
-import { textToBase64, workspacePath } from './workspace-path'
 
 const directory = (path: string) => (path === '.' || path === '' ? '' : `${workspacePath(path.replace(/\/$/, ''))}/`)
 const listInput = z.object({ path: z.string().max(240).default('.') }).strict()
@@ -68,7 +70,12 @@ function matchesName(name: string, pattern: string): boolean {
 
 export function buildLocalFilesystemTools(
   workspace: LocalWorkspacePort,
-  context: { sessionId: string; signal: AbortSignal }
+  context: {
+    sessionId: string
+    signal: AbortSignal
+    /** Throws the reason a known file is not in the workspace. */
+    assertReadable?: (path: string) => void
+  }
 ): ToolSet {
   return {
     list_files: tool({
@@ -91,12 +98,20 @@ export function buildLocalFilesystemTools(
       description:
         'Read UTF-8 text from a workspace file. offset is a zero-based character offset, limit is characters. Binary files require image or document tools.',
       inputSchema: readInput,
-      execute: async (input) => {
+      execute: async (input, options) => {
         const { path, offset, limit } = readInput.parse(input)
         workspacePath(path)
+        context.assertReadable?.(path)
         throwIfWorkAborted(context.signal)
         const text = readText(await workspace.readBase64(context.sessionId, path))
-        return { text: text.slice(offset, offset + limit), totalCharacters: text.length }
+        const selected = text.slice(offset, offset + limit)
+        const kept = fitTextHead(selected, getToolOutputBudget(options))
+        if (kept === selected.length) return { text: selected, totalCharacters: text.length }
+        return {
+          text: selected.slice(0, kept),
+          totalCharacters: text.length,
+          hint: `Output limit reached; continue with offset=${offset + kept}.`,
+        }
       },
     }),
     edit_file: tool({

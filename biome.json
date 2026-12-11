@@ -40,13 +40,17 @@
       "src/**",
       "packages/**",
       "!packages/chatbox-core/src/testing/fixtures/published-backups/**",
+      "!**/*.generated.ts",
       "test/integration/**/*.ts",
       "test/e2e/**/*.ts",
       "scripts/check-shared-boundaries.mjs",
       "scripts/check-shared-boundaries.test.mjs",
       "scripts/check-renderer-colors.mjs",
       "scripts/check-renderer-colors.test.mjs",
+      "scripts/check-no-new-comments.mjs",
+      "scripts/check-no-new-comments.test.mjs",
       "test/automation/**/*.ts",
+      ".claude/skills/verify-chatbox/scripts/**",
       "!src/main/mcp/shell-env.cjs",
       "!src/renderer/components/icons/**",
       "biome.json",
@@ -64,14 +68,23 @@
       "correctness": {
         "useExhaustiveDependencies": "warn",
         "noUnusedFunctionParameters": "warn",
-        "noUnusedImports": "warn"
+        "noUnusedImports": "warn",
+        "noEmptyPattern": "warn",
+        "noUnsafeFinally": "warn",
+        "useJsxKeyInIterable": "warn",
+        "useYield": "warn"
       },
       "style": {
         "useNodejsImportProtocol": "warn",
         "noNonNullAssertion": "warn"
       },
       "suspicious": {
-        "noExplicitAny": "warn",
+        "noExplicitAny": "error",
+        "noAssignInExpressions": "warn",
+        "noControlCharactersInRegex": "warn",
+        "noDuplicateProperties": "warn",
+        "noGlobalAssign": "warn",
+        "noShadowRestrictedNames": "warn",
         "useAwait": "warn",
         "noArrayIndexKey": "warn",
         "noConsole": {
@@ -82,7 +95,9 @@
         }
       },
       "nursery": {
-        "noFloatingPromises": "warn"
+        "noFloatingPromises": "warn",
+        "noNestedComponentDefinitions": "warn",
+        "useUniqueElementIds": "off"
       }
     },
     "includes": [
@@ -94,7 +109,10 @@
       "scripts/check-shared-boundaries.test.mjs",
       "scripts/check-renderer-colors.mjs",
       "scripts/check-renderer-colors.test.mjs",
+      "scripts/check-no-new-comments.mjs",
+      "scripts/check-no-new-comments.test.mjs",
       "test/automation/**/*.ts",
+      ".claude/skills/verify-chatbox/scripts/**",
       "!src/main/mcp/shell-env.cjs",
       "!src/renderer/components/icons/**",
       "biome.json",
@@ -104,6 +122,18 @@
       "!erb/**"
     ]
   },
+  "overrides": [
+    {
+      "includes": ["src/shared/electron-types.ts"],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noExplicitAny": "warn"
+          }
+        }
+      }
+    }
+  ],
   "javascript": {
     "formatter": {
       "jsxQuoteStyle": "double",

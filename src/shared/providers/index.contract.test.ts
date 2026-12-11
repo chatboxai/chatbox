@@ -20,6 +20,7 @@ describe('provider control-plane contracts', () => {
       'moonshot-cn',
       'siliconflow',
       'openrouter',
+      'trustedrouter',
       'ollama',
       'lm-studio',
       'azure',

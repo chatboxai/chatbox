@@ -1,14 +1,18 @@
 import NiceModal, { useModal } from '@ebay/nice-modal-react'
 import { Button, Checkbox, Text } from '@mantine/core'
-import { useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AdaptiveModal } from '@/components/common/AdaptiveModal'
 
 export interface ConfirmModalProps {
+  signal?: AbortSignal
   title: string
-  message: string
+  message: ReactNode
   confirmText?: string
   cancelText?: string
+  /** Runs inside the button click so browser APIs can retain the user gesture. */
+  onConfirm?(): void
+  onAfterClose?(): void
   /** Style the confirm button as a destructive action. */
   danger?: boolean
   /** When set, show a "don't show again" checkbox and resolve an object on confirm. */
@@ -23,7 +27,17 @@ export type ConfirmModalResult = boolean | { confirmed: true; dontShowAgain: boo
  * `{ confirmed: true, dontShowAgain }`. Use via `await NiceModal.show('confirm', props)`.
  */
 const ConfirmModal = NiceModal.create(
-  ({ title, message, confirmText, cancelText, danger, dontShowAgainText }: ConfirmModalProps) => {
+  ({
+    title,
+    message,
+    confirmText,
+    cancelText,
+    danger,
+    dontShowAgainText,
+    onConfirm,
+    onAfterClose,
+    signal,
+  }: ConfirmModalProps) => {
     const modal = useModal()
     const { t } = useTranslation()
     const [dontShowAgain, setDontShowAgain] = useState(false)
@@ -34,6 +48,17 @@ const ConfirmModal = NiceModal.create(
       }
     }, [modal.visible])
 
+    useEffect(() => {
+      if (!signal) return
+      const cancel = () => {
+        modal.resolve(false)
+        void modal.hide()
+      }
+      if (signal.aborted) cancel()
+      else signal.addEventListener('abort', cancel, { once: true })
+      return () => signal.removeEventListener('abort', cancel)
+    }, [signal, modal.resolve, modal.hide])
+
     const close = (confirmed: boolean) => {
       const result: ConfirmModalResult = confirmed && dontShowAgainText ? { confirmed: true, dontShowAgain } : confirmed
       modal.resolve(result)
@@ -41,7 +66,13 @@ const ConfirmModal = NiceModal.create(
     }
 
     return (
-      <AdaptiveModal opened={modal.visible} onClose={() => close(false)} centered title={title}>
+      <AdaptiveModal
+        opened={modal.visible}
+        onClose={() => close(false)}
+        onExitTransitionEnd={onAfterClose}
+        centered
+        title={title}
+      >
         <Text size="sm" c="chatbox-secondary" style={{ whiteSpace: 'pre-wrap' }}>
           {message}
         </Text>
@@ -56,10 +87,20 @@ const ConfirmModal = NiceModal.create(
         )}
 
         <AdaptiveModal.Actions>
-          <AdaptiveModal.CloseButton onClick={() => close(false)}>
-            {cancelText || t('Cancel')}
-          </AdaptiveModal.CloseButton>
-          <Button color={danger ? 'chatbox-error' : undefined} onClick={() => close(true)}>
+          {cancelText ? (
+            <Button color="chatbox-gray" variant="light" onClick={() => close(false)}>
+              {cancelText}
+            </Button>
+          ) : (
+            <AdaptiveModal.CloseButton onClick={() => close(false)}>{t('Cancel')}</AdaptiveModal.CloseButton>
+          )}
+          <Button
+            color={danger ? 'chatbox-error' : undefined}
+            onClick={() => {
+              onConfirm?.()
+              close(true)
+            }}
+          >
             {confirmText || t('Confirm')}
           </Button>
         </AdaptiveModal.Actions>

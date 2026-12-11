@@ -1,21 +1,15 @@
+import {
+  type I18nLanguage,
+  languageNameMap as sharedLanguageNameMap,
+  languages as sharedLanguages,
+} from '@chatbox/i18n'
 import type { Language } from '../../shared/types'
 
-export const languageNameMap: Record<Language, string> = {
-  en: 'English',
-  'zh-Hans': '简体中文',
-  'zh-Hant': '繁體中文',
-  ja: '日本語',
-  ko: '한국어',
-  ru: 'Русский', // Russian
-  de: 'Deutsch', // German
-  fr: 'Français', // French
-  'pt-PT': 'Português', // Portuguese
-  es: 'Español', // Spanish
-  ar: 'العربية', // Arabic
-  'it-IT': 'Italiano', // Italian
-  sv: 'Svenska', // Swedish 瑞典语
-  'nb-NO': 'Norsk', // Norwegian 挪威语
-  tr: 'Türkçe', // Turkish
-}
+export const languageNameMap: Record<Language, string> = sharedLanguageNameMap
 
-export const languages = Array.from(Object.keys(languageNameMap)) as Language[]
+type SameMembers<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false
+/** Fails to compile when the translated languages and the settings schema's languages differ. */
+type _TranslatedLanguagesMatchSettings = Assert<SameMembers<I18nLanguage, Language>>
+type Assert<T extends true> = T
+
+export const languages: Language[] = [...sharedLanguages]

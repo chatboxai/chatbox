@@ -1,3 +1,4 @@
+import { IncompleteGenerationError } from '@shared/models/errors'
 import type { ModelInterface } from '@shared/models/types'
 import type { Message, MessageContentToolCallPart } from '@shared/types'
 
@@ -85,9 +86,24 @@ export interface LegacyToolFallbackResult {
 /**
  * Applies the legacy prompt-engineering fallback without owning any host
  * services. Search, knowledge-base access, prompt construction and identifier
- * generation are supplied by the runtime adapter.
+ * generation are supplied by the runtime adapter. A planning reply that stops
+ * early skips the search, and the answer is generated from the original prompt.
  */
 export async function applyLegacyToolFallback(
+  options: LegacyToolFallbackOptions,
+  dependencies: LegacyToolFallbackDependencies
+): Promise<LegacyToolFallbackResult> {
+  try {
+    return await planLegacyToolFallback(options, dependencies)
+  } catch (error) {
+    if (error instanceof IncompleteGenerationError) {
+      return { promptMsgs: options.promptMsgs, fallbackToolCallPart: undefined }
+    }
+    throw error
+  }
+}
+
+async function planLegacyToolFallback(
   options: LegacyToolFallbackOptions,
   dependencies: LegacyToolFallbackDependencies
 ): Promise<LegacyToolFallbackResult> {
@@ -111,13 +127,14 @@ export async function applyLegacyToolFallback(
       signal
     )
     if (callResult.searchResults.length && callResult.type !== 'none') {
-      const toolName = callResult.type === 'knowledge_base' ? 'query_knowledge_base' : 'web_search'
+      const isKnowledgeBase = callResult.type === 'knowledge_base'
+      const toolName = isKnowledgeBase ? 'knowledge_base' : 'web_search'
       fallbackToolCallPart = {
         type: 'tool-call',
         state: 'result',
         toolCallId: `${toolName}_${dependencies.createUniqueId()}`,
         toolName,
-        args: { query: callResult.query },
+        args: isKnowledgeBase ? { command: 'search', query: callResult.query } : { query: callResult.query },
         result: callResult,
       }
       promptMsgs =
@@ -136,9 +153,9 @@ export async function applyLegacyToolFallback(
       fallbackToolCallPart = {
         type: 'tool-call',
         state: 'result',
-        toolCallId: `query_knowledge_base_${dependencies.createUniqueId()}`,
-        toolName: 'query_knowledge_base',
-        args: { query: callResult.query },
+        toolCallId: `knowledge_base_${dependencies.createUniqueId()}`,
+        toolName: 'knowledge_base',
+        args: { command: 'search', query: callResult.query },
         result: callResult,
       }
       promptMsgs = dependencies.constructMessagesWithKnowledgeBaseResults(promptMsgs, callResult.searchResults)

@@ -1,12 +1,13 @@
-import { ActionIcon, Button, Flex, Image, Paper, Skeleton, Text } from '@mantine/core'
-import { IconDownload, IconMaximize, IconMessageReport, IconPhoto, IconPhotoOff } from '@tabler/icons-react'
+import { Button, Flex, Image, Menu, Paper, Skeleton, Stack, Text } from '@mantine/core'
+import { IconDots, IconDownload, IconMaximize, IconMessageReport, IconPhoto, IconPhotoOff } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import type PhotoSwipe from 'photoswipe'
 import type { UIElementData } from 'photoswipe'
 import { memo, useCallback, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Gallery, Item as GalleryItem } from 'react-photoswipe-gallery'
-import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
+import { ICON_SIZE, ICON_STROKE_WIDTH, IconButton } from '@/components/common/IconButton'
+import { ScalableIcon } from '@/components/common/ScalableIcon'
 import { useFetchBlob } from '@/hooks/useBlob'
 import { useIsSmallScreen } from '@/hooks/useScreenChange'
 import platform from '@/platform'
@@ -96,10 +97,10 @@ interface GeneratedImageGalleryItemProps {
 
 // Calculate display dimensions based on image aspect ratio
 // Fixed height for standard ratios, adjusted for extreme ratios
-const MAX_HEIGHT = 600
+const MAX_HEIGHT = 480
 const MAX_WIDTH = 840
 const MIN_WIDTH = 320
-const MOBILE_SIZE = 320 // Fixed 1:1 size for mobile
+const MOBILE_SIZE = 320 // Placeholder height on small screens until the image size is known
 
 function calculateDisplaySize(width: number, height: number): { displayWidth: number; displayHeight: number } {
   const aspectRatio = width / height
@@ -131,7 +132,6 @@ function GeneratedImageGalleryItem({
   isSmallScreen,
 }: GeneratedImageGalleryItemProps) {
   const { t } = useTranslation()
-  const [hovered, setHovered] = useState(false)
   const [failedSources, setFailedSources] = useState<string[]>([])
   const isDirectSource = isDirectImageSource(keyOrUrl)
   const fetchBlob = useFetchBlob()
@@ -214,11 +214,10 @@ function GeneratedImageGalleryItem({
     </Flex>
   )
 
-  // Mobile: fixed 1:1 square with cover fit
-  // Desktop: dynamic size based on actual aspect ratio with contain fit
-  const displayWidth = isSmallScreen ? MOBILE_SIZE : (imageData?.displayWidth ?? 320)
+  // Small screens: the full content width at the image's own aspect ratio (a square placeholder while loading).
+  // Wide layouts: a size bounded by MAX_HEIGHT / MAX_WIDTH at the image's aspect ratio.
+  const displayWidth: number | string = isSmallScreen ? '100%' : (imageData?.displayWidth ?? 320)
   const displayHeight = isSmallScreen ? MOBILE_SIZE : (imageData?.displayHeight ?? MAX_HEIGHT)
-  const imageFit = isSmallScreen ? 'cover' : 'contain'
 
   const handleDownload = useCallback(
     (e: React.MouseEvent) => {
@@ -286,96 +285,74 @@ function GeneratedImageGalleryItem({
       height={imageData.height}
     >
       {({ ref, open }: { ref: React.RefCallback<HTMLImageElement>; open: (e: React.MouseEvent) => void }) => (
-        <Paper
-          radius="lg"
-          className="group overflow-hidden bg-[var(--chatbox-background-secondary)] shadow-sm hover:shadow-lg transition-shadow duration-300 cursor-pointer"
-          onMouseEnter={() => setHovered(true)}
-          onMouseLeave={() => setHovered(false)}
-          onClick={originalReady ? open : undefined}
-        >
-          <div className="relative">
-            <Image
-              src={imageData.data}
-              alt={t('Generated image')}
-              onError={() => setFailedSources((sources) => [...sources, imageData.data])}
-              h={displayHeight}
-              w={displayWidth}
-              fit={imageFit}
-              radius="lg"
-              ref={ref}
-              styles={{
-                root: {
-                  border: '1px solid var(--mantine-color-gray-3)',
-                },
-              }}
+        <Stack gap={4} maw="100%" w={displayWidth}>
+          <Image
+            src={imageData.data}
+            alt={t('Generated image')}
+            onError={() => setFailedSources((sources) => [...sources, imageData.data])}
+            onClick={originalReady ? open : undefined}
+            h={isSmallScreen ? 'auto' : displayHeight}
+            w={displayWidth}
+            maw="100%"
+            fit="contain"
+            style={isSmallScreen ? { aspectRatio: `${imageData.width} / ${imageData.height}` } : undefined}
+            radius="lg"
+            ref={ref}
+            className={`border border-solid border-chatbox-border-primary bg-chatbox-background-secondary ${originalReady ? 'cursor-zoom-in' : ''}`}
+          />
+          <Flex gap={2} align="center" justify="center" wrap="wrap">
+            <ImageAction icon={IconPhoto} label={t('Use as Reference')} onClick={handleUseRef} />
+            <ImageAction icon={IconDownload} label={t('Download')} onClick={handleDownload} />
+            <ImageAction
+              icon={IconMaximize}
+              label={t('View')}
+              disabled={!originalReady}
+              onClick={originalReady ? open : undefined}
             />
-
             {onReport && (
-              <Tooltip label={t('report')} withArrow disabled={isSmallScreen}>
-                <ActionIcon
-                  aria-label={t('report')}
-                  color="red"
-                  variant="white"
-                  size="sm"
-                  radius="lg"
-                  onClick={handleReport}
-                  className="absolute right-3 bottom-3 z-[1] !bg-white/70 !text-red-500 shadow-sm opacity-65 transition-opacity hover:opacity-100 pointer-events-auto"
-                >
-                  <IconMessageReport size={14} />
-                </ActionIcon>
-              </Tooltip>
+              <Menu withinPortal position="bottom-start">
+                <Menu.Target>
+                  <IconButton icon={IconDots} iconSize={ICON_SIZE.inline} aria-label={t('More')} />
+                </Menu.Target>
+                <Menu.Dropdown>
+                  <Menu.Item leftSection={<IconMessageReport size={16} />} onClick={handleReport}>
+                    {t('report')}
+                  </Menu.Item>
+                </Menu.Dropdown>
+              </Menu>
             )}
-
-            {/* Hover Overlay (always visible on mobile) */}
-            <div
-              className={`
-              absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent
-              flex items-end justify-center pb-4 gap-2
-              transition-opacity duration-200 pointer-events-none
-              ${isSmallScreen || hovered ? 'opacity-100' : 'opacity-0'}
-            `}
-            >
-              <Tooltip label={t('View')} withArrow disabled={isSmallScreen}>
-                <ActionIcon
-                  variant="white"
-                  size="lg"
-                  radius="lg"
-                  disabled={!originalReady}
-                  onClick={originalReady ? open : undefined}
-                  className="shadow-lg hover:scale-105 transition-transform pointer-events-auto"
-                >
-                  <IconMaximize size={18} />
-                </ActionIcon>
-              </Tooltip>
-
-              <Tooltip label={t('Use as Reference')} withArrow disabled={isSmallScreen}>
-                <ActionIcon
-                  variant="white"
-                  size="lg"
-                  radius="lg"
-                  onClick={handleUseRef}
-                  className="shadow-lg hover:scale-105 transition-transform pointer-events-auto"
-                >
-                  <IconPhoto size={18} />
-                </ActionIcon>
-              </Tooltip>
-
-              <Tooltip label={t('Download')} withArrow disabled={isSmallScreen}>
-                <ActionIcon
-                  variant="white"
-                  size="lg"
-                  radius="lg"
-                  onClick={handleDownload}
-                  className="shadow-lg hover:scale-105 transition-transform pointer-events-auto"
-                >
-                  <IconDownload size={18} />
-                </ActionIcon>
-              </Tooltip>
-            </div>
-          </div>
+          </Flex>
           {!originalReady && loadingNotice}
-        </Paper>
+        </Stack>
       )}
     </GalleryItem>
+  )
+}
+
+/** A labelled action under the image. */
+function ImageAction({
+  icon,
+  label,
+  disabled,
+  onClick,
+}: {
+  icon: typeof IconPhoto
+  label: string
+  disabled?: boolean
+  onClick?: (e: React.MouseEvent) => void
+}) {
+  return (
+    <Button
+      variant="subtle"
+      color="chatbox-secondary"
+      size="compact-sm"
+      fw={400}
+      fz={13}
+      leftSection={<ScalableIcon icon={icon} size={16} strokeWidth={ICON_STROKE_WIDTH} />}
+      disabled={disabled}
+      onClick={onClick}
+    >
+      {label}
+    </Button>
   )
 }

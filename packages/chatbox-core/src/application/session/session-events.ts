@@ -1,19 +1,32 @@
 import type { LoggerPort } from '../../ports/logger'
-import type { Session, SessionMeta, SessionMetaPage, SessionMetaRecord } from '../../types'
+import type { SessionMessageDerivedWriteResult } from '../../ports/session-message-source'
+import type { SessionCommandDelta } from '../../ports/session-repository'
+import type { SessionFolder, SessionHeader, SessionMeta, SessionMetaPage, SessionMetaRecord } from '../../types'
+import { describeError } from '../../utils/describe-error'
 
 export type SessionDeleteOperation = 'session deletion' | 'bulk session deletion' | 'stale session meta cleanup'
 
 export type SessionApplicationEvent =
   | {
+      type: 'session-command-committed'
+      delta: SessionCommandDelta
+      meta: SessionMeta | null
+      metaRevision: number | null
+      preserveCachedGeneratingMessages: boolean
+    }
+  | ({ type: 'session-derived-data-patched' } & SessionMessageDerivedWriteResult)
+  | ({ type: 'session-text-tokens-cached' } & SessionTextTokenWriteResult)
+  | {
       type: 'session-created'
-      session: Session
+      session: SessionHeader
+      revision: number
       record: SessionMetaRecord
     }
   | {
-      type: 'session-updated'
-      session: Session
-      meta: SessionMeta | null
-      preserveCachedGeneratingMessages: boolean
+      type: 'session-meta-projected'
+      sessionId: string
+      meta: SessionMetaRecord
+      revision: number
     }
   | {
       type: 'session-will-delete'
@@ -25,21 +38,16 @@ export type SessionApplicationEvent =
       ids: string[]
     }
   | {
+      type: 'session-folders-changed'
+      folders: SessionFolder[]
+    }
+  | {
       type: 'session-list-reset'
       visible?: SessionMetaPage
       archived?: SessionMetaPage
     }
 
 export type SessionEventListener = (event: SessionApplicationEvent) => void | Promise<void>
-
-function describeListenerError(error: unknown): unknown {
-  if (!(error instanceof Error)) return error
-  return {
-    name: error.name,
-    message: error.message,
-    stack: error.stack,
-  }
-}
 
 /**
  * Minimal application event bus with best-effort notification semantics.
@@ -70,9 +78,11 @@ export class SessionEventBus {
         await this.logger.log('error', 'Session event listener failed', {
           eventType: event.type,
           listenerIndex,
-          error: describeListenerError(result.reason),
+          error: describeError(result.reason),
         })
       })
     )
   }
 }
+
+import type { SessionTextTokenWriteResult } from '../../ports/session-text-tokens'

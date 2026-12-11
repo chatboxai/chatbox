@@ -10,6 +10,17 @@ describe('getToolName', () => {
     expect(getToolName('user_exec')).toBe('Run Command')
   })
 
+  it('names the memory tools', () => {
+    expect(getToolName('save_memory')).toBe('Save Memory')
+    expect(getToolName('delete_memory')).toBe('Delete Memory')
+  })
+
+  it('names the deferred MCP tools', () => {
+    expect(getToolName('tool_search')).toBe('Search Tools')
+    expect(getToolName('tool_inspect')).toBe('Inspect Tool')
+    expect(getToolName('tool_invoke')).toBe('Call Tool')
+  })
+
   it.each([
     [{ argv: ['version'] }, 'Chatbox Version'],
     [{ argv: ['account', 'status'] }, 'Account Status'],

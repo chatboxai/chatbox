@@ -1,3 +1,4 @@
+import { isAbortError } from '@chatbox/core/utils/abort'
 import {
   type ChatboxCliCommandCatalogEntry,
   type ChatboxCliCommandDomain,
@@ -124,7 +125,7 @@ export async function executeChatboxCli(
       ...result,
     }
   } catch (error) {
-    if (isApprovalPause(error) || (error instanceof DOMException && error.name === 'AbortError')) throw error
+    if (isApprovalPause(error) || isAbortError(error)) throw error
     return {
       ok: false,
       command: displayCommand,

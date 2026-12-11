@@ -7,6 +7,7 @@
  * - 可导出会话结果到文件
  */
 
+import { InMemorySessionRowStore } from '@chatbox/core/testing'
 import type { AnalyticsEventParams } from '@shared/analytics'
 import * as defaults from '@shared/defaults'
 import type { Config, Language, Settings, ShortcutSetting } from '@shared/types'
@@ -21,17 +22,17 @@ import type { SessionAttachmentRagController } from './session-attachment-rag/in
  * 内存存储类，用于测试环境
  */
 export class InMemoryStorage implements Storage {
-  private store = new Map<string, any>()
+  private store = new Map<string, unknown>()
 
   public getStorageType(): string {
     return 'IN_MEMORY'
   }
 
-  public async setStoreValue(key: string, value: any): Promise<void> {
+  public async setStoreValue(key: string, value: unknown): Promise<void> {
     this.store.set(key, JSON.parse(JSON.stringify(value)))
   }
 
-  public async getStoreValue(key: string): Promise<any> {
+  public async getStoreValue(key: string): Promise<unknown> {
     const value = this.store.get(key)
     return value !== undefined ? value : null
   }
@@ -40,8 +41,8 @@ export class InMemoryStorage implements Storage {
     this.store.delete(key)
   }
 
-  public async getAllStoreValues(): Promise<{ [key: string]: any }> {
-    const result: { [key: string]: any } = {}
+  public async getAllStoreValues(): Promise<{ [key: string]: unknown }> {
+    const result: { [key: string]: unknown } = {}
     this.store.forEach((value, key) => {
       result[key] = value
     })
@@ -52,7 +53,7 @@ export class InMemoryStorage implements Storage {
     return Array.from(this.store.keys())
   }
 
-  public async setAllStoreValues(data: { [key: string]: any }): Promise<void> {
+  public async setAllStoreValues(data: { [key: string]: unknown }): Promise<void> {
     for (const [key, value] of Object.entries(data)) {
       await this.setStoreValue(key, value)
     }
@@ -67,12 +68,7 @@ export class InMemoryStorage implements Storage {
  * 测试用导出器
  */
 class TestExporter implements Exporter {
-  private exports: Map<string, any> = new Map()
-
-  async exportBlob(filename: string, blob: Blob, encoding?: 'utf8' | 'ascii' | 'utf16'): Promise<void> {
-    const text = await blob.text()
-    this.exports.set(filename, text)
-  }
+  private exports: Map<string, unknown> = new Map()
 
   async exportTextFile(filename: string, content: string): Promise<void> {
     this.exports.set(filename, content)
@@ -86,45 +82,33 @@ class TestExporter implements Exporter {
     this.exports.set(filename, url)
   }
 
-  async exportStreamingJson(
-    filename: string,
-    dataCallback: () => AsyncGenerator<string, void, unknown>
-  ): Promise<void> {
-    let content = ''
-    for await (const chunk of dataCallback()) {
-      content += chunk
-    }
-    this.exports.set(filename, content)
-  }
-
   async exportStreamingFile(
     filename: string,
     dataCallback: () => AsyncGenerator<Uint8Array, void, unknown>,
     _mimeType: string,
     signal?: AbortSignal
-  ): Promise<{ boundedMemory: boolean }> {
-    const chunks: Uint8Array[] = []
-    let total = 0
-    for await (const chunk of dataCallback()) {
-      if (signal?.aborted) throw signal.reason ?? new DOMException('Operation canceled', 'AbortError')
-      chunks.push(chunk)
-      total += chunk.length
+  ) {
+    const parts: Uint8Array[] = []
+    for await (const part of dataCallback()) {
+      signal?.throwIfAborted()
+      parts.push(part.slice())
     }
-    const output = new Uint8Array(total)
+    signal?.throwIfAborted()
+    const result = new Uint8Array(parts.reduce((size, part) => size + part.length, 0))
     let offset = 0
-    for (const chunk of chunks) {
-      output.set(chunk, offset)
-      offset += chunk.length
+    for (const part of parts) {
+      result.set(part, offset)
+      offset += part.length
     }
-    this.exports.set(filename, output)
-    return { boundedMemory: true }
+    this.exports.set(filename, result)
+    return { boundedMemory: false }
   }
 
-  getExport(filename: string): any {
+  getExport(filename: string): unknown {
     return this.exports.get(filename)
   }
 
-  getAllExports(): Map<string, any> {
+  getAllExports(): Map<string, unknown> {
     return new Map(this.exports)
   }
 
@@ -143,6 +127,7 @@ export default class TestPlatform implements Platform {
 
   private storage = new InMemoryStorage()
   private _sessionMetaStorage: SessionMetaStorage | null = null
+  private _sessionRowStore: InMemorySessionRowStore | null = null
   private _imageGenerationStorage: ImageGenerationStorage | null = null
   private blobs = new Map<string, string>()
   private configs: Config | null = null
@@ -160,11 +145,11 @@ export default class TestPlatform implements Platform {
     return 'IN_MEMORY_TEST'
   }
 
-  public async setStoreValue(key: string, value: any): Promise<void> {
+  public async setStoreValue(key: string, value: unknown): Promise<void> {
     return this.storage.setStoreValue(key, value)
   }
 
-  public async getStoreValue(key: string): Promise<any> {
+  public async getStoreValue(key: string): Promise<unknown> {
     return this.storage.getStoreValue(key)
   }
 
@@ -172,7 +157,7 @@ export default class TestPlatform implements Platform {
     return this.storage.delStoreValue(key)
   }
 
-  public async getAllStoreValues(): Promise<{ [key: string]: any }> {
+  public async getAllStoreValues(): Promise<{ [key: string]: unknown }> {
     return this.storage.getAllStoreValues()
   }
 
@@ -180,7 +165,7 @@ export default class TestPlatform implements Platform {
     return this.storage.getAllStoreKeys()
   }
 
-  public async setAllStoreValues(data: { [key: string]: any }): Promise<void> {
+  public async setAllStoreValues(data: { [key: string]: unknown }): Promise<void> {
     return this.storage.setAllStoreValues(data)
   }
 
@@ -234,10 +219,6 @@ export default class TestPlatform implements Platform {
 
   public async isWindowFocused(): Promise<boolean> {
     return true
-  }
-
-  public onUpdateDownloaded(callback: () => void): () => void {
-    return () => {}
   }
 
   public async openLink(url: string): Promise<void> {
@@ -366,6 +347,13 @@ export default class TestPlatform implements Platform {
     return this._sessionMetaStorage
   }
 
+  public getSessionRowStore(): InMemorySessionRowStore {
+    if (!this._sessionRowStore) {
+      this._sessionRowStore = new InMemorySessionRowStore()
+    }
+    return this._sessionRowStore
+  }
+
   public async minimize(): Promise<void> {
     // no-op
   }
@@ -432,6 +420,8 @@ export default class TestPlatform implements Platform {
     this.configs = null
     this.settings = null
     this._sessionMetaStorage = null
+    this._sessionRowStore?.clear()
+    this._sessionRowStore = null
     this._imageGenerationStorage = null
   }
 

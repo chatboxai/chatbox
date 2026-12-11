@@ -159,3 +159,30 @@ describe('DeepSeek compatibility overlays', () => {
     expect(registry.deepseek['deepseek-v4-flash-vision-exp']?.capabilities).toEqual(['reasoning', 'tool_use', 'vision'])
   })
 })
+
+describe('Vercel AI Gateway Grok 4.3 output limit', () => {
+  const vercelGrok = (maxOutput: number) => ({
+    'vercel-ai-gateway': {
+      'spacexai/grok-4.3': {
+        modelId: 'spacexai/grok-4.3',
+        type: 'chat' as const,
+        capabilities: ['tool_use' as const],
+        contextWindow: 1_000_000,
+        maxOutput,
+        costInput: 9,
+      },
+    },
+  })
+
+  it('replaces the misreported limit and keeps the other live metadata', () => {
+    const model = applyRegistryOverlays(vercelGrok(30_000))['vercel-ai-gateway']['spacexai/grok-4.3']
+
+    expect(model).toEqual({ ...vercelGrok(30_000)['vercel-ai-gateway']['spacexai/grok-4.3'], maxOutput: 1_000_000 })
+  })
+
+  it('keeps any other limit reported upstream', () => {
+    const registry = applyRegistryOverlays(vercelGrok(500_000))
+
+    expect(registry['vercel-ai-gateway']['spacexai/grok-4.3']?.maxOutput).toBe(500_000)
+  })
+})

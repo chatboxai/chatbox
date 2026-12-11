@@ -11,6 +11,7 @@ import {
 } from '../../domain/settings'
 import type { LoggerPort, SettingsRepositoryPort, SettingsStoragePort, SettingsUpdate } from '../../ports'
 import { createMemoryStateToken } from '../../types/agent-persona'
+import { describeError } from '../../utils/describe-error'
 
 export type SettingsListener = (settings: Settings, previousSettings: Settings) => void
 
@@ -24,17 +25,6 @@ export interface SettingsServiceOptions extends Omit<SettingsHostDefaults, 'isDe
   isDesktopLike: boolean | (() => boolean)
   initialSettings?: Settings
   logger?: LoggerPort
-}
-
-function describeError(error: unknown): unknown {
-  if (!(error instanceof Error)) return error
-  const cause = 'cause' in error ? error.cause : undefined
-  return {
-    name: error.name,
-    message: error.message,
-    stack: error.stack,
-    ...(cause === undefined ? {} : { cause: describeError(cause) }),
-  }
 }
 
 /**
@@ -65,6 +55,14 @@ export class SettingsService implements SettingsRepositoryPort {
     return this.hydrationPromise
   }
 
+  /** Refresh subscribers after an external storage update. */
+  async reloadFromStorage(): Promise<Settings> {
+    this.assertActive()
+    await this.flushPersistence()
+    this.hydrationPromise = this.hydrateOnce()
+    return this.hydrationPromise
+  }
+
   getSettings(): Settings {
     return this.snapshot
   }
@@ -91,6 +89,13 @@ export class SettingsService implements SettingsRepositoryPort {
       nextRecord.memoryStateToken = createMemoryStateToken()
     }
     const next = nextRecord as unknown as Settings
+    this.publish(next)
+    this.enqueuePersistence(next)
+  }
+
+  replaceSettings(settings: Settings): void {
+    this.assertActive()
+    const next = SettingsSchema.parse(settings)
     this.publish(next)
     this.enqueuePersistence(next)
   }

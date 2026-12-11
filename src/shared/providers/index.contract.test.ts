@@ -20,6 +20,7 @@ describe('provider control-plane contracts', () => {
       'moonshot-cn',
       'siliconflow',
       'openrouter',
+      'trustedrouter',
       'ollama',
       'lm-studio',
       'azure',
@@ -38,6 +39,7 @@ describe('provider control-plane contracts', () => {
       'xiaomi-mimo',
       'longcat',
       'zhipu-glm-coding-plan',
+      'fish-audio',
     ])
   })
 

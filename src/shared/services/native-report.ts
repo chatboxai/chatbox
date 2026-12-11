@@ -4,7 +4,7 @@
  * `packages/remote.ts` which injects its `afetch` and Chatbox headers.
  */
 
-const CHATBOX_DEFAULT_ORIGIN = 'https://api.chatboxai.app'
+import { resolveChatboxAPIOrigin } from '../request/chatbox-api-origin'
 
 export interface ReportNativeContentOptions {
   id: string
@@ -17,7 +17,7 @@ export interface ReportNativeContentOptions {
 
 export async function reportNativeContent(options: ReportNativeContentOptions): Promise<void> {
   const fetchFn = options.fetchFn ?? fetch
-  const origin = (options.apiOrigin?.trim() || CHATBOX_DEFAULT_ORIGIN).replace(/\/+$/, '')
+  const origin = resolveChatboxAPIOrigin(options.apiOrigin)
   const response = await fetchFn(`${origin}/api/report_content`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...options.headers },

@@ -1,4 +1,4 @@
-import { Button, Group, Input, PasswordInput, Pill, Radio, Select, Stack, Text } from '@mantine/core'
+import { Button, type ComboboxData, Group, Input, PasswordInput, Pill, Radio, Select, Stack, Text } from '@mantine/core'
 import type { DocumentParserConfig, DocumentParserType } from '@shared/types/settings'
 import { IconCheck, IconTrash, IconX } from '@tabler/icons-react'
 import type React from 'react'
@@ -10,9 +10,10 @@ import platform from '@/platform'
 import { ScalableIcon } from '../common/ScalableIcon'
 
 interface ModelSelectorsProps {
-  embeddingModelList: Array<{ label: string; value: string }>
-  rerankModelList: Array<{ label: string; value: string }>
-  visionModelList: Array<{ label: string; value: string }>
+  /** Flat or grouped by provider. */
+  embeddingModelList: ComboboxData
+  rerankModelList: ComboboxData
+  visionModelList: ComboboxData
   embeddingModel?: string | null
   rerankModel?: string | null
   visionModel?: string | null

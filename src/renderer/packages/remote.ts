@@ -1,3 +1,10 @@
+import {
+  createImageGenerationAsyncClient,
+  IMAGE_GENERATION_POLL_INTERVAL_MS,
+  type ImageCompletionRequest,
+  type ImageGenerationAPIResponse,
+} from '@chatbox/core/application/image-generation'
+import { throwIfAborted } from '@chatbox/core/utils/abort'
 import { ofetch } from 'ofetch'
 import { z } from 'zod'
 import { getLogger } from '@/lib/utils'
@@ -6,9 +13,15 @@ import { VibedropEmailRequiredError } from '@/packages/vibedrop-errors'
 import platform from '@/platform'
 import { authInfoStore } from '@/stores/authInfoStore'
 import { CHATBOX_BUILD_CHANNEL, USE_BETA_CHATBOX, USE_LOCAL_CHATBOX } from '@/variables'
+import { MODEL_CAPABILITIES } from '../../shared/models/capability-vocabulary'
 import { ApiError } from '../../shared/models/errors'
 import * as chatboxaiAPI from '../../shared/request/chatboxai_pool'
 import { createAfetch, createAuthenticatedAfetch, uploadFile } from '../../shared/request/request'
+import {
+  loginNativeEmailCode,
+  type NativeAccountRequestOptions,
+  refreshNativeAccountTokens,
+} from '../../shared/services/native-account'
 import {
   activateNativeLicense,
   deactivateNativeLicense,
@@ -16,16 +29,17 @@ import {
   validateNativeLicense,
 } from '../../shared/services/native-license'
 import { reportNativeContent } from '../../shared/services/native-report'
-import {
-  type ChatboxAILicenseDetail,
-  type ChatboxAIPlanType,
-  type Config,
-  type CopilotDetail,
-  type ModelProvider,
-  ProviderModelInfoSchema,
-  type RemoteConfig,
-  type SessionRagConfig,
-  type Settings,
+import type {
+  ChatboxAILicenseDetail,
+  ChatboxAIPlanType,
+  Config,
+  CopilotDetail,
+  MessageFeedbackReason,
+  MessageRating,
+  ModelProvider,
+  RemoteConfig,
+  SessionRagConfig,
+  Settings,
 } from '../../shared/types'
 import { getOS } from './navigator'
 
@@ -216,29 +230,6 @@ export async function recordCopilotUsage(params: {
   })
 }
 
-export async function recordCopilotShare(detail: CopilotDetail) {
-  await ofetch(`${getAPIOrigin()}/api/copilots/share-record`, {
-    method: 'POST',
-    body: {
-      detail: detail,
-    },
-  })
-}
-
-export async function getPremiumPrice() {
-  type Response = {
-    data: {
-      price: number
-      discount: number
-      discountLabel: string
-    }
-  }
-  const res = await ofetch<Response>(`${getAPIOrigin()}/api/premium/price`, {
-    retry: 3,
-  })
-  return res.data
-}
-
 export async function getRemoteConfig(config: keyof RemoteConfig) {
   type Response = {
     data: Pick<RemoteConfig, typeof config>
@@ -326,6 +317,34 @@ export interface DialogConfig {
   buttons: { label: string; url: string }[]
 }
 
+const ClientNotificationSchema = z.object({
+  cover_image_url: z.string().optional(),
+  batch_id: z.string().uuid(),
+  title: z.string().min(1).max(200),
+  subtitle: z.string().max(400).optional(),
+  body_markdown: z
+    .string()
+    .min(1)
+    .max(32 * 1024),
+  content_language: z.enum(['zh', 'en']),
+})
+
+const ClientNotificationResponseSchema = z.object({
+  data: ClientNotificationSchema.nullable(),
+})
+
+export type ClientNotification = z.infer<typeof ClientNotificationSchema>
+
+export async function getNextClientNotification(params: { locale: string; displayed_batch_ids: string[] }) {
+  const response = await ofetch<unknown>(`${getAPIOrigin()}/api/client_notifications/next`, {
+    method: 'POST',
+    retry: 0,
+    body: params,
+    headers: await getChatboxHeaders(),
+  })
+  return ClientNotificationResponseSchema.parse(response).data
+}
+
 export async function getDialogConfig(params: { uuid: string; language: string; version: string }) {
   type Response = {
     data: null | DialogConfig
@@ -365,7 +384,22 @@ export interface LicenseDetailResponse {
   error?: LicenseDetailError
 }
 
-export async function getLicenseDetailRealtime(params: { licenseKey: string }): Promise<LicenseDetailResponse> {
+export function getLicenseDetailRealtime(
+  params: { licenseKey: string },
+  signal?: AbortSignal
+): Promise<LicenseDetailResponse> {
+  return fetchLicenseDetail(params, 'realtime', signal)
+}
+
+export function getLicenseDetailForInspection(params: { licenseKey: string }): Promise<LicenseDetailResponse> {
+  return fetchLicenseDetail(params, 'all_status')
+}
+
+async function fetchLicenseDetail(
+  params: { licenseKey: string },
+  endpoint: 'realtime' | 'all_status',
+  signal?: AbortSignal
+): Promise<LicenseDetailResponse> {
   type Response = {
     data: ChatboxAILicenseDetail | null
     error?: LicenseDetailError
@@ -373,7 +407,8 @@ export async function getLicenseDetailRealtime(params: { licenseKey: string }): 
   // 用于捕获错误响应体
   let capturedError: LicenseDetailError | undefined
   try {
-    const res = await ofetch<Response>(`${getAPIOrigin()}/api/license/detail/realtime`, {
+    const res = await ofetch<Response>(`${getAPIOrigin()}/api/license/detail/${endpoint}`, {
+      signal,
       retry: 5,
       headers: {
         Authorization: params.licenseKey,
@@ -398,7 +433,7 @@ export async function getLicenseDetailRealtime(params: { licenseKey: string }): 
   }
 }
 
-export async function generateUploadUrl(params: { licenseKey: string; filename: string }) {
+export async function generateUploadUrl(params: { licenseKey: string; filename: string }, signal?: AbortSignal) {
   type Response = {
     data: {
       url: string
@@ -409,6 +444,7 @@ export async function generateUploadUrl(params: { licenseKey: string; filename: 
   const res = await afetch(
     `${getAPIOrigin()}/api/files/generate-upload-url`,
     {
+      signal,
       method: 'POST',
       headers: {
         Authorization: params.licenseKey,
@@ -423,12 +459,15 @@ export async function generateUploadUrl(params: { licenseKey: string; filename: 
   return json['data']
 }
 
-export async function createUserFile<T extends boolean>(params: {
-  licenseKey: string
-  filename: string
-  filetype: string
-  returnContent: T
-}) {
+export async function createUserFile<T extends boolean>(
+  params: {
+    licenseKey: string
+    filename: string
+    filetype: string
+    returnContent: T
+  },
+  signal?: AbortSignal
+) {
   type Response = {
     data: {
       uuid: string
@@ -439,6 +478,7 @@ export async function createUserFile<T extends boolean>(params: {
   const res = await afetch(
     `${getAPIOrigin()}/api/files/create`,
     {
+      signal,
       method: 'POST',
       headers: {
         Authorization: params.licenseKey,
@@ -453,21 +493,37 @@ export async function createUserFile<T extends boolean>(params: {
   return json['data']
 }
 
+async function uploadUserFile(licenseKey: string, file: File, signal?: AbortSignal) {
+  throwIfAborted(signal)
+  const { url, filename } = await generateUploadUrl(
+    {
+      licenseKey,
+      filename: file.name,
+    },
+    signal
+  )
+  throwIfAborted(signal)
+  await uploadFile(file, url, signal)
+  throwIfAborted(signal)
+  const result = await createUserFile(
+    {
+      licenseKey,
+      filename,
+      filetype: file.type,
+      returnContent: true,
+    },
+    signal
+  )
+  throwIfAborted(signal)
+  return result
+}
+
+export async function uploadAndParseUserFile(licenseKey: string, file: File, signal: AbortSignal): Promise<string> {
+  return (await uploadUserFile(licenseKey, file, signal)).content
+}
+
 export async function uploadAndCreateUserFile(licenseKey: string, file: File) {
-  const { url, filename } = await generateUploadUrl({
-    licenseKey,
-    filename: file.name,
-  })
-  log.debug(`Uploading user file to URL: ${url}`)
-  await uploadFile(file, url)
-  log.debug(`Uploaded user file: ${file.name}`)
-  const result = await createUserFile({
-    licenseKey,
-    filename,
-    filetype: file.type,
-    returnContent: true,
-  })
-  log.debug(`Created user file with UUID: ${result.uuid}`)
+  const result = await uploadUserFile(licenseKey, file)
   const storageKey = `parseFile-${file.name}_${result.uuid}.${file.type.split('/')[1]}.txt`
 
   await platform.setStoreBlob(storageKey, result.content)
@@ -578,11 +634,13 @@ export async function validateLicense(params: { licenseKey: string; instanceId: 
 const RemoteModelInfoSchema = z.object({
   modelId: z.string(),
   modelName: z.string(),
+  description: z.string().optional(),
+  points_per_image: z.number().int().positive().optional().catch(undefined),
   labels: z.array(z.string()).optional(),
   type: z.enum(['chat', 'embedding', 'rerank', 'image']).optional(),
   apiStyle: z.enum(['google', 'openai', 'openai-responses', 'anthropic']).optional(),
   contextWindow: z.number().optional(),
-  capabilities: z.array(z.enum(['vision', 'tool_use', 'reasoning'])).optional(),
+  capabilities: z.array(z.enum(MODEL_CAPABILITIES)).optional(),
 })
 
 export type RemoteModelInfo = z.infer<typeof RemoteModelInfoSchema>
@@ -669,6 +727,13 @@ const ChatboxAIModelListResponseSchema = z.object({
       license: z
         .object({
           plan: z.string().optional().default('unknown'),
+          proTrial: z
+            .object({
+              canClaim: z.boolean().optional().default(false),
+              startsAt: z.string().nullish(),
+              expiresAt: z.string().nullish(),
+            })
+            .optional(),
         })
         .optional()
         .default({ plan: 'unknown' }),
@@ -700,11 +765,12 @@ const ChatboxAIModelListResponseSchema = z.object({
 
 export type ChatboxAIModelList = z.infer<typeof ChatboxAIModelListResponseSchema>['data']
 
-export async function getChatboxAIModelList(params: { licenseKey?: string; language?: string }) {
+export async function getChatboxAIModelList(params: { licenseKey?: string; language?: string }, signal?: AbortSignal) {
   const afetch = await getAfetch()
   const res = await afetch(
     `${getAPIOrigin()}/api/chatbox_ai/model_list`,
     {
+      signal,
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -728,6 +794,58 @@ export async function getChatboxAIModelList(params: { licenseKey?: string; langu
   return data.data
 }
 
+export async function recordAdvancedModelListClick(params: { licenseKey: string; modelId?: string }) {
+  const afetch = await getAfetch()
+  await afetch(
+    `${getAPIOrigin()}/api/user/behavior_events/record`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(await getChatboxHeaders()),
+      },
+      body: JSON.stringify({
+        event: 'advanced_model_list_clicked',
+        license_key: params.licenseKey,
+        metadata: params.modelId ? { model_id: params.modelId } : undefined,
+      }),
+    },
+    { parseChatboxRemoteError: true }
+  )
+}
+
+export async function recordMessageFeedback(params: {
+  event: MessageRating
+  licenseKey?: string
+  metadata: {
+    message_id: string
+    conversation_id: string
+    message_timestamp?: number
+    model_id?: string
+    provider?: string
+    reasons: MessageFeedbackReason[]
+    comment?: string
+    error?: string
+    request_id?: string
+  }
+}) {
+  const signedIn = Boolean(authInfoStore.getState().getTokens())
+  if (!signedIn && !params.licenseKey) return
+  const afetch = signedIn ? await getAuthenticatedAfetch() : await getAfetch()
+  await afetch(
+    `${getAPIOrigin()}/api/user/behavior_events/record`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(await getChatboxHeaders()),
+      },
+      body: JSON.stringify({ event: params.event, license_key: params.licenseKey, metadata: params.metadata }),
+    },
+    { parseChatboxRemoteError: true }
+  )
+}
+
 export async function reportContent(params: { id: string; type: string; details: string }) {
   const afetch = await getAfetch()
   await reportNativeContent({
@@ -738,77 +856,7 @@ export async function reportContent(params: { id: string; type: string; details:
   })
 }
 
-const ProviderInfoResponseSchema = z.object({
-  success: z.boolean(),
-  data: z.record(z.string(), ProviderModelInfoSchema.nullable()),
-})
-
-export async function getProviderModelsInfo(params: { modelIds: string[] }) {
-  const afetch = await getAfetch()
-  const res = await afetch(
-    `${getAPIOrigin()}/api/provider_models_info`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(await getChatboxHeaders()),
-      },
-      body: JSON.stringify(params),
-    },
-    {
-      parseChatboxRemoteError: true,
-      retry: 2,
-    }
-  )
-  const json = ProviderInfoResponseSchema.parse(await res.json())
-  return json.data
-}
-
-export async function requestLoginTicketId() {
-  type Response = {
-    data: {
-      ticket_id: string
-    }
-  }
-  const afetch = await getAfetch()
-
-  let deviceType: string
-  if (platform.type === 'mobile') {
-    deviceType = await platform.getPlatform()
-  } else if (platform.type === 'desktop') {
-    const os = getOS()
-    deviceType = os
-  } else {
-    // web 或其他
-    deviceType = platform.type
-  }
-  const appVersion = await platform.getVersion()
-  const deviceName = await platform.getDeviceName()
-
-  const res = await afetch(
-    `${getChatboxOrigin()}/api/auth/request_login_ticket`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(await getChatboxHeaders()),
-      },
-      body: JSON.stringify({
-        device_type: deviceType,
-        app_version: appVersion,
-        device_name: deviceName,
-      }),
-    },
-    {
-      parseChatboxRemoteError: true,
-      retry: 3,
-    }
-  )
-  const json: Response = await res.json()
-  return json.data.ticket_id
-}
-
-export async function sendEmailLoginCode(params: { email: string; lang?: string }) {
+export async function sendEmailLoginCode(params: { email: string; lang?: string; signal?: AbortSignal }) {
   type Response = {
     data: {
       result: string
@@ -816,7 +864,7 @@ export async function sendEmailLoginCode(params: { email: string; lang?: string 
   }
   const afetch = await getAfetch()
   const res = await afetch(
-    `${getChatboxOrigin()}/api/auth/send_email_login_code`,
+    `${getAPIOrigin()}/api/auth/send_email_login_code`,
     {
       method: 'POST',
       headers: {
@@ -827,6 +875,7 @@ export async function sendEmailLoginCode(params: { email: string; lang?: string 
         email: params.email,
         lang: params.lang,
       }),
+      signal: params.signal,
     },
     {
       parseChatboxRemoteError: true,
@@ -838,37 +887,7 @@ export async function sendEmailLoginCode(params: { email: string; lang?: string 
 }
 
 export async function loginOrSignupWithEmailCode(params: { email: string; code: string }) {
-  type Response = {
-    data: {
-      access_token: string
-      refresh_token: string
-    }
-    success: boolean
-  }
-  const afetch = await getAfetch()
-  const res = await afetch(
-    `${getChatboxOrigin()}/api/auth/login_or_signup_with_email_code`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(await getChatboxHeaders()),
-      },
-      body: JSON.stringify({
-        email: params.email,
-        code: params.code,
-      }),
-    },
-    {
-      parseChatboxRemoteError: true,
-      retry: 1,
-    }
-  )
-  const json: Response = await res.json()
-  return {
-    accessToken: json.data.access_token,
-    refreshToken: json.data.refresh_token,
-  }
+  return loginNativeEmailCode(params.email, params.code, await accountRequestOptions(1))
 }
 
 export async function getWebAuthToken(): Promise<string> {
@@ -880,7 +899,7 @@ export async function getWebAuthToken(): Promise<string> {
   }
   const afetch = await getAuthenticatedAfetch()
   const res = await afetch(
-    `${getChatboxOrigin()}/api/auth/web_auth_token/generate`,
+    `${getAPIOrigin()}/api/auth/web_auth_token/generate`,
     {
       method: 'POST',
       headers: {
@@ -896,88 +915,36 @@ export async function getWebAuthToken(): Promise<string> {
   return json.data.web_auth_token
 }
 
-export async function checkLoginStatus(ticketId: string) {
-  type Response = {
-    data: {
-      status?: 'success' | 'rejected' | 'pending'
-      access_token?: string
-      refresh_token?: string
-    }
-    success: boolean
-  }
-  const afetch = await getAfetch()
-  const res = await afetch(
-    `${getChatboxOrigin()}/api/auth/login_status`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(await getChatboxHeaders()),
-      },
-      body: JSON.stringify({ ticket_id: ticketId }),
-    },
-    {
-      parseChatboxRemoteError: true,
-      retry: 2,
-    }
-  )
-  const json: Response = await res.json()
-  const responseStatus = json.data.status
-  const accessToken = json.data.access_token || null
-  const refreshToken = json.data.refresh_token || null
+const inFlightTokenRefreshes = new Map<string, Promise<{ accessToken: string; refreshToken: string }>>()
 
-  let status: 'pending' | 'success' | 'rejected' = 'pending'
-  if (responseStatus === 'success' && accessToken && refreshToken) {
-    status = 'success'
-  } else if (responseStatus === 'rejected') {
-    status = 'rejected'
-  }
-
-  return {
-    status,
-    accessToken,
-    refreshToken,
-  }
+/**
+ * Exchanges a refresh token for new tokens. The server rotates the refresh token, so concurrent
+ * callers holding the same token share one request instead of invalidating each other.
+ */
+export function refreshAccessToken(params: {
+  refreshToken: string
+}): Promise<{ accessToken: string; refreshToken: string }> {
+  const inFlight = inFlightTokenRefreshes.get(params.refreshToken)
+  if (inFlight) return inFlight
+  const refresh = requestTokenRefresh(params.refreshToken).finally(() => {
+    inFlightTokenRefreshes.delete(params.refreshToken)
+  })
+  inFlightTokenRefreshes.set(params.refreshToken, refresh)
+  return refresh
 }
 
-export async function refreshAccessToken(params: { refreshToken: string }) {
-  type Response = {
-    data: {
-      result: string
-    }
-  }
+async function requestTokenRefresh(currentRefreshToken: string) {
+  return refreshNativeAccountTokens(currentRefreshToken, await accountRequestOptions(2))
+}
+
+/** Account endpoints run through the renderer transport so Chatbox API errors keep their typed form. */
+async function accountRequestOptions(retry: number, signal?: AbortSignal): Promise<NativeAccountRequestOptions> {
   const afetch = await getAfetch()
-  const res = await afetch(
-    `${getChatboxOrigin()}/api/auth/token_refresh`,
-    {
-      method: 'POST',
-      headers: {
-        'x-chatbox-refresh-token': params.refreshToken,
-        ...(await getChatboxHeaders()),
-      },
-    },
-    {
-      parseChatboxRemoteError: true,
-      retry: 2,
-    }
-  )
-  const json: Response = await res.json()
-  // log.info('✅ refreshAccessToken response', json)
-
-  const accessToken = res.headers.get('x-chatbox-access-token')
-  const refreshToken = res.headers.get('x-chatbox-refresh-token')
-
-  if (!accessToken || !refreshToken) {
-    log.error('❌ Missing tokens in response headers:', {
-      accessToken: accessToken ? 'present' : 'missing',
-      refreshToken: refreshToken ? 'present' : 'missing',
-    })
-    throw new Error('Failed to refresh token: missing tokens in response headers')
-  }
-
   return {
-    accessToken,
-    refreshToken,
+    apiOrigin: getAPIOrigin(),
+    fetchFn: (input, init) => afetch(input, init, { parseChatboxRemoteError: true, retry }),
+    headers: await getChatboxHeaders(),
+    signal,
   }
 }
 
@@ -991,7 +958,7 @@ export async function getUserProfile() {
   }
   const afetch = await getAuthenticatedAfetch()
   const res = await afetch(
-    `${getChatboxOrigin()}/api/user/profile`,
+    `${getAPIOrigin()}/api/user/profile`,
     {
       method: 'GET',
       headers: {
@@ -1068,7 +1035,19 @@ export interface UserLicense {
   expires_at: string
   created_at: string
   recurring_canceled: boolean
-  quota_packs: any[]
+  quota_packs: UserLicenseQuotaPack[]
+}
+
+export interface UserLicenseQuotaPack {
+  id: number
+  license_key: string
+  product_name: string
+  quantity: number
+  quota_limit: number
+  quota_usage: number
+  status: string
+  current_period_start: string | null
+  current_period_end: string | null
 }
 
 export async function listLicensesByUser(): Promise<UserLicense[]> {
@@ -1077,7 +1056,7 @@ export async function listLicensesByUser(): Promise<UserLicense[]> {
   }
   const afetch = await getAuthenticatedAfetch()
   const res = await afetch(
-    `${getChatboxOrigin()}/api/license/list_by_user`,
+    `${getAPIOrigin()}/api/license/list_by_user`,
     {
       method: 'GET',
       headers: {
@@ -1092,6 +1071,22 @@ export async function listLicensesByUser(): Promise<UserLicense[]> {
   )
   const json: Response = await res.json()
   return json.data
+}
+
+export async function claimProTrial(licenseKey: string) {
+  const afetch = await getAuthenticatedAfetch()
+  await afetch(
+    `${getAPIOrigin()}/api/license/claim_pro_trial`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(await getChatboxHeaders()),
+      },
+      body: JSON.stringify({ license_key: licenseKey }),
+    },
+    { parseChatboxRemoteError: true }
+  )
 }
 
 export async function claimFreeAgentModeReward(licenseKey: string): Promise<ClaimedAgentModeReward> {
@@ -1122,113 +1117,30 @@ export async function claimFreeAgentModeReward(licenseKey: string): Promise<Clai
 
 const IMAGE_GEN_API_ORIGIN = getAPIOrigin()
 
-export interface ImageCompletionRequest {
-  model: string
-  prompt: string
-  response_format: 'b64_json'
-  style?: string
-  aspect_ratio?: string
-  quantity?: number
-  images?: Array<{ image_url: string }>
+export type { ImageCompletionRequest, ImageGenerationItem } from '@chatbox/core/application/image-generation'
+export type ImageGenerationTaskResponse = ImageGenerationAPIResponse
+export { IMAGE_GENERATION_POLL_INTERVAL_MS }
+
+function imageGenerationClient(licenseKey: string) {
+  return createImageGenerationAsyncClient({
+    apiOrigin: IMAGE_GEN_API_ORIGIN,
+    getLicenseKey: () => licenseKey,
+    getHeaders: getChatboxHeaders,
+    request: { fetchWithOptions: async (...args) => (await getAfetch())(...args) },
+  })
 }
 
-// Zod schemas for runtime validation
-// 后端异步生图任务的单个图片 item 状态；不要和客户端本地状态 ImageGeneration.status 混淆。
-// 这些状态来自接口，客户端会在 imageGenerationActions.ts 中聚合成一条本地生成记录的整体状态。
-const ImageGenerationItemSchema = z.object({
-  uuid: z.string(),
-  status: z.enum(['pending', 'processing', 'completed', 'failed']),
-  created_at: z.string(),
-  image_url: z.string().optional(),
-  thumbnail_url: z.string().optional(),
-  generated_at: z.string().optional(),
-  error_code: z.string().optional(),
-  error_message: z.string().optional(),
-})
-
-const ImageGenerationTaskResponseSchema = z.object({
-  // 接口结构预留为数组，但当前产品功能层面不支持一次异步生成多张图。
-  // 现阶段后端也写死item 为 1；
-  items: z.array(ImageGenerationItemSchema),
-  is_finished: z.boolean(),
-  task_id: z.string(),
-})
-
-export type ImageGenerationItem = z.infer<typeof ImageGenerationItemSchema>
-export type ImageGenerationTaskResponse = z.infer<typeof ImageGenerationTaskResponseSchema>
-
-export async function submitImageGeneration(
+export function submitImageGeneration(
   params: ImageCompletionRequest,
   licenseKey: string
 ): Promise<ImageGenerationTaskResponse> {
-  const afetch = await getAfetch()
-  const res = await afetch(
-    `${IMAGE_GEN_API_ORIGIN}/api/images/async_generations`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${licenseKey}`,
-        'Content-Type': 'application/json',
-        ...(await getChatboxHeaders()),
-      },
-      body: JSON.stringify(params),
-    },
-    {
-      parseChatboxRemoteError: true,
-      retry: 2,
-    }
-  )
-  const json = await res.json()
-  return ImageGenerationTaskResponseSchema.parse(json)
+  return imageGenerationClient(licenseKey).submit(params)
 }
 
-export async function pollImageTask(
+export function pollImageTask(
   taskId: string,
   licenseKey: string,
   signal?: AbortSignal
 ): Promise<ImageGenerationTaskResponse> {
-  const afetch = await getAfetch()
-  const res = await afetch(
-    `${IMAGE_GEN_API_ORIGIN}/api/images/async_generations/${taskId}`,
-    {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${licenseKey}`,
-        ...(await getChatboxHeaders()),
-      },
-      signal,
-    },
-    {
-      parseChatboxRemoteError: true,
-      retry: 2,
-    }
-  )
-  const json = await res.json()
-  return ImageGenerationTaskResponseSchema.parse(json)
-}
-
-export const IMAGE_GENERATION_POLL_INTERVAL_MS = 2000
-
-export async function pollTaskUntilComplete(
-  taskId: string,
-  licenseKey: string,
-  options?: {
-    signal?: AbortSignal
-    onPoll?: (response: ImageGenerationTaskResponse) => void
-  }
-): Promise<ImageGenerationTaskResponse> {
-  while (true) {
-    if (options?.signal?.aborted) {
-      throw new DOMException('Polling aborted', 'AbortError')
-    }
-
-    const result = await pollImageTask(taskId, licenseKey, options?.signal)
-    options?.onPoll?.(result)
-
-    if (result.is_finished) {
-      return result
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, IMAGE_GENERATION_POLL_INTERVAL_MS))
-  }
+  return imageGenerationClient(licenseKey).poll(taskId, signal)
 }

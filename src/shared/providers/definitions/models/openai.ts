@@ -2,13 +2,15 @@ import { createOpenAI } from '@ai-sdk/openai'
 import { extractReasoningMiddleware, wrapLanguageModel } from 'ai'
 import AbstractAISDKModel from '../../../models/abstract-ai-sdk'
 import { fetchRemoteModels } from '../../../models/openai-compatible'
-import type { CallChatCompletionOptions } from '../../../models/types'
+import type { CallChatCompletionOptions, CallSettings } from '../../../models/types'
+import type { TranscriptionEndpoint } from '../../../models/transcription'
 import { createFetchWithProxy } from '../../../models/utils/fetch-proxy'
 import { createOpenAIChatCompletionSseFetch } from '../../../models/utils/openai-chat-sse-termination'
 import type { ProviderModelInfo } from '../../../types'
 import type { ModelDependencies } from '../../../types/adapters'
 import { normalizeOpenAIApiHostAndPath } from '../../../utils/llm_utils'
 import { normalizeOpenAIReasoningOptions } from '../../../utils/reasoning-control'
+import { getOpenAIImageGenerationOptions } from './openai-compatible-image'
 
 interface Options {
   apiKey: string
@@ -28,6 +30,8 @@ interface Options {
   skipRemoteModelList?: boolean
   /** Skip host normalization (e.g. for Copilot API which doesn't use /v1 prefix) */
   skipHostNormalization?: boolean
+  /** Transcription API of providers that reuse this class with a non-OpenAI speech endpoint. */
+  transcriptionApi?: TranscriptionEndpoint['api']
 }
 
 export default class OpenAI extends AbstractAISDKModel {
@@ -84,13 +88,27 @@ export default class OpenAI extends AbstractAISDKModel {
     })
   }
 
+  protected getTranscriptionEndpoint(): TranscriptionEndpoint {
+    return {
+      api: this.options.transcriptionApi,
+      baseURL: this.options.apiHost,
+      apiKey: this.options.apiKey,
+      headers: this.getRequestHeaders(),
+      fetch: this.options.customFetch || createFetchWithProxy(this.options.useProxy, this.dependencies),
+    }
+  }
+
   protected getImageModel(modelId?: string) {
     const provider = this.getProvider()
     const imageModelId = modelId || this.options.model.modelId || 'gpt-image-1'
     return provider.image(imageModelId)
   }
 
-  protected getCallSettings(options: CallChatCompletionOptions) {
+  protected override getImageGenerationOptions(aspectRatio?: string) {
+    return getOpenAIImageGenerationOptions(this.options.model.modelId, aspectRatio)
+  }
+
+  protected getCallSettings(options: CallChatCompletionOptions): CallSettings {
     const openaiOptions = normalizeOpenAIReasoningOptions(this.options.model.modelId, options.providerOptions?.openai)
     const providerOptions = openaiOptions
       ? {

@@ -1,3 +1,4 @@
+import { isChatboxAIPlanFree } from '@chatbox/core/domain/settings'
 import { Alert, Button, Flex, Paper, PasswordInput, Stack, Text, Title, UnstyledButton } from '@mantine/core'
 import {
   IconArrowLeft,
@@ -13,7 +14,6 @@ import { ScalableIcon } from '@/components/common/ScalableIcon'
 import { trackingEvent } from '@/packages/event'
 import { buildChatboxUrl } from '@/packages/remote'
 import platform from '@/platform'
-import { isChatboxAIPlanFree } from '@/stores/licensePlan'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { LicenseDetailCard } from './LicenseDetailCard'
 import { useLicenseActivation } from './useLicenseActivation'
@@ -223,7 +223,7 @@ export const LicenseKeyView = forwardRef<HTMLDivElement, LicenseKeyViewProps>(({
 
         {activated && licenseDetail ? (
           <>
-            <Paper shadow="xs" p="sm" withBorder>
+            <Paper shadow="xs" p="sm" withBorder className="bg-chatbox-background-raised">
               <LicenseDetailCard
                 licenseDetail={licenseDetail}
                 language={language}
@@ -292,7 +292,7 @@ export const LicenseKeyView = forwardRef<HTMLDivElement, LicenseKeyViewProps>(({
         ) : (
           <>
             {/* chatboxai not activated */}
-            <Paper shadow="xs" p="sm" withBorder>
+            <Paper shadow="xs" p="sm" withBorder className="bg-chatbox-background-raised">
               <Stack gap="sm">
                 <Text fw="600" c="chatbox-brand">
                   {t('Chatbox AI offers a user-friendly AI solution to help you enhance productivity')}

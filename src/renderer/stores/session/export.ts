@@ -1,33 +1,37 @@
-import { buildSessionExportThreads } from '@chatbox/core/utils/chat-export'
+import { formatSessionAsJson, openSessionChatExport } from '@chatbox/core/utils/chat-export'
 import type { ExportChatFormat, ExportChatScope } from '@shared/types'
+import { rendererApplication } from '@/app/renderer-application'
 import { formatChatAsHtml, formatChatAsInteractiveHtml, formatChatAsMarkdown, formatChatAsTxt } from '@/lib/format-chat'
 import platform from '@/platform'
-import { rendererApplication } from '@/app/renderer-application'
+
+async function source(sessionId: string) {
+  return openSessionChatExport(platform.getSessionRowStore(), rendererApplication.sessions, sessionId)
+}
+
+export async function exportSessionJson(sessionId: string): Promise<string | null> {
+  const read = await source(sessionId)
+  return read ? formatSessionAsJson(read) : null
+}
 
 export async function exportSessionChat(
   sessionId: string,
-  content: ExportChatScope,
+  content: ExportChatScope | { threadId: string },
   format: ExportChatFormat,
   includeAllBranches = false
 ) {
-  const session = await rendererApplication.sessionQueryBridge.getSession(sessionId)
-  if (!session) {
-    return
-  }
-  const includeArchivedThreads = content === 'all_threads'
-  const shouldFlattenBranches = includeAllBranches && format !== 'HTML'
-  const threads = buildSessionExportThreads(session, includeArchivedThreads, shouldFlattenBranches)
-
-  if (format === 'Markdown') {
-    const exportedContent = formatChatAsMarkdown(session.name, threads)
-    await platform.exporter.exportTextFile(`${session.name}.md`, exportedContent)
-  } else if (format === 'TXT') {
-    const exportedContent = formatChatAsTxt(session.name, threads)
-    await platform.exporter.exportTextFile(`${session.name}.txt`, exportedContent)
-  } else if (format === 'HTML') {
-    const exportedContent = includeAllBranches
-      ? await formatChatAsInteractiveHtml(session.name, threads, session.messageForksHash)
-      : await formatChatAsHtml(session.name, threads)
-    await platform.exporter.exportTextFile(`${session.name}.html`, exportedContent)
-  }
+  const read = await source(sessionId)
+  if (!read) return
+  const selection = typeof content === 'string' ? content === 'all_threads' : content
+  const threads = read.formattedThreads(selection, includeAllBranches && format !== 'HTML')
+  const exported =
+    format === 'Markdown'
+      ? await formatChatAsMarkdown(read.header.name, threads)
+      : format === 'TXT'
+        ? await formatChatAsTxt(read.header.name, threads)
+        : includeAllBranches
+          ? await formatChatAsInteractiveHtml(read, selection)
+          : await formatChatAsHtml(read.header.name, threads)
+  await read.assertCurrent()
+  const extension = format === 'Markdown' ? 'md' : format.toLowerCase()
+  await platform.exporter.exportTextFile(`${read.header.name}.${extension}`, exported)
 }

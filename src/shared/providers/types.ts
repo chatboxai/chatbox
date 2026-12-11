@@ -1,3 +1,4 @@
+import type { ModelCapability } from '../models/capability-vocabulary'
 import type { ModelInterface } from '../models/types'
 import type { PlatformType } from '../platform'
 import type { Config, ProviderModelInfo, ProviderSettings, SessionSettings, SessionType, Settings } from '../types'
@@ -27,6 +28,21 @@ export interface CreateModelConfig {
   model: ProviderModelInfo
   /** The effective API key resolved from OAuth or manual apiKey, platform-aware */
   effectiveApiKey: string
+}
+
+/** Capability rules that belong to one provider, such as a service that never accepts tools or images. */
+export interface ProviderModelCapabilityRules {
+  /**
+   * Adjusts the capabilities merged from saved, built-in and catalog facts. Capabilities the user set
+   * replace this result. `model.capabilities` is still `undefined` when no source reported any; the
+   * result must be stable when applied to its own output.
+   */
+  resolve?: (model: ProviderModelInfo, capabilities: ModelCapability[]) => ModelCapability[]
+  /**
+   * A contract of the provider's service that holds whatever the user set, applied last. The result
+   * must be stable when applied to its own output.
+   */
+  enforce?: (model: ProviderModelInfo, capabilities: ModelCapability[]) => ModelCapability[]
 }
 
 /**
@@ -74,6 +90,13 @@ export interface ProviderDefinition {
    * Only meaningful when modelsDevProviderId is set.
    */
   curatedModelIds?: string[]
+  /** Provider-specific capability rules, applied wherever model capabilities are resolved. */
+  modelCapabilities?: ProviderModelCapabilityRules
+  /**
+   * Replays stored assistant reasoning as plain text on every turn. Declare it only for providers
+   * whose request adapter sends reasoning history in a field the service accepts.
+   */
+  reasoningReplay?: 'plain-text'
   /**
    * Factory function to create a model instance.
    * This replaces the switch statement in getModel().

@@ -1,3 +1,5 @@
+import { LOCAL_WORK_CAPABILITY_IDS } from '@shared/mobile-work/capabilities'
+import { MODEL_CAPABILITIES, normalizeModelCapabilities } from '@shared/models/capability-vocabulary'
 import { z } from 'zod'
 import { DEFAULT_INTERFACE_COLORS, getDefaultInterfaceColors } from '../../theme-colors'
 import { MEMORY_STATE_TOKEN_MAX_CHARS, SessionPromptContextSnapshotSchema } from '../../types/agent-persona'
@@ -16,11 +18,12 @@ export { ModelProviderType } from '../../types/provider'
  * - local: Local parsing using built-in libraries (desktop default)
  * - chatbox-ai: Local-first parsing with Chatbox cloud fallback (mobile/web default)
  * - mineru: Third-party MinerU parsing service (desktop only)
+ * - deepseek: DeepSeek OCR, authenticated with the DeepSeek model provider API key
  */
-export type DocumentParserType = 'none' | 'local' | 'chatbox-ai' | 'mineru'
+export type DocumentParserType = 'none' | 'local' | 'chatbox-ai' | 'mineru' | 'deepseek'
 
 export const DocumentParserConfigSchema = z.object({
-  type: z.enum(['none', 'local', 'chatbox-ai', 'mineru']),
+  type: z.enum(['none', 'local', 'chatbox-ai', 'mineru', 'deepseek']),
   mineru: z
     .object({
       apiToken: z.string(),
@@ -40,22 +43,36 @@ export const AgentModeEntrySchema = z.object({
   lockReason: z.enum(['file_upload', 'load_skill', 'message_sent']).nullable(),
 })
 
+const ModelCapabilityListSchema = z.preprocess(
+  normalizeModelCapabilities,
+  z.array(z.enum(MODEL_CAPABILITIES)).optional()
+)
+
+/**
+ * Values the user set for a model. They take precedence over saved provider facts, built-in defaults
+ * and models.dev, and model list refreshes never write them. A field is present only when the user set it.
+ */
+export const ProviderModelOverridesSchema = z.object({
+  capabilities: ModelCapabilityListSchema,
+  contextWindow: z.number().optional().catch(undefined),
+  maxOutput: z.number().optional().catch(undefined),
+})
+
 export const ProviderModelInfoSchema = z.object({
   modelId: z.string(),
   // The provider id this model was resolved under (e.g. 'chatbox-ai', 'qwen').
   // Stamped at model-resolution time (getModel); not part of persisted model lists.
   // Used to evaluate reasoning-control support with the same provider+model-id logic as the UI.
   providerId: z.string().optional().catch(undefined),
-  type: z.enum(['chat', 'embedding', 'rerank', 'image']).optional().catch(undefined),
+  type: z.enum(['chat', 'embedding', 'rerank', 'image', 'transcription']).optional().catch(undefined),
   apiStyle: z.enum(['google', 'openai', 'openai-responses', 'anthropic']).optional().catch(undefined),
   nickname: z.string().optional().catch(undefined),
   labels: z.array(z.string()).optional().catch([]),
-  capabilities: z
-    .array(z.enum(['vision', 'reasoning', 'tool_use', 'web_search']))
-    .optional()
-    .catch([]),
+  // Facts reported by a model list (provider API, local service, Chatbox manifest) or built-in defaults.
+  capabilities: ModelCapabilityListSchema,
   contextWindow: z.number().optional().catch(undefined),
   maxOutput: z.number().optional().catch(undefined),
+  overrides: ProviderModelOverridesSchema.optional().catch(undefined),
 })
 
 export const OAuthCredentialsSchema = z.object({
@@ -65,11 +82,17 @@ export const OAuthCredentialsSchema = z.object({
   extra: z.record(z.string(), z.unknown()).optional().catch(undefined),
 })
 
+export const ProviderModelGroupSchema = z.object({
+  id: z.string(),
+  modelIds: z.array(z.string()),
+})
+
 export const ProviderSettingsSchema = z.object({
   apiKey: z.string().optional().catch(undefined),
   apiHost: z.string().optional().catch(undefined),
   apiPath: z.string().optional().catch(undefined),
   models: z.array(ProviderModelInfoSchema).optional().catch(undefined),
+  modelGroups: z.array(ProviderModelGroupSchema).optional().catch(undefined),
   excludedModels: z.array(z.string()).optional().catch(undefined),
   useProxy: z.boolean().optional().catch(undefined),
 
@@ -191,6 +214,8 @@ export const GlobalSessionSettingsSchema = z.object({
   topP: z.number().optional().catch(undefined),
   maxTokens: z.number().finite().int().min(1).optional().catch(undefined),
   stream: z.boolean().optional().catch(true),
+  // Explicit Web Search preference. Undefined follows the active provider default.
+  webBrowsing: z.boolean().optional().catch(undefined),
 })
 
 export const SessionSettingsSchema = GlobalSessionSettingsSchema.extend({
@@ -223,6 +248,7 @@ export const SessionSettingsSchema = GlobalSessionSettingsSchema.extend({
   // fall back to it when this newer field is missing or stripped during sync.
   commandApprovalMode: z.enum(COMMAND_APPROVAL_MODES).optional().catch(undefined),
   agentMode: AgentModeEntrySchema.optional().catch(undefined),
+  localWorkCapabilities: z.array(z.enum(LOCAL_WORK_CAPABILITY_IDS)).optional().catch(undefined),
   // Frozen session prompt-context inputs (Soul + memories + workspace AGENTS.md),
   // captured on the session's first agent-mode generation so the system prompt
   // prefix stays byte-stable for provider prompt caches. Cleared on new thread.
@@ -332,7 +358,7 @@ const ShortcutSettingSchema = z.preprocess(
 
 const ExtensionSettingsSchema = z.object({
   webSearch: z.object({
-    provider: z.enum(['build-in', 'bing', 'tavily', 'bocha', 'querit', 'searxng']).catch('build-in'),
+    provider: z.enum(['build-in', 'bing', 'deepseek', 'tavily', 'bocha', 'querit', 'searxng']).catch('build-in'),
     tavilyApiKey: z.string().optional(),
     bochaApiKey: z.string().optional(),
     queritApiKey: z.string().optional(),
@@ -395,8 +421,19 @@ const MCPOAuthStateSchema = z.object({
 })
 
 const MCPSettingsSchema = z.object({
-  servers: z.array(MCPServerConfigSchema),
-  enabledBuiltinServers: z.array(z.string()),
+  // Persisted settings are untrusted input; one malformed entry must not make the
+  // whole settings object unparseable (every settings update goes through parse).
+  // Dropped entries are not carried forward: the next persisted write omits them.
+  servers: z
+    .array(z.unknown())
+    .catch([])
+    .transform((servers) =>
+      servers.flatMap((server) => {
+        const parsed = MCPServerConfigSchema.safeParse(server)
+        return parsed.success ? [parsed.data] : []
+      })
+    ),
+  enabledBuiltinServers: z.array(z.string()).catch([]),
   oauth: z.record(z.string(), MCPOAuthStateSchema).optional().catch(undefined),
 })
 
@@ -489,6 +526,12 @@ export const SettingsSchema = GlobalSessionSettingsSchema.extend({
     .catch(undefined),
   defaultEmbeddingModel: DefaultModelSelectionSchema,
   defaultRerankModel: DefaultModelSelectionSchema,
+  // Unset means automatic: on-device recognition only, never a cloud service.
+  voiceInputModel: DefaultModelSelectionSchema,
+  voiceInputLanguage: z.string().optional().catch(undefined),
+  /** Sends each transcript to the fast model (or the chat model) to fix recognition errors. Off unless turned on. */
+  voiceInputCorrection: z.boolean().optional().catch(undefined),
+  voiceInputCorrectionPrompt: z.string().optional().catch(undefined),
 
   // chatboxai
   licenseKey: z.string().optional(),
@@ -517,14 +560,20 @@ export const SettingsSchema = GlobalSessionSettingsSchema.extend({
   showWordCount: z.boolean().optional().catch(undefined),
   showTokenCount: z.boolean().optional().catch(undefined),
   showTokenUsed: z.boolean().optional().catch(undefined),
-  showModelName: z.boolean().optional().catch(undefined),
+  /** Shown unless turned off; an invalid stored value reads as the default. */
+  showModelName: z.boolean().optional().catch(true),
   showMessageTimestamp: z.boolean().optional().catch(undefined),
   showFirstTokenLatency: z.boolean().optional().catch(undefined),
 
   showAvatar: z.boolean().optional().catch(undefined),
   hideSystemPromptMessage: z.boolean().optional().catch(undefined),
-  messageLayout: z.enum(['left', 'bubble']).optional().catch(undefined),
+  // 'left' is the pre-classic name of the flat layout; stored settings and backups may still carry it.
+  messageLayout: z
+    .preprocess((value) => (value === 'left' ? 'classic' : value), z.enum(['classic', 'bubble']))
+    .optional()
+    .catch(undefined),
   autoScrollNewMessagesToTop: z.boolean().default(false),
+  mobileHapticsEnabled: z.boolean().optional().catch(undefined),
 
   theme: z.nativeEnum(Theme),
   interfaceColors: InterfaceColorsSchema,
@@ -571,12 +620,13 @@ export const SettingsSchema = GlobalSessionSettingsSchema.extend({
   injectDefaultMetadata: z.boolean().default(true), // 是否注入默认附加元数据（如模型名称、当前日期）
   autoPreviewArtifacts: z.boolean().default(false), // 是否自动展开预览 artifacts
   autoCollapseCodeBlock: z.boolean().default(true), // 是否自动折叠代码块
+  enableImageGenerationGame: z.boolean().default(true), // 生图等待时是否显示小游戏
   pasteLongTextAsAFile: z.boolean().default(true), // 是否将长文本粘贴为文件
 
   autoGenerateTitle: z.boolean().default(true),
 
   autoCompaction: z.boolean().default(true),
-  compactionThreshold: z.number().min(0.4).max(0.9).default(0.6),
+  compactionThreshold: z.number().min(0.4).max(0.9).default(0.75),
   compactionPrompt: z.string().optional(),
 
   // Global default for the tool-call-limit confirmation. Individual sessions
@@ -593,12 +643,24 @@ export const SettingsSchema = GlobalSessionSettingsSchema.extend({
   // memory tools are not registered and stored memories are not injected in
   // either mode (Soul is unaffected).
   memoryEnabled: z.boolean().optional().catch(undefined),
+  // Older settings without this opt-in keep conversation history search disabled.
+  conversationHistorySearchEnabled: z.boolean().optional().catch(undefined),
   // Opaque version of effective Global Memory state. Sessions compare it lazily
   // at generation time so an off-on round trip still refreshes memory.
   memoryStateToken: z.string().max(MEMORY_STATE_TOKEN_MAX_CHARS).optional().catch(undefined),
 
   extension: ExtensionSettingsSchema,
   mcp: MCPSettingsSchema,
+  mobileSkillPreferences: z
+    .object({
+      'chatbox-product-info': z.boolean().optional(),
+      documents: z.boolean().optional(),
+      spreadsheets: z.boolean().optional(),
+      presentations: z.boolean().optional(),
+      websites: z.boolean().optional(),
+    })
+    .optional()
+    .catch(undefined),
   skills: SkillSettingsSchema.catch({
     enabledSkillNames: [...DEFAULT_ENABLED_BUILTIN_SKILL_NAMES],
     translationEnabled: true,
@@ -613,6 +675,9 @@ export type ProviderInfo = (ProviderBaseInfo | CustomProviderBaseInfo) & Provide
 export type SessionSettings = z.infer<typeof SessionSettingsSchema>
 export type Settings = z.infer<typeof SettingsSchema>
 export type ProviderModelInfo = z.infer<typeof ProviderModelInfoSchema>
+export type ProviderModelOverrides = z.infer<typeof ProviderModelOverridesSchema>
+
+export type ProviderModelGroup = z.infer<typeof ProviderModelGroupSchema>
 export type ProviderBaseInfo = z.infer<typeof ProviderBaseInfoSchema>
 export type ProviderSettings = z.infer<typeof ProviderSettingsSchema>
 export type BuiltinProviderBaseInfo = z.infer<typeof BuiltinProviderBaseInfoSchema>

@@ -1,16 +1,20 @@
-import type { ProviderModelInfo } from '@shared/types'
+import { resolveProviderModelInfo } from '@shared/providers/model-config'
+import { ModelProviderEnum, type ProviderModelInfo } from '@shared/types'
 import type { ChatboxAIModel, FavoriteModel, FilteredProvider } from './types'
 
 export function toProviderModelInfo(model: ChatboxAIModel): ProviderModelInfo {
-  return {
-    modelId: model.modelId,
-    nickname: model.modelName,
-    labels: model.labels,
-    capabilities: model.capabilities,
-    type: model.type,
-    apiStyle: model.apiStyle,
-    contextWindow: model.contextWindow || undefined,
-  }
+  return resolveProviderModelInfo(
+    {
+      modelId: model.modelId,
+      nickname: model.modelName,
+      labels: model.labels,
+      capabilities: model.capabilities,
+      type: model.type,
+      apiStyle: model.apiStyle,
+      contextWindow: model.contextWindow || undefined,
+    },
+    ModelProviderEnum.ChatboxAI
+  )
 }
 
 export function groupFavorites(favorites: FavoriteModel[] | undefined) {

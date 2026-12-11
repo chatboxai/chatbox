@@ -1,15 +1,23 @@
-import type { LanguageModelV3 } from '@ai-sdk/provider'
+import { getChatboxAPIOrigin } from '../../../request/chatboxai_pool'
+import type { LanguageModelV4 } from '@ai-sdk/provider'
 import type { CallSettings } from '@shared/models/abstract-ai-sdk'
 import type { CallChatCompletionOptions } from '@shared/models/types'
-import { type ChatboxAILicenseDetail, type ProviderModelInfo, ProviderModelInfoSchema } from '@shared/types'
+import {
+  type ChatboxAILicenseDetail,
+  ModelProviderEnum,
+  type ProviderModelInfo,
+  ProviderModelInfoSchema,
+} from '@shared/types'
 import type { ModelDependencies } from '@shared/types/adapters'
+import { getReasoningControlOptions, getReasoningProviderOptions } from '@shared/utils/reasoning-control'
 import type { SentryScope } from '@shared/utils/sentry_adapter'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import '../../builtin-registration'
 import ChatboxAI from './chatboxai'
 
 const openAIMocks = vi.hoisted(() => {
-  const languageModel: LanguageModelV3 = {
-    specificationVersion: 'v3',
+  const languageModel: LanguageModelV4 = {
+    specificationVersion: 'v4',
     provider: 'openai',
     modelId: 'gpt-5-mini',
     supportedUrls: {},
@@ -95,6 +103,34 @@ function createModel(
 }
 
 describe('ChatboxAI apiStyle fallback', () => {
+  it('retains gateway DeepSeek cached tokens in the shared model stream', async () => {
+    const dependencies = createDependencies()
+    vi.mocked(dependencies.request.fetchWithOptions).mockResolvedValue(
+      new Response(
+        `data: ${JSON.stringify({
+          id: 'cache-test',
+          model: 'deepseek-v4.1-flash',
+          created: 1,
+          choices: [{ index: 0, delta: { content: 'OK' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 1636, completion_tokens: 1, prompt_tokens_details: { cached_tokens: 1536 } },
+        })}\n\ndata: [DONE]\n\n`,
+        { headers: { 'content-type': 'text/event-stream' } }
+      )
+    )
+    const model = new TestChatboxAI(
+      {
+        licenseKey: 'test-license',
+        model: { modelId: 'deepseek-v4.1-flash', apiStyle: 'openai', type: 'chat' },
+        language: 'en',
+        dalleStyle: 'vivid',
+      },
+      { uuid: 'test' },
+      dependencies
+    )
+    const result = await model.chat([{ role: 'user', content: 'Synthetic diagnostic' }], {})
+    expect(result.usage?.cachedInputTokens).toBe(1536)
+  })
+
   it('infers google apiStyle for cached Gemini models without apiStyle metadata', () => {
     const model = createModel({
       modelId: 'gemini-3.5-flash',
@@ -124,16 +160,187 @@ describe('ChatboxAI apiStyle fallback', () => {
   })
 })
 
+describe('ChatboxAI Gemini thinking options', () => {
+  async function recordOpenAIThinkingRequest(modelId: string, level: 'off' | 'low' | 'medium' | 'high') {
+    const dependencies = createDependencies()
+    vi.mocked(dependencies.request.fetchWithOptions).mockResolvedValue(
+      new Response(
+        `data: ${JSON.stringify({
+          id: 'gemini-thinking-test',
+          model: modelId,
+          created: 1,
+          choices: [{ index: 0, delta: { content: 'OK' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+        })}\n\ndata: [DONE]\n\n`,
+        { headers: { 'content-type': 'text/event-stream' } }
+      )
+    )
+    const modelInfo: ProviderModelInfo = {
+      modelId,
+      providerId: ModelProviderEnum.ChatboxAI,
+      apiStyle: 'openai',
+      type: 'chat',
+      capabilities: ['reasoning', 'tool_use', 'vision'],
+    }
+    const model = new TestChatboxAI(
+      { licenseKey: 'test-license', model: modelInfo, language: 'en', dalleStyle: 'vivid' },
+      { uuid: 'test' },
+      dependencies
+    )
+    const providerOptions = getReasoningProviderOptions(ModelProviderEnum.ChatboxAI, modelInfo, level)
+
+    await model.chat([{ role: 'user', content: 'Synthetic diagnostic' }], {
+      providerOptions: {
+        ...providerOptions,
+        openai: {
+          ...providerOptions?.openai,
+          forceReasoning: true,
+          reasoningSummary: 'auto',
+          include: ['reasoning.encrypted_content'],
+        },
+        google: { thinkingConfig: { thinkingLevel: 'high', includeThoughts: true } },
+      },
+    })
+
+    expect(dependencies.request.fetchWithOptions).toHaveBeenCalledOnce()
+    const [url, init] = vi.mocked(dependencies.request.fetchWithOptions).mock.calls[0]
+    expect(url).toBe(`${getChatboxAPIOrigin()}/gateway/openai/v1/chat/completions`)
+    const body = JSON.parse(String(init?.body)) as Record<string, unknown>
+    expect(body.model).toBe(modelId)
+    for (const key of [
+      'google',
+      'thinkingConfig',
+      'generationConfig',
+      'includeThoughts',
+      'forceReasoning',
+      'reasoningSummary',
+      'include',
+    ]) {
+      expect(body).not.toHaveProperty(key)
+    }
+    return body
+  }
+
+  const effortModels = [
+    'gemini-2.5-flash',
+    'gemini-2.5-pro',
+    'gemini-2.5-flash-lite',
+    'gemini-3-flash',
+    'gemini-3.1-pro',
+    'gemini-3.8-flash',
+    'gemini-4-neon',
+    'gemini-4-hydrogen',
+    'gemini-4-carbon',
+    'gemini-4-argon',
+  ]
+
+  it.each(
+    effortModels.flatMap((modelId) =>
+      (['low', 'medium', 'high'] as const)
+        .filter((level) => !/^gemini-3-pro/.test(modelId) || level !== 'medium')
+        .map((level) => [modelId, level] as const)
+    )
+  )('sends %s %s thinking through the OpenAI gateway', async (modelId, level) => {
+    const body = await recordOpenAIThinkingRequest(modelId, level)
+    expect(body.reasoning_effort).toBe(level)
+  })
+
+  it.each(['gemini-2.5-flash', 'gemini-2.5-flash-lite'])(
+    'sends %s off as reasoning_effort none through the OpenAI gateway',
+    async (modelId) => {
+      const modelInfo: ProviderModelInfo = { modelId, apiStyle: 'openai' }
+      expect(getReasoningControlOptions(ModelProviderEnum.ChatboxAI, modelInfo)).toContainEqual({
+        level: 'off',
+        label: 'off',
+      })
+      const body = await recordOpenAIThinkingRequest(modelId, 'off')
+      expect(body.reasoning_effort).toBe('none')
+    }
+  )
+
+  it.each(effortModels.filter((modelId) => !['gemini-2.5-flash', 'gemini-2.5-flash-lite'].includes(modelId)))(
+    'omits %s off controls and OpenAI disable parameters',
+    async (modelId) => {
+      const modelInfo: ProviderModelInfo = { modelId, apiStyle: 'openai' }
+      expect(
+        getReasoningControlOptions(ModelProviderEnum.ChatboxAI, modelInfo).map((option) => option.level)
+      ).not.toContain('off')
+      const body = await recordOpenAIThinkingRequest(modelId, 'off')
+      expect(body).not.toHaveProperty('reasoning_effort')
+    }
+  )
+
+  it.each([
+    ['gemini-3.7-flash', false],
+    ['gemini-3.7-flash', true],
+    ['gemini-3.8-flash', false],
+    ['gemini-3.8-flash', true],
+    ['gemini-3.9-flash', false],
+    ['gemini-3.9-flash', true],
+    ['gemini-3.9-flash-lite', false],
+    ['gemini-3-pro-preview', false],
+  ] as const)('normalizes %s saved minimal with includeThoughts=%s', (modelId, includeThoughts) => {
+    const model = createModel({ modelId, apiStyle: 'google' })
+    const thinkingConfig = { thinkingLevel: 'minimal' as const, includeThoughts }
+    const settings = model.exposeCallSettings({ providerOptions: { google: { thinkingConfig } } })
+
+    expect(settings.providerOptions).toEqual({
+      google: { thinkingConfig: { thinkingLevel: 'low', includeThoughts } },
+    })
+    expect(thinkingConfig).toEqual({ thinkingLevel: 'minimal', includeThoughts })
+  })
+
+  it.each(['low', 'medium', 'high'] as const)('preserves supported level %s', (thinkingLevel) => {
+    const model = createModel({ modelId: 'gemini-3.8-flash', apiStyle: 'google' })
+    const settings = model.exposeCallSettings({
+      providerOptions: { google: { thinkingConfig: { thinkingLevel, includeThoughts: true } } },
+    })
+
+    expect(settings.providerOptions).toEqual({
+      google: { thinkingConfig: { thinkingLevel, includeThoughts: true } },
+    })
+  })
+
+  it('leaves absent thinking levels for the gateway to default', () => {
+    const model = createModel({ modelId: 'gemini-3.8-flash', apiStyle: 'google' })
+
+    expect(model.exposeCallSettings({}).providerOptions).toBeUndefined()
+    expect(
+      model.exposeCallSettings({ providerOptions: { google: { thinkingConfig: { includeThoughts: false } } } })
+        .providerOptions
+    ).toEqual({ google: { thinkingConfig: { includeThoughts: false } } })
+  })
+
+  it.each([
+    'gemini-3-flash-preview',
+    'gemini-3.5-flash',
+    'gemini-3.6-flash',
+    'gemini-3.1-flash-lite-preview',
+    'gemini-3.5-flash-lite',
+  ])('preserves minimal for %s', (modelId) => {
+    const model = createModel({ modelId, apiStyle: 'google' })
+    const settings = model.exposeCallSettings({
+      providerOptions: { google: { thinkingConfig: { thinkingLevel: 'minimal', includeThoughts: false } } },
+    })
+
+    expect(settings.providerOptions).toEqual({
+      google: { thinkingConfig: { thinkingLevel: 'minimal', includeThoughts: false } },
+    })
+  })
+})
+
 describe('ChatboxAI openai-responses models', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
 
   it('defaults chat models without capability metadata to tool-use capable', () => {
+    // getModel() stamps the resolving provider, whose definition supplies the default.
     const model = createModel({
       modelId: 'gpt-5.5',
       type: 'chat',
       apiStyle: 'openai-responses',
+      providerId: 'chatbox-ai',
     })
 
     expect(model.isSupportToolUse('agent')).toBe(true)

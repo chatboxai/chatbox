@@ -5,6 +5,7 @@ import {
   ApiError,
   BaseError,
   ChatboxAIAPIError,
+  isContextLengthError,
   MESSAGE_ERROR_CODES,
   NetworkError,
   OCRError,
@@ -122,6 +123,15 @@ describe('ChatboxAIAPIError', () => {
     expect(error?.requestId).toBe('req-agent-reward')
   })
 
+  it.each(['deepseek_api_key_required', 'deepseek_parser_api_key_required'])(
+    '%s points to the DeepSeek model provider settings',
+    (name) => {
+      const { i18nKey } = ChatboxAIAPIError.codeNameMap[name]
+      expect(i18nKey).toContain('<OpenDeepSeekProviderSettingButton>')
+      expect(i18nKey).not.toMatch(/enter your API key/)
+    }
+  )
+
   it('fromCodeName returns null for unknown codename', () => {
     const error = ChatboxAIAPIError.fromCodeName('failed', 'not_a_real_codename')
 
@@ -139,6 +149,11 @@ describe('ChatboxAIAPIError', () => {
     [20039, 'free_token_quota_exhausted'],
     [20040, 'free_agent_mode_token_quota_exhausted'],
     [20036, 'searxng_base_url_required'],
+    [20048, 'deepseek_api_key_required'],
+    [20050, 'deepseek_parser_api_key_required'],
+    [20051, 'deepseek_insufficient_balance'],
+    [20052, 'deepseek_parser_file_too_large'],
+    [20049, 'image_points_insufficient'],
     [MESSAGE_ERROR_CODES.FILE_PREPROCESS_FAILED, 'file_preprocess_failed'],
     [MESSAGE_ERROR_CODES.FILE_STORAGE_QUOTA_EXCEEDED, 'file_storage_quota_exceeded'],
     [MESSAGE_ERROR_CODES.EMPTY_ATTACHMENT_CONTENT, 'empty_attachment_content'],
@@ -188,5 +203,29 @@ describe('Error inheritance', () => {
       expect(error).toBeInstanceOf(Error)
       expect(error).toBeInstanceOf(BaseError)
     }
+  })
+})
+
+describe('isContextLengthError', () => {
+  it.each([
+    'context_length_exceeded',
+    "This model's maximum context length is 8192 tokens. However, your messages resulted in 9100 tokens.",
+    'prompt is too long: 210000 tokens > 200000 maximum',
+    'The input token count (1200000) exceeds the maximum number of tokens allowed (1048576). Input token limit',
+    'Requested tokens exceed context window limit',
+    'Error: no user query found in messages',
+  ])('recognizes %s', (text) => {
+    expect(isContextLengthError(text)).toBe(true)
+  })
+
+  it.each([
+    undefined,
+    null,
+    '',
+    '401 Unauthorized: invalid api key',
+    'Rate limit reached for requests',
+    'fetch failed',
+  ])('rejects %s', (text) => {
+    expect(isContextLengthError(text)).toBe(false)
   })
 })

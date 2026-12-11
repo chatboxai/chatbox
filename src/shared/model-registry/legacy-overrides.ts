@@ -60,9 +60,27 @@ const DEEPSEEK_COMPATIBILITY_MODELS: Record<string, ModelMetadata> = {
   },
 }
 
+const MISREPORTED_VERCEL_GROK_4_3_MAX_OUTPUT = 30_000
+
+const VERCEL_COMPATIBILITY_MODELS: Record<string, ModelMetadata> = {
+  'spacexai/grok-4.3': {
+    modelId: 'spacexai/grok-4.3',
+    name: 'Grok 4.3',
+    type: 'chat',
+    capabilities: ['tool_use', 'reasoning', 'vision'],
+    contextWindow: 1_000_000,
+    maxOutput: 1_000_000,
+    costInput: 1.25,
+    costOutput: 2.5,
+    family: 'grok',
+    releaseDate: '2026-04-17',
+  },
+}
+
 const REGISTRY_OVERLAYS: ModelRegistryData = {
   claude: LEGACY_CLAUDE_MODELS,
   deepseek: DEEPSEEK_COMPATIBILITY_MODELS,
+  'vercel-ai-gateway': VERCEL_COMPATIBILITY_MODELS,
 }
 
 /**
@@ -80,6 +98,10 @@ function mergeCompatibilityModel(existing: ModelMetadata | undefined, overlay: M
       ...existing,
       capabilities: [...existing.capabilities, 'vision'],
     }
+  }
+
+  if (overlay.modelId === 'spacexai/grok-4.3' && existing.maxOutput === MISREPORTED_VERCEL_GROK_4_3_MAX_OUTPUT) {
+    return { ...existing, maxOutput: overlay.maxOutput }
   }
 
   return existing

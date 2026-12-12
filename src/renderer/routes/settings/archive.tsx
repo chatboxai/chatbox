@@ -1,15 +1,17 @@
 import NiceModal from '@ebay/nice-modal-react'
 import { ActionIcon, Button, Flex, Group, Loader, Stack, Text, Title } from '@mantine/core'
+import { AutomationAdjacentAttr, TestId } from '@shared/automation/testids'
 import type { SessionMetaRecord } from '@shared/types'
-import { IconArchiveOff, IconTrash } from '@tabler/icons-react'
-import { createFileRoute } from '@tanstack/react-router'
+import { IconArchiveOff, IconChevronLeft, IconTrash } from '@tabler/icons-react'
+import { createFileRoute, Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { rendererApplication } from '@/app/renderer-application'
 import { AssistantAvatar } from '@/components/common/Avatar'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
 import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
+import { useIsSmallScreen } from '@/hooks/useScreenChange'
 import { confirmSessionDeletion } from '@/presentation/session/session-deletion-confirmation'
-import { rendererApplication } from '@/app/renderer-application'
 import { deleteAllArchivedSessions, deleteSession } from '@/stores/session/crud'
 
 const useArchivedSessionList = () => rendererApplication.sessionHooks.useArchivedSessionList()
@@ -25,6 +27,7 @@ export function RouteComponent() {
   const [busySessionIds, setBusySessionIds] = useState<Set<string>>(() => new Set())
   const [deletingAll, setDeletingAll] = useState(false)
   const hasArchivedSessions = Boolean(archivedSessionMetaList?.length)
+  const isSmallScreen = useIsSmallScreen()
 
   const setSessionBusy = (sessionId: string, busy: boolean) => {
     setBusySessionIds((current) => {
@@ -39,7 +42,20 @@ export function RouteComponent() {
   }
 
   return (
-    <Stack p="md" gap="xl">
+    <Stack p="md" gap="xl" data-testid={TestId.archive.root}>
+      {!isSmallScreen && (
+        <Button
+          component={Link}
+          to="/settings/data"
+          variant="subtle"
+          color="chatbox-gray"
+          size="compact-sm"
+          leftSection={<IconChevronLeft size={16} />}
+          w="fit-content"
+        >
+          {t('Data & Backup')}
+        </Button>
+      )}
       <Stack gap="xxs">
         <Group justify="space-between" align="center" gap="sm" wrap="nowrap">
           <Title order={5}>{t('Archived Chats')}</Title>
@@ -49,6 +65,7 @@ export function RouteComponent() {
               color="red"
               size="xs"
               loading={deletingAll}
+              data-testid={TestId.archive.deleteAll}
               onClick={async () => {
                 const confirmed = await NiceModal.show('confirm', {
                   title: t('Delete all archived chats?'),
@@ -82,7 +99,7 @@ export function RouteComponent() {
           <Loader size="sm" />
         </Flex>
       ) : archivedSessionMetaList?.length ? (
-        <Stack gap={0}>
+        <Stack gap={0} data-testid={TestId.archive.list}>
           {archivedSessionMetaList.map((session) => (
             <ArchivedSessionRow
               key={session.id}
@@ -108,7 +125,9 @@ export function RouteComponent() {
         </Stack>
       ) : (
         <Stack align="center" gap="sm" py="xl">
-          <Text c="chatbox-tertiary">{t('No archived chats')}</Text>
+          <Text c="chatbox-tertiary" data-testid={TestId.archive.empty}>
+            {t('No archived chats')}
+          </Text>
         </Stack>
       )}
     </Stack>
@@ -129,6 +148,8 @@ function ArchivedSessionRow({
   return (
     <Flex
       key={session.id}
+      data-testid={TestId.archive.row}
+      {...{ [AutomationAdjacentAttr.sessionId]: session.id }}
       align="center"
       gap="sm"
       py="sm"
@@ -151,12 +172,14 @@ function ArchivedSessionRow({
             variant="subtle"
             color="chatbox-tertiary"
             loading={busy}
+            data-testid={TestId.archive.restore}
             onClick={async () => {
               setSessionBusy(session.id, true)
               try {
                 await rendererApplication.sessions.restoreSession(session.id)
               } catch (error) {
                 console.error('Failed to restore archived session:', error)
+              } finally {
                 setSessionBusy(session.id, false)
               }
             }}
@@ -169,6 +192,7 @@ function ArchivedSessionRow({
             variant="subtle"
             color="red"
             disabled={busy}
+            data-testid={TestId.archive.delete}
             onClick={async () => {
               if (!(await confirmSessionDeletion(session.id))) {
                 return

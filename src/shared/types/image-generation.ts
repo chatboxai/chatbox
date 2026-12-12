@@ -6,6 +6,12 @@ import { z } from 'zod'
 export const ImageGenerationStatusSchema = z.enum(['pending', 'generating', 'done', 'error'])
 export type ImageGenerationStatus = z.infer<typeof ImageGenerationStatusSchema>
 
+/** Model-advertised constraints. Null means unsupported; omitted capabilities are unknown. */
+export interface ImageModelCapabilities {
+  aspectRatio: { values?: string[] } | null
+  inputReferences: { min?: number; max?: number } | null
+}
+
 // Model info for image generation
 export const ImageGenerationModelSchema = z.object({
   provider: z.string(),
@@ -41,6 +47,8 @@ export const ImageGenerationSchema = z.object({
   // 异步生图失败时后端返回的 item.uuid，用于排查具体失败图片。
   errorItemUuid: z.string().optional(),
   taskId: z.string().optional(), // Backend task ID for polling
+  // The provider reported the task finished; polling it again returns the same result, so a failure is retried instead of resumed.
+  taskFinished: z.boolean().optional(),
   aspectRatio: z.string().optional(), // Store aspect ratio for record
   source: ImageGenerationSourceSchema.optional(), // Originating workflow for reconnecting completion callbacks
 })

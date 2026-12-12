@@ -1,10 +1,15 @@
-export { enrichModelFromRegistry, findModelInRegistry, getRegistryModelMeta, setRuntimeRegistry } from './enrich'
+export {
+  enrichModelFromRegistry,
+  findModelInRegistry,
+  getAnyRegistryModelMeta,
+  getRegistryModelMeta,
+  setRuntimeRegistry,
+} from './enrich'
 
 export {
   getChatboxProviderIds,
+  getModelsDevProviderGroups,
   getModelsDevProviderId,
-  PROVIDER_ID_MAP,
-  REVERSE_PROVIDER_MAP,
 } from './provider-mapping'
 
 export {

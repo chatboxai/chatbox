@@ -4,7 +4,7 @@ export interface CacheItem<T> {
 }
 
 // In-memory cache store
-const memoryCache = new Map<string, CacheItem<any>>()
+const memoryCache = new Map<string, CacheItem<unknown>>()
 
 export async function cache<T>(
   key: string,

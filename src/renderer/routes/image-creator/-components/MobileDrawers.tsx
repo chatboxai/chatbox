@@ -1,10 +1,15 @@
-import { ActionIcon, Box, Flex, ScrollArea, Stack, Text, UnstyledButton } from '@mantine/core'
+import { ActionIcon, Box, Flex, Stack, Text, UnstyledButton } from '@mantine/core'
 import type { ImageGeneration } from '@shared/types'
-import { IconPlus, IconServer } from '@tabler/icons-react'
+import { IconInfoCircle, IconServer } from '@tabler/icons-react'
+import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Drawer } from 'vaul'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
+import { getImageModelDetail, ImageModelDetailDrawer } from '@/components/ImageModelDetails'
+import { ModelIcon } from '@/components/icons/ModelIcon'
 import ProviderIcon from '@/components/icons/ProviderIcon'
+import type { DetailModel } from '@/components/ModelSelectorV2/types'
+import type { ImageModelGroup } from '@/hooks/useImageModelGroups'
 import { HistoryListContent } from './HistoryPanel'
 
 /* ============================================
@@ -22,7 +27,6 @@ export interface MobileHistoryDrawerProps {
   isFetchingNextPage: boolean
   onItemClick: (record: ImageGeneration) => void
   onLoadMore: () => void
-  onNewCreation: () => void
   onDelete: (id: string) => void
 }
 
@@ -37,7 +41,6 @@ export function MobileHistoryDrawer({
   isFetchingNextPage,
   onItemClick,
   onLoadMore,
-  onNewCreation,
   onDelete,
 }: MobileHistoryDrawerProps) {
   const { t } = useTranslation()
@@ -48,29 +51,12 @@ export function MobileHistoryDrawer({
         <Drawer.Overlay className="fixed inset-0 bg-chatbox-background-mask-overlay" />
         <Drawer.Content className="flex flex-col rounded-t-xl h-[70vh] fixed bottom-0 left-0 right-0 outline-none bg-[var(--chatbox-background-primary)]">
           <Drawer.Handle />
-          <Flex
-            align="center"
-            justify="space-between"
-            px="md"
-            py="sm"
-            className="border-b border-[var(--chatbox-border-primary)]"
-          >
+          <Flex align="center" justify="center" px="md" pt={4} pb="sm">
             <Drawer.Title asChild>
-              <Text size="xs" fw={600} c="dimmed" tt="uppercase" style={{ letterSpacing: 0.5 }}>
+              <Text fz={16} fw={600} lh="24px" ta="center">
                 {t('History')}
               </Text>
             </Drawer.Title>
-            <ActionIcon
-              variant="subtle"
-              color="gray"
-              size="sm"
-              onClick={() => {
-                onNewCreation()
-                onOpenChange(false)
-              }}
-            >
-              <IconPlus size={16} />
-            </ActionIcon>
           </Flex>
 
           <Box flex={1}>
@@ -103,12 +89,7 @@ export function MobileHistoryDrawer({
 export interface MobileModelDrawerProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  modelGroups: {
-    label: string
-    providerId: string
-    isCustom?: boolean
-    models: { modelId: string; displayName: string }[]
-  }[]
+  modelGroups: ImageModelGroup[]
   selectedProvider: string
   selectedModel: string
   onSelect: (provider: string, model: string) => void
@@ -123,12 +104,17 @@ export function MobileModelDrawer({
   onSelect,
 }: MobileModelDrawerProps) {
   const { t } = useTranslation()
+  const [detail, setDetail] = useState<DetailModel | null>(null)
+  const detailTriggerRef = useRef<HTMLButtonElement | null>(null)
 
   return (
     <Drawer.Root open={open} onOpenChange={onOpenChange} noBodyStyles>
       <Drawer.Portal>
         <Drawer.Overlay className="fixed inset-0 bg-chatbox-background-mask-overlay" />
-        <Drawer.Content className="flex flex-col rounded-t-xl max-h-[70vh] fixed bottom-0 left-0 right-0 outline-none bg-[var(--chatbox-background-primary)]">
+        <Drawer.Content
+          aria-describedby={undefined}
+          className="flex flex-col rounded-t-xl max-h-[70vh] fixed bottom-0 left-0 right-0 outline-none bg-[var(--chatbox-background-primary)]"
+        >
           <Drawer.Handle />
           <Flex
             align="center"
@@ -144,7 +130,7 @@ export function MobileModelDrawer({
             </Drawer.Title>
           </Flex>
 
-          <ScrollArea flex={1} type="auto" offsetScrollbars>
+          <div className="min-h-0 flex-1 overflow-y-auto">
             <Stack gap="md" p="xs" pb="xl">
               {modelGroups.map((group, groupIndex) => (
                 <Stack key={group.providerId} gap={2}>
@@ -161,21 +147,46 @@ export function MobileModelDrawer({
                   {group.models.map((model) => {
                     const isSelected = selectedProvider === group.providerId && selectedModel === model.modelId
                     return (
-                      <UnstyledButton
+                      <Flex
                         key={`${group.providerId}:${model.modelId}`}
-                        onClick={() => {
-                          onSelect(group.providerId, model.modelId)
-                          onOpenChange(false)
-                        }}
+                        align="center"
                         className={`
-                          w-full px-4 py-3 rounded-lg transition-colors
+                          w-full rounded-lg transition-colors
                           ${isSelected ? 'bg-[var(--chatbox-background-brand-secondary)]' : 'hover:bg-[var(--chatbox-background-secondary)]'}
                         `}
                       >
-                        <Text size="sm" fw={isSelected ? 600 : 400}>
-                          {model.displayName}
-                        </Text>
-                      </UnstyledButton>
+                        <UnstyledButton
+                          className="flex min-w-0 flex-1 items-center gap-2.5 px-4 py-3"
+                          onClick={() => {
+                            onSelect(group.providerId, model.modelId)
+                            onOpenChange(false)
+                          }}
+                        >
+                          <ModelIcon
+                            providerId={group.providerId}
+                            modelId={model.modelId}
+                            size={20}
+                            className="shrink-0"
+                          />
+                          <Text size="sm" fw={isSelected ? 600 : 400} className="min-w-0 break-words">
+                            {model.displayName}
+                          </Text>
+                        </UnstyledButton>
+                        {(model.description?.trim() || model.pointsPerImage !== undefined) && (
+                          <ActionIcon
+                            aria-label={t('Model details') as string}
+                            variant="transparent"
+                            size="sm"
+                            className="mr-4 shrink-0 text-chatbox-tint-tertiary hover:text-chatbox-tint-secondary"
+                            onClick={(event) => {
+                              detailTriggerRef.current = event.currentTarget
+                              setDetail(getImageModelDetail(group, model))
+                            }}
+                          >
+                            <ScalableIcon icon={IconInfoCircle} size={15} />
+                          </ActionIcon>
+                        )}
+                      </Flex>
                     )
                   })}
                   {groupIndex < modelGroups.length - 1 && (
@@ -184,9 +195,16 @@ export function MobileModelDrawer({
                 </Stack>
               ))}
             </Stack>
-          </ScrollArea>
+          </div>
         </Drawer.Content>
       </Drawer.Portal>
+      <ImageModelDetailDrawer
+        model={detail}
+        onClose={() => setDetail(null)}
+        onRestoreFocus={() => {
+          if (detailTriggerRef.current?.isConnected) detailTriggerRef.current.focus({ preventScroll: true })
+        }}
+      />
     </Drawer.Root>
   )
 }
@@ -240,7 +258,7 @@ export function MobileRatioDrawer({ open, onOpenChange, options, selectedRatio, 
                 `}
               >
                 <Text size="sm" fw={selectedRatio === ratio ? 600 : 400} ta="center">
-                  {ratio}
+                  {ratio === 'auto' ? t('Auto ratio') : ratio}
                 </Text>
               </UnstyledButton>
             ))}

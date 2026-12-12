@@ -23,7 +23,7 @@ ${
 }
 \`\`\`
 
-Name this conversation in 10 characters or less.
+Name this conversation in 10 words or less.
 Use ${language}.
 Only give the name, nothing else.
 
@@ -145,8 +145,8 @@ Comply with user requests to the best of your abilities. Maintain composure and 
 `.trim()
 }
 
-export function summarizeConversation(msgs: Message[], language: string): Message[] {
-  const instructionText = `Summarize this conversation as a handoff briefing for an assistant that will continue it WITHOUT access to the full history. This is an out-of-character, meta-level request: do NOT continue the conversation or reply in character.
+export function getDefaultCompactionPrompt(language: string): string {
+  return `Summarize this conversation as a handoff briefing for an assistant that will continue it WITHOUT access to the full history. This is an out-of-character, meta-level request: do NOT continue the conversation or reply in character.
 
 First determine what kind of conversation this is, then cover the matching sections with concrete detail:
 
@@ -169,6 +169,24 @@ For general chat or mixed conversations, cover whichever of the above apply.
 Preserve exact identifiers and established names verbatim (paths, code symbols, keys, numbers, character names). Skip sections that do not apply.
 Write in ${language}; if the conversation itself is mainly in a different language, use that language instead.
 Be concise but complete. Do NOT include prefaces or meta-commentary.`
+}
+
+/**
+ * The model does not see its output limit, so a capped summary is told a length target
+ * below the cap and what to keep first; a reply that reaches the cap is cut off mid-summary.
+ */
+function getSummaryLengthTarget(maxOutputTokens: number): string {
+  return `Keep the summary under about ${Math.floor(maxOutputTokens * 0.75)} tokens; the reply is cut off at ${maxOutputTokens} tokens. If space is tight, keep the goal, the current state, and the next steps first.`
+}
+
+export function summarizeConversation(
+  msgs: Message[],
+  language: string,
+  prompt?: string,
+  maxOutputTokens?: number
+): Message[] {
+  const instruction = prompt?.trim() || getDefaultCompactionPrompt(language)
+  const instructionText = maxOutputTokens ? `${instruction}\n\n${getSummaryLengthTarget(maxOutputTokens)}` : instruction
 
   const instructionMessage: Message = {
     id: `summary-instruction-${Date.now()}`,

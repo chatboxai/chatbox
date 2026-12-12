@@ -2,6 +2,7 @@ import { createReadStream } from 'node:fs'
 import { lstat, readFile, realpath, stat } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import path from 'node:path'
+import { mimeTypeForFileName } from '@shared/mime-types'
 import { getSandboxAllowedRoots } from './manager'
 
 let server: Server | null = null
@@ -17,37 +18,8 @@ function isInside(parent: string, child: string): boolean {
 }
 
 function getMimeType(filePath: string): string {
-  switch (path.extname(filePath).toLowerCase()) {
-    case '.html':
-    case '.htm':
-      return 'text/html; charset=utf-8'
-    case '.js':
-    case '.mjs':
-      return 'text/javascript; charset=utf-8'
-    case '.css':
-      return 'text/css; charset=utf-8'
-    case '.json':
-      return 'application/json; charset=utf-8'
-    case '.svg':
-      return 'image/svg+xml'
-    case '.png':
-      return 'image/png'
-    case '.jpg':
-    case '.jpeg':
-      return 'image/jpeg'
-    case '.gif':
-      return 'image/gif'
-    case '.webp':
-      return 'image/webp'
-    case '.ico':
-      return 'image/x-icon'
-    case '.woff':
-      return 'font/woff'
-    case '.woff2':
-      return 'font/woff2'
-    default:
-      return 'application/octet-stream'
-  }
+  const mimeType = mimeTypeForFileName(filePath) ?? 'application/octet-stream'
+  return mimeType.startsWith('text/') || mimeType === 'application/json' ? `${mimeType}; charset=utf-8` : mimeType
 }
 
 function encodeRelativePath(relativePath: string): string {

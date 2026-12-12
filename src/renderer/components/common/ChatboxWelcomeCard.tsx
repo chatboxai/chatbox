@@ -37,12 +37,20 @@ export function ChatboxWelcomeCard(props: { mode: HomeWelcomeCardMode; pageName:
           </Text>
 
           <Text size="xs" c="chatbox-tertiary" className="text-center">
-            {mode === 'login' ? t('Login to start chatting with AI') : t('No licenses found')}
+            {mode === 'provider-setup'
+              ? t('Configure a model provider to start using Chatbox.')
+              : mode === 'login'
+                ? t('Login to start chatting with AI')
+                : t('No licenses found')}
           </Text>
         </Stack>
 
         <Flex gap="xs" justify="center" align="center" wrap="wrap">
-          {mode === 'expired-license' ? (
+          {mode === 'provider-setup' ? (
+            <Button size="xs" variant="filled" h={32} miw={160} fw={600} onClick={() => navigateToSettings('provider')}>
+              {t('Add provider')}
+            </Button>
+          ) : mode === 'expired-license' ? (
             <>
               <Button
                 size="xs"

@@ -1,7 +1,7 @@
+import { findLastCompactionBoundaryMessage } from '@chatbox/core/application/context'
+import { selectContextMessages } from '@shared/context'
 import type { Message } from '@shared/types'
 import { describe, expect, it } from 'vitest'
-import { findLastCompactionBoundaryMessage } from './compaction-boundary'
-import { buildContextForAI } from './context-builder'
 
 function message(id: string, overrides: Partial<Message> = {}): Message {
   return {
@@ -29,8 +29,7 @@ describe('findLastCompactionBoundaryMessage', () => {
     const boundaryMessage = findLastCompactionBoundaryMessage(originalMessages)
     const summary = message('summary', { isSummary: true })
 
-    const context = buildContextForAI({
-      messages: [...originalMessages, summary],
+    const context = selectContextMessages([...originalMessages, summary], {
       compactionPoints: [
         {
           summaryMessageId: summary.id,

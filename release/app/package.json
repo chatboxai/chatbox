@@ -1,7 +1,7 @@
 {
   "name": "xyz.chatboxapp.ce",
   "productName": "xyz.chatboxapp.ce",
-  "version": "1.23.1",
+  "version": "1.25.0",
   "description": "A desktop client for multiple cutting-edge AI models",
   "author": {
     "name": "Mediocre Company",
@@ -15,7 +15,8 @@
   },
   "dependencies": {
     "@anthropic-ai/sandbox-runtime": "^0.0.54",
-    "@libsql/client": "^0.15.6"
+    "@libsql/client": "^0.15.6",
+    "sherpa-onnx-node": "1.13.8"
   },
   "overrides": {
     "ws": "8.19.0",

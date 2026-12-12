@@ -1,11 +1,9 @@
-import { getDefaultStore } from 'jotai'
 import { useEffect } from 'react'
 import { navigateToSettings } from '@/modals/settings-navigation'
-import { router } from '@/router'
+import { getRouter, getRouteSessionId } from '@/navigation'
 import { uiStore } from '@/stores/uiStore'
 import { getOS } from '../packages/navigator'
 import platform from '../platform'
-import { currentSessionIdAtom } from '../stores/atoms'
 import { switchToIndex, switchToNext } from '../stores/session/crud'
 import { startNewThread } from '../stores/session/threads'
 import { settingsStore } from '../stores/settingsStore'
@@ -35,9 +33,39 @@ function isShortcutPressed(e: KeyboardEvent, shortcut: string) {
   )
 }
 
-function getRouteSessionId() {
-  const sessionRouteMatch = router.state.location.pathname.match(/^\/session\/([^/]+)/)
-  return sessionRouteMatch?.[1] ? decodeURIComponent(sessionRouteMatch[1]) : null
+function isVisible(element: HTMLElement) {
+  for (let current: HTMLElement | null = element; current; current = current.parentElement) {
+    if (current.hidden || current.getAttribute('aria-hidden') === 'true') {
+      return false
+    }
+    const style = window.getComputedStyle(current)
+    if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') {
+      return false
+    }
+  }
+  return true
+}
+
+function hasVisibleDialog() {
+  return Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).some(isVisible)
+}
+
+function isEditableElement(element: Element) {
+  return (
+    element instanceof HTMLElement &&
+    (element.tagName === 'INPUT' ||
+      element.tagName === 'TEXTAREA' ||
+      element.tagName === 'SELECT' ||
+      element.isContentEditable)
+  )
+}
+
+function shouldAutoFocusMessageInput() {
+  if (hasVisibleDialog()) {
+    return false
+  }
+  const active = document.activeElement
+  return !active || active.id === dom.messageInputID || !isEditableElement(active)
 }
 
 export default function useShortcut() {
@@ -49,7 +77,7 @@ export default function useShortcut() {
     }
     const focusMessageInput = () => {
       // 大屏幕下，窗口显示时自动聚焦输入框
-      if (!isSmallScreen) {
+      if (!isSmallScreen && shouldAutoFocusMessageInput()) {
         dom.focusMessageInput()
       }
     }
@@ -76,15 +104,13 @@ export default function useShortcut() {
     }
     if (e.key === 'e' && ctrlKey) {
       dom.focusMessageInput()
-      // Toggle session-level web browsing mode using cached display value
-      const sessionId = getDefaultStore().get(currentSessionIdAtom) || 'new'
-      uiStore.getState().toggleSessionWebBrowsing(sessionId)
+      uiStore.getState().toggleSessionWebBrowsing(getRouteSessionId() ?? 'new')
       return
     }
 
     // 创建新会话 CmdOrCtrl + N
     if (e.key === 'n' && ctrlKey && !shift) {
-      router.navigate({
+      getRouter().navigate({
         to: '/',
       })
       return
@@ -101,7 +127,7 @@ export default function useShortcut() {
     // 创建新图片会话
     if (isShortcutPressed(e, shortcuts.newPictureChat)) {
       e.preventDefault()
-      router.navigate({
+      getRouter().navigate({
         to: '/image-creator',
       })
       return
@@ -119,12 +145,8 @@ export default function useShortcut() {
     }
 
     if (e.key === 'k' && ctrlKey) {
-      const openSearchDialog = uiStore.getState().openSearchDialog
-      if (openSearchDialog) {
-        uiStore.setState({ openSearchDialog: false })
-      } else {
-        uiStore.setState({ openSearchDialog: true })
-      }
+      const { openSearchDialog, setOpenSearchDialog } = uiStore.getState()
+      setOpenSearchDialog(!openSearchDialog, getRouteSessionId() === null)
     }
     if (e.key === ',' && ctrlKey) {
       e.preventDefault()

@@ -8,7 +8,6 @@ import {
   editFile,
   execCode,
   exportFileFromSandbox,
-  findFiles,
   getSandboxAllowedRoots,
   getStatus,
   initSandboxWithTempDir,
@@ -159,17 +158,6 @@ export function registerSandboxIPCHandlers() {
       }
     }
   )
-
-  ipcMain.handle('sandbox:find', async (_event, params: { dirPath: string; pattern?: string; sessionId?: string }) => {
-    try {
-      log.debug(`sandbox:find dir=${params.dirPath}`)
-      return await findFiles(params.dirPath, params.pattern, params.sessionId)
-    } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : String(error)
-      log.error('sandbox:find failed', msg)
-      return { success: false, error: msg }
-    }
-  })
 
   ipcMain.handle('sandbox:kill', (_event, params?: { sessionId?: string; toolCallId?: string }) => {
     try {

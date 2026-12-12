@@ -1,10 +1,8 @@
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import AbstractAISDKModel from '../../../models/abstract-ai-sdk'
-import type { ProviderModelInfo, ToolUseScope } from '../../../types'
-import { isDeepSeekWeakToolUse } from '../../../models/utils/deepseek'
+import { createOpenAIChatCompletionSseFetch } from '../../../models/utils/openai-chat-sse-termination'
+import type { ProviderModelInfo } from '../../../types'
 import type { ModelDependencies } from '../../../types/adapters'
-
-type FetchFunction = typeof globalThis.fetch
 
 interface Options {
   apiKey: string
@@ -45,18 +43,11 @@ export default class VolcEngine extends AbstractAISDKModel {
       name: this.name,
       apiKey: this.options.apiKey,
       baseURL: Host,
-      fetch: async (_input, init) => {
-        return fetch(`${Host}${Path}`, init)
-      },
+      fetch: createOpenAIChatCompletionSseFetch(async (_input, init) => fetch(`${Host}${Path}`, init)),
     })
   }
   protected getChatModel() {
     const provider = this.getProvider()
     return provider.chatModel(this.options.model.modelId)
-  }
-
-  isSupportToolUse(scope?: ToolUseScope) {
-    if (isDeepSeekWeakToolUse(this.options.model.modelId, scope)) return false
-    return super.isSupportToolUse()
   }
 }

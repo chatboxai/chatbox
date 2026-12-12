@@ -1,84 +1,107 @@
+import { collectCompactedAttachments } from '@shared/context/attachments'
+import { projectContextMessagesForModel } from '@shared/context/model-projection'
 import { flattenToolCallPartsToText } from '@shared/context/tool-flatten'
+import { isContextLengthError } from '@shared/models/errors'
+import { getTokenizerType } from '@shared/token-estimation/tokenizer'
 import type { LoggerPort, SettingsRepositoryPort } from '../../ports'
-import type { Message, Session, SessionSettings, Settings } from '../../types'
-import {
-  type CompactionBoundaryOptions,
-  findCompactionBoundaryMessage,
-  findLastCompactionBoundaryMessage,
-} from './compaction-boundary'
-import { buildCompactionCommitPatch } from './compaction-commit'
+import type { SessionContextRepositoryPort, SessionContextSource } from '../../ports/session-context-source'
+import type { SessionHeaderRead } from '../../ports/session-row-repository'
+import type { SessionCompactionOperation } from '../../ports/session-structure-command'
+import type { Message, SessionHeader, SessionSettings, Settings } from '../../types'
+import { type CompactionBudget, estimateTokensBySampling, shouldCompactAtTokens } from '../token-estimation/math'
+import type { TokenEstimationModel } from '../token-estimation/TokenEstimationService'
+import { createCompactionPlan } from './compaction-plan'
+import { CompactionProgress } from './compaction-progress'
+import { getSummaryInputLimit, SummaryInputLimit, selectSummarySegment } from './compaction-segment'
+import { estimateSummaryInputTokens } from './compaction-summary'
+import type {
+  CompactionCoverage,
+  CompactionFailureCode,
+  CompactionRequest,
+  CompactionRunOptions,
+  CompactionServiceResult,
+} from './compaction-types'
+
+export interface CompactionSessionPort extends SessionContextRepositoryPort {
+  getSessionHeader(sessionId: string): Promise<SessionHeaderRead | null>
+  getSessionSettings(sessionId: string, header: SessionHeader): Promise<SessionSettings>
+  commitSessionCompaction(
+    sessionId: string,
+    operation: SessionCompactionOperation
+  ): Promise<{ applied: boolean; revision: number }>
+}
+
+/** What the last request sent outside the conversation history. */
+export interface RequestOverheadTokens {
+  /** Tool definitions, which no message carries. */
+  toolTokens: number
+  /**
+   * System instructions beyond the session's own system messages: agent
+   * instructions, memory, knowledge base.
+   */
+  extraSystemTokens: number
+}
 
 /**
- * Upper bound on messages one compaction may cover. The compaction context is
- * unlimited by design (the point cuts everything before the boundary, so the
- * summary must cover it), but a very old, never-compacted session could blow
- * the summarizer's own window. Instead of truncating the summarizer INPUT
- * (which would let the point silently cut content — possibly the previous
- * summary itself — that no summary ever saw), the BOUNDARY is capped: each
- * compaction absorbs at most this many messages, and long histories converge
- * over successive compactions, one chunk per submit.
+ * Overhead a pre-send estimate adds to its history count. An estimate that
+ * already counted some host instructions passes them so they are not counted twice.
  */
-const MAX_SUMMARY_COVERED_MESSAGES = 200
+export function getRequestOverheadBeyond(
+  overhead: RequestOverheadTokens,
+  countedInstructions = '',
+  model?: TokenEstimationModel
+): number {
+  const counted = countedInstructions ? estimateTokensBySampling(countedInstructions, getTokenizerType(model)) : 0
+  return overhead.toolTokens + Math.max(0, overhead.extraSystemTokens - counted)
+}
 
-export interface CompactionSessionPort {
-  getSession(sessionId: string): Promise<Session | null>
-  getSessionSettings(sessionId: string): Promise<SessionSettings>
-  updateSessionWithMessages(
-    sessionId: string,
-    updater: (session: Session | null | undefined) => Session
-  ): Promise<Session>
+export interface CompactionPressure {
+  /** Estimated request size: context, pending input and request overhead. */
+  tokens: number
+  budget: CompactionBudget
 }
 
 export interface CompactionPolicyPort {
-  shouldCompact(input: {
+  /** Null when the session has no measurable request or model window. */
+  measure(input: {
     sessionId: string
-    session: Session
+    header: SessionHeader
     sessionSettings: SessionSettings
     globalSettings: Settings
-  }): Promise<boolean>
-  /**
-   * The current context selection at full fidelity (tool calls and results
-   * intact, no cleanup, no message-count limit). The service derives both the
-   * compaction boundary and the summarizer input from this list, so anything
-   * missing here is unrecoverable by the summary.
-   */
-  getCompactionContext(session: Session, sessionSettings: SessionSettings): Message[]
-  /**
-   * Token budget and estimator for the raw tail kept after compaction; without
-   * it the tail is rounds-only and a huge recent round could keep the
-   * post-compaction context over the window.
-   */
-  getBoundaryOptions?(
-    session: Session,
-    sessionSettings: SessionSettings,
+    pendingMessage?: Message
+    /** Request tokens outside the conversation (tool definitions, extra instructions) seen on the last request. */
+    requestOverhead: RequestOverheadTokens
+  }): Promise<CompactionPressure | null>
+  /** The session model's budget, without measuring the request. Null when the model window is unknown. */
+  getBudget(input: {
+    header: SessionHeader
+    sessionSettings: SessionSettings
     globalSettings: Settings
-  ): Pick<CompactionBoundaryOptions, 'maxTailTokens' | 'estimateMessagesTokens'>
+  }): CompactionBudget | null
+  /**
+   * The host's send-context selection, including its message-count limit.
+   * The summary covers this window through its latest eligible message;
+   * persisted history remains available in the conversation.
+   */
+  getCompactionContext(
+    source: SessionContextSource,
+    sessionSettings: SessionSettings,
+    pendingMessage?: Message
+  ): Message[] | Promise<Message[]>
 }
 
 export interface CompactionSummaryPort {
   generate(input: {
+    sessionId: string
     messages: Message[]
     sessionSettings?: SessionSettings
     language: Settings['language']
+    prompt?: string
+    /** Summary size the compaction planned for; the summary reply is capped at it. */
+    summaryAllowanceTokens?: number
     onStreamUpdate?: (text: string) => void
+    abortSignal?: AbortSignal
   }): Promise<{ success: boolean; summary?: string; error?: Error }>
-}
-
-export type CompactionFailureCode = 'session_not_found' | 'summary_failed' | 'no_messages' | 'update_failed'
-
-export interface CompactionFailure {
-  code: CompactionFailureCode
-  message: string
-  cause?: unknown
-}
-
-export interface CompactionServiceResult {
-  success: boolean
-  compacted: boolean
-  failure?: CompactionFailure
-  summaryMessageId?: string
-  /** Another compaction for this session already owns the streaming run. */
-  alreadyRunning?: boolean
 }
 
 export interface CompactionServiceOptions {
@@ -89,6 +112,8 @@ export interface CompactionServiceOptions {
   logger?: LoggerPort
   createId: () => string
   now?: () => number
+  /** Shared with host action guards; the service creates its own when omitted. */
+  progress?: CompactionProgress
 }
 
 export function isAutoCompactionEnabled(sessionSettings?: SessionSettings, globalSettings?: Settings): boolean {
@@ -98,150 +123,325 @@ export function isAutoCompactionEnabled(sessionSettings?: SessionSettings, globa
   return globalSettings?.autoCompaction ?? true
 }
 
+/** Per-session request facts are kept for recently active sessions only. */
+const SESSION_FACT_LIMIT = 256
+
+const NO_REQUEST_OVERHEAD: RequestOverheadTokens = { toolTokens: 0, extraSystemTokens: 0 }
+
+/** The context a compaction left: valid only while the active path still ends past that summary. */
+interface CompactedSize {
+  tokens: number
+  threadId: string
+  summaryMessageId: string | undefined
+  usableTokens: number
+}
+
+function remember<T>(map: Map<string, T>, sessionId: string, value: T): void {
+  map.delete(sessionId)
+  map.set(sessionId, value)
+  while (map.size > SESSION_FACT_LIMIT) map.delete(map.keys().next().value!)
+}
+
 export class CompactionService {
-  private readonly ongoing = new Set<string>()
+  private readonly progress: CompactionProgress
   private readonly now: () => number
+  private readonly requestOverhead = new Map<string, RequestOverheadTokens>()
+  /** Request size a conversation compaction left; the next automatic one waits for growth past it. */
+  private readonly compactedSizes = new Map<string, CompactedSize>()
 
   constructor(private readonly options: CompactionServiceOptions) {
     this.now = options.now ?? Date.now
+    this.progress = options.progress ?? new CompactionProgress()
   }
 
   isInProgress(sessionId: string): boolean {
-    return this.ongoing.has(sessionId)
+    return this.progress.has(sessionId)
   }
 
-  async needsCompaction(sessionId: string): Promise<boolean> {
-    const session = await this.options.sessions.getSession(sessionId)
+  /** Notifies `listener` whenever a session starts or finishes compacting. */
+  subscribeProgress(listener: () => void): () => void {
+    return this.progress.subscribe(listener)
+  }
+
+  /**
+   * Record what the last request sent outside the conversation history, so the
+   * next pre-send check measures the request the model will actually receive.
+   */
+  recordRequestOverhead(sessionId: string, overhead: RequestOverheadTokens): void {
+    const valid = (tokens: number) => Number.isFinite(tokens) && tokens >= 0
+    if (!valid(overhead.toolTokens) || !valid(overhead.extraSystemTokens)) return
+    remember(this.requestOverhead, sessionId, {
+      toolTokens: Math.ceil(overhead.toolTokens),
+      extraSystemTokens: Math.ceil(overhead.extraSystemTokens),
+    })
+  }
+
+  async needsCompaction(sessionId: string, pendingMessage?: Message): Promise<boolean> {
+    const read = await this.options.sessions.getSessionHeader(sessionId)
+    const session = read?.header
     if (!session) return false
 
     const globalSettings = this.options.settings.getSettings()
     if (!isAutoCompactionEnabled(session.settings, globalSettings)) return false
 
-    const modelId = session.settings?.modelId ?? globalSettings.defaultChatModel?.model
-    if (!modelId) return false
+    const pressure = await this.measure(sessionId, session, globalSettings, pendingMessage)
+    if (!pressure) return false
+    // Another thread or fork, or a different model window, starts without the earlier baseline.
+    const compacted = this.compactedSizes.get(sessionId)
+    const baseline =
+      compacted &&
+      compacted.threadId === read.activeThreadId &&
+      compacted.summaryMessageId === read.summary.lastSummaryMessageId &&
+      compacted.usableTokens === pressure.budget.usableTokens
+        ? compacted.tokens
+        : undefined
+    return shouldCompactAtTokens(pressure.budget, pressure.tokens, baseline)
+  }
 
-    const sessionSettings = await this.options.sessions.getSessionSettings(sessionId)
-    return this.options.policy.shouldCompact({ sessionId, session, sessionSettings, globalSettings })
+  private async measure(
+    sessionId: string,
+    session: SessionHeader,
+    globalSettings: Settings,
+    pendingMessage?: Message
+  ): Promise<CompactionPressure | null> {
+    const sessionSettings = await this.options.sessions.getSessionSettings(sessionId, session)
+    if (!(sessionSettings.modelId ?? globalSettings.defaultChatModel?.model)) return null
+    return this.options.policy.measure({
+      sessionId,
+      header: session,
+      sessionSettings,
+      globalSettings,
+      pendingMessage,
+      requestOverhead: this.requestOverhead.get(sessionId) ?? NO_REQUEST_OVERHEAD,
+    })
+  }
+
+  /** Remember the size a conversation compaction left, for the next automatic decision. */
+  private async recordCompactedSize(sessionId: string, request: CompactionRequest): Promise<void> {
+    this.compactedSizes.delete(sessionId)
+    // A generation compaction measures the live request itself; the next turn starts fresh.
+    if (request.kind === 'generation') return
+    try {
+      const read = await this.options.sessions.getSessionHeader(sessionId)
+      if (!read) return
+      const pressure = await this.measure(sessionId, read.header, this.options.settings.getSettings())
+      if (pressure) {
+        remember(this.compactedSizes, sessionId, {
+          tokens: pressure.tokens,
+          threadId: read.activeThreadId,
+          summaryMessageId: read.summary.lastSummaryMessageId,
+          usableTokens: pressure.budget.usableTokens,
+        })
+      }
+    } catch (error) {
+      try {
+        await this.options.logger?.log('warn', 'Failed to measure the compacted conversation', { sessionId, error })
+      } catch {
+        // Diagnostics must never change the successful compaction outcome.
+      }
+    }
   }
 
   async run(
     sessionId: string,
-    options: { force?: boolean; onStreamUpdate?: (text: string) => void } = {}
+    request: CompactionRequest,
+    options: CompactionRunOptions = {}
   ): Promise<CompactionServiceResult> {
-    if (this.ongoing.has(sessionId)) {
-      return { success: true, compacted: false, alreadyRunning: true }
+    if (this.progress.has(sessionId)) {
+      return { status: 'skipped', reason: 'busy' }
     }
-    if (!options.force && !(await this.needsCompaction(sessionId))) {
-      return { success: true, compacted: false }
+    if (options.abortSignal?.aborted) return { status: 'cancelled' }
+    if (request.kind === 'automatic' && !(await this.needsCompaction(sessionId, request.pendingMessage))) {
+      return { status: 'skipped', reason: 'not_needed' }
     }
-    if (this.ongoing.has(sessionId)) {
-      return { success: true, compacted: false, alreadyRunning: true }
+    if (this.progress.has(sessionId)) {
+      return { status: 'skipped', reason: 'busy' }
     }
 
-    this.ongoing.add(sessionId)
+    if (options.abortSignal?.aborted) return { status: 'cancelled' }
+    this.progress.set(sessionId, true)
     try {
-      const session = await this.options.sessions.getSession(sessionId)
-      if (!session) {
-        return this.failure('session_not_found', 'Session not found')
-      }
-
+      options.onStart?.()
+      const read = await this.options.sessions.getSessionHeader(sessionId)
+      if (!read) return this.failure('session_not_found', 'Session not found')
+      const session = read.header
       const globalSettings = this.options.settings.getSettings()
-      const modelId = session.settings?.modelId ?? globalSettings.defaultChatModel?.model
-      if (!modelId) {
-        return { success: true, compacted: false }
+      const sessionSettings = await this.options.sessions.getSessionSettings(sessionId, session)
+      if (!(sessionSettings.modelId ?? globalSettings.defaultChatModel?.model)) {
+        return { status: 'skipped', reason: 'no_model' }
       }
-
-      const sessionSettings = await this.options.sessions.getSessionSettings(sessionId)
-      // Boundary is chosen before summarizing so the summary covers exactly the
-      // messages it will replace: everything up to the boundary, while the last
-      // rounds after it stay raw in context. Selecting over the already-applied
-      // context list (previous summary + messages after its boundary) makes the
-      // new point always advance past the previous one.
-      const contextMessages = this.options.policy.getCompactionContext(session, sessionSettings)
-      // The tail budget is an optimization: a failure resolving it must degrade
-      // to rounds-only tails, never abort the compaction itself.
-      let boundaryOptions: CompactionBoundaryOptions | undefined
-      try {
-        boundaryOptions = this.options.policy.getBoundaryOptions?.(session, sessionSettings, globalSettings)
-      } catch {
-        boundaryOptions = undefined
-      }
-      const roundsBoundary = findCompactionBoundaryMessage(contextMessages, boundaryOptions)
-      if (!roundsBoundary) {
-        return this.failure('no_messages', 'No messages to compact')
-      }
-      const roundsBoundaryIndex = contextMessages.findIndex((message) => message.id === roundsBoundary.id)
-      const cappedBoundary =
-        roundsBoundaryIndex + 1 > MAX_SUMMARY_COVERED_MESSAGES
-          ? findLastCompactionBoundaryMessage(contextMessages.slice(0, MAX_SUMMARY_COVERED_MESSAGES))
-          : undefined
-      const boundary = cappedBoundary ?? roundsBoundary
-      const boundaryIndex = cappedBoundary
-        ? contextMessages.findIndex((message) => message.id === cappedBoundary.id)
-        : roundsBoundaryIndex
-      const summaryResult = await this.options.summaries.generate({
-        messages: flattenToolCallPartsToText(contextMessages.slice(0, boundaryIndex + 1)),
-        sessionSettings: session.settings,
-        language: globalSettings.language,
-        onStreamUpdate: options.onStreamUpdate,
-      })
-      if (!summaryResult.success || !summaryResult.summary) {
-        return this.failure(
-          'summary_failed',
-          summaryResult.error?.message ?? 'Failed to generate summary',
-          summaryResult.error
-        )
-      }
-
-      const summaryMessage: Message = {
-        id: this.options.createId(),
-        role: 'assistant',
-        contentParts: [{ type: 'text', text: summaryResult.summary }],
-        timestamp: this.now(),
-        isSummary: true,
-      }
-
-      const point = {
-        summaryMessageId: summaryMessage.id,
-        boundaryMessageId: boundary.id,
-        createdAt: this.now(),
-      }
-      try {
-        let committed = false
-        await this.options.sessions.updateSessionWithMessages(sessionId, (current) => {
-          if (!current) throw new Error('Session not found during update')
-          const updated = buildCompactionCommitPatch(current, summaryMessage, point)
-          if (!updated) return current
-          committed = true
-          return updated
-        })
-        if (!committed) {
-          await this.logAbandonedCompaction(sessionId, boundary.id)
-          return { success: true, compacted: false }
+      const prompt = options.prompt?.trim() || globalSettings.compactionPrompt
+      const budget = this.options.policy.getBudget({ header: session, sessionSettings, globalSettings })
+      const limit = new SummaryInputLimit(getSummaryInputLimit(budget, globalSettings.language, prompt))
+      const committedBoundaries = new Set<string>()
+      let revision = read.revision
+      let createdAt = 0
+      // A history longer than one summary request fits is compacted front segment by front segment:
+      // each segment's summary is committed after its last message, and the next segment starts from it.
+      for (let attempt = 1; ; attempt += 1) {
+        if (attempt > 1) {
+          const current = await this.options.sessions.getSessionHeader(sessionId)
+          if (!current) return this.failure('session_not_found', 'Session not found')
+          revision = current.revision
         }
-      } catch (error) {
-        return this.failure('update_failed', error instanceof Error ? error.message : String(error), error)
-      }
+        const sourceRequest = {
+          sessionId,
+          expectedRevision: revision,
+          maxContextMessageCount: sessionSettings.maxContextMessageCount,
+          reserveCurrentInput: true,
+          // The commit is fenced on the whole causal path.
+          includePathMessageIds: true,
+          ...(request.kind === 'generation' ? { targetMessageId: request.targetMessageId } : {}),
+          ...(request.kind === 'targeted' ? { targetMessageId: request.targetMessageId, includeTarget: true } : {}),
+        }
+        const source =
+          request.kind === 'targeted'
+            ? // A target deleted or moved since the user picked it cannot be read on its path.
+              await this.options.sessions.getSessionContextSource(sourceRequest).catch(() => undefined)
+            : await this.options.sessions.getSessionContextSource(sourceRequest)
+        if (source === undefined) return { status: 'skipped', reason: 'stale_path' }
+        if (!source) return this.failure('session_not_found', 'Session not found')
 
-      return { success: true, compacted: true, summaryMessageId: summaryMessage.id }
+        const planned = await createCompactionPlan(source, request, (context, pendingMessage) =>
+          this.options.policy.getCompactionContext(context, sessionSettings, pendingMessage)
+        )
+        if (planned.status !== 'ready') return planned
+        const { plan } = planned
+        const flattened = flattenToolCallPartsToText(plan.messages)
+        const segment = selectSummarySegment(flattened, limit.tokens)
+        if (!segment) return this.failure('too_long', 'Nothing in the conversation fits one summary request')
+        const isLast = segment.boundaryIndex === plan.messages.length - 1
+        const boundaryMessageId = plan.messages[segment.boundaryIndex].id
+        // Each committed segment moves the next one past its boundary.
+        if (committedBoundaries.has(boundaryMessageId)) throw new Error('Compaction segment did not advance')
+        if (committedBoundaries.size > 0 || !isLast) {
+          const remaining = flattened
+            .slice(segment.boundaryIndex + 1)
+            .reduce((sum, message) => sum + estimateSummaryInputTokens(message), 0)
+          // Later segments also carry the previous summary.
+          const perSegment = Math.max(1, limit.tokens - (budget?.summaryAllowanceTokens ?? 0))
+          options.onSegment?.({
+            index: committedBoundaries.size + 1,
+            estimatedCount:
+              committedBoundaries.size + 1 + (isLast ? 0 : Math.max(1, Math.ceil(remaining / perSegment))),
+          })
+        }
+        if (options.abortSignal?.aborted) return { status: 'cancelled' }
+        const summaryResult = await this.options.summaries.generate({
+          sessionId,
+          messages: projectContextMessagesForModel(segment.messages, {
+            language: globalSettings.language,
+            purpose: 'summarize',
+          }),
+          sessionSettings,
+          language: globalSettings.language,
+          prompt,
+          summaryAllowanceTokens: budget?.summaryAllowanceTokens,
+          onStreamUpdate: options.onStreamUpdate,
+          abortSignal: options.abortSignal,
+        })
+        if (options.abortSignal?.aborted) {
+          return { status: 'cancelled' }
+        }
+        if (!summaryResult.success || !summaryResult.summary) {
+          if (isContextLengthError(summaryResult.error?.message) && limit.reject(segment.tokens)) continue
+          return this.failure(
+            'summary_failed',
+            summaryResult.error?.message ?? 'Failed to generate summary',
+            summaryResult.error
+          )
+        }
+        limit.accept(segment.tokens)
+
+        const pathEnd = plan.pathMessageIds.indexOf(boundaryMessageId)
+        if (pathEnd === -1) throw new Error('Compaction boundary is outside its causal path')
+        const pathMessageIds = isLast ? plan.pathMessageIds : plan.pathMessageIds.slice(0, pathEnd + 1)
+        const coverage: CompactionCoverage = isLast ? plan.coverage : { kind: 'targeted', boundaryMessageId }
+        const attachments = collectCompactedAttachments(plan.messages.slice(0, segment.boundaryIndex + 1))
+        const summaryMessage: Message = {
+          id: this.options.createId(),
+          role: 'assistant',
+          contentParts: [{ type: 'text', text: summaryResult.summary }],
+          timestamp: this.now(),
+          isSummary: true,
+          ...attachments,
+        }
+
+        // Context applies the compaction point created last, so segment points must be strictly ordered.
+        createdAt = Math.max(this.now(), createdAt + 1)
+        try {
+          if (options.abortSignal?.aborted) {
+            return { status: 'cancelled' }
+          }
+          const commit = await this.options.sessions.commitSessionCompaction(sessionId, {
+            action: 'compaction-commit',
+            threadId: plan.threadId,
+            summary: summaryMessage,
+            coverage,
+            pathMessageIds,
+            createdAt,
+            abortSignal: options.abortSignal,
+          })
+          revision = commit.revision
+          if (!commit.applied) {
+            if (options.abortSignal?.aborted) return { status: 'cancelled' }
+            if (!isLast && (await this.pathUnchanged(sourceRequest, pathMessageIds))) {
+              return this.failure(
+                'branch_conflict',
+                'Another branch below this point already has a compaction point, so the history cannot be compacted in segments'
+              )
+            }
+            await this.logAbandonedCompaction(sessionId, boundaryMessageId)
+            return { status: 'skipped', reason: 'stale_path' }
+          }
+        } catch (error) {
+          return this.failure('update_failed', error instanceof Error ? error.message : String(error), error)
+        }
+        if (!isLast) {
+          committedBoundaries.add(boundaryMessageId)
+          continue
+        }
+
+        await this.recordCompactedSize(sessionId, request)
+
+        return {
+          status: 'compacted',
+          summaryMessageId: summaryMessage.id,
+          summary: summaryResult.summary,
+          attachments,
+          coverage,
+          revision,
+        }
+      }
     } catch (error) {
       return this.failure('update_failed', error instanceof Error ? error.message : String(error), error)
     } finally {
-      this.ongoing.delete(sessionId)
+      this.progress.set(sessionId, false)
     }
   }
 
   private failure(code: CompactionFailureCode, message: string, cause?: unknown): CompactionServiceResult {
-    return { success: false, compacted: false, failure: { code, message, cause } }
+    return { status: 'failed', failure: { code, message, cause } }
+  }
+
+  /** Whether the path through a segment boundary still reads as it did when the segment was planned. */
+  private async pathUnchanged(
+    request: Parameters<CompactionSessionPort['getSessionContextSource']>[0],
+    pathMessageIds: readonly string[]
+  ): Promise<boolean> {
+    const source = await this.options.sessions
+      .getSessionContextSource({ ...request, expectedRevision: undefined })
+      .catch(() => null)
+    const current = source?.pathMessageIds
+    return !!current && pathMessageIds.every((id, index) => current[index] === id)
   }
 
   private async logAbandonedCompaction(sessionId: string, boundaryMessageId: string): Promise<void> {
     try {
-      await this.options.logger?.log(
-        'warn',
-        'Compaction boundary message disappeared during summary streaming; compaction abandoned',
-        { sessionId, boundaryMessageId }
-      )
+      await this.options.logger?.log('warn', 'Compaction path changed during summary streaming; compaction abandoned', {
+        sessionId,
+        boundaryMessageId,
+      })
     } catch {
       // Diagnostics must never change the successful, non-compacted outcome.
     }

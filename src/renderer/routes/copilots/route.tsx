@@ -1,11 +1,14 @@
-import { ActionIcon, Flex, Text } from '@mantine/core'
-import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react'
+import { Button, Flex, Text } from '@mantine/core'
+import { IconChevronLeft, IconChevronRight, IconPlus, IconSearch } from '@tabler/icons-react'
 import { createFileRoute, Outlet, useCanGoBack, useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
+import { ICON_SIZE, ICON_STROKE_WIDTH, IconButton } from '@/components/common/IconButton'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
 import Page from '@/components/layout/Page'
+import { useMyCopilots } from '@/hooks/useCopilots'
 import { useIsSmallScreen } from '@/hooks/useScreenChange'
-import ExpandableSearch from './-components/ExpandableSearch'
+import CopilotSearchField, { CopilotSearchModeContext } from './-components/CopilotSearchField'
+import { openCopilotEditor } from './-components/copilotActions'
 
 export const Route = createFileRoute('/copilots')({
   component: RouteComponent,
@@ -15,25 +18,18 @@ export function RouteComponent() {
   const { t } = useTranslation()
   const navigate = useNavigate()
   const router = useRouter()
+  const canGoBack = useCanGoBack()
   const routerState = useRouterState()
   const isSmallScreen = useIsSmallScreen()
-  const canGoBack = useCanGoBack()
+  const store = useMyCopilots()
 
-  // Get current sub-route
   const pathname = routerState.location.pathname
-  const isFeatured = pathname.includes('/copilots/featured')
-  const isMy = pathname.includes('/copilots/my')
-  const isSearch = pathname.includes('/copilots/search')
-
-  // Determine current page title
-  const getSubPageTitle = () => {
-    if (isFeatured) return t('Chatbox Featured')
-    if (isMy) return t('My Created & Added Copilots')
-    if (isSearch) return t('Search')
-    return null
-  }
-
-  const subPageTitle = getSubPageTitle()
+  const locationSearch = routerState.location.search as { q?: string; tab?: string; searching?: boolean }
+  const isOnSearchPage = pathname.includes('/copilots/search')
+  const searchTerm = isOnSearchPage ? (locationSearch.q ?? '') : ''
+  // Search opened on the list is a history entry of its own; results replace it, so one back always leaves search.
+  const smallSearchOpen = isOnSearchPage || locationSearch.searching === true
+  const subPageTitle = pathname.includes('/copilots/search') ? t('Search') : null
 
   const handleRootClick = () => {
     navigate({ to: '/copilots' })
@@ -42,10 +38,9 @@ export function RouteComponent() {
   const handleSearch = (term: string) => {
     const value = term.trim()
 
-    const isOnSearchPage = pathname.includes('/copilots/search')
-
     if (!value) {
-      if (isOnSearchPage) {
+      // Small screens leave search only through the back arrow, Escape or system back.
+      if (isOnSearchPage && !isSmallScreen) {
         router.history.back()
       }
       return
@@ -56,64 +51,125 @@ export function RouteComponent() {
       search: {
         q: value,
       },
-      ...(isOnSearchPage ? { replace: true } : {}),
+      ...(isOnSearchPage || smallSearchOpen ? { replace: true } : {}),
     } as never)
   }
 
-  const breadcrumbTitle = (
-    <>
-      <Flex align="center" gap="3xs" className="hidden md:flex flex-1">
+  const openSmallSearch = () => {
+    navigate({
+      to: '/copilots',
+      search: { tab: locationSearch.tab === 'featured' ? 'featured' : undefined, searching: true },
+    })
+  }
+
+  // Wide layouts show the search page as a breadcrumb in the title bar; small screens keep one centered title.
+  const title =
+    subPageTitle && !isSmallScreen ? (
+      <Flex align="center" gap="xxs" miw={0}>
         <Text
-          size="lg"
-          fw={subPageTitle ? 400 : 600}
-          className={subPageTitle ? 'controls cursor-pointer hover:text-chatbox-tint-primary transition-colors' : ''}
-          c={subPageTitle ? 'chatbox-secondary' : 'chatbox-primary'}
-          onClick={subPageTitle ? handleRootClick : undefined}
+          component="button"
+          type="button"
+          fz={14}
+          lh="20px"
+          c="chatbox-secondary"
+          className="controls cursor-pointer border-0 bg-transparent p-0 hover:text-chatbox-tint-primary"
+          onClick={handleRootClick}
         >
           {t('My Copilots')}
         </Text>
-
-        {subPageTitle && (
-          <>
-            <ScalableIcon icon={IconChevronRight} size={20} className="text-chatbox-tint-tertiary" />
-            <Text size="lg" fw={600}>
-              {subPageTitle}
-            </Text>
-          </>
-        )}
-
-        <div className="flex-1" />
-      </Flex>
-
-      {
-        <Text size="lg" fw={600} className="md:hidden">
-          {subPageTitle || t('My Copilots')}
+        <ScalableIcon icon={IconChevronRight} size={16} className="text-chatbox-tint-tertiary" />
+        <Text component="h1" fw={600} fz={14} lh="20px" m={0} truncate="end">
+          {subPageTitle}
         </Text>
-      }
-    </>
-  )
+      </Flex>
+    ) : (
+      subPageTitle || t('My Copilots')
+    )
+
+  // Search sits on top of the tab it started from, so leaving goes back to that tab.
+  const exitSmallSearch = () => {
+    if (canGoBack) router.history.back()
+    else
+      navigate({
+        to: '/copilots',
+        search: { tab: locationSearch.tab === 'featured' ? 'featured' : undefined },
+        replace: true,
+      })
+  }
+
+  // Small screens replace the whole header with a back arrow and the search field while searching.
+  if (isSmallScreen && smallSearchOpen) {
+    return (
+      <Page
+        title={
+          <div className="w-full">
+            <CopilotSearchField
+              fullWidth
+              autoFocus
+              defaultValue={searchTerm}
+              onSearch={handleSearch}
+              onEscape={exitSmallSearch}
+              clearOnly
+            />
+          </div>
+        }
+        left={
+          <IconButton
+            className="controls"
+            icon={IconChevronLeft}
+            size="lg"
+            iconSize={ICON_SIZE.touch}
+            aria-label={t('Exit search')}
+            onClick={exitSmallSearch}
+          />
+        }
+      >
+        <CopilotSearchModeContext.Provider value>
+          <Outlet />
+        </CopilotSearchModeContext.Provider>
+      </Page>
+    )
+  }
 
   return (
     <Page
-      title={breadcrumbTitle}
-      left={
-        isSmallScreen && canGoBack ? (
-          <ActionIcon
-            className="controls"
-            variant="subtle"
-            size={28}
-            color="chatbox-secondary"
-            mr="sm"
-            onClick={() => router.history.back()}
-          >
-            <IconChevronLeft />
-          </ActionIcon>
-        ) : undefined
-      }
+      title={title}
       right={
-        <Flex align="center" gap="xxs" className="controls">
-          <ExpandableSearch onSearch={handleSearch} />
-        </Flex>
+        isSmallScreen ? (
+          <Flex align="center" className="controls">
+            <IconButton
+              icon={IconSearch}
+              size="lg"
+              iconSize={ICON_SIZE.touch}
+              aria-label={t('Search copilots...')}
+              onClick={openSmallSearch}
+            />
+            <IconButton
+              icon={IconPlus}
+              size="lg"
+              iconSize={ICON_SIZE.touch}
+              aria-label={t('New')}
+              onClick={() => openCopilotEditor(null, store)}
+            />
+          </Flex>
+        ) : (
+          <Flex align="center" gap="xs" className="controls">
+            <CopilotSearchField
+              defaultValue={searchTerm}
+              // The root layout remounts the page on every path change, so the results page refocuses the field to keep typing.
+              autoFocus={Boolean(searchTerm)}
+              onSearch={handleSearch}
+            />
+            <Button
+              variant="default"
+              size="xs"
+              leftSection={<ScalableIcon icon={IconPlus} size={ICON_SIZE.inline} strokeWidth={ICON_STROKE_WIDTH} />}
+              onClick={() => openCopilotEditor(null, store)}
+            >
+              {t('New')}
+            </Button>
+          </Flex>
+        )
       }
     >
       <Outlet />

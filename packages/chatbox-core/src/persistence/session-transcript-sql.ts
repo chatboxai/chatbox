@@ -7,7 +7,7 @@ import type {
 import type { MessageRow, MessageRowMetadata, SessionRecordV2 } from '../session/session-tree/types'
 import { queryRowMetadata } from './session-row-metadata-sql'
 import { parseRowExtra } from './session-row-projection-sql'
-import type { SessionRowSqlDatabase } from './session-row-sql'
+import type { SessionRowSqlDatabase } from './session-row-sql-encoding'
 import {
   assertTranscriptRevision,
   readTranscriptPage,

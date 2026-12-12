@@ -54,6 +54,32 @@ test('exports previewable HTML code blocks without interactive controls', async 
   expect(html).not.toContain('<button')
 })
 
+test('interactive HTML contains only the requested archived thread', async () => {
+  const session: Session = {
+    id: 'session',
+    name: 'Session title',
+    messages: [message('current', 'user', 'Current thread question')],
+    threads: [
+      {
+        id: 'archive',
+        name: 'Archived',
+        createdAt: 1,
+        messages: [message('history', 'user', 'Archived thread question')],
+      },
+    ],
+  }
+  const repository = new InMemorySessionRepository()
+  await repository.seedSession(session)
+  const source = await openSessionChatExport(repository.rowStore, repository, session.id)
+  if (!source) throw new Error('Export source missing')
+
+  const html = await formatChatAsInteractiveHtml(source, { threadId: 'archive' })
+  const dom = new JSDOM(html, { runScripts: 'dangerously' })
+  const text = dom.window.document.getElementById('chatbox-export-root')?.textContent
+  expect(text).toContain('Archived thread question')
+  expect(text).not.toContain('Current thread question')
+})
+
 test('interactive HTML renders only the active path and restores nested branch selections', async () => {
   const outerPivot = message('outer-pivot', 'user', 'outer question')
   const outerSummary = message('outer-summary', 'assistant', 'outer summary')

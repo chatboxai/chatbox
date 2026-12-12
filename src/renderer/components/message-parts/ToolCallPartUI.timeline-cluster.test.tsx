@@ -34,7 +34,7 @@ vi.mock('@/platform', () => ({
   default: { appLog: vi.fn().mockResolvedValue(undefined), openLink: vi.fn() },
 }))
 
-vi.mock('@/stores/imageGenerationStore', () => ({
+vi.mock('@/stores/imageGenerationActions', () => ({
   useCurrentGeneratingId: () => null,
   useImageGenerationRecord: () => ({ data: undefined, isFetched: true }),
 }))

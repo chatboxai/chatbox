@@ -10,26 +10,30 @@ const mocks = vi.hoisted(() => ({
   focusMessageInput: vi.fn(),
   windowFocusedHandler: undefined as (() => void) | undefined,
   windowShowHandler: undefined as (() => void) | undefined,
-}))
-
-vi.mock('jotai', () => ({
-  getDefaultStore: () => ({ get: () => null }),
+  pathname: '/session/session-1',
+  toggleSessionWebBrowsing: vi.fn(),
+  setOpenSearchDialog: vi.fn(),
 }))
 
 vi.mock('@/modals/settings-navigation', () => ({
   navigateToSettings: vi.fn(),
 }))
 
-vi.mock('@/router', () => ({
-  router: {
-    state: { location: { pathname: '/session/session-1' } },
+vi.mock('@/navigation', () => ({
+  getRouter: () => ({
+    state: { location: { pathname: mocks.pathname } },
     navigate: vi.fn(),
-  },
+  }),
+  getRouteSessionId: () => mocks.pathname.match(/^\/session\/([^/]+)/)?.[1] ?? null,
 }))
 
 vi.mock('@/stores/uiStore', () => ({
   uiStore: {
-    getState: () => ({ openSearchDialog: false, toggleSessionWebBrowsing: vi.fn() }),
+    getState: () => ({
+      openSearchDialog: false,
+      toggleSessionWebBrowsing: mocks.toggleSessionWebBrowsing,
+      setOpenSearchDialog: mocks.setOpenSearchDialog,
+    }),
     setState: vi.fn(),
   },
 }))
@@ -50,10 +54,6 @@ vi.mock('../platform', () => ({
       return vi.fn()
     },
   },
-}))
-
-vi.mock('../stores/atoms', () => ({
-  currentSessionIdAtom: {},
 }))
 
 vi.mock('../stores/session/crud', () => ({
@@ -91,6 +91,37 @@ describe('useShortcut', () => {
     document.body.innerHTML = ''
     mocks.windowFocusedHandler = undefined
     mocks.windowShowHandler = undefined
+    mocks.pathname = '/session/session-1'
+  })
+
+  test.each([
+    ['/session/session-1', false],
+    ['/', true],
+  ])('opens search from %s limited to global results: %s', (pathname, globalOnly) => {
+    mocks.pathname = pathname
+    const { unmount } = renderHook(() => useShortcut())
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true }))
+    })
+
+    expect(mocks.setOpenSearchDialog).toHaveBeenCalledWith(true, globalOnly)
+    unmount()
+  })
+
+  test.each([
+    ['/session/session-1', 'session-1'],
+    ['/', 'new'],
+  ])('toggles web browsing for the session shown at %s', (pathname, sessionId) => {
+    mocks.pathname = pathname
+    const { unmount } = renderHook(() => useShortcut())
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'e', metaKey: true }))
+    })
+
+    expect(mocks.toggleSessionWebBrowsing).toHaveBeenCalledWith(sessionId)
+    unmount()
   })
 
   test('handles keyboard shortcuts through the settings projection', () => {

@@ -1,3 +1,4 @@
+import type { Message, SessionHeader } from '@shared/types'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { generationRuntimeMock, sessionsMock, sessionQueryBridgeMock, clearQueueMock } = vi.hoisted(() => ({
@@ -8,6 +9,10 @@ const { generationRuntimeMock, sessionsMock, sessionQueryBridgeMock, clearQueueM
     requestAbort: vi.fn(),
   },
   sessionsMock: {
+    createSession: vi.fn(async (session: Omit<SessionHeader, 'id'> & { messages: readonly Message[] }) => ({
+      ...session,
+      id: 'created-1',
+    })),
     deleteSession: vi.fn().mockResolvedValue(undefined),
     deleteSessions: vi.fn().mockResolvedValue(undefined),
     listArchivedSessionsMeta: vi.fn().mockResolvedValue([]),
@@ -24,6 +29,7 @@ const { generationRuntimeMock, sessionsMock, sessionQueryBridgeMock, clearQueueM
 
 vi.mock('@/app/renderer-application', () => {
   return {
+    getMetaStorage: vi.fn(),
     rendererApplication: {
       generationRuntime: generationRuntimeMock,
       sessions: sessionsMock,
@@ -32,18 +38,24 @@ vi.mock('@/app/renderer-application', () => {
   }
 })
 vi.mock('@/platform', () => ({ default: { isDesktopLike: false } }))
-vi.mock('@/router', () => ({ router: { navigate: vi.fn() }, navigateToDynamicPath: vi.fn() }))
+vi.mock('@/navigation', () => ({
+  getRouter: () => ({ navigate: vi.fn() }),
+  getRouteSessionId: () => null,
+  navigateToDynamicPath: vi.fn(),
+}))
 vi.mock('@/storage/SessionMetaStorage', () => ({ sortSessionRecords: vi.fn((records: unknown) => records) }))
-vi.mock('../atoms', () => ({}))
-vi.mock('../scrollActions', () => ({}))
+vi.mock('../atoms', async () => ({ currentSessionIdAtom: (await import('jotai')).atom<string | null>(null) }))
+vi.mock('../scrollActions', () => ({ clearAutoScroll: vi.fn() }))
 vi.mock('../sessionActivityStore', () => ({ clearSessionActivity: vi.fn() }))
-vi.mock('../sessionHelpers', () => ({ getMetaStorage: vi.fn(), initEmptyChatSession: vi.fn() }))
+vi.mock('../sessionHelpers', () => ({ initEmptyChatSession: vi.fn() }))
 vi.mock('./message-queue', () => ({ clearQueue: clearQueueMock }))
 vi.mock('../uiStore', () => ({ uiStore: { getState: () => ({ collapsedSessionFolderIds: [] }) } }))
 
 import type { SessionMetaRecord } from '@shared/types'
-import { getMetaStorage } from '../sessionHelpers'
-import { deleteAllArchivedSessions, deleteSession, deleteSessions, reorderSessions } from './crud'
+import { getMetaStorage } from '@/app/renderer-application'
+import { navigateToDynamicPath } from '@/navigation'
+import { initEmptyChatSession } from '../sessionHelpers'
+import { createEmptyWithModel, deleteAllArchivedSessions, deleteSession, deleteSessions, reorderSessions } from './crud'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -146,5 +158,25 @@ describe('reorderSessions', () => {
     await reorderSessions('a2', 'b1')
 
     expect(sessionsMock.moveSessionToFolder).toHaveBeenCalledWith('a2', 'B', 75)
+  })
+})
+
+describe('createEmptyWithModel', () => {
+  it('creates an empty chat with the chosen model and switches to it', async () => {
+    vi.mocked(initEmptyChatSession).mockReturnValue({
+      name: 'Untitled',
+      type: 'chat',
+      threadName: '',
+      messages: [],
+      settings: { provider: 'openai', modelId: 'gpt-5' },
+    })
+
+    const session = await createEmptyWithModel('ollama', 'qwen3:8b')
+
+    expect(sessionsMock.createSession).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'chat', messages: [], settings: { provider: 'ollama', modelId: 'qwen3:8b' } })
+    )
+    expect(session.id).toBe('created-1')
+    expect(navigateToDynamicPath).toHaveBeenCalledWith({ to: '/session/created-1' })
   })
 })

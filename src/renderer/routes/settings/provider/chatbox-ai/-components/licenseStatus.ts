@@ -1,7 +1,7 @@
 import {
   accountLicenseFromApi,
-  getAccountLicenseStatus as sharedLicenseStatus,
   sortAccountLicensesByStatus as sharedLicenseSort,
+  getAccountLicenseStatus as sharedLicenseStatus,
 } from '@shared/utils/account-license'
 import type { UserLicense } from '@/packages/remote'
 

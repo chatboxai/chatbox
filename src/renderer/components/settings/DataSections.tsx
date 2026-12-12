@@ -37,7 +37,7 @@ export function DataRecoveryRow() {
 
   return (
     <SettingRow
-      id="recover-sessions"
+      settingId="recover-sessions"
       label={t('Recover Conversation List')}
       description={t(
         'If conversations are missing from the list, use this feature to scan and recover them from storage'
@@ -133,7 +133,7 @@ export function DiagnosticLogsRow() {
 
   return (
     <SettingRow
-      id="diagnostic-logs"
+      settingId="diagnostic-logs"
       label={t('Diagnostic Logs')}
       description={t(
         'Export application logs for troubleshooting. These logs may be requested by support to help diagnose issues.'

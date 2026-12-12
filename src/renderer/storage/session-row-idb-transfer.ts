@@ -1,4 +1,3 @@
-import { MESSAGE_TREE } from './session-row-idb-tree'
 import {
   type SessionRowCommit,
   SessionRowConflictError,
@@ -10,10 +9,10 @@ import type { MessageRow, ThreadRow } from '@chatbox/core/session/session-tree'
 import { deriveMessageFacts } from '@chatbox/core/session/session-tree'
 import { throwIfAborted } from '@chatbox/core/utils/abort'
 import { v4 as uuid } from 'uuid'
-import { readStoredMessage, messageMetadata } from './session-row-idb-messages'
 import {
   isRevisionHeadRow,
   SESSION_ROW_MESSAGE_STORE as MESSAGES,
+  messageMetadata,
   REVISION_HEAD_THREAD_ID,
   type RevisionHeadRow,
   ROW_STORES,
@@ -23,7 +22,8 @@ import {
   storedRevision,
   SESSION_ROW_THREAD_STORE as THREADS,
 } from './session-row-idb-records'
-import { putTranscriptMessage } from './session-row-idb-transcript'
+import { invalidateIndexedDBResources } from './session-row-idb-resources'
+import { decodeTreeMetadata, MESSAGE_TREE, putTranscriptMessage, type StoredTreeMetadata } from './session-row-idb-tree'
 
 interface StageThread {
   stageId: string
@@ -86,6 +86,41 @@ function assertRevision(sessionId: string, expected: number | null, actual: numb
   if (expected !== actual) throw new SessionRowConflictError(sessionId, expected, actual)
 }
 
+const ITERATION_BATCH_ROWS = 128
+const ITERATION_BATCH_BYTES = 512 * 1024
+const UNKNOWN_PAYLOAD_BYTES = 512 * 1024
+
+async function readMessageBatch(
+  tx: IDBTransaction,
+  sessionId: string,
+  tree: IDBObjectStore,
+  range: IDBKeyRange
+): Promise<{ key: IDBValidKey; rows: SessionStoredRow[] } | null> {
+  const [keys, entries] = await Promise.all([
+    requestValue(tree.getAllKeys(range, ITERATION_BATCH_ROWS)),
+    requestValue(tree.getAll(range, ITERATION_BATCH_ROWS) as IDBRequest<StoredTreeMetadata[]>),
+  ])
+  if (keys.length !== entries.length) throw new Error('Message tree changed during row iteration')
+  if (entries.length === 0) return null
+  let count = 0
+  let bytes = 0
+  while (count < entries.length && bytes < ITERATION_BATCH_BYTES)
+    bytes += entries[count++].payloadBytes ?? UNKNOWN_PAYLOAD_BYTES
+  const selected = entries.slice(0, count)
+  const messages = tx.objectStore(MESSAGES)
+  const bodies = await Promise.all(
+    selected.map((entry) => requestValue<MessageRow | undefined>(messages.get([sessionId, entry.messageId])))
+  )
+  const rows = selected.map((entry, index): SessionStoredRow => {
+    const stored = bodies[index]
+    if (!stored) throw new Error('Message body is missing during row iteration')
+    if (!stored.message || stored.message.id !== stored.messageId)
+      throw new Error('Message body is missing or has an inconsistent identity')
+    return { kind: 'message', message: { ...messageMetadata(decodeTreeMetadata(entry)), message: stored.message } }
+  })
+  return { key: keys[count - 1], rows }
+}
+
 export async function* iterateIndexedDBRows(
   db: IDBDatabase,
   request: SessionRowIterationRequest
@@ -123,28 +158,16 @@ export async function* iterateIndexedDBRows(
         const source = tx.objectStore(isMessage ? MESSAGE_TREE : THREADS)
         const prefix = isMessage && threadId !== undefined ? [sessionId, threadId] : [sessionId]
         const range = IDBKeyRange.bound(after ?? prefix, [...prefix, []], after !== undefined)
+        if (isMessage) return readMessageBatch(tx, sessionId, source, range)
         const request = source.openCursor(range)
         const rows: SessionStoredRow[] = []
         let key: IDBValidKey | undefined
-        let bytes = 0
         for (let cursor = await requestValue(request); cursor; cursor = await requestValue(request)) {
           key = cursor.key
-          if (!isMessage) {
-            const row = cursor.value as ThreadRow | RevisionHeadRow
-            if (!isRevisionHeadRow(row) && (threadId === undefined || row.threadId === threadId))
-              rows.push({ kind: 'thread', thread: row })
-          } else {
-            const stored: MessageRow | undefined = await requestValue(
-              tx.objectStore(MESSAGES).get([sessionId, (cursor.value as { messageId: string }).messageId])
-            )
-            if (!stored) throw new Error('Message body is missing during row iteration')
-            const message = await new Promise<MessageRow>((resolve, reject) =>
-              readStoredMessage(tx, stored, resolve, reject)
-            )
-            rows.push({ kind: 'message', message })
-            bytes += (cursor.value as { payloadBytes?: number }).payloadBytes ?? 512 * 1024
-          }
-          if (rows.length >= 128 || bytes >= 512 * 1024) break
+          const row = cursor.value as ThreadRow | RevisionHeadRow
+          if (!isRevisionHeadRow(row) && (threadId === undefined || row.threadId === threadId))
+            rows.push({ kind: 'thread', thread: row })
+          if (rows.length >= ITERATION_BATCH_ROWS) break
           cursor.continue()
         }
         return key === undefined ? null : { key, rows }
@@ -298,6 +321,7 @@ export async function stageIndexedDBRows(
                 }
               })
               await requestValue(tx.objectStore(THREADS).put(revisionHead(sessionId, commit)))
+              invalidateIndexedDBResources(tx, sessionId)
               await requestValue(tx.objectStore(ROW_TRANSFER_STAGE).delete(sessionRange(stageId)))
             },
             [...ROW_STORES, ROW_TRANSFER_STAGE]

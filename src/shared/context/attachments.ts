@@ -66,6 +66,16 @@ export function collectCompactedAttachments(messages: readonly Message[]): Compa
       files.set(fileIdentity(file), file)
     for (const link of (message.isSummary ? message.compactedLinks : message.links) ?? [])
       links.set(link.storageKey ?? link.url, link)
+    if (message.isSummary) continue
+    // An offloaded tool result stays readable through the same reference as an uploaded file.
+    for (const part of message.contentParts)
+      if (part.type === 'tool-call' && part.resultStorageKey)
+        files.set(part.resultStorageKey, {
+          id: part.toolCallId,
+          name: `${part.toolName}-result.txt`,
+          fileType: 'text/plain',
+          storageKey: part.resultStorageKey,
+        })
   }
   return {
     ...(files.size > 0 ? { compactedFiles: [...files.values()] } : {}),

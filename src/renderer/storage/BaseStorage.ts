@@ -80,7 +80,7 @@ export default class BaseStorage {
     return platform.delStoreValue(key)
   }
 
-  public async getAll(): Promise<{ [key: string]: any }> {
+  public async getAll(): Promise<{ [key: string]: unknown }> {
     try {
       return await platform.getAllStoreValues()
     } catch (error) {
@@ -98,7 +98,7 @@ export default class BaseStorage {
     }
   }
 
-  public async setAll(data: { [key: string]: any }) {
+  public async setAll(data: { [key: string]: unknown }) {
     return platform.setAllStoreValues(data)
   }
 

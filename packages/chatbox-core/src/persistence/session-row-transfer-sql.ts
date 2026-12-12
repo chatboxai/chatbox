@@ -3,6 +3,7 @@ import { type SessionRowCommit, SessionRowConflictError } from '../ports/session
 import type { SessionRowWriter } from '../ports/session-row-transfer'
 import { deriveMessageFacts } from '../session/message-facts'
 import type { MessageRow, ThreadRow } from '../session/session-tree/types'
+import { invalidateResourceLibraryStatement } from './session-resource-library-sql'
 import {
   messageStatements,
   type SessionRowSqlDatabase,
@@ -10,7 +11,7 @@ import {
   threadStatement,
   validateMessageRow,
   validateThreadRow,
-} from './session-row-sql'
+} from './session-row-sql-encoding'
 import { sqlTextSlices } from './session-row-sql-text'
 import { textTokenCleanupStatement } from './session-text-token-sql'
 
@@ -229,6 +230,7 @@ export async function createSqlRowWriter(
               params: [sessionId, commit.revision, mutation],
             },
             textTokenCleanupStatement(sessionId),
+            invalidateResourceLibraryStatement(sessionId),
             ...cleanup,
           ],
           { sessionId, mode: 'local-diff', expectedRevision }

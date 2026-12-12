@@ -15,7 +15,6 @@ import { ErrorBoundary } from '../common/ErrorBoundary'
 import LinkTargetBlank from '../common/Link'
 import Mark from '../common/Mark'
 import { ScalableIcon } from '../common/ScalableIcon'
-import SegmentedControl from '../common/SegmentedControl'
 import Toasts from '../common/Toasts'
 
 const meta: Meta = {
@@ -165,18 +164,16 @@ export const ErrorBoundaryStates: StoryObj = {
 }
 
 export const InlineUtilityStates: StoryObj = {
-  name: 'Divider link mark scalable icon and segmented control states',
+  name: 'Divider link mark and scalable icon states',
   parameters: {
     uiInventoryTargets: [
       'src/renderer/components/common/Divider',
       'src/renderer/components/common/Link',
       'src/renderer/components/common/Mark',
       'src/renderer/components/common/ScalableIcon',
-      'src/renderer/components/common/SegmentedControl',
     ],
   },
   render: () => {
-    const [segment, setSegment] = useState('chat')
     return (
       <Stack gap="lg">
         <SurfaceLabel
@@ -199,15 +196,6 @@ export const InlineUtilityStates: StoryObj = {
             <Mark marks={['search', 'highlight']}>
               {'Search results highlight matching content inside long assistant responses.'}
             </Mark>
-            <SegmentedControl
-              value={segment}
-              onChange={setSegment}
-              data={[
-                { label: 'Chat', value: 'chat' },
-                { label: 'Task', value: 'task' },
-                { label: 'Files', value: 'files' },
-              ]}
-            />
           </Stack>
         </Paper>
       </Stack>

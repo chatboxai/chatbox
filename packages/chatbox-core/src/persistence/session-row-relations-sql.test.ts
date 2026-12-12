@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   createSessionRowRelationsContract,
-  relationFixture,
   generatingRelationFixture,
+  relationFixture,
 } from '../ports/testing/session-row-relations-contract'
-import { InMemorySessionRowStore } from '../testing/InMemorySessionRowStore'
-import { openNodeSessionRowDatabase, type NodeSessionRowSqlDatabase } from './node-sqlite.test-support'
+import { InMemorySessionRowStore } from './memory-session-row-store'
+import { type NodeSessionRowSqlDatabase, openNodeSessionRowDatabase } from './node-sqlite.test-support'
 import { SqlSessionRowStore } from './session-row-sql'
+
 const databases: NodeSessionRowSqlDatabase[] = []
 function createStore() {
   const database = openNodeSessionRowDatabase()
@@ -162,7 +163,10 @@ it('slices attachment metadata during point body reads within the bridge budget'
   const reader = new SqlSessionRowStore({
     execute: (sql) => database.execute(sql),
     executeBatch: (statements, options) => database.executeBatch(statements, options),
-    query: async <T>(sql: string, params: import('./session-row-sql').SessionRowSqlBindValue[] = []): Promise<T[]> => {
+    query: async <T>(
+      sql: string,
+      params: import('./session-row-sql-encoding').SessionRowSqlBindValue[] = []
+    ): Promise<T[]> => {
       const records = await query<T>(sql, params)
       const escaped = JSON.stringify(records).replace(/[\u007f-\uffff]/g, () => '\\u0000')
       maximum = Math.max(maximum, new TextEncoder().encode(escaped).length)

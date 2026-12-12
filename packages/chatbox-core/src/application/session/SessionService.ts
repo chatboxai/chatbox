@@ -1,41 +1,49 @@
-import type { SessionSearchWindowRequest, SessionSearchCandidatesRequest } from '../../ports/session-search-source'
-import type { SessionArtifactRequest } from '../../ports/session-artifact-source'
-import type { SessionCopyRequest } from '../../ports/session-row-repository'
-import type { SessionTokenCacheResult } from '../../ports/session-token-cache'
-import type { SessionConversationStateRequest } from '../../ports/session-row-repository'
-import type { SessionGenerationControlRequest } from '../../ports/session-row-repository'
-import type { SessionTokenPlanRequest, SessionTokenPageRequest } from '../../ports/session-token-source'
-import type { SessionCommandWriteOptions, SessionCommandWriteResult } from './SessionWriteCoordinator'
-import { SessionNotFoundError, type SessionWriteCoordinator } from './SessionWriteCoordinator'
-import type {
-  SessionStructureOperation,
-  SessionStructureResult,
-  CurrentThreadIdentity,
-} from '../../ports/session-structure-command'
-import type { SessionCommand } from '../../ports/session-repository'
 import type {
   LoggerPort,
   SessionFolderStorePort,
-  SessionRepositoryPort,
-  SessionHeaderRead,
   SessionForkOptionsRequest,
+  SessionHeaderRead,
+  SessionRepositoryPort,
 } from '../../ports'
+import type { SessionArtifactRequest } from '../../ports/session-artifact-source'
 import type { SessionContextRequest } from '../../ports/session-context-source'
 import type { SessionMessageDerivedWriteResult } from '../../ports/session-message-source'
+import type { SessionCommand } from '../../ports/session-repository'
+import type {
+  SessionConversationStateRequest,
+  SessionCopyRequest,
+  SessionGenerationControlRequest,
+  SessionOpenPreparationRequest,
+} from '../../ports/session-row-repository'
 import type { SessionMessagesRequest, SessionThreadPageRequest } from '../../ports/session-row-store'
-import type { SessionTranscriptRequest, SessionThreadRequest } from '../../ports/session-transcript-source'
+import type { SessionSearchCandidatesRequest, SessionSearchWindowRequest } from '../../ports/session-search-source'
+import type {
+  CurrentThreadIdentity,
+  SessionStructureOperation,
+  SessionStructureResult,
+} from '../../ports/session-structure-command'
 import type { SessionTextTokenResult, SessionTextTokenWriteResult } from '../../ports/session-text-tokens'
+import type { SessionTokenCacheResult } from '../../ports/session-token-cache'
+import type { SessionTokenPageRequest, SessionTokenPlanRequest } from '../../ports/session-token-source'
+import type {
+  SessionBranchPageRequest,
+  SessionThreadRequest,
+  SessionTranscriptRequest,
+} from '../../ports/session-transcript-source'
 import type {
   Message,
-  SessionHeader,
   SessionFolder,
+  SessionHeader,
   SessionMetaPage,
   SessionMetaRecord,
   SessionSettings,
   Updater,
 } from '../../types'
-import type { SessionMessageDerivedPatch } from './message-derived-data'
+import { describeError } from '../../utils/describe-error'
 import type { MessageInsertOptions } from './message-command-types'
+import type { SessionMessageDerivedPatch } from './message-derived-data'
+import type { SessionCommandWriteOptions, SessionCommandWriteResult } from './SessionWriteCoordinator'
+import { SessionNotFoundError, type SessionWriteCoordinator } from './SessionWriteCoordinator'
 import type { SessionEventBus } from './session-events'
 import { createSessionMetaRecord } from './session-metadata'
 import { directoryFolderName, findDirectoryFolder, getSessionWorkingDirectory } from './working-directory-folders'
@@ -53,6 +61,7 @@ export interface SessionServiceOptions {
   folders?: SessionFolderStorePort
   /** Current saved copilot name, independent of conversation and thread titles. */
   getCopilotName?: (copilotId: string) => Promise<string | undefined>
+  getBranchPageRequest?: (sessionId: string) => SessionBranchPageRequest | undefined
 }
 
 function createMemoryFolderStore(): SessionFolderStorePort {
@@ -63,17 +72,6 @@ function createMemoryFolderStore(): SessionFolderStorePort {
       folders = next
       return Promise.resolve()
     },
-  }
-}
-
-function describeError(error: unknown): unknown {
-  if (!(error instanceof Error)) return error
-  const cause = 'cause' in error ? error.cause : undefined
-  return {
-    name: error.name,
-    message: error.message,
-    stack: error.stack,
-    ...(cause === undefined ? {} : { cause: describeError(cause) }),
   }
 }
 
@@ -156,6 +154,11 @@ export class SessionService {
   async prefetchSessionThreadLinks(request: SessionThreadRequest & { signal?: AbortSignal }): Promise<void> {
     await this.initialize()
     await this.repository.prefetchSessionThreadLinks?.(request)
+  }
+
+  async prepareSessionForOpen(request: SessionOpenPreparationRequest): Promise<void> {
+    await this.initialize()
+    await this.repository.prepareSessionForOpen?.(request)
   }
 
   async readSessionTranscriptWindow(request: SessionTranscriptRequest) {
@@ -558,7 +561,16 @@ export class SessionService {
         sortOrder = lower ? (previous.sortOrder + lower.sortOrder) / 2 : previous.sortOrder - 2000
       }
     }
-    const result = await this.writes.create(header, messages, sortOrder, this.now())
+    let result: SessionCommandWriteResult
+    try {
+      result = await this.writes.create(header, messages, sortOrder, this.now())
+    } catch (error) {
+      await this.log('error', 'Failed to create session in repository', {
+        sessionId: header.id,
+        error: describeError(error),
+      })
+      throw error
+    }
     await this.publishCommandResult(result, true)
     if (result.meta)
       await this.events.publish({
@@ -739,7 +751,11 @@ export class SessionService {
     operation: SessionStructureOperation,
     onCommitted?: (result: SessionStructureResult) => void
   ): Promise<SessionStructureResult | null> {
-    const result = await this.persistCommand(sessionId, { type: 'structure', operation }, {}, onCommitted)
+    const command: SessionStructureOperation =
+      operation.action === 'fork-switch' && !operation.branchPage
+        ? { ...operation, branchPage: this.options.getBranchPageRequest?.(sessionId) }
+        : operation
+    const result = await this.persistCommand(sessionId, { type: 'structure', operation: command }, {}, onCommitted)
     return result.delta.structureResult ?? null
   }
 
@@ -990,12 +1006,11 @@ export class SessionService {
     const now = this.now()
     const records = sessionsWithTimestamp.map(({ read, timestamp }, index) => {
       const existingRecord = existingRecords.get(read.header.id)
-      const recoveredTimestamp = timestamp || now - (sessionsWithTimestamp.length - index) * 1000
-      // A thread can be created later than its conversation, and its timestamp cannot recover manual list order.
+      const threadTimestampFallback = timestamp || now - (sessionsWithTimestamp.length - index) * 1000
       const recoveredRecord = createSessionMetaRecord(
         read.header,
-        existingRecord?.sortOrder ?? recoveredTimestamp,
-        existingRecord?.createdAt ?? recoveredTimestamp,
+        existingRecord?.sortOrder ?? threadTimestampFallback,
+        existingRecord?.createdAt ?? threadTimestampFallback,
         read.summary.pausedMessageCount > 0
       )
       const existingArchivedRecord = existingRecord?.recoveryArchived ? existingRecord : undefined

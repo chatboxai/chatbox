@@ -3,7 +3,7 @@
 export type { ChatStreamOptions, ModelInterface, ModelStreamPart } from '@shared/models/types'
 export { SessionHeaderSchema } from '@shared/types'
 export { getChatboxAPIOrigin } from '@shared/request/chatbox-api-origin'
-export { type ApiOriginsStorage, startChatboxAPIOriginProbing } from '@shared/request/chatboxai_pool'
+export { type ApiOriginsStorage, isChatboxAPI, startChatboxAPIOriginProbing } from '@shared/request/chatboxai_pool'
 export {
   licenseActivationSettings,
   licenseDeactivationSettings,
@@ -138,12 +138,15 @@ export {
   type CompactionSessionPort,
   type CompactionSummaryPort,
   compactionFailureError,
+  describeCompactionFailure,
   findLastCompactionBoundaryMessage,
   type GenerationCompactionRequest,
+  createSummaryModel,
   generateCompactionSummaryWithModel,
   getRequestOverheadBeyond,
   isAutoCompactionEnabled,
   type RequestOverheadTokens,
+  summaryRequestFits,
 } from './application/context'
 export {
   COPILOT_PREFERENCES_STORAGE_KEY,

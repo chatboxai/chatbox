@@ -1,4 +1,46 @@
 const changelog = `
+## v1.25.0 - 2026.12.10
+1. Added voice input with on-device and cloud transcription, plus optional transcript correction
+2. Added a Local Models settings page on desktop to detect Ollama and LM Studio models and start chats directly
+3. Added a built-in on-device embedding model for Knowledge Bases on desktop
+4. Redesigned the Copilot, Image Creator, and About pages
+5. Added on-demand MCP tool loading to reduce context usage when many tools are connected
+6. Added ZIP and TAR archive support with extraction, zipping, and file management in mobile Work Mode
+7. Added Knowledge Base support on Windows ARM64
+8. Swipe your own message right on mobile to edit it
+9. Added an option when deleting a message at a branch point to remove only that message or all following messages
+10. Added live syntax highlighting for supported code languages while replies stream
+11. Improved Mermaid diagram rendering speed and theme switching
+12. Improved reply branch switching with faster response and placed the branch switcher above the message
+13. Fixed new conversations failing to save when the local conversation database is damaged on some mobile devices
+14. Fixed startup and Knowledge Base failures on some Windows devices missing the Visual C++ runtime
+15. Fixed errors when Groq reasoning models use web search or other tools
+16. Fixed Gemini thinking settings not taking effect over OpenAI-compatible APIs
+17. Fixed the message input not following the Font Size setting
+
+## v1.24.8 - 2026.12.07
+1. Added like and dislike feedback on AI replies
+2. Added full screen for the Work Mode built-in browser with a floating chat bar, adjustable chat bar height, and a default split layout width
+3. Added AI data sharing consent on mobile, and a prompt to set up a model when none is configured or selected
+4. Improved context compression for very long conversations, which are now summarized in segments so they can continue
+5. Improved backup export, which now recovers from database index corruption and lets you skip conversations that fail to export
+6. Improved Work Mode so files in a conversation's library are available in its workspace, and HTML attachments are read as plain text
+7. Fixed DeepSeek thinking settings not taking effect for custom providers
+8. Fixed the display of KaTeX formulas, C++ and C# code blocks, and footnote links
+9. Fixed message list jumps during generation, the sidebar list stopping at a large collapsed project, and conversation dates and order changing after list recovery
+10. Fixed garbled text when Work Mode runs PowerShell on Windows
+
+## v1.24.7 - 2026.11.24
+1. Improved sending speed in long conversations
+2. Improved DeepSeek conversation import speed with lower memory usage
+3. Fixed conversations being unable to continue after importing very large images
+4. Fixed API keys and other credentials saved on this device being cleared after importing a backup
+5. Fixed Work Mode, image generation, and PDF parsing not working on some older Android and iOS versions
+
+## v1.24.6 - 2026.11.18
+1. Improved DeepSeek conversation import with ZIP drag and drop, clearer export instructions, progress by stage, and an optional destination folder
+2. DeepSeek imports are all selected to keep by default. Deselect any conversations you want to archive
+
 ## v1.24.4 - 2026.11.12
 1. Improved conversation scrolling and history loading, including position retention when switching branches or regenerating replies
 2. Unified the frosted glass appearance of popups and panels over chat wallpapers

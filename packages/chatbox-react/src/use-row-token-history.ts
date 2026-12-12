@@ -10,6 +10,7 @@ export interface RowTokenHistoryOptions {
   service: Pick<TokenEstimationService, 'estimate'>
   events: Pick<SessionEventBus, 'subscribe'>
   enabled: boolean
+  paused?: boolean
   request: Omit<TokenEstimationRequest, 'constructedMessage'>
   /** Changes to external instruction data such as the saved memory set. */
   instructionVersion?: string | number
@@ -17,7 +18,7 @@ export interface RowTokenHistoryOptions {
 
 /** Private numerical subscription. It never reads or patches transcript query data. */
 export function useRowTokenHistory(options: RowTokenHistoryOptions) {
-  const { service, events, enabled, request, instructionVersion } = options
+  const { service, events, enabled, paused = false, request, instructionVersion } = options
   const [epoch, setEpoch] = useState(0)
   const latest = useRef(request)
   latest.current = request
@@ -75,7 +76,7 @@ export function useRowTokenHistory(options: RowTokenHistoryOptions) {
   )
 
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled || paused) return
     const controller = new AbortController()
     let lastProgress = 0
     // Layout acknowledgement enables this effect; the next task starts historical work.
@@ -147,9 +148,9 @@ export function useRowTokenHistory(options: RowTokenHistoryOptions) {
       controller.abort()
       clearTimeout(timer)
     }
-  }, [enabled, inputKey, key, service])
+  }, [enabled, paused, inputKey, key, service])
 
   return enabled && state.inputKey === inputKey
-    ? { ...state, key, calculating: state.key !== key || state.calculating }
+    ? { ...state, key, calculating: state.calculating || (!paused && state.key !== key) }
     : { key, result: undefined, calculating: enabled, failed: false }
 }

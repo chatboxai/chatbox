@@ -1,11 +1,12 @@
-import { storageRowFixture } from '../ports/testing/session-row-fixtures'
 import { afterEach, describe, expect, it } from 'vitest'
 import { readRowContextSource } from '../application/session/row-context'
 import type { SessionRowSnapshot } from '../ports/session-row-store'
+import { storageRowFixture } from '../ports/testing/session-row-fixtures'
 import type { Session } from '../types/session'
 import { type NodeSessionRowSqlDatabase, openNodeSessionRowDatabase } from './node-sqlite.test-support'
 import { contextSnapshot as contextFactsSnapshot } from './session-context-read.test-support'
-import { type SessionRowSqlBindValue, SqlSessionRowStore } from './session-row-sql'
+import { SqlSessionRowStore } from './session-row-sql'
+import type { SessionRowSqlBindValue } from './session-row-sql-encoding'
 
 const databases: NodeSessionRowSqlDatabase[] = []
 const encoder = new TextEncoder()
@@ -163,7 +164,7 @@ describe('SQLite bridge read budgets', () => {
     const { writer, reader, calls } = setup()
     const snapshot = sessionSnapshot(3500, '', 1700)
     await writer.writeRows(snapshot)
-    const context = await readRowContextSource(reader, { sessionId: snapshot.record.id })
+    const context = await readRowContextSource(reader, { sessionId: snapshot.record.id, includePathMessageIds: true })
     expect(context?.candidateMessages).toEqual(snapshot.rows.messages.map((row) => row.message))
     const pages = calls.filter((call) => call.kind === 'context')
     expect(pages.length).toBeGreaterThan(2)
@@ -176,7 +177,7 @@ describe('SQLite bridge read budgets', () => {
     const snapshot = sessionSnapshot(4)
     for (const row of snapshot.rows.messages) row.siblingOrder += Number.MAX_SAFE_INTEGER - 3
     await writer.writeRows(snapshot)
-    const context = await readRowContextSource(reader, { sessionId: snapshot.record.id })
+    const context = await readRowContextSource(reader, { sessionId: snapshot.record.id, includePathMessageIds: true })
     expect(context?.candidateMessages).toEqual(snapshot.rows.messages.map((row) => row.message))
   })
 
@@ -200,7 +201,9 @@ describe('SQLite bridge read budgets', () => {
         params: [value, snapshot.rows.messages[1].messageId],
       },
     ])
-    await expect(readRowContextSource(reader, { sessionId: snapshot.record.id })).rejects.toMatchObject({
+    await expect(
+      readRowContextSource(reader, { sessionId: snapshot.record.id, includePathMessageIds: true })
+    ).rejects.toMatchObject({
       name: 'SessionRowStoreError',
     })
     expect(calls.some((call) => call.kind === 'payload')).toBe(false)
@@ -218,7 +221,9 @@ describe('SQLite bridge read budgets', () => {
           params: ['x'.repeat(10000), snapshot.rows.messages[1].messageId],
         },
       ])
-      await expect(readRowContextSource(reader, { sessionId: snapshot.record.id })).rejects.toMatchObject({
+      await expect(
+        readRowContextSource(reader, { sessionId: snapshot.record.id, includePathMessageIds: true })
+      ).rejects.toMatchObject({
         name: 'SessionRowStoreError',
       })
       expect(calls.some((call) => call.kind === 'payload')).toBe(false)
@@ -378,7 +383,10 @@ describe('SQLite bridge read budgets', () => {
         expect(calls.filter((call) => call.kind === 'payload').length).toBeLessThanOrEqual(Math.ceil(count / 140))
         expect(calls.some((call) => call.kind === 'payload' && call.binds > 100)).toBe(true)
         calls.length = 0
-        const context = await readRowContextSource(reader, { sessionId: snapshot.record.id })
+        const context = await readRowContextSource(reader, {
+          sessionId: snapshot.record.id,
+          includePathMessageIds: true,
+        })
         expect(context?.candidateMessages).toEqual(snapshot.rows.messages.map((row) => row.message))
         const contextCalls = calls.filter((call) => call.kind === 'context')
         expect(contextCalls.length).toBeLessThanOrEqual(Math.ceil(count / 200) * 3)
@@ -408,7 +416,7 @@ describe('SQLite bridge read budgets', () => {
       messageIds: [ids[40], 'missing', ...ids.slice().reverse(), ids[40]],
     })
     expect(selected?.messages.map((row) => row.messageId)).toEqual([...new Set([ids[40], ...ids.slice().reverse()])])
-    const context = await readRowContextSource(reader, { sessionId: snapshot.record.id })
+    const context = await readRowContextSource(reader, { sessionId: snapshot.record.id, includePathMessageIds: true })
     expect(context?.candidateMessages).toEqual(snapshot.rows.messages.map((row) => row.message))
   })
 
@@ -425,7 +433,9 @@ describe('SQLite bridge read budgets', () => {
           params: [`payload\u0000${'\u0001'.repeat(100000)}`, ancestorId],
         },
       ])
-      await expect(readRowContextSource(reader, { sessionId: snapshot.record.id })).rejects.toMatchObject({
+      await expect(
+        readRowContextSource(reader, { sessionId: snapshot.record.id, includePathMessageIds: true })
+      ).rejects.toMatchObject({
         name: 'SessionRowStoreError',
       })
       expect(calls.filter((call) => call.kind === 'context').every((call) => call.responseBytes < budget)).toBe(true)

@@ -21,6 +21,7 @@ export interface SessionQuerySource
     | 'readSessionForkOptionsPage'
   > {
   prefetchSessionThreadLinks?: SessionRowRepositoryPort['prefetchSessionThreadLinks']
+  prepareSessionForOpen?: SessionRowRepositoryPort['prepareSessionForOpen']
   readSessionBranchMessagesPage?: SessionRowRepositoryPort['readSessionBranchMessagesPage']
   listSessionsMetaPage(cursor: number, limit?: number): Promise<SessionMetaPage>
   listArchivedSessionsMetaPage(cursor: number, limit?: number): Promise<SessionMetaPage>

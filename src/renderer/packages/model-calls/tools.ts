@@ -1,6 +1,6 @@
 import type { Message } from '@shared/types'
 import { last } from 'lodash'
-import * as promptFormat from '@/packages/prompts'
+import * as promptFormat from '@shared/prompts'
 import platform from '@/platform'
 import * as settingActions from '@/stores/settingActions'
 import type { ModelInterface } from '../../../shared/models/types'
@@ -13,9 +13,7 @@ import { generateText } from '.'
  * @param result The model response result containing content parts
  * @returns The parsed search action object or null if none found
  */
-function extractSearchActionFromResult<T = any>(result: {
-  contentParts: Array<{ type: string; text?: string }>
-}): T | null {
+function extractSearchActionFromResult<T>(result: { contentParts: Array<{ type: string; text?: string }> }): T | null {
   const regex = /{(?:[^{}]|{(?:[^{}]|{[^{}]*})*})*}/g
   const textPart = result.contentParts.find((part) => part.type === 'text')
 

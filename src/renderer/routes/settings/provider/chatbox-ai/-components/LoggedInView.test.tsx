@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+
 import { MantineProvider } from '@mantine/core'
 import type { Settings } from '@shared/types'
 import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query'
@@ -7,6 +8,7 @@ import { useSyncExternalStore } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { getLicenseDetailForInspection, getUserProfile, listLicensesByUser, type UserLicense } from '@/packages/remote'
 import { LoggedInView } from './LoggedInView'
+import { chatboxAccountQueryKeys } from '@/packages/chatbox-account-queries'
 
 const mocks = vi.hoisted(() => ({
   activate: vi.fn(),
@@ -161,7 +163,7 @@ it('refreshes the active model catalog when the account detail query receives a 
       ReturnType<typeof getLicenseDetailForInspection>
     >)
     await act(async () => {
-      await client.refetchQueries({ queryKey: ['licenseInspection', 'user@example.com', 'valid'] })
+      await client.refetchQueries({ queryKey: chatboxAccountQueryKeys.licenseInspection('user@example.com', 'valid') })
     })
     await waitFor(() => expect(observer.getCurrentResult().data?.license.plan).toBe('pro'))
     expect(mocks.activate).not.toHaveBeenCalled()

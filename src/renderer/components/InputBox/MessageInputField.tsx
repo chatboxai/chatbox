@@ -3,6 +3,7 @@ import { TestId } from '@shared/automation/testids'
 import type React from 'react'
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
 import { useMessageInput } from '@/hooks/useMessageInput'
+import { useSettingsStore } from '@/stores/settingsStore'
 import * as dom from '../../hooks/dom'
 
 function isNativeComposing(nativeEvent: Event): boolean {
@@ -17,7 +18,8 @@ export type MessageInputFieldRef = {
 }
 
 type MessageInputFieldProps = {
-  isNewSession: boolean
+  /** Storage key of the draft, from `messageDraftStorageKey`. */
+  draftKey: string
   viewportHeight: number
   isReadOnly: boolean
   placeholder: string
@@ -35,7 +37,7 @@ export const MessageInputField = memo(
   forwardRef<MessageInputFieldRef, MessageInputFieldProps>(
     (
       {
-        isNewSession,
+        draftKey,
         viewportHeight,
         isReadOnly,
         placeholder,
@@ -48,7 +50,8 @@ export const MessageInputField = memo(
       },
       ref
     ) => {
-      const { messageInput, setMessageInput, clearDraft } = useMessageInput('', { isNewSession })
+      const { messageInput, setMessageInput, clearDraft } = useMessageInput(draftKey)
+      const fontSize = useSettingsStore((state) => state.fontSize)
       const inputRef = useRef<HTMLTextAreaElement | null>(null)
       const messageInputRef = useRef(messageInput)
       messageInputRef.current = messageInput
@@ -170,7 +173,7 @@ export const MessageInputField = memo(
       return (
         <Textarea
           unstyled={true}
-          styles={{ input: { fontSize: 14 } }}
+          styles={{ input: { fontSize, lineHeight: 20 / 14 } }}
           classNames={{
             root: 'flex-1',
             wrapper: 'flex-1',

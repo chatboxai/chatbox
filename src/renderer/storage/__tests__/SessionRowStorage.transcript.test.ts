@@ -2,6 +2,7 @@ import { MESSAGE_TREE } from '../session-row-idb-tree'
 import 'fake-indexeddb/auto'
 import { IDBFactory, IDBObjectStore, IDBIndex } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { contextSnapshot } from '../../../../packages/chatbox-core/src/persistence/session-context-read.test-support'
 import { transcriptFixture } from '../../../../packages/chatbox-core/src/ports/testing/session-transcript-contract'
 import {
   IndexedDBSessionRowStore,
@@ -260,4 +261,35 @@ it('stores canonical thread fields and returns lightweight thread views', async 
     db.close()
     store.close()
   }
+})
+
+it('reads a known transcript path with concurrent metadata requests', async () => {
+  const store = new IndexedDBSessionRowStore()
+  const snapshot = contextSnapshot({
+    id: 'path',
+    type: 'chat',
+    name: 'Path',
+    messages: Array.from({ length: 60 }, (_, index) => ({
+      id: `message-${index}`,
+      role: index % 2 ? 'assistant' : 'user',
+      contentParts: [{ type: 'text', text: `Message ${index}` }],
+    })),
+  })
+  await store.writeRows(snapshot)
+  await store.prefetchThreadLinks({ sessionId: 'path' })
+  const original = IDBIndex.prototype.get
+  let issued = 0
+  const issuedBeforeFirstResult: number[] = []
+  vi.spyOn(IDBIndex.prototype, 'get').mockImplementation(function (this: IDBIndex, key) {
+    issued += 1
+    const read = original.call(this, key)
+    if (issued === 1) read.addEventListener('success', () => issuedBeforeFirstResult.push(issued))
+    return read
+  })
+  const page = await store.readTranscriptWindow({ sessionId: 'path', origin: 'tail', limit: 50 })
+  expect(page?.messages.map((row) => row.messageId)).toEqual(
+    Array.from({ length: 50 }, (_, index) => `message-${index + 10}`)
+  )
+  expect(issuedBeforeFirstResult[0]).toBeGreaterThanOrEqual(50)
+  store.close()
 })

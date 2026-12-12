@@ -21,6 +21,7 @@ import { rendererTokenEstimation as historicalTokens } from '../row-history-serv
 export interface UseTokenEstimationOptions {
   sessionId: string | null
   enabled?: boolean
+  historyPaused?: boolean
   maxContextMessageCount?: number
   constructedMessage: Message | undefined
   model?: { provider: string; modelId: string }
@@ -142,6 +143,7 @@ export function useTokenEstimation(
     service: historicalTokens,
     events: rendererApplication.sessionEvents,
     enabled: hasSession && enabled,
+    paused: options.historyPaused,
     request: {
       sessionId,
       model,

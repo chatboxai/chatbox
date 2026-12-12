@@ -1,18 +1,17 @@
 import { buildCompactionHandoff, buildContext, selectContextMessages } from '@shared/context'
 import { sandboxAttachmentIdentity, sandboxAttachmentRelPath } from '@shared/sandbox/attachment-path'
 import { uploadedFilePath, uploadedFileToolHint } from '@shared/uploaded-file-tools'
+import { describe, expect, test, vi } from 'vitest'
+import { InMemorySessionRecordStore } from '../../persistence/memory-session-record-store'
+import { InMemorySessionRowStore } from '../../persistence/memory-session-row-store'
+import type { LoggerPort, SessionHeaderRead } from '../../ports'
 import type { SessionContextSource } from '../../ports/session-context-source'
-import { InMemorySessionRecordStore } from '../../testing/InMemorySessionRecordStore'
-import { InMemorySessionRowStore } from '../../testing/InMemorySessionRowStore'
+import { decodeSessionTree } from '../../session/session-tree/decode'
+import { verifySessionTreeRoundTrip } from '../../session/session-tree/verify'
+import type { Message, MessageFile, Session, SessionSettings, Settings } from '../../types'
+import { convertLegacyTreeToRowFormat } from '../session/compatibility/row-format'
 import { RowBackedSessionRepository } from '../session/RowBackedSessionRepository'
 import { SessionRowWriteQueue } from '../session/SessionRowWriteQueue'
-import { verifySessionTreeRoundTrip } from '../../session/session-tree/verify'
-import { decodeSessionTree } from '../../session/session-tree/decode'
-import { convertLegacyTreeToRowFormat } from '../session/compatibility/row-format'
-
-import { describe, expect, test, vi } from 'vitest'
-import type { LoggerPort } from '../../ports'
-import type { Message, MessageFile, Session, SessionSettings, Settings } from '../../types'
 import { getCompactionBudget } from '../token-estimation/math'
 import { selectTokenEstimationContext } from '../token-estimation/TokenEstimationService'
 import {
@@ -21,6 +20,7 @@ import {
   type CompactionSummaryPort,
   getRequestOverheadBeyond,
 } from './CompactionService'
+import { CompactionProgress } from './compaction-progress'
 
 /** A 16K window: 4K reply reservation, 12K usable, compaction above 9.2K. */
 const budget = getCompactionBudget(16_384)!
@@ -36,7 +36,9 @@ function createHarness(
     beforeUpdate?: (session: Session) => Session
     logger?: LoggerPort
     messages?: Message[]
+    progress?: CompactionProgress
     maxContextMessageCount?: number
+    sessionSettings?: SessionSettings
   } = {}
 ) {
   let session: Session = {
@@ -53,7 +55,7 @@ function createHarness(
       autoCompaction: options.autoCompaction,
     },
   }
-  const sessionSettings: SessionSettings = {
+  const sessionSettings: SessionSettings = options.sessionSettings ?? {
     provider: 'openai',
     modelId: 'gpt-4.1',
     maxContextMessageCount: options.maxContextMessageCount ?? 10,
@@ -99,6 +101,7 @@ function createHarness(
   })
   let summarySequence = 0
   const service = new CompactionService({
+    progress: options.progress,
     sessions: {
       getSessionHeader: getSession,
       async getSessionContextSource(request) {
@@ -124,6 +127,7 @@ function createHarness(
     settings: { getSettings: () => globalSettings },
     policy: {
       measure,
+      getBudget: () => budget,
       getCompactionContext,
     },
     summaries: { generate },
@@ -259,6 +263,15 @@ describe('CompactionService', () => {
     })
     expect(harness.session.compactionPoints).toBeUndefined()
     expect(harness.session.threads[0].compactionPoints?.at(-1)?.boundaryMessageId).toBe('recent-user')
+  })
+
+  test('caps the summary at the summary allowance of the session budget', async () => {
+    const harness = createHarness()
+    await harness.service.run('session-1', { kind: 'manual' })
+    expect(budget.summaryAllowanceTokens).toBeLessThan(4096)
+    expect(harness.generate).toHaveBeenCalledWith(
+      expect.objectContaining({ summaryAllowanceTokens: budget.summaryAllowanceTokens })
+    )
   })
 
   test('uses the saved prompt for automatic compaction', async () => {
@@ -692,6 +705,43 @@ describe('attachments of compacted history', () => {
     expect(text).toContain('next-user')
   })
 
+  test('keeps the path of an offloaded tool result when the summary omits it', async () => {
+    const harness = createHarness({
+      messages: [
+        message('system', 'system'),
+        message('user-1', 'user'),
+        {
+          id: 'assistant-1',
+          role: 'assistant',
+          contentParts: [
+            {
+              type: 'tool-call',
+              state: 'result',
+              toolCallId: 'tc-1',
+              toolName: 'web_fetch',
+              args: {},
+              result: 'preview',
+              resultStorageKey: 'tool-result:session-1:tc-1',
+            },
+          ],
+        },
+        message('user-2', 'user'),
+        message('assistant-2', 'assistant'),
+      ],
+    })
+    await expect(harness.service.run('session-1', { kind: 'manual' })).resolves.toMatchObject({ status: 'compacted' })
+
+    const request = await buildContext([...harness.session.messages, message('next-user', 'user')], {
+      compactionPoints: harness.session.compactionPoints,
+      attachmentResolver,
+      modelSupportToolUseForFile: true,
+    })
+
+    const text = requestText(request)
+    expect(text).not.toContain('preview')
+    expect(text).toContain(uploadedFileToolHint('tool-result:session-1:tc-1'))
+  })
+
   test('names files without a path when no tool of the request can open them', async () => {
     const session = await compactTwice()
 
@@ -707,4 +757,300 @@ describe('attachments of compacted history', () => {
     expect(text).not.toContain(uploadedFilePath('parsed-report'))
     expect(text).not.toContain('REPORT ROWS')
   })
+})
+
+describe('model gate', () => {
+  test('uses the model the host resolves for a session that stores none', async () => {
+    // A template session stores no settings, no global default model is set, and the desktop host resolves one.
+    const measure = vi.fn<CompactionPolicyPort['measure']>(() => Promise.resolve(overThreshold))
+    const service = new CompactionService({
+      sessions: {
+        getSessionHeader: async () =>
+          ({
+            header: { id: 's1', name: 'Just chat', type: 'chat' },
+            activeThreadId: 's1',
+            revision: 1,
+            summary: { lastSummaryMessageId: null },
+          }) as unknown as SessionHeaderRead,
+        getSessionContextSource: async () => null,
+        getSessionSettings: async () => ({ provider: 'chatbox-ai', modelId: 'chatboxai-4' }),
+        commitSessionCompaction: async () => {
+          throw new Error('not reached')
+        },
+      },
+      settings: { getSettings: () => ({ autoCompaction: true }) as Settings },
+      policy: { measure, getBudget: () => budget, getCompactionContext: (source) => source.candidateMessages },
+      summaries: { generate: async () => ({ success: true, summary: 'Summary' }) },
+      createId: () => 'summary',
+    })
+
+    expect(await service.needsCompaction('s1')).toBe(true)
+    expect(measure).toHaveBeenCalledOnce()
+    expect(await service.run('s1', { kind: 'manual' })).toMatchObject({
+      status: 'failed',
+      failure: { code: 'session_not_found' },
+    })
+  })
+
+  test('summarizes with the model the host resolves for a session that stores none', async () => {
+    const harness = createHarness({ sessionSettings: { provider: 'chatbox-ai', modelId: 'chatboxai-4' } })
+    harness.session.settings = {}
+
+    expect(await harness.service.run('session-1', { kind: 'manual' })).toMatchObject({ status: 'compacted' })
+    expect(harness.generate).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionSettings: { provider: 'chatbox-ai', modelId: 'chatboxai-4' } })
+    )
+  })
+})
+
+describe('history too long for one summary request', () => {
+  /** Plain `x` text estimates at a quarter token per character. */
+  const textOf = (tokens: number) => 'x'.repeat(tokens * 4)
+  const long = (id: string, role: Message['role'], tokens: number): Message => ({
+    id,
+    role,
+    contentParts: [{ type: 'text', text: textOf(tokens) }],
+  })
+  const requestChars = (call: Parameters<CompactionSummaryPort['generate']>[0]) =>
+    call.messages.reduce(
+      (sum, item) =>
+        sum + item.contentParts.reduce((size, part) => size + (part.type === 'text' ? part.text.length : 0), 0),
+      0
+    )
+  /** Characters of history a summary request can hold inside the 16K window, with its reply allowance. */
+  const windowChars = (budget.contextWindow - budget.summaryAllowanceTokens) * 4
+
+  function createLongHarness(messages: Message[]) {
+    const harness = createHarness({
+      messages: [message('system', 'system'), ...messages],
+      maxContextMessageCount: Number.MAX_SAFE_INTEGER,
+    })
+    harness.getCompactionContext.mockImplementation((source, settings, pending) =>
+      selectTokenEstimationContext(
+        { messages: source.candidateMessages, compactionPoints: source.compactionPoints },
+        settings.maxContextMessageCount,
+        pending
+      )
+    )
+    let sequence = 0
+    harness.generate.mockImplementation(async () => ({ success: true, summary: `Summary ${++sequence}` }))
+    return harness
+  }
+
+  test('compacts the history in front segments that each fit the window', async () => {
+    const harness = createLongHarness([
+      long('u1', 'user', 5000),
+      long('a1', 'assistant', 5000),
+      long('u2', 'user', 5000),
+      long('a2', 'assistant', 5000),
+      long('u3', 'user', 5000),
+      long('a3', 'assistant', 5000),
+    ])
+    const segments: Array<{ index: number; estimatedCount: number }> = []
+
+    const result = await harness.service.run('session-1', { kind: 'manual' }, { onSegment: (s) => segments.push(s) })
+
+    expect(result.status, result.status === 'failed' ? result.failure.message : undefined).toBe('compacted')
+    expect(result).toMatchObject({ coverage: { kind: 'conversation', boundaryMessageId: 'a3' } })
+    const calls = harness.generate.mock.calls.map(([call]) => call)
+    expect(calls.length).toBeGreaterThan(1)
+    for (const call of calls) expect(requestChars(call)).toBeLessThan(windowChars)
+    // Each later request continues from the summary the previous one committed.
+    expect(JSON.stringify(calls[1].messages)).toContain('Summary 1')
+    const points = harness.session.compactionPoints ?? []
+    expect(points).toHaveLength(calls.length)
+    expect(points.at(-1)).toMatchObject({ boundaryMessageId: 'a3' })
+    expect(
+      selectContextMessages(harness.session.messages, { compactionPoints: points }).map((item) => item.id)
+    ).toEqual(['system', points.at(-1)?.summaryMessageId])
+    expect(segments.map((segment) => segment.index)).toEqual(calls.map((_, index) => index + 1))
+    expect(segments.at(-1)?.estimatedCount).toBe(calls.length)
+  })
+
+  test('summarizes a single message larger than the window from its head and tail', async () => {
+    const harness = createLongHarness([long('u1', 'user', 20_000), message('a1', 'assistant')])
+
+    const result = await harness.service.run('session-1', { kind: 'manual' })
+
+    expect(result).toMatchObject({ status: 'compacted', coverage: { boundaryMessageId: 'a1' } })
+    const first = harness.generate.mock.calls[0][0]
+    expect(requestChars(first)).toBeLessThan(windowChars)
+    expect(JSON.stringify(first.messages)).toContain('characters omitted')
+    expect(harness.session.compactionPoints?.map((point) => point.boundaryMessageId)).toEqual(['u1', 'a1'])
+    // The stored message keeps its full text.
+    expect(harness.session.messages.find((item) => item.id === 'u1')).toEqual(long('u1', 'user', 20_000))
+  })
+
+  test('halves the segment when the provider rejects a request the estimate let through', async () => {
+    const harness = createLongHarness([
+      long('u1', 'user', 1000),
+      long('a1', 'assistant', 1000),
+      long('u2', 'user', 1000),
+      long('a2', 'assistant', 1000),
+    ])
+    harness.generate.mockResolvedValueOnce({
+      success: false,
+      error: new Error("This model's maximum context length is 2048 tokens"),
+    })
+
+    const result = await harness.service.run('session-1', { kind: 'manual' })
+
+    expect(result).toMatchObject({ status: 'compacted', coverage: { boundaryMessageId: 'a2' } })
+    const calls = harness.generate.mock.calls.map(([call]) => call)
+    expect(requestChars(calls[1])).toBeLessThanOrEqual(requestChars(calls[0]) / 2)
+    expect(harness.session.compactionPoints?.at(-1)).toMatchObject({ boundaryMessageId: 'a2' })
+  })
+
+  const fiveLong = () => [
+    long('u1', 'user', 5000),
+    long('a1', 'assistant', 5000),
+    long('u2', 'user', 5000),
+    long('a2', 'assistant', 5000),
+    long('u3', 'user', 5000),
+    long('a3', 'assistant', 5000),
+  ]
+
+  test('compacts an automatic request in segments', async () => {
+    const harness = createLongHarness(fiveLong())
+
+    const result = await harness.service.run('session-1', { kind: 'automatic' })
+
+    expect(result).toMatchObject({ status: 'compacted', coverage: { kind: 'conversation', boundaryMessageId: 'a3' } })
+    expect(harness.generate.mock.calls.length).toBeGreaterThan(1)
+  })
+
+  test('compacts a targeted request in segments and keeps the messages after the target', async () => {
+    const harness = createLongHarness(fiveLong())
+
+    const result = await harness.service.run('session-1', { kind: 'targeted', targetMessageId: 'a2' })
+
+    expect(result).toMatchObject({ status: 'compacted', coverage: { kind: 'targeted', boundaryMessageId: 'a2' } })
+    const points = harness.session.compactionPoints ?? []
+    expect(points.map((point) => point.boundaryMessageId)).toEqual(['a1', 'a2'])
+    expect(
+      selectContextMessages(harness.session.messages, { compactionPoints: points }).map((item) => item.id)
+    ).toEqual(['system', points[1].summaryMessageId, 'u3', 'a3'])
+  })
+
+  test('compacts a generation request in segments before its retained tool round', async () => {
+    const target: Message = {
+      id: 'target',
+      role: 'assistant',
+      generating: true,
+      contentParts: [{ type: 'tool-call', state: 'call', toolCallId: 'retained', toolName: 'search', args: {} }],
+    }
+    const harness = createLongHarness([...fiveLong().slice(0, 5), target])
+    const request = { kind: 'generation' as const, targetMessageId: 'target', retainedToolCallId: 'retained' }
+
+    const result = await harness.service.run('session-1', request)
+
+    expect(result).toMatchObject({ status: 'compacted', coverage: { ...request, boundaryMessageId: 'u3' } })
+    expect(harness.generate.mock.calls.length).toBeGreaterThan(1)
+  })
+
+  test('keeps the committed segments when cancelled between segments', async () => {
+    const harness = createLongHarness(fiveLong())
+    const abort = new AbortController()
+    harness.generate.mockImplementationOnce(async () => ({ success: true, summary: 'Summary 1' }))
+    harness.generate.mockImplementationOnce(async () => {
+      abort.abort()
+      return { success: true, summary: 'Summary 2' }
+    })
+
+    const result = await harness.service.run('session-1', { kind: 'manual' }, { abortSignal: abort.signal })
+
+    expect(result).toEqual({ status: 'cancelled' })
+    expect(harness.session.compactionPoints).toHaveLength(1)
+    expect(harness.service.isInProgress('session-1')).toBe(false)
+  })
+
+  test('reports a segment that another compacted branch prevents from being placed', async () => {
+    const harness = createLongHarness([long('u1', 'user', 8000), long('a1-y', 'assistant', 8000)])
+    // Branch x below u1 has its own summary, so a summary after u1 cannot hold both branches.
+    harness.session.messageForksHash = {
+      u1: {
+        position: 2,
+        createdAt: 1,
+        lists: [
+          {
+            id: 'list-x',
+            messages: [
+              message('a1-x', 'assistant'),
+              { ...message('s-x', 'assistant'), isSummary: true },
+              message('u2-x', 'user'),
+            ],
+          },
+          { id: 'list-y', messages: [] },
+        ],
+      },
+    }
+    harness.session.compactionPoints = [{ summaryMessageId: 's-x', boundaryMessageId: 'a1-x', createdAt: 10 }]
+
+    const result = await harness.service.run('session-1', { kind: 'manual' })
+
+    expect(result).toMatchObject({ status: 'failed', failure: { code: 'branch_conflict' } })
+    expect(harness.generate).toHaveBeenCalledOnce()
+    expect(harness.session.compactionPoints).toEqual([
+      { summaryMessageId: 's-x', boundaryMessageId: 'a1-x', createdAt: 10 },
+    ])
+  })
+
+  test('grows the segment limit back after the provider accepts a smaller segment', async () => {
+    const harness = createLongHarness([
+      long('u1', 'user', 1000),
+      long('a1', 'assistant', 1000),
+      long('u2', 'user', 1000),
+      long('a2', 'assistant', 1000),
+      long('u3', 'user', 1000),
+      long('a3', 'assistant', 1000),
+    ])
+    // The provider's window is far smaller than the estimate assumes.
+    const providerChars = 3500 * 4
+    let sequence = 0
+    harness.generate.mockImplementation(async (input) =>
+      requestChars(input) > providerChars
+        ? { success: false, error: new Error('context_length_exceeded') }
+        : { success: true, summary: `Summary ${++sequence}` }
+    )
+
+    const result = await harness.service.run('session-1', { kind: 'manual' })
+
+    expect(result).toMatchObject({ status: 'compacted', coverage: { boundaryMessageId: 'a3' } })
+    const accepted = harness.generate.mock.calls
+      .map(([call]) => call)
+      .filter((call) => requestChars(call) <= providerChars)
+    expect(harness.generate.mock.calls.length - accepted.length).toBe(1)
+    expect(requestChars(accepted[1])).toBeGreaterThan(requestChars(accepted[0]))
+  })
+
+  test('does not retry a failure other than a context overflow', async () => {
+    const harness = createLongHarness([long('u1', 'user', 1000), long('a1', 'assistant', 1000)])
+    harness.generate.mockResolvedValueOnce({ success: false, error: new Error('401 invalid api key') })
+
+    const result = await harness.service.run('session-1', { kind: 'manual' })
+
+    expect(result).toMatchObject({ status: 'failed', failure: { code: 'summary_failed' } })
+    expect(harness.generate).toHaveBeenCalledOnce()
+    expect(harness.session.compactionPoints).toBeUndefined()
+  })
+})
+
+test('notifies progress subscribers when compaction starts and finishes', async () => {
+  const harness = createHarness()
+  const states: boolean[] = []
+  const unsubscribe = harness.service.subscribeProgress(() => states.push(harness.service.isInProgress('session-1')))
+  await harness.service.run('session-1', { kind: 'manual' })
+  expect(states).toEqual([true, false])
+  unsubscribe()
+  await harness.service.run('session-1', { kind: 'manual' })
+  expect(states).toEqual([true, false])
+})
+
+test('records progress in a host-provided progress instance', async () => {
+  const progress = new CompactionProgress()
+  const harness = createHarness({ progress })
+  const seen: boolean[] = []
+  progress.subscribe(() => seen.push(progress.has('session-1')))
+  await harness.service.run('session-1', { kind: 'manual' })
+  expect(seen).toEqual([true, false])
 })

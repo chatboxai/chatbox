@@ -1,4 +1,7 @@
 import type { PausedMemoryContext } from '@chatbox/core/application/memory'
+import { exposeMCPTools } from '@chatbox/core/mcp'
+import { validatedToolSchema } from '@chatbox/core/mcp/schema'
+import { throwAbortErrorIfAborted } from '@chatbox/core/utils/abort'
 import type { ModelInterface } from '@shared/models/types'
 import type { SandboxSeedAttachment } from '@shared/sandbox/attachment-path'
 import type { SandboxProvider } from '@shared/sandbox-provider'
@@ -9,7 +12,6 @@ import type { MemoryScope } from '@shared/types/agent-persona'
 import { resolveCommandApprovalMode } from '@shared/types/command-execution'
 import type { UserExecApprovalSource } from '@shared/types/user-exec'
 import { getMessageText } from '@shared/utils/message'
-import { validatedToolSchema } from '@shared/validated-tool-schema'
 import type { ModelMessage, ToolSet } from 'ai'
 import { trackAgentModeFullAccessBypass } from '@/analytics/agent-mode'
 import { languageNameMap } from '@/i18n/locales'
@@ -24,6 +26,10 @@ import {
 } from '@/packages/model-calls/toolsets/built-in-browser-skill'
 import { buildChatboxCliToolSet } from '@/packages/model-calls/toolsets/chatbox-cli'
 import { buildCodeExecutionTools } from '@/packages/model-calls/toolsets/code-execution'
+import {
+  buildConversationHistorySearchTool,
+  conversationHistorySearchInstructions,
+} from '@/packages/model-calls/toolsets/conversation-history-search'
 import { buildFileTools, fileToolSetDescription } from '@/packages/model-calls/toolsets/file'
 import { buildFilesystemTools } from '@/packages/model-calls/toolsets/filesystem'
 import { getToolSet as getKBToolSet } from '@/packages/model-calls/toolsets/knowledge-base'
@@ -97,10 +103,10 @@ export interface BuildToolsOptions {
   onAgentModeActivated?: () => void
   /**
    * Settings snapshot from the generation request. Keeps tool registration and
-   * prompt assembly on the same view of memoryEnabled/language within one
+   * prompt assembly on the same view of these preferences within one
    * request; falls back to the live store for callers without one.
    */
-  globalSettings?: Pick<Settings, 'memoryEnabled' | 'language'>
+  globalSettings?: Pick<Settings, 'memoryEnabled' | 'conversationHistorySearchEnabled' | 'language'>
   /**
    * Frozen workspace-instructions text from the session's SessionPromptContextSnapshot.
    * When set (agent mode), it is used verbatim instead of re-reading AGENTS.md
@@ -128,6 +134,9 @@ export interface BuildToolsResult {
   prepareStepMessages?: (messages: ModelMessage[]) => Promise<ModelMessage[]>
 }
 
+const WINDOWS_TEXT_ENCODING_GUIDANCE =
+  '- On Windows, treat text files as UTF-8 and prefer write_file and edit_file to create or change them. If PowerShell must read or write text, pass `-Encoding utf8` instead of relying on the system ANSI/GBK code page, and never "repair" garbled text by re-decoding it with another code page.\n'
+
 /**
  * Tell the model where its sandbox working directory is and how to address files there.
  * Without this, models default to phantom home paths like /home/user (a training-prior
@@ -153,7 +162,7 @@ function buildWorkingDirectoryInstruction(
   const windowsGuidance = `- On Windows, prefer PowerShell for terminal commands and native filesystem paths. PowerShell accepts native paths such as \`C:\\Users\\name\` and also starts in the working directory, so do not prepend \`Set-Location <working-directory>\`. Use Bash only for POSIX-specific scripts.
 - When using Bash on Windows, use Unix shell syntax and forward slashes; never paste a backslash path such as \`C:\\Users\\name\` into Bash. Git Bash accepts \`C:/Users/name/...\`, while WSL uses \`/mnt/c/Users/name/...\`. Because the active shell may differ, use relative paths for targets inside the working directory and structured file tools for host paths outside it.
 - In Bash, \`~\` and \`$HOME\` point to the working directory. In PowerShell, use relative paths or \`$PWD\`; do not assume \`$HOME\` is the working directory.
-`
+${WINDOWS_TEXT_ENCODING_GUIDANCE}`
   const shellPathGuidance =
     commandPlatform === 'win32'
       ? windowsGuidance
@@ -173,7 +182,8 @@ ${grantedDirsBlock}`
 
 function buildRunCommandFileProcessingInstruction(
   workingDir: string | null,
-  userWorkingDirectories?: string[]
+  userWorkingDirectories: string[] | undefined,
+  commandPlatform: string | undefined
 ): string {
   const formatPath = (filePath: string) => filePath.replace(/\\/g, '/')
   const directories = userWorkingDirectories?.length
@@ -183,7 +193,7 @@ function buildRunCommandFileProcessingInstruction(
 ## Working Directory & File Processing
 Sandbox working directory: ${workingDir ? formatPath(workingDir) : '(created when first needed)'}${directories}
 - Use read_file for sandbox files and explicitly provided absolute user paths; prefer write_file and edit_file for file changes.
-- Do not assume Python, extra packages, or package installation is available.
+${commandPlatform === 'win32' ? WINDOWS_TEXT_ENCODING_GUIDANCE : ''}- Do not assume Python, extra packages, or package installation is available.
 `
 }
 
@@ -264,7 +274,7 @@ Use run_command with workdir set to ${stagingDirectory ?? 'the internal sandbox 
 **user_exec** runs commands in the user's real environment with full system access. This is a privileged tool.
 In Work Mode, use user_exec when the user's task requires their real environment, including when a loaded skill instructs you to run a host command. It is not limited to skill-driven tasks.
 ${sandboxAvailable ? "Prefer code_execution (sandbox) for file processing, data analysis, downloading files, and other work that does not require the user's host environment.\n" : ''}Unless Full Access is enabled, every command is still subject to the host approval policy and may pause for user confirmation.
-On Windows, user_exec runs PowerShell commands; on macOS/Linux, it runs Bash commands. Write PowerShell syntax directly on Windows, and use newlines or semicolons instead of Bash-only operators such as && so the command also works with Windows PowerShell 5.1. Do not invoke PowerShell from Bash or paste a Windows path into Bash.
+On Windows, user_exec runs PowerShell commands; on macOS/Linux, it runs Bash commands. Write PowerShell syntax directly on Windows, and use newlines or semicolons instead of Bash-only operators such as && so the command also works with Windows PowerShell 5.1. When PowerShell reads or writes text files, use \`-Encoding utf8\` instead of relying on the system ANSI code page. Do not invoke PowerShell from Bash or paste a Windows path into Bash.
 ${userExecWorkingDirectory ? `user_exec already starts in the first user-granted working directory: ${userExecWorkingDirectory.replace(/\\/g, '/')}. Use relative paths there and do not prepend cd or Set-Location.\n` : 'Without a user-granted working directory, user_exec starts in the user home directory.\n'}
 ${agentFullAccess ? 'Full Access is enabled, so user_exec commands run without per-command approval.\n' : ''}`
   if (!sandboxAvailable) return instruction + installUnavailable
@@ -430,7 +440,11 @@ When you create a Git commit that includes code changes, append this exact trail
       instructions += buildWorkingDirectoryInstruction(sandboxWorkingDirectory, userWorkingDirectories, commandPlatform)
       instructions += codeExecToolSet.description
     } else {
-      instructions += buildRunCommandFileProcessingInstruction(sandboxWorkingDirectory, userWorkingDirectories)
+      instructions += buildRunCommandFileProcessingInstruction(
+        sandboxWorkingDirectory,
+        userWorkingDirectories,
+        commandPlatform
+      )
     }
   }
 
@@ -438,7 +452,9 @@ When you create a Git commit that includes code changes, append this exact trail
 
   // MCP tools: agent mode only, requires model support
   if (includeAgentTools) {
-    tools = { ...mcpController.getAvailableTools() }
+    const mcp = await exposeMCPTools(mcpController.getAvailableToolGroups())
+    tools = { ...mcp.tools }
+    instructions += mcp.instructions
   }
 
   // Web search: works independently of agent mode
@@ -647,6 +663,16 @@ When you create a Git commit that includes code changes, append this exact trail
         })
     instructions += memoryToolSet.description
     tools = { ...tools, ...memoryToolSet.tools }
+  }
+
+  if (
+    options.sessionId &&
+    globalSettingsForTools.conversationHistorySearchEnabled === true &&
+    model.isSupportToolUse()
+  ) {
+    const currentUserMessageId = fileMessages.findLast((message) => message.role === 'user')?.id
+    tools.search_conversation_history = buildConversationHistorySearchTool(options.sessionId, currentUserMessageId)
+    instructions += conversationHistorySearchInstructions
   }
 
   if (Object.keys(tools).length > 0) {
@@ -875,7 +901,7 @@ function buildUserExecTool(options: BuildToolsOptions): ToolSet[string] {
         if (!alreadyApproved && agentFullAccess) {
           trackAgentModeFullAccessBypass({ tool: 'user_exec' })
         }
-        throwIfAborted(toolOptions.abortSignal)
+        throwAbortErrorIfAborted(toolOptions.abortSignal)
         hostExecutionStarted = true
         const cancelHostExecution = () => {
           void skillsController.cancelUserExec({ sessionId, toolCallId: toolOptions.toolCallId })
@@ -919,8 +945,4 @@ function buildUserExecTool(options: BuildToolsOptions): ToolSet[string] {
     },
     toModelOutput: toTextModelOutput(formatUserExecOutput),
   }
-}
-
-function throwIfAborted(signal?: AbortSignal): void {
-  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
 }

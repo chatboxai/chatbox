@@ -8,7 +8,13 @@ import type {
   SessionContextRequest,
   SessionContextSource,
 } from '../../ports/session-context-source'
-import type { SessionKnownMessageMetadata, SessionMessageRelationsCursor } from '../../ports/session-row-relations'
+import type {
+  SessionContextPathEntry,
+  SessionContextWindow,
+  SessionKnownMessageMetadata,
+  SessionMessageRelationsCursor,
+} from '../../ports/session-row-relations'
+import { fingerprintPathIds } from '../../session/context-path-index'
 import { SessionRowConflictError, type SessionRowStorePort } from '../../ports/session-row-store'
 import type {
   SessionTokenPlan,
@@ -18,7 +24,7 @@ import type {
 } from '../../ports/session-token-source'
 import type { SessionHeader, Message } from '../../types'
 import type { SessionRecordV2, ThreadRow } from '../../session/session-tree/types'
-import { SeedAttachmentCollector } from '../../session/context-path-facts'
+import { rowPathFacts } from '../../session/context-path-facts'
 
 export function contextHeader(record: SessionRecordV2, activeThread: ThreadRow): SessionHeader {
   const {
@@ -36,10 +42,10 @@ export function contextHeader(record: SessionRecordV2, activeThread: ThreadRow):
 }
 
 export interface RowContextEntry extends ContextSelectionEntry {
-  row: SessionKnownMessageMetadata
+  row: SessionContextPathEntry
 }
 
-export function contextEntry(row: SessionKnownMessageMetadata): RowContextEntry {
+export function contextEntry(row: SessionContextPathEntry): RowContextEntry {
   return {
     id: row.messageId,
     role: row.facts.role,
@@ -50,6 +56,160 @@ export function contextEntry(row: SessionKnownMessageMetadata): RowContextEntry 
     finishReason: row.facts.finishReason,
     error: row.facts.hasError ? 'Message failed' : undefined,
     row,
+  }
+}
+
+/**
+ * The causal path from the thread root to `leafId` with its facts. Stores that hold the
+ * thread graph answer in one read without materializing rows; otherwise, or when the store
+ * cannot vouch for the path, it is read and validated through relation pages.
+ */
+async function readContextPath(
+  rows: SessionRowStorePort,
+  request: { sessionId: string; threadId: string; leafId: string | null; excludeLeaf: boolean; revision: number }
+): Promise<{ path: SessionContextPathEntry[]; beforeTarget: SessionContextBeforeTarget }> {
+  const { sessionId, threadId, leafId, excludeLeaf, revision } = request
+  if (leafId && rows.readContextPath) {
+    const projected = await rows.readContextPath({
+      sessionId,
+      threadId,
+      messageId: leafId,
+      excludeLeaf,
+      expectedRevision: revision,
+    })
+    if (projected?.status === 'ready') return { path: projected.entries, beforeTarget: projected.beforeTarget }
+  }
+  const reverse: SessionKnownMessageMetadata[] = []
+  const seen = new Set<string>()
+  let cursor: SessionMessageRelationsCursor | undefined
+  if (leafId)
+    do {
+      const page = await rows.readMessageRelationsPage({
+        sessionId,
+        threadId,
+        selector: { kind: 'ancestors', messageId: leafId },
+        limit: 200,
+        cursor,
+        expectedRevision: revision,
+      })
+      if (!page || page.status !== 'ready') throw new Error('Context path facts are unavailable')
+      for (const row of page.rows) {
+        if (seen.has(row.messageId)) throw new Error('Context path contains a cycle')
+        seen.add(row.messageId)
+        reverse.push(row)
+      }
+      cursor = page.nextCursor ?? undefined
+    } while (cursor)
+  const path = reverse.reverse()
+  return { path, beforeTarget: rowPathFacts(path, excludeLeaf) }
+}
+
+/**
+ * The bounded read: the context window of a target on the selected path (or of the active
+ * leaf), served from the store's selected-path index. Returns null whenever the whole-path read
+ * must answer instead (no store support, target off the selected path, legacy steering
+ * records, missing projections); that read then reports any error exactly as before.
+ */
+async function readRowContextWindow(
+  rows: SessionRowStorePort,
+  request: SessionContextRequest,
+  options: { reserveCurrentInput: boolean; leafComplete: boolean; pathResources: (revision: number) => boolean }
+): Promise<
+  | (Awaited<ReturnType<SessionRowStorePort['readCommit']>> & {
+      header: SessionHeader
+      thread: ThreadRow
+      window: SessionContextWindow
+    })
+  | null
+> {
+  if (!rows.readContextWindow) return null
+  const commit = await rows.readCommit(request.sessionId)
+  if (!commit) return null
+  if (request.expectedRevision !== undefined && request.expectedRevision !== commit.revision)
+    throw new SessionRowConflictError(request.sessionId, request.expectedRevision, commit.revision)
+  const revision = commit.revision
+  const threadId = request.threadId ?? commit.record.activeThreadId
+  const state = await rows.readThreadState({ sessionId: request.sessionId, threadId, expectedRevision: revision })
+  if (!state || state.status !== 'ready') return null
+  const active =
+    threadId === commit.record.activeThreadId
+      ? state
+      : await rows.readThreadState({ sessionId: request.sessionId, expectedRevision: revision })
+  if (!active || active.status !== 'ready') return null
+  const leafId = request.targetMessageId ?? state.thread.activeLeafMessageId
+  if (!leafId) return null
+  const read = await rows.readContextWindow({
+    sessionId: request.sessionId,
+    threadId,
+    expectedRevision: revision,
+    rootMessageId: state.thread.rootMessageId,
+    activeLeafMessageId: state.thread.activeLeafMessageId,
+    leafId,
+    isTarget: Boolean(request.targetMessageId),
+    includeLeaf: !request.targetMessageId || Boolean(request.includeTarget),
+    leafComplete: options.leafComplete,
+    compactionPoints: state.thread.compactionPoints,
+    maxContextMessageCount: request.maxContextMessageCount,
+    reserveCurrentInput: options.reserveCurrentInput,
+    pathResources: options.pathResources(revision),
+  })
+  if (!read || read.status !== 'ready') return null
+  const final = await rows.readCommit(request.sessionId)
+  if (final?.revision !== revision)
+    throw new SessionRowConflictError(request.sessionId, revision, final?.revision ?? null)
+  return {
+    ...commit,
+    header: contextHeader(commit.record, active.thread),
+    thread: state.thread,
+    window: read.window,
+  }
+}
+
+/**
+ * A generation's frozen conversation scope without reading the path up front: the whole
+ * selected path at the read revision. Loaded only when a steer is requested; if the selected
+ * path's prefix no longer matches its fingerprint the original topology cannot be recovered
+ * and the scope is null, which keeps the requested messages queued.
+ */
+function lazyConversationScope(
+  rows: SessionRowStorePort,
+  sessionId: string,
+  thread: ThreadRow,
+  scope: SessionContextWindow['scope']
+): () => Promise<ReadonlySet<string> | null> {
+  return async () => {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const commit = await rows.readCommit(sessionId)
+      if (!commit) return null
+      try {
+        const state = await rows.readThreadState({
+          sessionId,
+          threadId: thread.threadId,
+          expectedRevision: commit.revision,
+        })
+        if (!state || state.status !== 'ready' || state.thread.rootMessageId !== thread.rootMessageId) return null
+        const ids: string[] = []
+        let cursor: SessionMessageRelationsCursor | undefined
+        if (thread.rootMessageId)
+          do {
+            const page = await rows.readMessageRelationsPage({
+              sessionId,
+              threadId: thread.threadId,
+              selector: { kind: 'selected-path', messageId: thread.rootMessageId },
+              expectedRevision: commit.revision,
+              limit: 200,
+              cursor,
+            })
+            if (!page || page.status !== 'ready') return null
+            for (const row of page.rows) if (ids.length < scope.length) ids.push(row.messageId)
+            cursor = ids.length < scope.length ? (page.nextCursor ?? undefined) : undefined
+          } while (cursor)
+        return ids.length === scope.length && fingerprintPathIds(ids) === scope.fingerprint ? new Set(ids) : null
+      } catch (error) {
+        if (!(error instanceof SessionRowConflictError)) throw error
+      }
+    }
+    return null
   }
 }
 
@@ -79,50 +239,16 @@ export async function readRowContextPlan(rows: SessionRowStorePort, request: Ses
       : await rows.readThreadState({ sessionId: request.sessionId, expectedRevision: revision })
   if (!active || active.status !== 'ready') throw new Error('Active thread facts are unavailable')
   const leafId = request.targetMessageId ? target!.messageId : state.thread.activeLeafMessageId
-  const reverse: SessionKnownMessageMetadata[] = []
-  const seen = new Set<string>()
-  let cursor: SessionMessageRelationsCursor | undefined
-  if (leafId)
-    do {
-      const page = await rows.readMessageRelationsPage({
-        sessionId: request.sessionId,
-        threadId,
-        selector: { kind: 'ancestors', messageId: leafId },
-        limit: 200,
-        cursor,
-        expectedRevision: revision,
-      })
-      if (!page || page.status !== 'ready') throw new Error('Context path facts are unavailable')
-      for (const row of page.rows) {
-        if (seen.has(row.messageId)) throw new Error('Context path contains a cycle')
-        seen.add(row.messageId)
-        reverse.push(row)
-      }
-      cursor = page.nextCursor ?? undefined
-    } while (cursor)
-  const path = reverse.reverse()
+  const { path, beforeTarget } = await readContextPath(rows, {
+    sessionId: request.sessionId,
+    threadId,
+    leafId,
+    excludeLeaf: Boolean(request.targetMessageId),
+    revision,
+  })
   if (path.length && path[0].messageId !== state.thread.rootMessageId)
     throw new Error('Context path does not reach its thread root')
   const before = request.targetMessageId ? path.slice(0, -1) : path
-  const beforeTarget: SessionContextBeforeTarget = {
-    firstMessageTimestamp: path[0]?.facts.timestamp,
-    userMessageCount: 0,
-    hasAssistantMessage: false,
-    hasLegacyCommandHistory: false,
-    sandboxSeedAttachments: [],
-    fileResourceKeys: [],
-  }
-  const seeds = new SeedAttachmentCollector(beforeTarget.sandboxSeedAttachments)
-  for (const row of before) {
-    if (row.facts.role === 'user') {
-      beforeTarget.userMessageCount++
-      beforeTarget.lastUserMessageId = row.messageId
-    }
-    beforeTarget.hasAssistantMessage ||= row.facts.role === 'assistant'
-    beforeTarget.hasLegacyCommandHistory ||= row.facts.hasLegacyCommand
-    seeds.add(row.facts.seedAttachments ?? [])
-    beforeTarget.fileResourceKeys.push(...(row.facts.fileResourceKeys ?? []))
-  }
   const candidate = request.targetMessageId && !request.includeTarget ? before : path
   const final = await rows.readCommit(request.sessionId)
   if (final?.revision !== revision)
@@ -137,11 +263,68 @@ export async function readRowContextPlan(rows: SessionRowStorePort, request: Ses
   }
 }
 
+async function readWindowContextSource(
+  rows: SessionRowStorePort,
+  request: SessionContextRequest,
+  bounded: NonNullable<Awaited<ReturnType<typeof readRowContextWindow>>>
+): Promise<SessionContextSource> {
+  const { window } = bounded
+  const targetId = request.targetMessageId
+  const candidates = window.candidates.map((row) => {
+    const entry = contextEntry(row)
+    return request.includeTarget && entry.id === targetId ? { ...entry, generating: false } : entry
+  })
+  const ids = [...new Set([...candidates.map((entry) => entry.id), ...(targetId ? [targetId] : [])])]
+  const messages = new Map<string, Message>()
+  const batches = Array.from({ length: Math.ceil(ids.length / SESSION_TOKEN_PAGE_MESSAGES) }, (_, batch) =>
+    ids.slice(batch * SESSION_TOKEN_PAGE_MESSAGES, (batch + 1) * SESSION_TOKEN_PAGE_MESSAGES)
+  )
+  const selections = await Promise.all(
+    batches.map((messageIds) =>
+      rows.readMessages({ sessionId: request.sessionId, messageIds, expectedRevision: bounded.revision })
+    )
+  )
+  for (const selection of selections) {
+    if (!selection) throw new SessionRowConflictError(request.sessionId, bounded.revision, null)
+    for (const row of selection.messages) messages.set(row.messageId, row.message)
+  }
+  const get = (id: string) => {
+    const message = messages.get(id)
+    if (!message) throw new Error(`Context message ${id} is missing`)
+    return message
+  }
+  const point = window.compactionPoint
+  return {
+    header: bounded.header,
+    thread: bounded.thread,
+    revision: bounded.revision,
+    candidateMessages: candidates.map((entry) => get(entry.id)),
+    compactionPoints: bounded.thread.compactionPoints,
+    targetMessage: targetId ? get(targetId) : undefined,
+    mode: point ? 'compacted' : 'full-path',
+    beforeTarget: window.beforeTarget,
+    effectiveCompactionPoint: point,
+    ...(request.includeConversationIds
+      ? { conversationScope: lazyConversationScope(rows, request.sessionId, bounded.thread, window.scope) }
+      : {}),
+  }
+}
+
 /** Generation alone materializes its causal request path; token jobs use independent pages below. */
 export async function readRowContextSource(
   rows: SessionRowStorePort,
-  request: SessionContextRequest
+  request: SessionContextRequest,
+  options: { libraryRevision?: number } = {}
 ): Promise<SessionContextSource | null> {
+  if (!request.includePathMessageIds) {
+    const bounded = await readRowContextWindow(rows, request, {
+      reserveCurrentInput: Boolean(request.reserveCurrentInput),
+      leafComplete: Boolean(request.targetMessageId && request.includeTarget),
+      // A library verified at this very revision holds every resource of the path.
+      pathResources: (revision) => options.libraryRevision !== revision,
+    })
+    if (bounded) return readWindowContextSource(rows, request, bounded)
+  }
   const plan = await readRowContextPlan(rows, request)
   if (!plan) return null
   const entries = plan.entries.map((entry) =>
@@ -226,6 +409,27 @@ export async function createRowTokenPlan(
   rows: SessionRowStorePort,
   request: SessionTokenPlanRequest
 ): Promise<SessionTokenPlan | null> {
+  const bounded = await readRowContextWindow(rows, request, {
+    reserveCurrentInput: true,
+    leafComplete: false,
+    pathResources: () => false,
+  })
+  if (bounded) {
+    const { window } = bounded
+    return {
+      sessionId: request.sessionId,
+      revision: bounded.revision,
+      header: bounded.header,
+      thread: bounded.thread,
+      beforeTarget: window.beforeTarget,
+      messageIds: window.selected.map((entry) => entry.messageId),
+      projectionEntries: window.selected.map((entry) => ({
+        role: entry.facts.role,
+        isSummary: entry.kind === 'summary',
+      })),
+      canManualCompact: window.canManualCompact,
+    }
+  }
   const plan = await readRowContextPlan(rows, request)
   if (!plan) return null
   const draft: ContextSelectionEntry = { id: 'token-draft', role: 'user' }
@@ -242,7 +446,8 @@ export async function createRowTokenPlan(
     revision: plan.revision,
     header: plan.header,
     thread: plan.thread,
-    beforeTarget: plan.beforeTarget,
+    // Token plans carry the light path facts only; resources come from the session library.
+    beforeTarget: { ...plan.beforeTarget, sandboxSeedAttachments: [], fileResourceKeys: [] },
     messageIds: selected.map((entry) => entry.id),
     projectionEntries: selected.map(({ role, isSummary }) => ({ role, isSummary })),
     canManualCompact: full.some((entry) => !entry.isSummary && entry.role !== 'system'),

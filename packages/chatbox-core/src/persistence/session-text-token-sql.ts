@@ -8,7 +8,7 @@ import {
   type SessionTextTokenSource,
 } from '../ports/session-text-tokens'
 import type { Message } from '../types/session'
-import type { SessionRowSqlBindValue, SessionRowSqlDatabase, SessionRowSqlStatement } from './session-row-sql'
+import type { SessionRowSqlBindValue, SessionRowSqlDatabase, SessionRowSqlStatement } from './session-row-sql-encoding'
 
 const encoder = new TextEncoder()
 const BUDGET = 384 * 1024

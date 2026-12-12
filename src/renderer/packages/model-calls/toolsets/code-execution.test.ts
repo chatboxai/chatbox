@@ -427,21 +427,8 @@ describe('buildCodeExecutionTools', () => {
     )
     expect(shortenedLine.value).toContain(`Use ${reader} to read the same text file`)
 
-    mockProvider.readFileOut.mockResolvedValue({
-      success: true,
-      content: 'x'.repeat(60_000),
-      startLine: 1,
-      endLine: 100,
-      totalLines: 200,
-    })
-    const shortenedOutput = await toModelOutput(
-      tools.read_file,
-      await tools.read_file.execute({ file_path: 'long.txt' }, {})
-    )
-    expect(shortenedOutput.value).toContain(`use ${reader} to read bounded character chunks`)
-
     if (scriptTool === 'run_command') {
-      for (const text of [tools.read_file.description, shortenedLine.value, shortenedOutput.value]) {
+      for (const text of [tools.read_file.description, shortenedLine.value]) {
         expect(text).not.toContain('code_execution')
       }
     }
@@ -455,7 +442,7 @@ describe('buildCodeExecutionTools', () => {
     expect(description).toContain('refer the user to the download card')
   })
 
-  test('read_file requests a retry before advancing when the total output is shortened', async () => {
+  test('read_file directs the model to bounded character chunks when the first line exceeds the output budget', async () => {
     mockProvider.readFileOut.mockResolvedValue({
       success: true,
       content: 'x'.repeat(60_000),
@@ -465,10 +452,10 @@ describe('buildCodeExecutionTools', () => {
     })
     const { tools } = buildCodeExecutionTools({ sessionId: 'test-session', files: [], provider: mockProvider })
     const result = await tools.read_file.execute({ file_path: 'long.txt' }, {})
-    expect(result.contentTruncated).toBe(true)
+    expect(result).toMatchObject({ startLine: 1, endLine: 1, truncatedLineCount: 1 })
     const output = await toModelOutput(tools.read_file, result)
-    expect(output.value).toContain('Reread offset=1 with a smaller limit before advancing')
-    expect(output.value).not.toContain('Use offset=101 to continue')
+    expect(output.value).toContain('read the same text file in bounded character chunks')
+    expect(output.value).not.toContain('to continue')
   })
 
   test('read_file returns provider errors without invoking Bash', async () => {

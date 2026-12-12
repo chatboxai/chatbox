@@ -30,6 +30,12 @@ describe('resolveMessageErrorPresentation', () => {
     expect(resolveMessageErrorPresentation(message({ errorCode }))).toMatchObject({ kind: 'quota', cardKind })
   })
 
+  it('shows context-limit guidance when Ollama truncated a request down to no user message', () => {
+    expect(
+      resolveMessageErrorPresentation(message({ error: 'API Error: Status Code 500, no user query found in messages' }))
+    ).toMatchObject({ kind: 'context-limit' })
+  })
+
   it('distinguishes upgrade and expansion-pack actions from the stable plan code', () => {
     const msg = message({ errorCode: MESSAGE_ERROR_CODES.CHATBOX_AI_QUOTA_EXHAUSTED })
 

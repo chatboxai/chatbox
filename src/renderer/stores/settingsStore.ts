@@ -7,14 +7,15 @@ import {
   useSettingsStore as useSharedSettingsStore,
 } from '@chatbox/react/stores'
 import type { DocumentParserConfig } from '@shared/types/settings'
+import { rendererApplication } from '@/app/renderer-application'
 import { getLogger } from '@/lib/utils'
 import platform from '@/platform'
-import { settingsService, settingsStore } from '@/settings-runtime'
 import { mergeProviderSettings, type ProviderSettingsUpdate } from './providerSettings'
 
 const log = getLogger('settings-store')
 
-export { settingsService, settingsStore }
+/** The renderer's settings store, owned by the composition root. */
+export const settingsStore = rendererApplication.settingsStore
 
 /**
  * Returns the same host-specific parser default used by Settings migrations.

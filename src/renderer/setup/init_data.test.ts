@@ -11,12 +11,6 @@ const sessionRepositoryMock = vi.hoisted(() => ({
   createSessionRows: vi.fn(),
 }))
 
-vi.mock('@/adapters/CurrentSessionRepository', () => ({
-  CurrentSessionRepository: class {
-    createSessionRows = sessionRepositoryMock.createSessionRows
-  },
-}))
-
 vi.mock('@/packages/initial_data', () => ({
   defaultSessionsForCN: [],
   defaultSessionsForEN: [
@@ -35,8 +29,12 @@ vi.mock('@/platform', () => ({
   },
 }))
 
-vi.mock('@/stores/sessionHelpers', () => ({
+vi.mock('@/app/renderer-application', () => ({
   getMetaStorage: vi.fn(() => Promise.resolve(metaStorage)),
+  sessionRepository: sessionRepositoryMock,
+}))
+
+vi.mock('@/stores/sessionHelpers', () => ({
   getSessionMeta: (session: { id: string; name: string; type: 'chat' | 'picture' }) => ({
     id: session.id,
     name: session.name,

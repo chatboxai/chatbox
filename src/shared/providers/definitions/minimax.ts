@@ -25,6 +25,11 @@ function createMiniMaxProvider(config: {
       apiHost: config.apiHost,
       models: [
         {
+          modelId: 'MiniMax-M4',
+          capabilities: ['vision', 'reasoning', 'tool_use'],
+          contextWindow: 1_000_000,
+        },
+        {
           modelId: 'MiniMax-M3.1-Flash',
           capabilities: ['vision', 'reasoning', 'tool_use'],
           contextWindow: 1_000_000,
@@ -54,6 +59,7 @@ function createMiniMaxProvider(config: {
           capabilities: ['reasoning', 'tool_use'],
           contextWindow: 204_800,
         },
+        { modelId: 'asr-1.0', type: 'transcription' },
       ],
     },
     createModel: (createConfig) => {
@@ -81,6 +87,7 @@ function createMiniMaxProvider(config: {
               ? createBearerOAuthFetch(createConfig.dependencies, credentialManager)
               : undefined,
           listModelsFallback: createConfig.providerSetting.models || provider.defaultSettings?.models,
+          transcriptionApi: 'minimax',
         },
         createConfig.dependencies
       )

@@ -1,12 +1,13 @@
 import { WORK_FOREGROUND_REQUIRED } from './execution-feedback'
 import type { MobileSkillPreferences } from './skill-settings'
 import { throwIfWorkAborted } from './abort'
-import { validateWorkspaceFiles, type WorkspaceFiles } from './workspace-path'
+import { validateWorkspaceFiles, type WorkspaceFiles, workspacePath } from './workspace-path'
 import { isLocalDocument, MAX_PARSED_DOCUMENT_TEXT, type ParsedLocalDocument } from './document-parser'
 
 export interface ExecutionResult {
   stdout: string
   files: WorkspaceFiles
+  deleted?: string[]
   error?: string
   parsed?: ParsedLocalDocument
 }
@@ -114,6 +115,10 @@ export class MobileExecutionService {
       if (typeof result.stdout !== 'string' || result.stdout.length > 100_000)
         throw new Error('Invalid execution output')
       validateWorkspaceFiles(result.files)
+      if (result.deleted !== undefined) {
+        if (!Array.isArray(result.deleted)) throw new Error('Invalid deleted paths')
+        for (const path of result.deleted) workspacePath(path)
+      }
       if (
         result.parsed &&
         (typeof result.parsed.text !== 'string' ||

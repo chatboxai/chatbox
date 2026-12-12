@@ -3,6 +3,7 @@ import { extractReasoningMiddleware, wrapLanguageModel } from 'ai'
 import AbstractAISDKModel from '../../../models/abstract-ai-sdk'
 import { fetchRemoteModels, getOpenAICompatibleProviderOptionsKey } from '../../../models/openai-compatible'
 import type { CallChatCompletionOptions } from '../../../models/types'
+import { isDeepSeekReasoningModel, normalizeDeepSeekReasoningEffort } from '../../../models/utils/deepseek'
 import { createFetchWithProxy } from '../../../models/utils/fetch-proxy'
 import { createOpenAIChatCompletionSseFetch } from '../../../models/utils/openai-chat-sse-termination'
 import type { ProviderModelInfo } from '../../../types'
@@ -42,10 +43,18 @@ export default class CustomOpenAI extends AbstractAISDKModel {
   }
 
   protected getCallSettings(options: CallChatCompletionOptions) {
-    const openAICompatibleOptions = pickOpenAICompatibleReasoningOptions(
-      this.options.model.modelId,
-      options.providerOptions
-    )
+    const deepseekOptions = isDeepSeekReasoningModel(this.options.model.modelId)
+      ? options.providerOptions?.deepseek
+      : undefined
+    const thinking = deepseekOptions?.thinking
+    const effort = normalizeDeepSeekReasoningEffort(this.options.model.modelId, deepseekOptions?.reasoningEffort)
+    const openAICompatibleOptions =
+      thinking || effort
+        ? {
+            ...(thinking ? { thinking } : {}),
+            ...(thinking?.type !== 'disabled' && effort ? { reasoningEffort: effort } : {}),
+          }
+        : pickOpenAICompatibleReasoningOptions(this.options.model.modelId, options.providerOptions)
     return {
       temperature: this.options.temperature,
       topP: this.options.topP,
@@ -104,6 +113,14 @@ export default class CustomOpenAI extends AbstractAISDKModel {
       },
       this.dependencies
     )
+  }
+
+  protected getTranscriptionEndpoint() {
+    return {
+      baseURL: this.options.apiHost,
+      apiKey: this.options.apiKey,
+      fetch: createFetchWithProxy(this.options.useProxy, this.dependencies),
+    }
   }
 
   protected getImageModel() {

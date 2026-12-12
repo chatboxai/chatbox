@@ -14,6 +14,7 @@ import {
   useSettingsDensity,
 } from '@/components/settings/SettingsLayout'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { useUIStore } from '@/stores/uiStore'
 import { getMessageMetaUpdate, getSelectedMessageMeta, MESSAGE_META_OPTIONS } from './-messageMeta'
 
 export const Route = createFileRoute('/settings/chat')({
@@ -28,6 +29,8 @@ export function RouteComponent() {
   const { t } = useTranslation()
   const { setSettings, ...settings } = useSettingsStore((state) => state)
   const density = useSettingsDensity()
+  const showCopilotsInNewSession = useUIStore((s) => s.showCopilotsInNewSession)
+  const setShowCopilotsInNewSession = useUIStore((s) => s.setShowCopilotsInNewSession)
   const temperatureControl = (fieldId?: string) => (
     <SamplingParamControl
       inputId={fieldId}
@@ -88,7 +91,7 @@ export function RouteComponent() {
         }
       >
         <SettingRow
-          id="system-prompt"
+          settingId="system-prompt"
           label={t('System prompt')}
           description={t('The first instruction sent to the model')}
           controlLayout="block"
@@ -123,14 +126,14 @@ export function RouteComponent() {
           )}
         />
         <SettingRow
-          id="temperature"
+          settingId="temperature"
           label={t('Temperature')}
           description={t('Lower is steadier, higher is more varied')}
           controlLayout="block"
           control={temperatureControl}
         />
         <SettingRow
-          id="top-p"
+          settingId="top-p"
           label="Top P"
           description={t('Usually adjusted instead of temperature, not together')}
           controlLayout="block"
@@ -145,17 +148,23 @@ export function RouteComponent() {
           )}
         />
         <SettingSwitchRow
-          id="stream"
+          settingId="stream"
           label={t('Stream output')}
           description={t('Show replies as they are written')}
           checked={settings.stream ?? true}
           onChange={(checked) => setSettings({ stream: checked })}
         />
+        <SettingSwitchRow
+          settingId="show-copilots"
+          label={t('Show My Copilots in New Conversations')}
+          checked={showCopilotsInNewSession}
+          onChange={setShowCopilotsInNewSession}
+        />
       </SettingsSection>
 
       <SettingsSection title={t('Message display')}>
         <SettingRow
-          id="message-layout"
+          settingId="message-layout"
           label={t('Message layout')}
           control={
             <SegmentedControl
@@ -173,7 +182,7 @@ export function RouteComponent() {
           }
         />
         <SettingRow
-          id="message-meta"
+          settingId="message-meta"
           label={t('Message info')}
           description={t('Shown below each message.')}
           controlLayout="block"
@@ -194,19 +203,19 @@ export function RouteComponent() {
           }
         />
         <SettingSwitchRow
-          id="show-avatar"
+          settingId="show-avatar"
           label={t('Show Avatar')}
           checked={settings.showAvatar ?? true}
           onChange={(checked) => setSettings({ showAvatar: checked })}
         />
         <SettingSwitchRow
-          id="hide-system-prompt"
+          settingId="hide-system-prompt"
           label={t('Hide system prompt')}
           checked={settings.hideSystemPromptMessage}
           onChange={toggle('hideSystemPromptMessage')}
         />
         <SettingSwitchRow
-          id="auto-scroll"
+          settingId="auto-scroll"
           label={t('Auto-scroll new messages to top')}
           checked={settings.autoScrollNewMessagesToTop}
           onChange={toggle('autoScrollNewMessagesToTop')}
@@ -215,13 +224,13 @@ export function RouteComponent() {
 
       <SettingsSection title={t('Input & rendering')}>
         <SettingSwitchRow
-          id="auto-title"
+          settingId="auto-title"
           label={t('Auto-Generate Chat Titles')}
           checked={settings.autoGenerateTitle}
           onChange={toggle('autoGenerateTitle')}
         />
         <SettingSwitchRow
-          id="pause-on-tool-call-limit"
+          settingId="pause-on-tool-call-limit"
           switchTestId={TestId.settings.pauseOnToolCallLimitSwitch}
           label={t('Pause after every {{count}} steps', { count: MAX_TOOL_CALLS_BEFORE_CONFIRMATION })}
           description={t(
@@ -232,13 +241,13 @@ export function RouteComponent() {
           onChange={(checked) => setSettings({ pauseOnToolCallLimit: checked })}
         />
         <SettingSwitchRow
-          id="spell-check"
+          settingId="spell-check"
           label={t('Spell Check')}
           checked={settings.spellCheck}
           onChange={toggle('spellCheck')}
         />
         <SettingSwitchRow
-          id="paste-long-text"
+          settingId="paste-long-text"
           label={t('Paste long text as a file')}
           description={t(
             'Pasting long text will automatically insert it as a file, keeping chats clean and reducing token usage with prompt caching.'
@@ -247,20 +256,20 @@ export function RouteComponent() {
           onChange={toggle('pasteLongTextAsAFile')}
         />
         <SettingSwitchRow
-          id="inject-metadata"
+          settingId="inject-metadata"
           label={t('Inject default metadata')}
           description={t('e.g., Model Name, Current Date')}
           checked={settings.injectDefaultMetadata}
           onChange={toggle('injectDefaultMetadata')}
         />
         <SettingSwitchRow
-          id="markdown"
+          settingId="markdown"
           label={t('Markdown Rendering')}
           checked={settings.enableMarkdownRendering}
           onChange={toggle('enableMarkdownRendering')}
         />
         <SettingSwitchRow
-          id="latex"
+          settingId="latex"
           indent
           label={t('LaTeX Rendering')}
           description={t('Requires Markdown rendering')}
@@ -269,7 +278,7 @@ export function RouteComponent() {
           onChange={toggle('enableLaTeXRendering')}
         />
         <SettingSwitchRow
-          id="mermaid"
+          settingId="mermaid"
           indent
           label={t('Mermaid Diagrams & Charts Rendering')}
           description={t('Requires Markdown rendering')}
@@ -278,13 +287,13 @@ export function RouteComponent() {
           onChange={toggle('enableMermaidRendering')}
         />
         <SettingSwitchRow
-          id="auto-collapse-code"
+          settingId="auto-collapse-code"
           label={t('Auto-collapse code blocks')}
           checked={settings.autoCollapseCodeBlock}
           onChange={toggle('autoCollapseCodeBlock')}
         />
         <SettingSwitchRow
-          id="auto-preview-artifacts"
+          settingId="auto-preview-artifacts"
           label={t('Auto-preview artifacts')}
           description={t('Automatically render generated artifacts (e.g., HTML with CSS, JS, Tailwind)')}
           checked={settings.autoPreviewArtifacts}

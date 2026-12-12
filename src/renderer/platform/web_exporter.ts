@@ -1,14 +1,10 @@
-import { throwIfAborted } from '@chatbox/core/utils/abort'
+import { isAbortError, throwIfAborted } from '@chatbox/core/utils/abort'
 import * as base64 from '@/packages/base64'
 import type { Exporter, StreamingExportResult } from './interfaces'
 
 function isMobileBrowser() {
   const { userAgent, platform, maxTouchPoints } = navigator
   return /Android|iPhone|iPad|iPod/i.test(userAgent) || (platform === 'MacIntel' && maxTouchPoints > 1)
-}
-
-function isAbortError(error: unknown): error is DOMException {
-  return error instanceof DOMException && error.name === 'AbortError'
 }
 
 interface WebExporterOptions {
@@ -20,20 +16,6 @@ export default class WebExporter implements Exporter {
 
   constructor({ allowFileSystemAccessStreaming = true }: WebExporterOptions = {}) {
     this.allowFileSystemAccessStreaming = allowFileSystemAccessStreaming
-  }
-
-  exportBlob(filename: string, blob: Blob, _encoding?: 'utf8' | 'ascii' | 'utf16'): Promise<void> {
-    const eleLink = document.createElement('a')
-    eleLink.download = filename
-    eleLink.style.display = 'none'
-    const url = URL.createObjectURL(blob)
-    eleLink.href = url
-    document.body.appendChild(eleLink)
-    eleLink.click()
-    document.body.removeChild(eleLink)
-    // Revoke after a tick to ensure the download has started.
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
-    return Promise.resolve()
   }
 
   exportTextFile(filename: string, content: string): Promise<void> {

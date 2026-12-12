@@ -1,17 +1,22 @@
 export type DevLaunchOptions = {
   skipGuide: boolean
   startPage: string | null
+  /** Keeps one-time tips and promotional prompts visible in a skip-guide launch, for testing those prompts. */
+  showTips: boolean
 }
 
 export type DevLaunchEnvironment = {
   [key: string]: string | undefined
   CHATBOX_SKIP_GUIDE?: string
   CHATBOX_START_PAGE?: string
+  CHATBOX_SHOW_TIPS?: string
 }
 
 const MAX_START_PAGE_LENGTH = 512
 const SKIP_GUIDE_SEARCH_KEYS = ['skipGuide', 'skip-guide'] as const
 const START_PAGE_SEARCH_KEYS = ['startPage', 'start-page'] as const
+const SHOW_TIPS_SEARCH_KEYS = ['showTips', 'show-tips'] as const
+const LAUNCH_ONLY_SEARCH_KEYS: readonly string[] = [...SKIP_GUIDE_SEARCH_KEYS, ...SHOW_TIPS_SEARCH_KEYS]
 
 export function readCommandLineOption(argv: readonly string[], name: string): string | null {
   const option = `--${name}`
@@ -99,7 +104,7 @@ export function splitLaunchPath(path: string): { pathname: string; search: Recor
 
   const params = new URLSearchParams(path.slice(queryIndex + 1))
   for (const [key, value] of params.entries()) {
-    if ((SKIP_GUIDE_SEARCH_KEYS as readonly string[]).includes(key)) {
+    if (LAUNCH_ONLY_SEARCH_KEYS.includes(key)) {
       continue
     }
     search[key] = value
@@ -135,14 +140,30 @@ export function parseDevLaunchOptions(input: {
     parseStartPage(env.CHATBOX_START_PAGE) ??
     parseStartPage(firstSearchValue(search, START_PAGE_SEARCH_KEYS))
 
+  const showTips =
+    hasCommandLineFlag(argv, 'show-tips') ||
+    isTruthyFlagValue(env.CHATBOX_SHOW_TIPS) ||
+    SHOW_TIPS_SEARCH_KEYS.some((key) => isTruthyFlagValue(search.get(key)))
+
   return {
     skipGuide: skipGuide || startPage !== null,
     startPage,
+    showTips,
   }
 }
 
 export function shouldSkipOnboardingGuide(options: DevLaunchOptions): boolean {
   return options.skipGuide || options.startPage !== null
+}
+
+/**
+ * Clean screenshot mode: a skip-guide (or start-page) launch also hides the login welcome card, app download
+ * prompts, gesture hints, remote/client notifications and other one-time prompts, so UI screenshots show only the
+ * screen under test. `showTips` keeps those prompts for tests that cover them. The renderer applies this only in
+ * development and test builds.
+ */
+export function isCleanScreenshotMode(options: DevLaunchOptions): boolean {
+  return shouldSkipOnboardingGuide(options) && !options.showTips
 }
 
 export function shouldNavigateToStartPage(
@@ -168,6 +189,9 @@ export function buildDevLaunchHash(options: DevLaunchOptions): string | null {
   params.set('skipGuide', '1')
   if (options.startPage) {
     params.set('startPage', options.startPage)
+  }
+  if (options.showTips) {
+    params.set('showTips', '1')
   }
   return `${pathname}?${params.toString()}`
 }

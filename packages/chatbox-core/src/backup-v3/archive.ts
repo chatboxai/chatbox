@@ -1,25 +1,25 @@
 import {
-  createZipStream,
-  readZipFileEntries,
   type ByteSink,
   type ByteSource,
+  createZipStream,
+  readZipFileEntries,
   type ZipArchiveEntry,
   type ZipReadOptions,
 } from '../io'
 import { throwIfAborted } from '../utils/abort'
-import { backupResourceReferences, RecordOrder } from './records'
 import { BackupImportError } from './errors'
 import {
   BackupConfigurations,
   backupResourcePath,
   backupSessionId,
   backupSessionPath,
+  type ConfigPath,
   configurationKeys,
   configurationRecords,
   isConfigPath,
   RESOURCE_PATH_PATTERN,
-  type ConfigPath,
 } from './layout'
+import { backupResourceReferences, RecordOrder } from './records'
 import {
   emptyBackupCounts,
   parseBackupComplete,
@@ -33,15 +33,16 @@ import { countChunks, decodeJson, decodeJsonLines, encodeJson, encodeLine, sourc
 import type {
   BackupBusinessRecord,
   BackupComplete,
+  BackupExportSkippedSession,
   BackupImportIssueReporter,
   BackupImportReport,
-  BackupStatistics,
   BackupLimits,
   BackupManifest,
   BackupOptions,
   BackupProgress,
   BackupResourceRecord,
   BackupResult,
+  BackupStatistics,
   ExportBackupV3Options,
   ImportBackupV3Options,
 } from './types'
@@ -118,6 +119,9 @@ export async function exportBackupV3(options: ExportBackupV3Options): Promise<Ba
   let resourceCount = 0
   let missingResources = 0
   let configurationCount = 0
+  let sessionSequence = 0
+  const skippedSessions: BackupExportSkippedSession[] = []
+  const skippedSessionIds = new Set<string>()
   const checkData = (added: number) => {
     dataBytes += added
     if (dataBytes > limits.maxDataBytes) throw new Error('Backup data exceeds its byte budget')
@@ -127,26 +131,77 @@ export async function exportBackupV3(options: ExportBackupV3Options): Promise<Ba
     if (entryCount() > limits.maxEntries) throw new Error('Backup contains too many ZIP entries')
   }
   notify()
+  let activeSession:
+    | {
+        id: string
+        path: string
+        name: string
+        file: ByteSink
+        bytes: number
+        threadCount: number
+        messageCount: number
+        resourceKeys: Set<string>
+        warnings: Uint8Array[]
+      }
+    | undefined
   try {
     throwIfAborted(signal)
     const warnings = await workspace.createFile('warnings.jsonl')
     const configurations = new BackupConfigurations(manifest.selection)
-    let sessionFile: ByteSink | undefined
     const order = new RecordOrder(workspace, manifest)
     const selected = options.selection.sessionIds ? new Set(options.selection.sessionIds) : undefined
+    const finishSession = async () => {
+      if (!activeSession) return
+      const finished = activeSession
+      activeSession = undefined
+      await finished.file.close()
+      if (!(await workspace.put('session-paths', finished.path.toLowerCase(), '1')))
+        throw new Error('Backup conversation filenames collide')
+      await workspace.put('session-files', finished.path, finished.name)
+      checkData(finished.bytes)
+      counts.session++
+      counts.thread += finished.threadCount
+      counts.message += finished.messageCount
+      for (const warningBytes of finished.warnings) {
+        await warnings.write(warningBytes)
+        counts.warning++
+      }
+      for (const key of finished.resourceKeys) {
+        if (await workspace.put('resource-refs', key, '1')) resourceCount++
+      }
+      checkEntries()
+    }
+    const discardSession = async () => {
+      if (!activeSession) return
+      const aborted = activeSession
+      activeSession = undefined
+      await aborted.file.abort()
+      order.discardActiveSession()
+    }
     for await (const input of source.records(options.selection, signal)) {
       throwIfAborted(signal)
+      if (input.type === 'skipped-session') {
+        if (options.onConversationError !== 'skip')
+          throw new Error('The export source skipped a conversation unexpectedly')
+        if (activeSession?.id === input.sessionId) await discardSession()
+        skippedSessionIds.add(input.sessionId)
+        skippedSessions.push({
+          id: input.sessionId,
+          ...(input.name ? { name: input.name } : {}),
+          message: input.message,
+        })
+        continue
+      }
       let record = parseBackupRecord(input)
       if (record.type === 'resource') throw new Error('The export source must not supply resource declarations')
+      let portableWarningBytes: Uint8Array | undefined
       if (record.type !== 'warning') {
         const portable = portableBackupRecord(record)
         record = portable.record
         if (portable.warning) {
           const warningBytes = encodeLine(portable.warning)
           if (warningBytes.length > limits.maxRecordBytes) throw new Error('Backup warning exceeds its byte budget')
-          checkData(warningBytes.length)
-          await warnings.write(warningBytes)
-          counts.warning++
+          portableWarningBytes = warningBytes
         }
         await order.accept(record)
       }
@@ -154,44 +209,70 @@ export async function exportBackupV3(options: ExportBackupV3Options): Promise<Ba
         throw new Error('The export source included an unselected session')
       const bytes = encodeLine(record)
       if (bytes.length > limits.maxRecordBytes) throw new Error('Backup record exceeds its byte budget')
-      counts[record.type]++
       if (record.type === 'global') {
+        if (portableWarningBytes) {
+          checkData(portableWarningBytes.length)
+          await warnings.write(portableWarningBytes)
+          counts.warning++
+        }
+        counts.global++
         globalBytes += bytes.length
         if (globalBytes > limits.maxGlobalBytes) throw new Error('Backup globals exceed their byte budget')
         configurations.add(record)
-      } else {
-        checkData(bytes.length)
-        if (record.type === 'warning') await warnings.write(bytes)
-        else {
-          if (record.type === 'session') {
-            await sessionFile?.close()
-            const path = backupSessionPath(record.session.id)
-            if (!(await workspace.put('session-paths', path.toLowerCase(), '1')))
-              throw new Error('Backup conversation filenames collide')
-            const name = `session-${counts.session}.jsonl`
-            await workspace.put('session-files', path, name)
-            sessionFile = await workspace.createFile(name)
-          }
-          if (!sessionFile) throw new Error('Backup conversation header is missing')
-          await sessionFile.write(bytes)
-        }
-      }
-      if (record.type !== 'warning') {
         for (const reference of backupResourceReferences(record)) {
           if (await workspace.put('resource-refs', reference.storageKey, '1')) resourceCount++
         }
+      } else if (record.type === 'warning') {
+        checkData(bytes.length)
+        await warnings.write(bytes)
+        counts.warning++
+      } else {
+        if (record.type === 'session') {
+          await finishSession()
+          const path = backupSessionPath(record.session.id)
+          if (await workspace.get('session-paths', path.toLowerCase()))
+            throw new Error('Backup conversation filenames collide')
+          const name = `session-${++sessionSequence}.jsonl`
+          activeSession = {
+            id: record.session.id,
+            path,
+            name,
+            file: await workspace.createFile(name),
+            bytes: 0,
+            threadCount: 0,
+            messageCount: 0,
+            resourceKeys: new Set(),
+            warnings: [],
+          }
+        }
+        if (!activeSession) throw new Error('Backup conversation header is missing')
+        const pendingAdded = bytes.length + (portableWarningBytes?.length ?? 0)
+        if (dataBytes + activeSession.bytes + pendingAdded > limits.maxDataBytes)
+          throw new Error('Backup data exceeds its byte budget')
+        activeSession.bytes += pendingAdded
+        if (portableWarningBytes) activeSession.warnings.push(portableWarningBytes)
+        if (record.type === 'thread') activeSession.threadCount++
+        else if (record.type === 'message') activeSession.messageCount++
+        await activeSession.file.write(bytes)
+        for (const reference of backupResourceReferences(record)) activeSession.resourceKeys.add(reference.storageKey)
       }
       checkEntries()
       notify({
         phase: 'records',
-        records: counts.session + counts.thread + counts.message + counts.global,
-        messages: counts.message,
-        bytes: dataBytes + globalBytes,
+        records:
+          counts.session +
+          counts.thread +
+          counts.message +
+          counts.global +
+          (activeSession ? 1 + activeSession.threadCount + activeSession.messageCount : 0),
+        messages: counts.message + (activeSession?.messageCount ?? 0),
+        bytes: dataBytes + globalBytes + (activeSession?.bytes ?? 0),
       })
     }
-    if (selected && options.selection.sessions && counts.session !== selected.size)
+    await finishSession()
+    const skippedSelectedCount = selected ? [...skippedSessionIds].filter((id) => selected.has(id)).length : 0
+    if (selected && options.selection.sessions && counts.session + skippedSelectedCount !== selected.size)
       throw new Error('The export source omitted a selected session')
-    await sessionFile?.close()
     await warnings.close()
     let configurationBytes = 0
     for (const { path, value } of configurations.files()) {
@@ -306,10 +387,16 @@ export async function exportBackupV3(options: ExportBackupV3Options): Promise<Ba
       cleanupPending = true
     }
     notify({ phase: 'complete', bytes: outputBytes })
-    return { manifest, complete, cleanupPending, missingResources }
+    return {
+      manifest,
+      complete,
+      cleanupPending,
+      missingResources,
+      ...(skippedSessions.length ? { skippedSessions } : {}),
+    }
   } catch (error) {
     if (!committed) {
-      const cleanup = await Promise.allSettled([output.abort(), workspace.dispose()])
+      const cleanup = await Promise.allSettled([activeSession?.file.abort(), output.abort(), workspace.dispose()])
       const failures = cleanup.filter((result) => result.status === 'rejected').map((result) => result.reason)
       if (failures.length)
         throw new AggregateError([error, ...failures], 'Backup export failed and temporary cleanup is incomplete')

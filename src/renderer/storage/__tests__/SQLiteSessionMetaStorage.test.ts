@@ -37,12 +37,42 @@ function makeRecord(overrides: Partial<SessionMetaRecord> & { id: string }): Ses
 describe('SQLiteSessionMetaStorage', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockConnection.closeConnection.mockResolvedValue(undefined)
     mockConnection.createConnection.mockResolvedValue(mockDatabase)
     mockDatabase.open.mockResolvedValue(undefined)
     mockDatabase.execute.mockResolvedValue({ changes: { changes: 0 } })
     mockDatabase.run.mockResolvedValue({ changes: { changes: 1 } })
     mockDatabase.executeSet.mockResolvedValue({ changes: { changes: 1 } })
     mockDatabase.query.mockResolvedValue({ values: [{ name: 'archived_at' }] })
+  })
+
+  it('waits for a previous connection to close before creating a replacement', async () => {
+    let releaseClose: () => void = () => {}
+    mockConnection.closeConnection.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          releaseClose = resolve
+        })
+    )
+    const storage = new SQLiteSessionMetaStorage()
+
+    const initialization = storage.initialize()
+    await vi.waitFor(() => expect(mockConnection.closeConnection).toHaveBeenCalledOnce())
+    expect(mockConnection.createConnection).not.toHaveBeenCalled()
+
+    releaseClose()
+    await initialization
+    expect(mockConnection.createConnection).toHaveBeenCalledOnce()
+  })
+
+  it('continues opening when closing a missing connection rejects asynchronously', async () => {
+    mockConnection.closeConnection.mockRejectedValueOnce(new Error('connection does not exist'))
+    const storage = new SQLiteSessionMetaStorage()
+
+    await expect(storage.initialize()).resolves.toBeUndefined()
+
+    expect(mockConnection.createConnection).toHaveBeenCalledOnce()
+    expect(mockDatabase.open).toHaveBeenCalledOnce()
   })
 
   it('iterates identities using bounded keyset reads without loading metadata payloads', async () => {

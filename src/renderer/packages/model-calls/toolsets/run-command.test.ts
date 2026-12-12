@@ -36,6 +36,8 @@ vi.mock('@/packages/skills/controller', () => ({
   },
 }))
 
+import { textTokenCounter } from '@chatbox/core/generation'
+import { attachToolOutputBudget, DEFAULT_TOOL_OUTPUT_BUDGET } from '@chatbox/core/generation/tool-output-budget'
 import { buildRunCommandTool } from './run-command'
 
 async function toModelOutput(tool: unknown, output: unknown) {
@@ -452,6 +454,69 @@ describe('run_command', () => {
       baseCwd: '/workspace/project',
       injectBundledNode: true,
     })
+  })
+
+  test('shortens host output to the head and tail that fit the call budget', async () => {
+    const stdout = Array.from({ length: 600 }, (_, index) => `stdout line ${index}`).join('\n')
+    userExecMock.mockResolvedValueOnce({
+      success: true,
+      exitCode: 0,
+      stdout,
+      stderr: '',
+      outputFile: '/tmp/.chatbox-command-output-tool-budget.txt',
+    })
+    const { tool } = buildRunCommandTool({
+      sessionId: 'session-1',
+      platform: 'darwin',
+      provider: createProvider(vi.fn()),
+      ensureSandbox: vi.fn().mockResolvedValue({ success: true }),
+      workingDirectories: ['/workspace/project'],
+      approvalMode: 'full_access',
+      requestSmartApproval: vi.fn(),
+    })
+    if (!tool.execute) throw new Error('run_command execute missing')
+    const countTokens = textTokenCounter('default')
+    const budget = { ...DEFAULT_TOOL_OUTPUT_BUDGET, maxTokens: 600, countTokens }
+
+    const result = (await tool.execute(
+      { command: 'noisy-command' },
+      attachToolOutputBudget({ toolCallId: 'tool-budget', messages: [] }, budget) as never
+    )) as { stdout: string; stderr: string; outputFile?: string }
+
+    expect(stdout.length).toBeLessThan(12_000)
+    expect(countTokens(result.stdout)).toBeLessThanOrEqual(600)
+    expect(result.stdout.startsWith('stdout line 0\n')).toBe(true)
+    expect(result.stdout.endsWith('stdout line 599')).toBe(true)
+    expect(result.stdout).toContain('[truncated; see full output file]')
+    expect(result.outputFile).toBe('/tmp/.chatbox-command-output-tool-budget.txt')
+  })
+
+  test('bounds a mixed-density head and tail and says when no output file was kept', async () => {
+    const stdout = `${'compiling module ok\n'.repeat(300)}${'构建完成后打印的中文诊断信息。\n'.repeat(300)}`
+    userExecMock.mockResolvedValueOnce({ success: true, exitCode: 0, stdout, stderr: '' })
+    const { tool } = buildRunCommandTool({
+      sessionId: 'session-1',
+      platform: 'darwin',
+      provider: createProvider(vi.fn()),
+      ensureSandbox: vi.fn().mockResolvedValue({ success: true }),
+      workingDirectories: ['/workspace/project'],
+      approvalMode: 'full_access',
+      requestSmartApproval: vi.fn(),
+    })
+    if (!tool.execute) throw new Error('run_command execute missing')
+    const countTokens = textTokenCounter('default')
+    const budget = { ...DEFAULT_TOOL_OUTPUT_BUDGET, maxTokens: 1268, countTokens }
+
+    const result = (await tool.execute(
+      { command: 'build-and-report' },
+      attachToolOutputBudget({ toolCallId: 'tool-mixed', messages: [] }, budget) as never
+    )) as { stdout: string; outputFile?: string }
+
+    expect(countTokens(result.stdout)).toBeLessThanOrEqual(1268)
+    expect(result.stdout.startsWith('compiling module ok\n')).toBe(true)
+    expect(result.stdout.endsWith('中文诊断信息。\n')).toBe(true)
+    expect(result.stdout).toContain('no output file was kept, so re-run a narrower command')
+    expect(result.outputFile).toBeUndefined()
   })
 
   test('offloads large host output and returns only a combined inline preview', async () => {

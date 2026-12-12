@@ -77,6 +77,15 @@ export class ModelProviderNotFoundError extends BaseError {
   }
 }
 
+/** The provider ended a one-shot reply through its content filter or an error, so the partial output is unusable. */
+export class IncompleteGenerationError extends BaseError {
+  public finishReason: 'content-filter' | 'error'
+  constructor(finishReason: 'content-filter' | 'error') {
+    super(`Generation stopped early: ${finishReason}`)
+    this.finishReason = finishReason
+  }
+}
+
 export class OCRError extends BaseError {
   public code: number
   public ocrProvider: string
@@ -452,4 +461,20 @@ interface ChatboxAIAPIErrorDetail {
   name: string
   code: number
   i18nKey: string
+}
+
+/** Whether a provider error text reports a request larger than the model's context window. */
+export function isContextLengthError(errorText: string | null | undefined): boolean {
+  if (!errorText) return false
+  const text = errorText.toLowerCase()
+  return (
+    text.includes('context_length_exceeded') ||
+    // Ollama's Qwen renderer, after truncating an overflowing request down to no user message.
+    text.includes('no user query found') ||
+    text.includes('prompt is too long') ||
+    text.includes('maximum context length') ||
+    text.includes('input token limit') ||
+    (text.includes('token') && text.includes('exceed') && text.includes('limit')) ||
+    (text.includes('exceed') && text.includes('max_prompt_tokens'))
+  )
 }

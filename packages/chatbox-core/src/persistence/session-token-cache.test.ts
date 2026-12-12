@@ -1,6 +1,6 @@
 import { createRowTokenPlan, readRowTokenPage } from '../application/session/row-context'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { InMemorySessionRowStore } from '../testing/InMemorySessionRowStore'
+import { InMemorySessionRowStore } from './memory-session-row-store'
 import { testTokenCache } from '../ports/testing/session-token-cache-contract'
 import { openNodeSessionRowDatabase, type NodeSessionRowSqlDatabase } from './node-sqlite.test-support'
 import { SqlSessionRowStore } from './session-row-sql'

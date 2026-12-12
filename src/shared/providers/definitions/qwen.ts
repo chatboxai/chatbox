@@ -52,13 +52,13 @@ export const qwenProvider = defineProvider({
         modelId: 'qwen3.7-max',
         capabilities: ['reasoning', 'tool_use'],
         contextWindow: 1_000_000,
-        maxOutput: 65_536,
+        maxOutput: 131_072,
       },
       {
         modelId: 'qwen3.7-plus',
         capabilities: ['vision', 'reasoning', 'tool_use'],
         contextWindow: 1_000_000,
-        maxOutput: 65_536,
+        maxOutput: 131_072,
       },
       {
         modelId: 'qwen3.6-plus',

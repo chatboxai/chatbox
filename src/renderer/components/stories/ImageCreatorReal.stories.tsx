@@ -3,6 +3,7 @@ import type { ImageGeneration } from '@shared/types'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useState } from 'react'
+import { DinoDash } from '@/routes/image-creator/-components/DinoDash'
 import { EmptyState } from '@/routes/image-creator/-components/EmptyState'
 import { GeneratedImagesGallery } from '@/routes/image-creator/-components/GeneratedImagesGallery'
 import { HistoryItem } from '@/routes/image-creator/-components/HistoryItem'
@@ -343,6 +344,22 @@ export const LoadingShimmerStates: StoryObj = {
         description="Actual image generation loading shimmer used while a generation task is waiting for results."
       />
       <LoadingShimmer />
+    </Stack>
+  ),
+}
+
+export const DinoDashStates: StoryObj = {
+  name: 'Image creator waiting game while images generate',
+  parameters: {
+    uiInventoryTargets: ['src/renderer/routes/image-creator/-components/DinoDash'],
+  },
+  render: () => (
+    <Stack gap="lg">
+      <SurfaceLabel
+        title="DinoDash"
+        description="Actual image generation placeholder: a running dino that becomes a runner game over a few preset words on click, tap or Space."
+      />
+      <DinoDash running />
     </Stack>
   ),
 }

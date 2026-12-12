@@ -11,7 +11,7 @@ import MCPStatus from '@/components/mcp/MCPStatus'
 import { SettingRow, SettingsListItem, SettingsSection } from '@/components/settings/SettingsLayout'
 import { useMCPServerStatus, useToggleMCPServer } from '@/hooks/mcp'
 import { mcpController } from '@/packages/mcp/controller'
-import type { MCPServerConfig } from '@/packages/mcp/types'
+import type { MCPServerConfig } from '@chatbox/core/mcp'
 import { toastError } from '@/packages/toast'
 import platform from '@/platform'
 import { useMcpSettings, useSettingsStore } from '@/stores/settingsStore'
@@ -19,7 +19,7 @@ import { trackEvent } from '@/utils/track'
 import { ConfigModal } from './ConfigModal'
 import type { MCPRegistryEntry } from './registries'
 import ServerRegistrySpotlight from './ServerRegistrySpotlight'
-import { parseServersFromJson } from './utils'
+import { parseServersFromJson } from '@chatbox/core/mcp'
 
 const ServerRow: FC<{
   config: MCPServerConfig
@@ -32,7 +32,7 @@ const ServerRow: FC<{
   const unsupported = platform.type === 'mobile' && config.transport.type === 'stdio'
   return (
     <SettingRow
-      id={`mcp-server-${config.id}`}
+      settingId={`mcp-server-${config.id}`}
       label={
         <div className="flex items-center gap-2 min-w-0">
           <MCPStatus status={status} />

@@ -45,8 +45,9 @@ import { editTextFile, writeTextFile } from '../file-mutations'
 import { buildOperationFinishLog, buildOperationStartLog, createOperationId } from '../operation-log'
 import { killProcessTree } from '../process-tree'
 import { getChatboxQaPaths } from '../qa-runtime'
-import { runRipgrepFileList, runRipgrepSearch } from '../ripgrep-search'
+import { runRipgrepSearch } from '../ripgrep-search'
 import { getLogger } from '../util'
+import { commandSucceeds, findWindowsExecutables } from '../windows-executables'
 import { resolveWindowsPowerShell } from '../windows-powershell'
 import { pathContainsAttachmentSeedManifest } from './attachment-seed'
 import {
@@ -195,44 +196,10 @@ function isHarmonyBuild(): boolean {
   return process.env.CHATBOX_BUILD_TARGET === 'harmony_app'
 }
 
-/** True if a command can start and complete successfully. Used only on win32. */
-function commandSucceeds(cmd: string, args: string[], timeout = 3_000): boolean {
-  try {
-    return spawnSync(cmd, args, { stdio: 'ignore', windowsHide: true, timeout }).status === 0
-  } catch {
-    return false
-  }
-}
-
 export interface WindowsBashResolution {
   kind: 'git-bash' | 'path-bash' | 'wsl'
   cmd: string
   args: string[]
-}
-
-function findWindowsExecutables(name: 'git.exe' | 'bash.exe'): string[] {
-  try {
-    const result = spawnSync('where.exe', [name], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      windowsHide: true,
-      timeout: 3_000,
-    })
-    if (result.status !== 0 || !result.stdout) return []
-
-    const cwd = path.win32.resolve(process.cwd()).toLowerCase()
-    return result.stdout
-      .split(/\r?\n/)
-      .map((candidate) => candidate.trim())
-      .filter(Boolean)
-      .filter((candidate) => {
-        const resolved = path.win32.resolve(candidate).toLowerCase()
-        const dir = path.win32.dirname(resolved)
-        return dir !== cwd && !dir.startsWith(`${cwd}\\`)
-      })
-  } catch {
-    return []
-  }
 }
 
 function getKnownGitBashCandidates(): string[] {
@@ -1120,6 +1087,8 @@ export async function execCode(params: {
       if (globalGitConfig) envOverrides.GIT_CONFIG_GLOBAL = globalGitConfig
     }
   }
+  // why: Python on Windows otherwise opens text files with the ANSI code page (cp936 on Chinese systems).
+  if (isWindows) envOverrides.PYTHONUTF8 = '1'
 
   // Resolve the program that reads the code from stdin.
   let cmd: string
@@ -1594,42 +1563,6 @@ export async function searchFiles(
   const root = path.resolve(session.workingDirectory, dirPath ?? '.')
   return await runRipgrepSearch(
     { root, pattern, regex: options?.regex, include: options?.include },
-    {
-      prepareCommand: async (command, args) => {
-        if (process.platform === 'win32') return { command, args }
-        if (!globalSandboxManager || !session.sandboxConfig) {
-          throw new Error('Sandbox not initialized')
-        }
-        const innerCommand = [command, ...args].map((token) => shellQuote(token)).join(' ')
-        const customConfig = session.sandboxConfig as Parameters<typeof globalSandboxManager.wrapWithSandboxArgv>[2]
-        const wrapped = await globalSandboxManager.wrapWithSandboxArgv(innerCommand, undefined, customConfig)
-        return {
-          command: wrapped.argv[0],
-          args: wrapped.argv.slice(1),
-          env: wrapped.env,
-          detached: true,
-        }
-      },
-      terminate: killProcessTree,
-      onChild: (child) => {
-        if (child) trackRunningChild(session, child)
-      },
-    }
-  )
-}
-
-export async function findFiles(
-  dirPath: string,
-  pattern?: string,
-  sessionId?: string
-): Promise<SandboxOperationResult> {
-  const session = getSession(sessionId)
-  if (!session?.workingDirectory || session.state !== 'initialized') {
-    return { success: false, error: 'Sandbox not initialized' }
-  }
-
-  return await runRipgrepFileList(
-    { root: session.workingDirectory, path: dirPath, pattern },
     {
       prepareCommand: async (command, args) => {
         if (process.platform === 'win32') return { command, args }

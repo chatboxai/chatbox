@@ -4,6 +4,8 @@ import { v5 as uuidv5 } from 'uuid'
 export const MAX_UPLOADED_FILE_LINES = 500
 export const READ_FILE_MAX_LINES = 2000
 export const READ_FILE_DEFAULT_LINES = 500
+/** Host and sandbox read_file shorten longer lines to this length, ending them with "...". */
+export const READ_FILE_MAX_LINE_LENGTH = 2000
 export const UPLOADED_FILE_PATH_PREFIX = '/__chatbox__/files/'
 
 export function uploadedFilePath(fileKey: string): string {

@@ -1,21 +1,25 @@
-import { WorkspaceLifecycle } from '@shared/mobile-work/workspace-lifecycle'
 import { Directory, Filesystem, type FilesystemPlugin } from '@capacitor/filesystem'
 import type { BlobStoragePort, Message } from '@chatbox/core'
 import { throwIfWorkAborted } from '@shared/mobile-work/abort'
 import { bundleStaticSite } from '@shared/mobile-work/site-preview'
-import { collectWorkspaceInputs, type AttachmentMessages } from '@shared/mobile-work/workspace-inputs'
 import {
-  base64ToText,
+  type AttachmentMessages,
+  collectWorkspaceInputs,
+  planWorkspaceInputs,
+  type WorkspaceAttachment,
+} from '@shared/mobile-work/workspace-inputs'
+import { WorkspaceLifecycle } from '@shared/mobile-work/workspace-lifecycle'
+import {
   MAX_WORKSPACE_BYTES,
   MAX_WORKSPACE_FILES,
   sessionDirectoryName,
-  textToBase64,
   validateWorkspaceFiles,
   type WorkspaceFiles,
   workspacePath,
 } from '@shared/mobile-work/workspace-path'
-import type { LocalWorkspacePort } from '@shared/mobile-work/workspace-port'
-import { workArtifactMimeType, type WorkArtifact } from '@shared/work-artifacts'
+import type { LocalWorkspacePort, WorkspaceSeedResult } from '@shared/mobile-work/workspace-port'
+import { base64ToText, textToBase64 } from '@shared/utils/base64'
+import { type WorkArtifact, workArtifactMimeType } from '@shared/work-artifacts'
 
 export { WorkspaceAttachmentCapacityError } from '@shared/mobile-work/workspace-inputs'
 
@@ -123,30 +127,60 @@ export class CapacitorWorkspace implements LocalWorkspacePort {
     await this.writeRaw(sessionId, path, base64)
   }
 
-  async commit(sessionId: string, files: WorkspaceFiles, signal: AbortSignal): Promise<void> {
-    validateWorkspaceFiles({ ...(await this.snapshot(sessionId)), ...files })
-    for (const path of Object.keys(files)) {
+  private async deleteRaw(sessionId: string, path: string): Promise<void> {
+    return this.lifecycle.run(sessionId, async () => {
+      const fullPath = this.path(sessionId, path)
+      const existing = await this.filesystem.stat({ path: fullPath, directory: Directory.Data }).catch(() => null)
+      if (existing) await this.filesystem.deleteFile({ path: fullPath, directory: Directory.Data })
+    })
+  }
+
+  async commit(
+    sessionId: string,
+    files: WorkspaceFiles,
+    signal: AbortSignal,
+    deleted: readonly string[] = []
+  ): Promise<void> {
+    const current = await this.snapshot(sessionId)
+    const created = Object.keys(files).filter((path) => !(workspacePath(path) in current))
+    for (const path of deleted) delete current[workspacePath(path)]
+    validateWorkspaceFiles({ ...current, ...files })
+    for (const path of [...Object.keys(files), ...deleted]) {
       if (path.startsWith('input/') || path.startsWith('artifacts/'))
         throw new Error('Input and delivered files are read-only')
     }
+    // Abort is checked once: the validated write and delete phase runs to completion so moves stay whole.
     throwIfWorkAborted(signal)
-    for (const [path, file] of Object.entries(files)) {
-      throwIfWorkAborted(signal)
-      await this.writeRaw(sessionId, path, file.base64)
+    try {
+      for (const [path, file] of Object.entries(files)) await this.writeRaw(sessionId, path, file.base64)
+    } catch (error) {
+      // Removing newly created files keeps a failed commit within the limits snapshot() enforces.
+      for (const path of created) await this.deleteRaw(sessionId, path).catch(() => undefined)
+      throw error
     }
+    // Deletions run after every write, so a failed move keeps its source.
+    for (const path of deleted) await this.deleteRaw(sessionId, path)
   }
 
   async preflight(
     sessionId: string | null,
     messages: AttachmentMessages,
-    blobs: BlobStoragePort
+    blobs: BlobStoragePort,
+    library?: readonly WorkspaceAttachment[]
   ): Promise<WorkspaceFiles> {
-    return collectWorkspaceInputs(sessionId ? await this.snapshot(sessionId) : {}, messages, blobs, hash)
+    return collectWorkspaceInputs(sessionId ? await this.snapshot(sessionId) : {}, messages, blobs, hash, library)
   }
 
-  async seed(sessionId: string, messages: Message[], blobs: BlobStoragePort): Promise<void> {
-    const pending = await this.preflight(sessionId, messages, blobs)
-    for (const [path, file] of Object.entries(pending)) await this.writeRaw(sessionId, path, file.base64)
+  async seed(
+    sessionId: string,
+    messages: Message[],
+    blobs: BlobStoragePort,
+    library?: readonly WorkspaceAttachment[]
+  ): Promise<WorkspaceSeedResult> {
+    const plan = await planWorkspaceInputs(await this.snapshot(sessionId), messages, blobs, hash, library)
+    for (const path of plan.removed) await this.deleteRaw(sessionId, path)
+    for (const [path, file] of Object.entries(plan.files)) await this.writeRaw(sessionId, path, file.base64)
+    return { unplaced: plan.unplaced }
   }
 
   async importPhoto(sessionId: string, asset: { filename: string; base64: string }): Promise<{ path: string }> {

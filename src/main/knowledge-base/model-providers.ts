@@ -1,14 +1,16 @@
 import type { EmbeddingModel } from 'ai'
 import { CohereClient } from 'cohere-ai'
-import { getProviderSettings } from '../../shared/models'
+import { getProviderSettings } from '../../shared/providers'
 import { DashScopeRerankClient, isDashScopeHost } from './dashscope-rerank-client'
 import type { CallChatCompletionOptions, ModelInterface } from '../../shared/models/types'
+import { ON_DEVICE_PROVIDER_ID } from '../../shared/on-device-embedding'
 import { getChatboxAPIOrigin } from '../../shared/request/chatboxai_pool'
 import { SessionSettingsSchema } from '../../shared/types'
 import { parseKnowledgeBaseModelString } from '../../shared/utils/knowledge-base-model-parser'
 import { createModel } from '../adapters'
 import { sentry } from '../adapters/sentry'
 import { cache } from '../cache'
+import { createOnDeviceEmbeddingModel } from '../on-device-embedding/embedding-model'
 import { getDefaultEmbeddingModelString, getDefaultRerankModelString } from '../rag-default-models'
 import { getSettings, store } from '../store-node'
 import { getLogger } from '../util'
@@ -36,6 +38,7 @@ export async function createEmbeddingProviderFromModelString(modelString: string
   }
 
   const { providerId, modelId } = parsed
+  if (providerId === ON_DEVICE_PROVIDER_ID) return createOnDeviceEmbeddingModel(modelId)
   const modelSettings = getMergedSettings(providerId, modelId)
   const model = await createModel(modelSettings)
   return getTextEmbeddingModel(model)

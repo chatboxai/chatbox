@@ -1,6 +1,7 @@
 import type { SessionApplicationEvent, SessionEventBus } from '@chatbox/core/application/session'
 import { registerWorkspaceCleanup } from '@shared/mobile-work/workspace-cleanup'
 import { rendererApplication } from '@/app/renderer-application'
+import { clearMessageDraft, messageDraftStorageKey } from '@/hooks/useMessageInput'
 import { sessionStartupRecovery } from '@/packages/session-startup-recovery'
 import platform from '@/platform'
 import { clearSessionNameGenerationState, syncSessionAutoTitleOnOpen } from '@/stores/session/naming'
@@ -39,6 +40,7 @@ function cleanupDeletedSessionRuntimeState(sessionId: string): void {
   clearSessionActivity(sessionId)
   platform.sandboxReset?.({ sessionId }).catch(() => {})
   platform.sandboxRemoveArtifacts?.({ sessionId }).catch(() => {})
+  clearMessageDraft(messageDraftStorageKey(sessionId, false))
 }
 
 /**

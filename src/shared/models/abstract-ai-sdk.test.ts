@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ModelDependencies } from '../types/adapters'
 import type { SentryScope } from '../utils/sentry_adapter'
 import AbstractAISDKModel, { isRetryableStatusError } from './abstract-ai-sdk'
-import { ApiError, ChatboxAIAPIError, MidStreamApiError } from './errors'
+import { ApiError, ChatboxAIAPIError, IncompleteGenerationError, MidStreamApiError } from './errors'
 import type { CallChatCompletionOptions, CallSettings } from './types'
 
 const aiMocks = vi.hoisted(() => ({
@@ -325,6 +325,62 @@ describe('AbstractAISDKModel completed response normalization', () => {
       tokenCount: 20,
       tokensUsed: 30,
     })
+  })
+})
+
+describe('AbstractAISDKModel chat finish reasons', () => {
+  function mockFinish(finishReason: string): void {
+    aiMocks.streamText.mockReturnValue({
+      stream: (function* () {
+        yield { type: 'text-delta', text: 'Only the first half' }
+      })(),
+      totalUsage: Promise.resolve({ inputTokens: 1, outputTokens: 1, totalTokens: 2 }),
+      finishReason: Promise.resolve(finishReason),
+    })
+  }
+
+  it.each(['content-filter', 'error'] as const)('rejects a reply that ended with %s', async (finishReason) => {
+    mockFinish(finishReason)
+
+    const result = createModel().chat([], {})
+
+    await expect(result).rejects.toBeInstanceOf(IncompleteGenerationError)
+    await expect(result).rejects.toMatchObject({ finishReason })
+  })
+
+  it.each(['stop', 'length'])('returns a reply that ended with %s', async (finishReason) => {
+    mockFinish(finishReason)
+
+    await expect(createModel().chat([], {})).resolves.toMatchObject({
+      contentParts: [{ type: 'text', text: 'Only the first half' }],
+      finishReason,
+    })
+  })
+})
+
+describe('AbstractAISDKModel unsupported image errors', () => {
+  it.each([
+    { source: 'value', chatboxAIFirst: true, code: 20013 },
+    { source: 'value', chatboxAIFirst: false, code: 20014 },
+    { source: 'promise', chatboxAIFirst: true, code: 20013 },
+    { source: 'promise', chatboxAIFirst: false, code: 20014 },
+  ])('uses remote config returned as a $source when chatboxAIFirst is $chatboxAIFirst', async (testCase) => {
+    const config = { setting_chatboxai_first: testCase.chatboxAIFirst }
+    const model = new TestModel(
+      { model: { modelId: 'test-model', type: 'chat' } },
+      {
+        ...createDependencies(),
+        getRemoteConfig: () => (testCase.source === 'promise' ? Promise.resolve(config) : config),
+      }
+    )
+    aiMocks.streamText.mockImplementationOnce(() => {
+      throw new ApiError('Invalid content type. image_url is only supported by certain models.')
+    })
+
+    const result = model.chat([], {})
+
+    await expect(result).rejects.toBeInstanceOf(ChatboxAIAPIError)
+    await expect(result).rejects.toMatchObject({ code: testCase.code })
   })
 })
 

@@ -206,6 +206,38 @@ describe('parsePdf', () => {
   })
 })
 
+describe('parseFile HTML', () => {
+  let tmpDir: string
+
+  beforeAll(async () => {
+    tmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'html-parser-test-'))
+  })
+
+  afterAll(async () => {
+    await fs.remove(tmpDir)
+  })
+
+  it('reads HTML files as plain text without styles or inline image data', async () => {
+    const filePath = path.join(tmpDir, 'deck.html')
+    await fs.writeFile(
+      filePath,
+      '<!DOCTYPE html><html><head><meta charset="UTF-8"><title>Deck</title><style>body{margin:0}</style></head>' +
+        '<body><h1>Market</h1><img src="data:image/jpeg;base64,/9j/4AAQSkZJRg=="><p>52% of tokens</p></body></html>'
+    )
+
+    expect(await parseFile(filePath)).toBe('Deck\n\n# Market\n\n52% of tokens')
+  })
+
+  it('keeps the original HTML when the page has no visible text', async () => {
+    const filePath = path.join(tmpDir, 'shell.html')
+    const html =
+      '<!DOCTYPE html><html><head><script src="app.js"></script></head><body><div id="root"></div></body></html>'
+    await fs.writeFile(filePath, html)
+
+    expect(await parseFile(filePath)).toBe(html)
+  })
+})
+
 describe('parseEpub', () => {
   let tmpDir: string
 

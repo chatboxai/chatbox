@@ -1,3 +1,13 @@
+import type { SessionResourceLibraryCommit, SessionResourceLibraryRead } from '@chatbox/core/session/resource-library'
+import {
+  SESSION_RESOURCE_STATE_STORE,
+  SESSION_RESOURCE_STORE,
+  deleteIndexedDBResources,
+  invalidateIndexedDBResources,
+  markIndexedDBResourcesVerified,
+  readIndexedDBResources,
+  registerIndexedDBResources,
+} from './session-row-idb-resources'
 import { MESSAGE_TREE } from './session-row-idb-tree'
 import { prefetchTreeLinks, treeLinksCache } from './session-row-idb-links'
 import { stageIndexedDBImportRows, disposeIndexedDBImportRows } from './session-row-idb-import'
@@ -8,11 +18,15 @@ import { applyIndexedDBLocalMutation } from './session-row-idb-local-mutation'
 import {
   readIndexedDBMetadata,
   readIndexedDBBranchPreview,
+  readIndexedDBContextPath,
+  readIndexedDBContextWindow,
   readIndexedDBRelations,
   readIndexedDBThreadState,
   readIndexedDBThreadSummaries,
 } from './session-row-idb-relations'
 import type {
+  SessionContextPathRequest,
+  SessionContextWindowRequest,
   SessionMessageMetadataRequest,
   SessionBranchMessagesRequest,
   SessionRowMutationResult,
@@ -25,6 +39,7 @@ import {
   readIndexedDBThread,
   readIndexedDBTranscript,
   readIndexedDBBranch,
+  requestValue,
 } from './session-row-idb-transcript'
 import type {
   SessionThreadRequest,
@@ -276,6 +291,12 @@ export class IndexedDBSessionRowStore implements SessionRowStorePort {
   async readMessageRelationsPage(request: SessionMessageRelationsRequest) {
     return readIndexedDBRelations(await this.ensureDatabase('read-message-relations', request.sessionId), request)
   }
+  async readContextPath(request: SessionContextPathRequest) {
+    return readIndexedDBContextPath(await this.ensureDatabase('read-message-relations', request.sessionId), request)
+  }
+  async readContextWindow(request: SessionContextWindowRequest) {
+    return readIndexedDBContextWindow(await this.ensureDatabase('read-message-relations', request.sessionId), request)
+  }
   async readThreadState(request: SessionThreadStateRequest) {
     return readIndexedDBThreadState(await this.ensureDatabase('read-thread', request.sessionId), request)
   }
@@ -515,7 +536,11 @@ export class IndexedDBSessionRowStore implements SessionRowStorePort {
               putStoredMessages(
                 tx,
                 projected,
-                () => threadStore.put(revisionHead(sessionId, { record, revision })),
+                () => {
+                  threadStore.put(revisionHead(sessionId, { record, revision }))
+                  // A replacement keeps registered resources but must be verified again against its rows.
+                  invalidateIndexedDBResources(tx, sessionId)
+                },
                 fail
               )
             } catch (error) {
@@ -596,6 +621,8 @@ export class IndexedDBSessionRowStore implements SessionRowStorePort {
       const remove = (revision: number | null) => {
         tx.objectStore(MESSAGE_TREE).delete(IDBKeyRange.bound([sessionId], [sessionId, []]))
         tx.objectStore(SESSION_ROW_TOKEN_CACHE_STORE).delete(IDBKeyRange.bound([sessionId], [sessionId, []]))
+        // The library belongs to the session and is removed with it.
+        deleteIndexedDBResources(tx, sessionId)
         clearSessionRows(threadStore, sessionId, () => {
           if (revision !== null) {
             threadStore.put(revisionTombstone(sessionId, revision + 1))
@@ -618,6 +645,48 @@ export class IndexedDBSessionRowStore implements SessionRowStorePort {
         remove(actualRevision)
       }
     })
+  }
+
+  async readResourceLibrary(sessionId: string): Promise<SessionResourceLibraryRead | null> {
+    const db = await this.ensureDatabase('read-rows', sessionId)
+    try {
+      return await readIndexedDBResources(db, sessionId)
+    } catch (error) {
+      throw new SessionRowStoreError('read-rows', error, sessionId)
+    }
+  }
+
+  async commitResourceLibrary(commit: SessionResourceLibraryCommit): Promise<boolean> {
+    const { sessionId, expectedRevision, entries } = commit
+    assertSessionId('write-rows', sessionId)
+    const db = await this.ensureDatabase('write-rows', sessionId)
+    // Library-only transaction: the revision head is read for the guard, row stores and caches are untouched.
+    const tx = db.transaction(
+      [SESSION_ROW_THREAD_STORE, SESSION_RESOURCE_STORE, SESSION_RESOURCE_STATE_STORE],
+      'readwrite'
+    )
+    const done = new Promise<void>((resolve, reject) => {
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => reject(new SessionRowStoreError('write-rows', tx.error, sessionId))
+      tx.onabort = () => reject(new SessionRowStoreError('write-rows', tx.error, sessionId))
+    })
+    let verified = false
+    try {
+      const head = await requestValue<ThreadRow | RevisionHeadRow | undefined>(
+        tx.objectStore(SESSION_ROW_THREAD_STORE).get([sessionId, REVISION_HEAD_THREAD_ID])
+      )
+      if (head && isRevisionHeadRow(head) && head.sessionRecord && storedRevision(head) === expectedRevision) {
+        await registerIndexedDBResources(tx, sessionId, entries)
+        markIndexedDBResourcesVerified(tx, sessionId, expectedRevision)
+        verified = true
+      }
+    } catch (error) {
+      tx.abort()
+      await done.catch(() => undefined)
+      throw new SessionRowStoreError('write-rows', error, sessionId)
+    }
+    await done
+    return verified
   }
 
   async hasRows(sessionId: string): Promise<boolean> {

@@ -1,6 +1,8 @@
 import { v4 as uuid } from 'uuid'
 import type { SessionBranchMessagesRequest, SessionBranchPreviewRequest } from '../ports/session-branch-source'
 import type {
+  SessionContextPathRequest,
+  SessionContextWindowRequest,
   SessionMessageMetadataRequest,
   SessionMessageRelationsRequest,
   SessionThreadStateRequest,
@@ -36,9 +38,18 @@ import type {
   SessionTranscriptPage,
   SessionTranscriptRequest,
 } from '../ports/session-transcript-source'
+import { ContextPathIndex } from '../session/context-path-index'
 import { deriveMessageFacts } from '../session/message-facts'
+import {
+  collectResourceEntries,
+  SESSION_RESOURCE_LIBRARY_FORMAT,
+  type SessionResourceEntry,
+  type SessionResourceLibraryCommit,
+  type SessionResourceLibraryRead,
+} from '../session/resource-library'
 import type { MessageRow, MessageRowMetadata, MessageRowStatus, ThreadRow } from '../session/session-tree/types'
 import { throwIfAborted } from '../utils/abort'
+import { cloneValue } from '../utils/clone-value'
 import { applyMemoryRanges, projectMemoryRows } from './memory-session-row-mutations'
 import {
   assertBranchPreviewRevision,
@@ -47,7 +58,13 @@ import {
 } from './session-branch-preview'
 import { readBranchMessagesPage, validateBranchMessagesRequest } from './session-branch-reader'
 import { assertSessionReadRevision, validateSessionMessagesRequest } from './session-message-selection'
-import { readMetadataSelection, readRelationsPage, type SessionRelationReader } from './session-row-relations-read'
+import {
+  readContextPath,
+  readContextWindow,
+  readMetadataSelection,
+  readRelationsPage,
+  type SessionRelationReader,
+} from './session-row-relations-read'
 import { createTextTokenSource, isValidTextTokenResult } from './session-text-token-sql'
 import { assertSessionThreadPageRevision, validateSessionThreadPageRequest } from './session-thread-page'
 import {
@@ -67,21 +84,6 @@ interface SessionRowState {
 }
 
 type SessionRowCollections = Pick<SessionRowState, 'threads' | 'messages'>
-
-function cloneValue(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map((item) => cloneValue(item))
-  }
-  if (typeof value !== 'object' || value === null) {
-    return value
-  }
-  const source = value as Record<string, unknown>
-  const copy: Record<string, unknown> = {}
-  for (const key of Object.keys(source)) {
-    copy[key] = cloneValue(source[key])
-  }
-  return copy
-}
 
 function clone<Value>(value: Value): Value {
   return cloneValue(value) as Value
@@ -148,6 +150,12 @@ export class InMemorySessionRowStore implements SessionRowStorePort {
   private readonly revisions = new Map<string, number>()
   private readonly payloadBytes = new Map<string, Map<string, number>>()
   private readonly orderedThreads = new Map<string, ThreadRow[]>()
+  /** Session resource libraries; independent of message rows and removed only with the session. */
+  private readonly resourceLibraries = new Map<
+    string,
+    { verifiedRevision: number | null; entries: Map<string, SessionResourceEntry> }
+  >()
+  private readonly pathIndexes = new WeakMap<SessionRowState, Map<string, ContextPathIndex | null>>()
   initializeCount = 0
 
   initialize(): Promise<void> {
@@ -158,6 +166,10 @@ export class InMemorySessionRowStore implements SessionRowStorePort {
   private relationReader(sessionId: string, state: SessionRowState): SessionRelationReader {
     const index = this.childrenIndex.get(sessionId)
     return {
+      rowLookup: async (threadId) => (id) => {
+        const row = state.messages.get(id)
+        return row && row.threadId === threadId ? row : null
+      },
       path: async (threadId, messageId, direction, limit) => {
         const rows: MessageRowMetadata[] = []
         let id: string | null = messageId
@@ -235,6 +247,43 @@ export class InMemorySessionRowStore implements SessionRowStorePort {
     const state = this.sessions.get(request.sessionId)
     assertSessionReadRevision(request, this.revisions.get(request.sessionId) ?? null)
     return state ? clone(await readRelationsPage(request, state, this.relationReader(request.sessionId, state))) : null
+  }
+  async readContextWindow(request: SessionContextWindowRequest) {
+    const state = this.sessions.get(request.sessionId)
+    assertSessionReadRevision(request, this.revisions.get(request.sessionId) ?? null)
+    if (!state) return null
+    const commit = { record: state.record, revision: state.revision }
+    return clone(
+      await readContextWindow(request, commit, {
+        // The test adapter republishes whole states, so its index is derived once per published state.
+        pathIndex: async (threadId, root) => {
+          let indexes = this.pathIndexes.get(state)
+          if (!indexes) {
+            indexes = new Map()
+            this.pathIndexes.set(state, indexes)
+          }
+          const key = JSON.stringify([threadId, root])
+          if (!indexes.has(key))
+            indexes.set(
+              key,
+              ContextPathIndex.build(root, (id) => {
+                const row = state.messages.get(id)
+                return row && row.threadId === threadId && row.facts
+                  ? (row as typeof row & { facts: NonNullable<typeof row.facts> })
+                  : null
+              })
+            )
+          return indexes.get(key)!
+        },
+      })
+    )
+  }
+  async readContextPath(request: SessionContextPathRequest) {
+    const state = this.sessions.get(request.sessionId)
+    assertSessionReadRevision(request, this.revisions.get(request.sessionId) ?? null)
+    if (!state) return null
+    const commit = { record: state.record, revision: state.revision }
+    return clone(await readContextPath(request, commit, this.relationReader(request.sessionId, state)))
   }
   async readThreadState(request: SessionThreadStateRequest) {
     const state = this.sessions.get(request.sessionId)
@@ -623,6 +672,9 @@ export class InMemorySessionRowStore implements SessionRowStorePort {
       new Map(rows.messages.map((row) => [row.messageId, `${rows.sessionId}:${row.messageId}:${uuid()}`]))
     )
     this.publish(rows.sessionId, { ...next, record: clone(record), revision })
+    // A bulk replacement keeps every registered entry but must be verified again against its rows.
+    const library = this.resourceLibraries.get(rows.sessionId)
+    if (library) library.verifiedRevision = null
     return Promise.resolve()
   }
 
@@ -704,6 +756,12 @@ export class InMemorySessionRowStore implements SessionRowStorePort {
     for (const id of payloads.keys()) if (!next.messages.has(id)) payloads.delete(id)
     this.replacePayloadIds(diff.sessionId, payloads)
     this.publish(diff.sessionId, next)
+    this.registerResources(
+      diff.sessionId,
+      collectResourceEntries(diff.messages.upsert.map((row) => row.message)),
+      expectedRevision,
+      commit.revision
+    )
     const changedThreads = new Set([
       commit.record.activeThreadId,
       ...diff.threads.upsert.map((row) => row.threadId),
@@ -752,6 +810,7 @@ export class InMemorySessionRowStore implements SessionRowStorePort {
     this.threadSummaryIndex.delete(sessionId)
     this.orderedThreads.delete(sessionId)
     this.payloadBytes.delete(sessionId)
+    this.resourceLibraries.delete(sessionId)
     if (actualRevision !== null) this.revisions.set(sessionId, actualRevision + 1)
     return Promise.resolve()
   }
@@ -789,6 +848,45 @@ export class InMemorySessionRowStore implements SessionRowStorePort {
     this.orderedThreads.clear()
     this.payloadBytes.clear()
     this.revisions.clear()
+    this.resourceLibraries.clear()
+  }
+
+  readResourceLibrary(sessionId: string): Promise<SessionResourceLibraryRead | null> {
+    const library = this.resourceLibraries.get(sessionId)
+    if (!library) return Promise.resolve(null)
+    return Promise.resolve({
+      formatVersion: SESSION_RESOURCE_LIBRARY_FORMAT,
+      verifiedRevision: library.verifiedRevision,
+      entries: [...library.entries.values()].map((entry) => clone(entry)),
+    })
+  }
+
+  commitResourceLibrary(commit: SessionResourceLibraryCommit): Promise<boolean> {
+    if (!this.sessions.has(commit.sessionId) || this.revisions.get(commit.sessionId) !== commit.expectedRevision)
+      return Promise.resolve(false)
+    this.registerResources(commit.sessionId, commit.entries)
+    const library = this.resourceLibraries.get(commit.sessionId) ?? { verifiedRevision: null, entries: new Map() }
+    library.verifiedRevision = commit.expectedRevision
+    this.resourceLibraries.set(commit.sessionId, library)
+    return Promise.resolve(true)
+  }
+
+  /** Inserts absent entries; an already verified library follows its row commit. */
+  private registerResources(
+    sessionId: string,
+    entries: readonly SessionResourceEntry[],
+    expectedRevision?: number,
+    revision?: number
+  ): void {
+    let library = this.resourceLibraries.get(sessionId)
+    if (!library) {
+      if (entries.length === 0) return
+      library = { verifiedRevision: null, entries: new Map() }
+      this.resourceLibraries.set(sessionId, library)
+    }
+    for (const entry of entries) if (!library.entries.has(entry.id)) library.entries.set(entry.id, clone(entry))
+    if (revision !== undefined && library.verifiedRevision !== null && library.verifiedRevision === expectedRevision)
+      library.verifiedRevision = revision
   }
 
   snapshot(): SessionRowSnapshot[] {

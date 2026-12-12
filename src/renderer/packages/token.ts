@@ -114,20 +114,3 @@ export function estimateTokensFromMessages(
     return 0
   }
 }
-
-export function sliceTextByTokenLimit(text: string, limit: number, model?: TokenModel) {
-  let ret = ''
-  let retTokenCount = 0
-  const STEP_LEN = 100
-  while (text.length > 0) {
-    const part = text.slice(0, STEP_LEN)
-    text = text.slice(STEP_LEN)
-    const partTokenCount = estimateTokens(part, model)
-    if (retTokenCount + partTokenCount > limit) {
-      break
-    }
-    ret += part
-    retTokenCount += partTokenCount
-  }
-  return ret
-}

@@ -1,3 +1,5 @@
+import { normalizeModelCapabilities } from '../models/capability-vocabulary'
+import { resolveChatboxAPIOrigin } from '../request/chatbox-api-origin'
 import type { ProviderModelGroup, ProviderModelInfo } from '../types'
 import type { AbortSignalLike } from '../types/adapters'
 import type { ChatboxAIPlanType } from '../types/settings'
@@ -61,12 +63,6 @@ export interface NativeChatboxAIModelCatalog {
   links?: { upgrade?: string }
 }
 
-const DEFAULT_API_ORIGIN = 'https://api.chatboxai.app'
-
-function origin(value: string | undefined): string {
-  return (value?.trim() || DEFAULT_API_ORIGIN).replace(/\/+$/, '')
-}
-
 function isAbortError(error: unknown): boolean {
   return Boolean(error && typeof error === 'object' && 'name' in error && error.name === 'AbortError')
 }
@@ -83,7 +79,7 @@ async function requestJson(
   init: RequestInit,
   options: NativeAccountRequestOptions
 ): Promise<{ response: Response; payload: unknown }> {
-  const response = await (options.fetchFn ?? fetch)(`${origin(options.apiOrigin)}${path}`, {
+  const response = await (options.fetchFn ?? fetch)(`${resolveChatboxAPIOrigin(options.apiOrigin)}${path}`, {
     ...init,
     headers: { ...options.headers, ...init.headers },
     signal: options.signal as NativeFetchInit['signal'],
@@ -267,12 +263,7 @@ function normalizeModel(candidate: unknown): ProviderModelInfo | null {
     value.apiStyle === 'anthropic'
       ? value.apiStyle
       : undefined
-  const capabilities = Array.isArray(value.capabilities)
-    ? value.capabilities.filter(
-        (item): item is 'vision' | 'reasoning' | 'tool_use' | 'web_search' =>
-          item === 'vision' || item === 'reasoning' || item === 'tool_use' || item === 'web_search'
-      )
-    : undefined
+  const capabilities = normalizeModelCapabilities(value.capabilities)
   const labels = Array.isArray(value.labels)
     ? value.labels.filter((item): item is string => typeof item === 'string')
     : undefined

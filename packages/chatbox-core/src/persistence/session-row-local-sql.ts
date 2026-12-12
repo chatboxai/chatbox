@@ -1,16 +1,23 @@
 import { v4 as uuid } from 'uuid'
 import type { SessionRowCommit, SessionRowsDiff } from '../ports/session-row-store'
+import { collectResourceEntries } from '../session/resource-library'
 import type { ThreadRow } from '../session/session-tree/types'
 import {
+  publishResourceStatements,
+  resourceStagingCleanupStatement,
+  stageResourceStatements,
+  unregisteredResources,
+} from './session-resource-library-sql'
+import { rowExtra } from './session-row-projection-sql'
+import { loadSqlMessageLink, loadSqlThreadLinks } from './session-row-relations-sql'
+import {
   messageStatements,
-  threadStatement,
   type SessionRowSqlDatabase,
   type SessionRowSqlStatement,
-} from './session-row-sql'
-import { prepareThreadLinksWriteSet } from './thread-links-write-set'
-import { loadSqlThreadLinks, loadSqlMessageLink } from './session-row-relations-sql'
+  threadStatement,
+} from './session-row-sql-encoding'
 import { ThreadLinksCache } from './thread-links-cache'
-import { rowExtra } from './session-row-projection-sql'
+import { prepareThreadLinksWriteSet } from './thread-links-write-set'
 
 const MESSAGE_COLUMNS =
   'session_id,message_id,thread_id,parent_message_id,active_child_id,siblingOrder,kind,status,created_at,updated_at,branch_id,payload_id,payload_utf8_length,row_metadata_json,message_json'
@@ -33,10 +40,11 @@ export async function applySqlLocalMutation(
   expectedRevision: number,
   readThread: (id: string) => Promise<ThreadRow | null>,
   bounded = true,
-  cache = new ThreadLinksCache()
+  cache = new ThreadLinksCache(),
+  createId: () => string = uuid
 ) {
   const sessionId = diff.sessionId
-  const mutationId = uuid()
+  const mutationId = createId()
   const plan = await prepareThreadLinksWriteSet(
     {
       thread: readThread,
@@ -61,13 +69,16 @@ export async function applySqlLocalMutation(
     pending.push(statement)
     if (pending.length >= 32) await flush()
   }
-  const cleanup = [
-    'session_row_local_metadata',
-    'session_row_local_deletes',
-    'session_messages_staging',
-    'session_threads_staging',
-    'session_row_staging_mutations',
-  ].map((table) => ({ sql: `DELETE FROM ${table} WHERE mutation_id=?`, params: [mutationId] }))
+  const cleanup: SessionRowSqlStatement[] = [
+    ...[
+      'session_row_local_metadata',
+      'session_row_local_deletes',
+      'session_messages_staging',
+      'session_threads_staging',
+      'session_row_staging_mutations',
+    ].map((table) => ({ sql: `DELETE FROM ${table} WHERE mutation_id=?`, params: [mutationId] })),
+    resourceStagingCleanupStatement(mutationId),
+  ]
   async function stagedRow(
     table: string,
     columns: string,
@@ -151,6 +162,10 @@ export async function applySqlLocalMutation(
         sql: 'INSERT INTO session_row_local_deletes(mutation_id,session_id,message_id) VALUES (?,?,?)',
         params: [mutationId, sessionId, id],
       })
+    // Every written body registers its resources in the session library; nothing is unregistered.
+    // The publish still inserts only absent ids, so a concurrent registration cannot be overwritten.
+    const resources = await unregisteredResources(database, sessionId, collectResourceEntries(plan.bodies.values()))
+    for (const statement of stageResourceStatements(mutationId, sessionId, resources)) await stage(statement)
     await flush()
     const publish: SessionRowSqlStatement[] = []
     publish.push(
@@ -182,7 +197,10 @@ export async function applySqlLocalMutation(
         sql: 'DELETE FROM session_threads WHERE session_id=? AND thread_id<>?',
         params: [sessionId, commit.record.activeThreadId],
       })
-    publish.push(...cleanup)
+    publish.push(
+      ...publishResourceStatements(mutationId, sessionId, { from: expectedRevision, to: commit.revision }),
+      ...cleanup
+    )
     await database.executeBatch(publish, {
       sessionId,
       mode: 'local-diff',

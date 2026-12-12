@@ -372,7 +372,7 @@ async function searchNativeTavily(
 }
 
 /**
- * Chatbox build-in search — single implementation behind the renderer's `build-in`
+ * Chatbox built-in search — single implementation behind the renderer's `build-in`
  * provider (which injects an afetch `fetchFn` for retry + Chatbox error parsing, plus the
  * Chatbox platform `headers`) and the native shell. `POST /api/tool/web-search`, license
  * key as Authorization. Replaces the old `webBrowsing` remote fork.

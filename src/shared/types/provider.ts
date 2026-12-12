@@ -35,6 +35,7 @@ export enum ModelProviderEnum {
   LongCat = 'longcat',
   ZhipuGLMCodingPlan = 'zhipu-glm-coding-plan',
   FishAudio = 'fish-audio',
+  IteraCompute = 'iteracompute',
   Custom = 'custom',
 }
 

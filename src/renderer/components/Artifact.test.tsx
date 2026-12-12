@@ -14,7 +14,7 @@ vi.mock('@ebay/nice-modal-react', () => ({ default: { show: mocks.show } }))
 vi.mock('@/hooks/useScreenChange', () => ({ useIsSmallScreen: () => false }))
 vi.mock('@/lib/utils', () => ({ cn: (...values: string[]) => values.join(' ') }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (value: string) => value }) }))
-import { MessageArtifact } from './Artifact'
+import { Artifact, MessageArtifact } from './Artifact'
 
 const props = {
   sessionId: 's',
@@ -103,5 +103,12 @@ describe('lazy message artifacts', () => {
     expect(mocks.show).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: 'Fullscreen' }))
     await waitFor(() => expect(mocks.show).toHaveBeenCalledTimes(1))
+  })
+})
+
+describe('artifact preview frame', () => {
+  it('gives the preview iframe an accessible name', () => {
+    render(<Artifact htmlCode="<div>hi</div>" previewUrl="https://example.test/preview" />)
+    expect(screen.getByTitle('Preview').tagName).toBe('IFRAME')
   })
 })

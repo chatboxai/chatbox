@@ -172,7 +172,7 @@ describe('search_conversation_history', () => {
         },
       },
       settings: { getSettings: () => settings },
-      policy: { measure: async () => null, getCompactionContext },
+      policy: { measure: async () => null, getBudget: () => null, getCompactionContext },
       summaries: { generate: async () => ({ success: true, summary: 'The old audit was completed.' }) },
       createId: () => `audit-summary-${++summaryNumber}`,
     })

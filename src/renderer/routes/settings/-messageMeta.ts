@@ -5,6 +5,7 @@ export type MessageMetaKey =
   | 'showMessageTimestamp'
   | 'showWordCount'
   | 'showTokenUsed'
+  | 'showCost'
   | 'showFirstTokenLatency'
 
 /** Message info chips, with the value each item takes when the setting is unset, matching how messages read it. */
@@ -13,6 +14,7 @@ export const MESSAGE_META_OPTIONS: { key: MessageMetaKey; label: string; default
   { key: 'showMessageTimestamp', label: 'Time', defaultValue: false },
   { key: 'showWordCount', label: 'Word count', defaultValue: false },
   { key: 'showTokenUsed', label: 'Token usage', defaultValue: true },
+  { key: 'showCost', label: 'Cost', defaultValue: true },
   { key: 'showFirstTokenLatency', label: 'First token latency', defaultValue: false },
 ]
 

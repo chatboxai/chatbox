@@ -114,7 +114,7 @@ import {
 import { getMessagePreviewText } from './message-navigation-utils'
 import { getMessageRoleClass } from './message-role-class'
 import { createCollapsedDisplayGroups, createMessageTimelineLayout } from './message-timeline'
-import { getMessageTokenDisplay } from './message-token-display'
+import { getMessageCostDisplay, getMessageTokenDisplay } from './message-token-display'
 import { PictureGallery } from './PictureGallery'
 import { useProcessTimelineCollapse } from './useProcessTimelineCollapse'
 import { useReplyBelowAction } from './useReplyBelowAction'
@@ -263,6 +263,7 @@ const _Message: FC<Props> = (props) => {
   const customProviders = useSettingsStore((state) => state.customProviders)
   const showWordCount = useSettingsStore((state) => state.showWordCount)
   const showTokenUsed = useSettingsStore((state) => state.showTokenUsed)
+  const showCost = useSettingsStore((state) => state.showCost)
   const showFirstTokenLatency = useSettingsStore((state) => state.showFirstTokenLatency)
   const enableMarkdownRendering = useSettingsStore((state) => state.enableMarkdownRendering)
   const enableLaTeXRendering = useSettingsStore((state) => state.enableLaTeXRendering)
@@ -621,6 +622,17 @@ const _Message: FC<Props> = (props) => {
             tooltip: t('Cached input tokens') as string,
           })
         }
+      }
+    }
+    if (showCost && msg.role === 'assistant' && !msg.generating) {
+      const costDisplay = getMessageCostDisplay(msg)
+      if (costDisplay) {
+        tips.push({
+          label: costDisplay.label,
+          tooltip: costDisplay.estimated
+            ? (t('Estimated cost (provider pricing)') as string)
+            : (t('Exact cost reported by the provider') as string),
+        })
       }
     }
     if (showWordCount && !msg.generating) {

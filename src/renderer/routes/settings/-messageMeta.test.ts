@@ -3,10 +3,11 @@ import { getMessageMetaUpdate, getSelectedMessageMeta } from './-messageMeta'
 
 describe('Message info chips', () => {
   test('select unset items by the defaults messages use', () => {
-    expect(getSelectedMessageMeta({})).toEqual(['showModelName', 'showTokenUsed'])
+    expect(getSelectedMessageMeta({})).toEqual(['showModelName', 'showTokenUsed', 'showCost'])
     expect(getSelectedMessageMeta({ showModelName: false, showMessageTimestamp: true })).toEqual([
       'showMessageTimestamp',
       'showTokenUsed',
+      'showCost',
     ])
   })
 
@@ -17,6 +18,7 @@ describe('Message info chips', () => {
       showMessageTimestamp: true,
       showWordCount: false,
       showTokenUsed: true,
+      showCost: true,
       showFirstTokenLatency: false,
     })
   })

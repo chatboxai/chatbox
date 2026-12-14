@@ -40,6 +40,7 @@ import {
   persistSessionPromptContextSnapshotGuarded,
   setSessionAgentMode,
 } from '@/stores/session/agent-mode'
+import { addMessageCostToSession } from '@/stores/session/cost'
 import { wakeQueuedUserMessages } from '@/stores/session/message-queue'
 import {
   insertMessageAfter,
@@ -373,6 +374,7 @@ const dependencies: GenerationServiceDependencies<ModelDependencies> = {
     afterMessageGenerated: (sessionId, message) => {
       appleAppStore.tickAfterMessageGenerated()
       markSessionReplyCompleted(sessionId, message)
+      void addMessageCostToSession(sessionId, message)
     },
     afterMessageFailed: (sessionId, message) => markSessionReplyFailed(sessionId, message),
     now: Date.now,

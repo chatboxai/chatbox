@@ -17,6 +17,12 @@ import { SystemProviders } from '@shared/defaults'
 import { type OAuthProviderInfo, toOAuthProviderId, toOAuthSettingsProviderId } from '@shared/oauth'
 import { getProviderDefinition } from '@shared/providers'
 import {
+  applyModelEdit,
+  type ModelEditValues,
+  NEW_MODEL_EDIT_VALUES,
+  withConfirmedCapabilities,
+} from '@shared/providers/model-config'
+import {
   ModelProviderEnum,
   ModelProviderType,
   type ProviderModelInfo,
@@ -43,8 +49,8 @@ import {
   IconX,
 } from '@tabler/icons-react'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
-import { uniq } from 'lodash'
-import { type ChangeEvent, useState } from 'react'
+import { isEqual } from 'lodash'
+import { type ChangeEvent, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { createModelDependencies } from '@/adapters'
 import { trackJkClickEvent } from '@/analytics/jk'
@@ -295,6 +301,8 @@ function ProviderSettings({ providerId }: { providerId: string }) {
 
   const rawModels = providerSettings?.models || baseInfo?.defaultSettings?.models || []
   const displayModels = enrichModelsFromRegistry(rawModels, providerId)
+  // The connection check sends a chat request, so only chat models can run it.
+  const checkableModels = displayModels.filter((model) => !model.type || model.type === 'chat')
   const usesResponsesTransportForOAuth = [ModelProviderEnum.OpenAI, ModelProviderEnum.OpenAIResponses].includes(
     providerId as ModelProviderEnum
   )
@@ -330,35 +338,35 @@ function ProviderSettings({ providerId }: { providerId: string }) {
     : { apiHost: '', apiPath: '' }
 
   const handleAddModel = async () => {
-    const newModel: ProviderModelInfo = await NiceModal.show('model-edit', { providerId })
-    if (!newModel?.modelId) {
+    const edited: ModelEditValues | undefined = await NiceModal.show('model-edit', { providerId })
+    if (!edited?.modelId) {
       return
     }
 
-    if (displayModels?.find((m) => m.modelId === newModel.modelId)) {
+    if (displayModels?.find((m) => m.modelId === edited.modelId)) {
       addToast(t('already existed'))
       return
     }
 
     setProviderSettings({
-      models: [...displayModels, newModel],
+      models: [...rawModels, applyModelEdit(undefined, NEW_MODEL_EDIT_VALUES, edited)],
     })
   }
 
   const editModel = async (model: ProviderModelInfo) => {
-    const newModel: ProviderModelInfo = await NiceModal.show('model-edit', { model, providerId })
-    if (!newModel?.modelId) {
+    const edited: ModelEditValues | undefined = await NiceModal.show('model-edit', { model, providerId })
+    if (!edited?.modelId) {
       return
     }
 
     setProviderSettings({
-      models: displayModels.map((m) => (m.modelId === newModel.modelId ? newModel : m)),
+      models: rawModels.map((m) => (m.modelId === edited.modelId ? applyModelEdit(m, model, edited) : m)),
     })
   }
 
   const deleteModel = (modelId: string) => {
     setProviderSettings({
-      models: displayModels.filter((m) => m.modelId !== modelId),
+      models: rawModels.filter((m) => m.modelId !== modelId),
     })
   }
 
@@ -370,6 +378,7 @@ function ProviderSettings({ providerId }: { providerId: string }) {
 
   const [fetchingModels, setFetchingModels] = useState(false)
   const [fetchedModels, setFetchedModels] = useState<ProviderModelInfo[]>()
+  const fetchedDisplayModels = fetchedModels ? enrichModelsFromRegistry(fetchedModels, providerId) : []
 
   const handleFetchModels = async () => {
     if (!baseInfo) return
@@ -388,6 +397,14 @@ function ProviderSettings({ providerId }: { providerId: string }) {
       })
 
       if (modelList.length) {
+        const savedModels = providerSettings?.models
+        if (savedModels) {
+          const fetchedById = new Map(modelList.map((model) => [model.modelId, model]))
+          const refreshedModels = savedModels.map((model) => fetchedById.get(model.modelId) ?? model)
+          if (!isEqual(refreshedModels, savedModels)) {
+            setProviderSettings({ models: refreshedModels })
+          }
+        }
         setFetchedModels(modelList)
       } else {
         addToast(t('Failed to fetch models'))
@@ -465,16 +482,15 @@ function ProviderSettings({ providerId }: { providerId: string }) {
     const visionSupported = finalState.visionTest?.status === 'success'
     const toolUseSupported = finalState.toolTest?.status === 'success'
     if (visionSupported || toolUseSupported) {
-      const capabilitiesToAdd: ('vision' | 'tool_use')[] = []
-      if (visionSupported) capabilitiesToAdd.push('vision')
-      if (toolUseSupported) capabilitiesToAdd.push('tool_use')
-      setProviderSettings({
-        models: displayModels.map((m) =>
-          m.modelId === model.modelId
-            ? { ...m, capabilities: uniq([...(m.capabilities || []), ...capabilitiesToAdd]) }
-            : m
-        ),
-      })
+      const confirmed: ('vision' | 'tool_use')[] = []
+      if (visionSupported) confirmed.push('vision')
+      if (toolUseSupported) confirmed.push('tool_use')
+      const models = rawModels.map((m) =>
+        m.modelId === model.modelId ? withConfirmedCapabilities(m, model.capabilities, confirmed) : m
+      )
+      if (models.some((m, index) => m !== rawModels[index])) {
+        setProviderSettings({ models })
+      }
     }
   }
 
@@ -715,28 +731,30 @@ function ProviderSettings({ providerId }: { providerId: string }) {
                     onChange={handleApiKeyChange}
                     disabled={isOAuthActive}
                   />
-                  <Tooltip
-                    openOnTouch
-                    disabled={!!providerSettings?.apiKey && displayModels.length > 0}
-                    label={
-                      !providerSettings?.apiKey
-                        ? t('API Key is required to check connection')
-                        : displayModels.length === 0
-                          ? t('Add at least one model to check connection')
-                          : null
-                    }
-                  >
-                    <Button
-                      data-testid={TestId.settings.providerCheck}
-                      variant="default"
-                      size="sm"
-                      disabled={isOAuthActive || !providerSettings?.apiKey || displayModels.length === 0}
-                      loading={modelTestResult?.testing || false}
-                      onClick={() => setShowTestModelSelector(true)}
+                  {(displayModels.length === 0 || checkableModels.length > 0) && (
+                    <Tooltip
+                      openOnTouch
+                      disabled={!!providerSettings?.apiKey && checkableModels.length > 0}
+                      label={
+                        !providerSettings?.apiKey
+                          ? t('API Key is required to check connection')
+                          : checkableModels.length === 0
+                            ? t('Add at least one model to check connection')
+                            : null
+                      }
                     >
-                      {t('Check')}
-                    </Button>
-                  </Tooltip>
+                      <Button
+                        data-testid={TestId.settings.providerCheck}
+                        variant="default"
+                        size="sm"
+                        disabled={isOAuthActive || !providerSettings?.apiKey || checkableModels.length === 0}
+                        loading={modelTestResult?.testing || false}
+                        onClick={() => setShowTestModelSelector(true)}
+                      >
+                        {t('Check')}
+                      </Button>
+                    </Tooltip>
+                  )}
                 </Flex>
               )}
             />
@@ -1036,14 +1054,16 @@ function ProviderSettings({ providerId }: { providerId: string }) {
         centered={true}
       >
         <ModelList
-          models={fetchedModels || []}
+          models={fetchedDisplayModels}
           showActions={true}
           showSearch={true}
           displayedModelIds={displayModels.map((m) => m.modelId)}
-          onAddModel={(model) => setProviderSettings({ models: [...displayModels, model] })}
-          onRemoveModel={(modelId) =>
-            setProviderSettings({ models: displayModels.filter((m) => m.modelId !== modelId) })
+          onAddModel={(model) =>
+            setProviderSettings({
+              models: [...rawModels, fetchedModels?.find((m) => m.modelId === model.modelId) ?? model],
+            })
           }
+          onRemoveModel={(modelId) => setProviderSettings({ models: rawModels.filter((m) => m.modelId !== modelId) })}
         />
       </AdaptiveModal>
 
@@ -1056,8 +1076,8 @@ function ProviderSettings({ providerId }: { providerId: string }) {
         size="md"
       >
         <Stack gap="xs">
-          {displayModels.length > 0 ? (
-            displayModels.map((model) => (
+          {checkableModels.length > 0 ? (
+            checkableModels.map((model) => (
               <Button
                 key={model.modelId}
                 variant="light"

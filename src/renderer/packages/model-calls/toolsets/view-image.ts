@@ -1,9 +1,11 @@
+import { validatedToolSchema } from '@chatbox/core/mcp/schema'
 import { readRasterImageBounds } from '@shared/image-dimensions'
 import type { SandboxProvider } from '@shared/sandbox-provider'
 import { DEFAULT_TOOL_RESULT_IMAGE_INLINE_LIMIT } from '@shared/tool-result-image'
 import {
   buildViewImageToolResultContent,
   buildViewImageUserMessage,
+  detectImageMediaType,
   isImageViewingToolName,
   isReadFileImagePath,
   parseViewImageToolResult,
@@ -25,7 +27,7 @@ import {
 } from '@shared/tools/view-image-batch'
 import { boundToolResultImages } from '@shared/tools/view-image-replay'
 import { isUploadedFilePath } from '@shared/uploaded-file-tools'
-import { validatedToolSchema } from '@shared/validated-tool-schema'
+import { bytesToBase64 } from '@shared/utils/base64'
 import type { ModelMessage, ToolResultPart, ToolSet } from 'ai'
 import { getImageBase64AndResize, MODEL_IMAGE_MAX_DIMENSION, svgToPngBase64 } from '@/packages/pic_utils'
 import platform from '@/platform'
@@ -66,37 +68,6 @@ function mediaTypeFromExtension(filePath: string): string | null {
   const dotIndex = filePath.lastIndexOf('.')
   if (dotIndex < 0) return null
   return IMAGE_MEDIA_TYPES[filePath.slice(dotIndex).toLowerCase()] ?? null
-}
-
-/** Sniff common raster formats from the first bytes for files with missing/wrong extensions. */
-function mediaTypeFromMagicBytes(bytes: Uint8Array): string | null {
-  if (bytes.length < 12) return null
-  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png'
-  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg'
-  if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) return 'image/gif'
-  if (
-    bytes[0] === 0x52 &&
-    bytes[1] === 0x49 &&
-    bytes[2] === 0x46 &&
-    bytes[3] === 0x46 &&
-    bytes[8] === 0x57 &&
-    bytes[9] === 0x45 &&
-    bytes[10] === 0x42 &&
-    bytes[11] === 0x50
-  ) {
-    return 'image/webp'
-  }
-  if (bytes[0] === 0x42 && bytes[1] === 0x4d) return 'image/bmp'
-  return null
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  const chunks: string[] = []
-  const chunkSize = 0x8000
-  for (let index = 0; index < bytes.length; index += chunkSize) {
-    chunks.push(String.fromCharCode(...bytes.subarray(index, index + chunkSize)))
-  }
-  return btoa(chunks.join(''))
 }
 
 function fileNameOf(filePath: string): string {
@@ -357,7 +328,7 @@ export function buildViewImageToolSet(context: ViewImageContext): ViewImageToolS
     if ('error' in readResult) return { error: readResult.error }
     const sourceBytes = new Uint8Array(readResult.bytes)
 
-    const mediaType = mediaTypeFromMagicBytes(sourceBytes.subarray(0, 12)) ?? mediaTypeFromExtension(filePath)
+    const mediaType = detectImageMediaType(sourceBytes.subarray(0, 12)) ?? mediaTypeFromExtension(filePath)
     if (!mediaType) {
       return { error: 'Unsupported or unrecognized image format. Supported: png, jpg, webp, gif, bmp, svg.' }
     }

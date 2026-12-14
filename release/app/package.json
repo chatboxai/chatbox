@@ -15,7 +15,8 @@
   },
   "dependencies": {
     "@anthropic-ai/sandbox-runtime": "^0.0.54",
-    "@libsql/client": "^0.15.6"
+    "@libsql/client": "^0.15.6",
+    "sherpa-onnx-node": "1.13.8"
   },
   "overrides": {
     "ws": "8.19.0",

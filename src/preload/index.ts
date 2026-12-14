@@ -58,10 +58,6 @@ const electronHandler: ElectronIPC = {
     ipcRenderer.on('window-show', callback)
     return () => ipcRenderer.off('window-show', callback)
   },
-  onUpdateDownloaded: (callback: () => void) => {
-    ipcRenderer.on('update-downloaded', callback)
-    return () => ipcRenderer.off('update-downloaded', callback)
-  },
   addMcpStdioTransportEventListener,
   onNavigate: (callback: (path: string) => void) => {
     navigateCallback = callback
@@ -78,6 +74,10 @@ const electronHandler: ElectronIPC = {
   },
   onSkillsBuiltinUpdated: createListener('skills:builtin-updated'),
   onBuiltInBrowserTabs: createListener('built-in-browser:tabs'),
+  onBuiltInBrowserShortcut: createListener('built-in-browser:shortcut'),
+  onBuiltInBrowserFloatingChatAction: createListener('built-in-browser:floating-chat-action'),
+  onSpeechPrepareProgress: createListener('speech:prepare-progress'),
+  onOnDeviceEmbeddingDownloadProgress: createListener('on-device-embedding:download-progress'),
 
   // Auto-updater events
   onUpdaterChecking: createListener('updater:checking'),

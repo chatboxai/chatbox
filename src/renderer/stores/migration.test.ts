@@ -1,5 +1,5 @@
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ImageGeneration, Message } from '@shared/types'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /**
  * Storage Migration History:
@@ -189,7 +189,6 @@ const mockIpcInvoke = vi.fn((channel: string, ...args: unknown[]) => {
   if (channel === 'getVersion') return Promise.resolve('1.0.0')
   if (channel === 'getPlatform') return Promise.resolve('desktop')
   if (channel === 'getArch') return Promise.resolve('x64')
-  if (channel === 'getHostname') return Promise.resolve('test-host')
   if (channel === 'getLocale') return Promise.resolve('en-US')
 
   return Promise.resolve(undefined)

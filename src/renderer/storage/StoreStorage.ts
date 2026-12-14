@@ -3,20 +3,7 @@ import debounce from 'lodash/debounce'
 import { v4 as uuidv4 } from 'uuid'
 import BaseStorage, { type StorageReadOptions } from './BaseStorage'
 import { getFileUniqKey } from './file-uniq-key'
-
-export enum StorageKey {
-  ChatSessions = 'chat-sessions',
-  Configs = 'configs',
-  Settings = 'settings',
-  MyCopilots = 'myCopilots',
-  ConfigVersion = 'configVersion',
-  RemoteConfig = 'remoteConfig',
-  ChatSessionsList = 'chat-sessions-list',
-  ChatSessionSettings = 'chat-session-settings',
-  PictureSessionSettings = 'picture-session-settings',
-  SessionFolders = 'session-folders',
-  AuthInfo = 'authInfo',
-}
+import { StorageKey } from './storage-key'
 
 export const StorageKeyGenerator = {
   session(id: string) {

@@ -152,6 +152,7 @@ interface RenderOptions {
   readOnly?: boolean
   sessionLocks?: SessionLockState
   sessionType?: 'chat' | 'picture'
+  atForkPoint?: boolean
 }
 
 function renderMessage(msg: MessageType, buttonGroup: MessageButtonGroup = 'auto', options: RenderOptions = {}) {
@@ -167,6 +168,7 @@ function renderMessage(msg: MessageType, buttonGroup: MessageButtonGroup = 'auto
           compactHereAvailable={options.compactHereAvailable}
           readOnly={options.readOnly}
           sessionLocks={options.sessionLocks}
+          atForkPoint={options.atForkPoint}
         />
       </TooltipProvider>
     </MantineProvider>
@@ -298,7 +300,42 @@ describe.each(['bubble', 'classic'] as const)('small-screen message action bar i
       expect(within(menu).getByTestId(id)).toBeTruthy()
     }
     fireEvent.click(within(menu).getByTestId(TestId.message.actionDelete))
-    await vi.waitFor(() => expect(h.removeMessage).toHaveBeenCalledWith('session', 'assistant-message'))
+    await vi.waitFor(() => expect(h.removeMessage).toHaveBeenCalledWith('session', 'assistant-message', 'message'))
+  })
+
+  test('delete outside a fork point keeps the single confirmation and asks no scope', async () => {
+    renderMessage(reply())
+    const menu = openMoreMenu()
+    fireEvent.click(within(menu).getByTestId(TestId.message.actionDelete))
+    await vi.waitFor(() => expect(h.removeMessage).toHaveBeenCalledWith('session', 'assistant-message', 'message'))
+    expect(h.showModal).not.toHaveBeenCalledWith('delete-message-scope')
+  })
+
+  test.each([
+    ['message', 'message'],
+    ['subtree', 'subtree'],
+  ] as const)(
+    'at a fork point, Delete opens the scope confirmation and the %s choice deletes with it',
+    async (choice, scope) => {
+      h.showModal.mockResolvedValueOnce(choice)
+      renderMessage(reply(), 'auto', { atForkPoint: true })
+      const menu = openMoreMenu()
+      fireEvent.click(within(menu).getByTestId(TestId.message.actionDelete))
+      expect(h.showModal).toHaveBeenCalledExactlyOnceWith('delete-message-scope')
+      await vi.waitFor(() =>
+        expect(h.removeMessage).toHaveBeenCalledExactlyOnceWith('session', 'assistant-message', scope)
+      )
+    }
+  )
+
+  test('cancelling the fork-point scope confirmation deletes nothing', async () => {
+    h.showModal.mockResolvedValueOnce(null)
+    renderMessage(reply(), 'auto', { atForkPoint: true })
+    const menu = openMoreMenu()
+    fireEvent.click(within(menu).getByTestId(TestId.message.actionDelete))
+    await vi.waitFor(() => expect(h.showModal).toHaveBeenCalledWith('delete-message-scope'))
+    await Promise.resolve()
+    expect(h.removeMessage).not.toHaveBeenCalled()
   })
 
   test('a user message shows Edit and Copy, and More offers Edit and delete', async () => {
@@ -317,7 +354,7 @@ describe.each(['bubble', 'classic'] as const)('small-screen message action bar i
     renderMessage(reply({ contentParts: [], finishReason: 'canceled' }))
     const menu = openMoreMenu()
     fireEvent.click(within(menu).getByTestId(TestId.message.actionDelete))
-    await vi.waitFor(() => expect(h.removeMessage).toHaveBeenCalledWith('session', 'assistant-message'))
+    await vi.waitFor(() => expect(h.removeMessage).toHaveBeenCalledWith('session', 'assistant-message', 'message'))
   })
 
   test('long-pressing a message opens no menu', () => {
@@ -418,5 +455,47 @@ describe.each([
       sessionLocks: { ...IDLE_SESSION_LOCK_STATE, anyReplyGenerating: true },
     })
     expect(compactHereItem(openMoreMenu())?.disabled).toBe(true)
+  })
+})
+
+describe('like and dislike', () => {
+  beforeEach(() => {
+    h.settings.licenseKey = 'license-key'
+  })
+  afterEach(() => {
+    h.settings.licenseKey = undefined
+  })
+
+  test('small screens fold them into one button that offers both ratings', () => {
+    renderMessage(reply(), 'always')
+    const bar = screen.getByTestId(TestId.message.actionBar)
+    expect(screen.queryByTestId(TestId.message.actionBarLike)).toBeNull()
+    expect(screen.queryByTestId(TestId.message.actionBarDislike)).toBeNull()
+
+    fireEvent.click(within(bar).getByTestId(TestId.message.actionBarFeedback))
+    const menu = screen.getByTestId('message-menu')
+    expect(within(menu).getByTestId(TestId.message.actionBarDislike).textContent).toBe('Bad response')
+    fireEvent.click(within(menu).getByTestId(TestId.message.actionBarLike))
+
+    expect(h.showModal).toHaveBeenCalledWith(
+      'message-feedback',
+      expect.objectContaining({ rating: 'like', messageId: 'assistant-message', sessionId: 'session' })
+    )
+  })
+
+  test('an earlier reply keeps its action bar on screen while the rating menu is open', () => {
+    renderMessage(reply())
+    fireEvent.click(screen.getByTestId(TestId.message.actionBarFeedback))
+    const row = screen.getByTestId(TestId.message.actionBar).parentElement?.className.split(' ') ?? []
+    expect(row).toEqual(expect.arrayContaining(['visible', 'opacity-100']))
+  })
+
+  test('wide screens show both buttons directly in the action bar', () => {
+    h.smallScreen = false
+    renderMessage(reply(), 'always')
+    const bar = screen.getByTestId(TestId.message.actionBar)
+    expect(within(bar).queryByTestId(TestId.message.actionBarFeedback)).toBeNull()
+    fireEvent.click(within(bar).getByTestId(TestId.message.actionBarDislike))
+    expect(h.showModal).toHaveBeenCalledWith('message-feedback', expect.objectContaining({ rating: 'dislike' }))
   })
 })

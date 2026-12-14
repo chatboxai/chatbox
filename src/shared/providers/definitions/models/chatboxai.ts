@@ -1,6 +1,6 @@
 import { createAnthropic } from '@ai-sdk/anthropic'
 import { createDeepSeek } from '@ai-sdk/deepseek'
-import { createGoogle, type GoogleProvider, type GoogleLanguageModelOptions } from '@ai-sdk/google'
+import { createGoogle, type GoogleLanguageModelOptions, type GoogleProvider } from '@ai-sdk/google'
 import { createOpenAI, type OpenAIProvider } from '@ai-sdk/openai'
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { type ModelMessage, streamText } from 'ai'
@@ -167,6 +167,15 @@ export default class ChatboxAI extends AbstractAISDKModel implements ModelInterf
         fetch: this.chatboxAIFetch.bind(this),
       })
       return provider
+    }
+  }
+
+  protected getTranscriptionEndpoint() {
+    return {
+      baseURL: `${getChatboxAPIOrigin()}/gateway/openai/v1`,
+      apiKey: this.options.licenseKey || '',
+      headers: this.getChatHeaders({}),
+      fetch: this.chatboxAIFetch.bind(this),
     }
   }
 
@@ -453,13 +462,5 @@ export default class ChatboxAI extends AbstractAISDKModel implements ModelInterf
       'gemini-2.0-flash-thinking-exp',
       'gemini-2.0-flash-exp-image-generation',
     ].includes(this.options.model.modelId)
-  }
-
-  public isSupportToolUse(scope?: ToolUseScope) {
-    if (isDeepSeekWeakToolUse(this.options.model.modelId, scope)) return false
-    if (!this.options.model.capabilities) {
-      return !this.options.model.type || this.options.model.type === 'chat'
-    }
-    return super.isSupportToolUse()
   }
 }

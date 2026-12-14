@@ -2,7 +2,7 @@
  * Standalone Vite config for web-only development.
  *
  * Usage:
- *   npx vite --config vite.config.web.ts
+ *   pnpm dev:web
  *
  * This starts the renderer dev server on http://localhost:1212 and LAN IPs without
  * launching Electron, which is useful for:
@@ -18,7 +18,13 @@ import path from 'node:path'
 import { TanStackRouterVite } from '@tanstack/router-plugin/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vite'
-import { dvhToVh, injectBaseTag } from './electron.vite.config'
+import {
+  dvhToVh,
+  injectBaseTag,
+  injectReleaseDate,
+  injectViewportContent,
+  replacePlausibleDomain,
+} from './electron.vite.config'
 
 export default defineConfig({
   root: 'src/renderer',
@@ -31,7 +37,10 @@ export default defineConfig({
     }),
     react({}),
     dvhToVh(),
+    injectViewportContent(false),
     injectBaseTag(),
+    injectReleaseDate(),
+    replacePlausibleDomain(),
   ],
   resolve: {
     alias: {
@@ -42,6 +51,9 @@ export default defineConfig({
   server: {
     host: process.env.DEV_HOST || '0.0.0.0',
     port: Number(process.env.DEV_PORT) || 1212,
+    watch: {
+      ignored: ['**/.env', '**/.env.*'],
+    },
   },
   define: {
     'process.type': '"renderer"',
@@ -55,6 +67,7 @@ export default defineConfig({
     'process.env.USE_BETA_CHATBOX': JSON.stringify(process.env.USE_BETA_CHATBOX || ''),
     'process.env.CHATBOX_SKIP_GUIDE': JSON.stringify(process.env.CHATBOX_SKIP_GUIDE || ''),
     'process.env.CHATBOX_START_PAGE': JSON.stringify(process.env.CHATBOX_START_PAGE || ''),
+    'process.env.CHATBOX_SHOW_TIPS': JSON.stringify(process.env.CHATBOX_SHOW_TIPS || ''),
   },
   css: {
     modules: {
@@ -63,7 +76,6 @@ export default defineConfig({
     postcss: './postcss.config.cjs',
   },
   optimizeDeps: {
-    include: ['mermaid'],
     esbuildOptions: {
       target: 'es2015',
     },

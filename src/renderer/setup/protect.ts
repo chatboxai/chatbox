@@ -28,7 +28,7 @@ function protect() {
 function toHomePage() {
   const l = simpleDecrypt(ll)
   const h = simpleDecrypt(hh)
-  ;(window as any)[l][h] = simpleDecrypt(hf)
+  ;(window as unknown as Record<string, Record<string, string>>)[l][h] = simpleDecrypt(hf)
 }
 
 const lh = '^_QR]]YAB' // localhost

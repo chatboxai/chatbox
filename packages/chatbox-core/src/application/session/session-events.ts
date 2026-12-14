@@ -1,7 +1,8 @@
-import type { SessionCommandDelta } from '../../ports/session-repository'
 import type { LoggerPort } from '../../ports/logger'
 import type { SessionMessageDerivedWriteResult } from '../../ports/session-message-source'
-import type { SessionHeader, SessionFolder, SessionMeta, SessionMetaPage, SessionMetaRecord } from '../../types'
+import type { SessionCommandDelta } from '../../ports/session-repository'
+import type { SessionFolder, SessionHeader, SessionMeta, SessionMetaPage, SessionMetaRecord } from '../../types'
+import { describeError } from '../../utils/describe-error'
 
 export type SessionDeleteOperation = 'session deletion' | 'bulk session deletion' | 'stale session meta cleanup'
 
@@ -48,15 +49,6 @@ export type SessionApplicationEvent =
 
 export type SessionEventListener = (event: SessionApplicationEvent) => void | Promise<void>
 
-function describeListenerError(error: unknown): unknown {
-  if (!(error instanceof Error)) return error
-  return {
-    name: error.name,
-    message: error.message,
-    stack: error.stack,
-  }
-}
-
 /**
  * Minimal application event bus with best-effort notification semantics.
  *
@@ -86,7 +78,7 @@ export class SessionEventBus {
         await this.logger.log('error', 'Session event listener failed', {
           eventType: event.type,
           listenerIndex,
-          error: describeListenerError(result.reason),
+          error: describeError(result.reason),
         })
       })
     )

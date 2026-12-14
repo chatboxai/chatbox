@@ -60,6 +60,14 @@
   min-width: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  font-family: var(--mantine-font-family-monospace);
+  font-size: 13px;
+}
+
+.detailTextFolded {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 .retry {
@@ -77,6 +85,23 @@
 
 .retry:hover {
   text-decoration: underline;
+}
+
+.retry:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+.retrySecondary {
+  color: var(--chatbox-tint-tertiary);
+}
+
+.actionRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 16px;
+  row-gap: 4px;
 }
 
 .trial {
@@ -125,20 +150,26 @@
     padding: 12px;
   }
 
+  /* The touch-sized toggle and actions set the row height; expanded text keeps them at the top. */
   .details {
-    flex-wrap: wrap;
-    gap: 8px;
+    gap: 4px;
+    padding: 6px 0 6px 4px;
   }
 
-  .actions {
-    flex-basis: 100%;
-    justify-content: flex-end;
+  /* Folded details stay on one row: toggle, preview text, then translate and copy. */
+  .detailsFolded {
+    align-items: center;
+    padding: 0 0 0 4px;
   }
 
-  .notice .action,
   .notice .collapse {
+    min-width: 32px;
+    min-height: 36px;
+  }
+
+  .notice .action {
     min-width: 44px;
-    min-height: 44px;
+    min-height: 36px;
   }
 
   .notice .retry {

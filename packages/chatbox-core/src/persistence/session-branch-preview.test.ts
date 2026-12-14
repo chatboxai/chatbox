@@ -6,7 +6,7 @@ import {
 } from '../ports/testing/session-branch-preview-contract'
 import { openNodeSessionRowDatabase, type NodeSessionRowSqlDatabase } from './node-sqlite.test-support'
 import { SqlSessionRowStore } from './session-row-sql'
-import { InMemorySessionRowStore } from '../testing/InMemorySessionRowStore'
+import { InMemorySessionRowStore } from './memory-session-row-store'
 import { InMemorySessionRepository } from '../testing/InMemorySessionRepository'
 import type { MessageRowMetadata } from '../session/session-tree/types'
 import { SessionRowConflictError } from '../ports/session-row-store'

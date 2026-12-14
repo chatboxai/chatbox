@@ -38,7 +38,7 @@ vi.mock('@/hooks/useMessageInput', async () => {
 import { MessageInputField } from './MessageInputField'
 
 const defaultProps = {
-  isNewSession: false,
+  draftKey: 'draft-a',
   viewportHeight: 800,
   isReadOnly: false,
   placeholder: 'Waiting for approval',

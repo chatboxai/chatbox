@@ -1,5 +1,6 @@
 import type { LanguageModelV4ToolCall } from '@ai-sdk/provider'
 import { parsePartialJson, type ToolCallRepairFunction, type ToolSet } from 'ai'
+import { resolveToolCall } from './tool-call-routing'
 
 function stripCodeFence(input: string): string {
   const trimmed = input.trim()
@@ -46,9 +47,19 @@ export async function repairToolCallJsonInput(
   return null
 }
 
+// A call to a name missing from the tool set runs as the call a tool in the set routes it to.
+async function routeToolCall(
+  toolCall: LanguageModelV4ToolCall,
+  tools: ToolSet
+): Promise<LanguageModelV4ToolCall | null> {
+  const input = toolCall.input.trim() ? (await repairToolCallJsonInput(toolCall))?.input : '{}'
+  const routed = input ? resolveToolCall(tools, { toolName: toolCall.toolName, args: JSON.parse(input) }) : undefined
+  return routed ? { ...toolCall, toolName: routed.toolName, input: JSON.stringify(routed.args) } : null
+}
+
 export const repairToolCallJson: ToolCallRepairFunction<ToolSet> = async ({ toolCall, tools }) => {
   const tool = tools[toolCall.toolName]
-  if (!tool) return null
+  if (!tool) return routeToolCall(toolCall, tools)
   const repaired = await repairToolCallJsonInput(toolCall)
   if (!repaired || repaired.input === toolCall.input) return null
   // The SDK validates this candidate again before execution, including after JSON syntax repair.

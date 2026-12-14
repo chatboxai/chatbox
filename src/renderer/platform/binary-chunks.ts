@@ -3,14 +3,6 @@ import { throwIfAborted } from '@chatbox/core/utils/abort'
 /** 256 KiB of binary stays within the 384 KiB soft bridge budget once base64 encoded. */
 const BRIDGE_WRITE_BYTES = 256 * 1024
 
-export function bytesToBase64(bytes: Uint8Array): string {
-  let binary = ''
-  for (let offset = 0; offset < bytes.length; offset += 8192) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192))
-  }
-  return btoa(binary)
-}
-
 /** Coalesce upstream byte chunks into bounded native bridge writes. */
 export async function* binaryChunks(chunks: AsyncIterable<Uint8Array>, signal?: AbortSignal) {
   throwIfAborted(signal)

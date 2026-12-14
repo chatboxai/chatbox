@@ -1,8 +1,8 @@
-import { SessionActionBlockedError } from '@chatbox/core/session/action-gates'
-import { notifySessionLockBlocked } from '@/utils/session-lock-copy'
 import { SessionEventBus } from '@chatbox/core/application/session'
+import { SessionActionBlockedError } from '@chatbox/core/session/action-gates'
 import type { Message, Session } from '@shared/types'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { notifySessionLockBlocked } from '@/utils/session-lock-copy'
 
 const { updateMessageMock } = vi.hoisted(() => ({
   updateMessageMock: vi.fn(),

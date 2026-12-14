@@ -5,31 +5,7 @@ import { memo } from 'react'
 import { ImageViewer, ImageViewerItem } from '@/components/ImageViewer'
 import { useFetchBlob } from '@/hooks/useBlob'
 import { useIsSmallScreen } from '@/hooks/useScreenChange'
-
-function getBase64ImageSize(base64: string): Promise<{ width: number; height: number }> {
-  return new Promise((resolve, reject) => {
-    const img = new window.Image()
-    const cleanup = () => {
-      img.onload = null
-      img.onerror = null
-      try {
-        img.src = ''
-      } catch {
-        // ignore
-      }
-    }
-    img.onload = () => {
-      const size = { width: img.width, height: img.height }
-      cleanup()
-      resolve(size)
-    }
-    img.onerror = (err) => {
-      cleanup()
-      reject(err)
-    }
-    img.src = base64
-  })
-}
+import { getBase64ImageSize } from '@/utils/image'
 
 export type PictureGalleryProps = {
   pictures: MessagePicture[]

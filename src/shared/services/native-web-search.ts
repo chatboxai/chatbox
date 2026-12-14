@@ -1,3 +1,4 @@
+import { resolveChatboxAPIOrigin } from '../request/chatbox-api-origin'
 import type { AbortSignalLike } from '../types/adapters'
 import { ModelProviderEnum } from '../types/provider'
 
@@ -83,7 +84,6 @@ export interface NativeWebSearchOptions {
 }
 
 const TAVILY_DEFAULT_HOST = 'https://api.tavily.com'
-const CHATBOX_DEFAULT_ORIGIN = 'https://api.chatboxai.app'
 const DEFAULT_MAX_RESULTS = 8
 /** DeepSeek search accepts queries of at most 128 characters. */
 const DEEPSEEK_MAX_QUERY_LENGTH = 128
@@ -382,7 +382,7 @@ async function searchNativeChatbox(
   options: NativeWebSearchOptions
 ): Promise<NativeWebSearchResultItem[]> {
   const fetchFn = options.fetchFn ?? fetch
-  const origin = (options.chatboxApiOrigin?.trim() || CHATBOX_DEFAULT_ORIGIN).replace(/\/+$/, '')
+  const origin = resolveChatboxAPIOrigin(options.chatboxApiOrigin)
 
   const response = await fetchFn(`${origin}/api/tool/web-search`, {
     method: 'POST',

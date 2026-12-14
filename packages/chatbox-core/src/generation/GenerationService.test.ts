@@ -1,9 +1,11 @@
 import { decodeSessionTree } from '../session/session-tree/decode'
 import type { AttachmentPolicy } from '@shared/context/attachments'
+import { withCallRouting } from '@shared/models/tool-call-routing'
 import type { ChatStreamOptions, ModelInterface, ModelStreamPart } from '@shared/models/types'
 import { sandboxAttachmentIdentity, sandboxAttachmentRelPath } from '@shared/sandbox/attachment-path'
 import type { Config, Message, MessageFile, Session, SessionSettings, Settings } from '@shared/types'
 import { uploadedFilePath } from '@shared/uploaded-file-tools'
+import { MAX_TOOL_CALLS_BEFORE_CONFIRMATION } from '@shared/utils/tool-call-limit-pause'
 import { jsonSchema, type ModelMessage, type ToolSet, tool } from 'ai'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { InMemorySessionRepository } from '../testing/InMemorySessionRepository'
@@ -12,14 +14,15 @@ import { CompactionService } from '../application/context/CompactionService'
 import { createGenerationSegmentSplitWriter } from '../application/session/generation-segment-split'
 import { RowBackedSessionRepository } from '../application/session/RowBackedSessionRepository'
 import { StreamingWriteCoordinator } from '../application/session/streaming-write-coordinator'
-import type { CompactionBudget } from '../application/token-estimation/math'
+import { type CompactionBudget, getCompactionBudget } from '../application/token-estimation/math'
 import { selectTokenEstimationContext } from '../application/token-estimation/TokenEstimationService'
 import { contextPathFacts } from '../session/context-path-facts'
 import { contextSession, contextSnapshot } from '../persistence/session-context-read.test-support'
 import { SessionRowConflictError } from '../ports/session-row-store'
 import { generationStreamFixture } from '../testing/generation-stream'
-import { InMemorySessionRecordStore } from '../testing/InMemorySessionRecordStore'
-import { InMemorySessionRowStore } from '../testing/InMemorySessionRowStore'
+import { InMemorySessionRecordStore } from '../persistence/memory-session-record-store'
+import { InMemorySessionRowStore } from '../persistence/memory-session-row-store'
+import { BasicGenerationPreparation } from './BasicGenerationPreparation'
 import {
   type GenerationCompactionPort,
   type GenerationCoordinationPort,
@@ -30,12 +33,13 @@ import {
   type GenerationSessionPort,
   type GenerationSteeringPort,
 } from './GenerationService'
-import { BasicGenerationPreparation } from './BasicGenerationPreparation'
+import { ToolCallLimitPausedError } from './generation-flow'
 import {
   resetSessionGenerationLocksForTests,
   trySessionGenerationLock,
   withSessionGenerationLock,
 } from './generation-lock'
+import { getToolOutputBudget, perCallToolOutputTokens, type ToolOutputBudget } from './tool-output-budget'
 import { createModelMessageTokenCounter, estimateModelMessagesTokens, textTokenCounter } from './mid-run-compaction'
 import { estimateToolDefinitionTokens } from './request-overhead'
 import { GenerationRuntimeStore } from './runtime-store'
@@ -510,13 +514,14 @@ function createHarness(options: { coordination?: Partial<GenerationCoordinationP
   }
 }
 
-async function boundedHarness() {
+async function boundedHarness(prepare?: (session: ReturnType<typeof contextSession>) => void) {
   const harness = createHarness()
   const complete = contextSession(100)
   complete.id = 'session-1'
   const target = complete.messages.at(-1)
   if (!target) throw new Error('Missing target')
   target.id = 'assistant-1'
+  prepare?.(complete)
   Object.assign(harness.session, complete)
   const repository = new InMemorySessionRepository()
   await repository.seedSession(complete)
@@ -811,6 +816,20 @@ describe('generation context sources', () => {
     expect(harness.persisted[0].message.timestamp).toBe(42)
   })
 
+  it('passes the session resource library to preparation independently of the history path', async () => {
+    const harness = await boundedHarness((session) => {
+      session.messages[1].files = [{ id: 'early', name: 'early.csv', fileType: 'text/csv', storageKey: 'file:early' }]
+    })
+    await harness.service.orchestrate('session-1', targetMessage())
+
+    const library = await harness.repository.readSessionResourceLibrary('session-1')
+    expect(library?.fileResourceKeys).toContain('file:early')
+    expect(harness.preparedRequests[0].resources?.fileResourceKeys).toEqual(library?.fileResourceKeys)
+    expect(harness.preparedRequests[0].resources?.sandboxSeedAttachments).toEqual([
+      expect.objectContaining({ name: 'early.csv', storageKey: 'file:early' }),
+    ])
+  })
+
   it('includes the real append target in prompt facts', async () => {
     const harness = await boundedHarness()
     const expectedHistory = contextPathFacts(harness.session.messages)
@@ -844,7 +863,7 @@ describe('generation context sources', () => {
     const initialIds = harness.session.messages.map((message) => message.id)
     await harness.service.orchestrate('session-1', targetMessage())
     harness.session.messages.splice(2, 1)
-    expect(harness.steeringRegister.mock.calls[0][1]).toEqual(new Set(initialIds))
+    expect(await registeredScope(harness)).toEqual(new Set(initialIds))
     expect(harness.readSnapshot).not.toHaveBeenCalled()
     const requested = new Set(bodies.mock.calls.flatMap(([request]) => request.messageIds))
     expect(requested.size).toBeLessThanOrEqual(5)
@@ -856,9 +875,7 @@ describe('generation context sources', () => {
     const messages = snapshot.rows.messages.map((row) => ({ ...row, siblingOrder: row.siblingOrder * 2 }))
     await harness.rows.writeRows({ ...snapshot, revision: 2, rows: { ...snapshot.rows, messages } }, 1)
     await harness.service.orchestrate('session-1', targetMessage())
-    expect(harness.steeringRegister.mock.calls[0][1]).toEqual(
-      new Set(harness.session.messages.map((message) => message.id))
-    )
+    expect(await registeredScope(harness)).toEqual(new Set(harness.session.messages.map((message) => message.id)))
     expect(harness.readSnapshot).not.toHaveBeenCalled()
   })
 
@@ -875,12 +892,18 @@ describe('generation context sources', () => {
       },
     })
     await harness.service.orchestrate('session-1', targetMessage())
-    const ids = harness.steeringRegister.mock.calls[0][1] as ReadonlySet<string>
+    const ids = (await registeredScope(harness))!
     expect(ids.has('assistant-1')).toBe(true)
     expect(ids.has('private-other-branch')).toBe(false)
     expect(harness.readSnapshot).not.toHaveBeenCalled()
   })
 })
+
+/** The registered steering scope; bounded reads register it as a lazy loader. */
+async function registeredScope(harness: Pick<Harness, 'steeringRegister'>): Promise<ReadonlySet<string> | null> {
+  const scope = harness.steeringRegister.mock.calls[0][1]
+  return typeof scope === 'function' ? scope() : scope
+}
 
 function lastPersisted(harness: Harness): Message {
   const entry = harness.persisted.at(-1)
@@ -892,8 +915,8 @@ const probeExecute = () => Promise.resolve('ok')
 
 /**
  * Route one executable tool through preparation and report the `execute` the model
- * actually received: `probeExecute` itself when the step-limit pause left the tool
- * alone, a wrapper when the pause was installed.
+ * actually received. Every executable tool carries the output-budget wrapper; the
+ * step-limit pause adds its own.
  */
 function captureToolsOnStream(harness: Harness): () => unknown {
   harness.setPreparedTools({
@@ -908,6 +931,16 @@ function captureToolsOnStream(harness: Harness): () => unknown {
     })()
   )
   return () => receivedExecute
+}
+
+async function expectStepLimitPause(received: unknown) {
+  const execute = received as (input: unknown, options: { toolCallId: string }) => Promise<unknown>
+  for (let call = 0; call < MAX_TOOL_CALLS_BEFORE_CONFIRMATION; call++) {
+    await expect(execute({}, { toolCallId: `call-${call}` })).resolves.toBe('ok')
+  }
+  await expect((async () => execute({}, { toolCallId: 'call-over-limit' }))()).rejects.toBeInstanceOf(
+    ToolCallLimitPausedError
+  )
 }
 
 describe('GenerationService', () => {
@@ -962,6 +995,23 @@ describe('GenerationService', () => {
     expect(harness.persisted.filter(({ refreshCounting }) => refreshCounting)).toHaveLength(1)
     expect(harness.runtime.get('session-1')).toBeUndefined()
     expect(harness.afterMessageGenerated).toHaveBeenCalledWith('session-1', finalMessage)
+  })
+
+  it('keeps the zero duration of a tool call that returns within the same millisecond', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(1_000)
+    harness.setNow(5_000)
+    harness.setStreamFactory(() => stream(generationStreamFixture.chunks))
+    try {
+      await harness.service.orchestrate('session-1', targetMessage(), { operationType: 'send_message' })
+    } finally {
+      vi.useRealTimers()
+    }
+
+    expect(lastPersisted(harness).contentParts.find((part) => part.type === 'tool-call')).toMatchObject({
+      state: 'result',
+      duration: 0,
+    })
   })
 
   it('anchors steering at the continued assistant message when it already has output', async () => {
@@ -1442,6 +1492,35 @@ describe('GenerationService', () => {
     expect(lastPersisted(harness)).toMatchObject({ generating: false, finishReason: 'canceled' })
   })
 
+  it('keeps usage reported by finished steps when Stop lands mid-run', async () => {
+    harness.setChatStreamFactory(() =>
+      (async function* stoppedAgentRun() {
+        yield { type: 'text-delta', text: 'step one' } as ModelStreamPart<ToolSet>
+        yield {
+          type: 'finish-step',
+          usage: { inputTokens: 100, outputTokens: 20, totalTokens: 120, inputTokenDetails: { cacheReadTokens: 60 } },
+        } as ModelStreamPart<ToolSet>
+        yield { type: 'text-delta', text: ' step two' } as ModelStreamPart<ToolSet>
+        yield {
+          type: 'finish-step',
+          usage: { inputTokens: 150, outputTokens: 30, totalTokens: 180 },
+        } as ModelStreamPart<ToolSet>
+        yield { type: 'text-delta', text: ' step three' } as ModelStreamPart<ToolSet>
+        // The harness reads one chunk ahead, so Stop lands after step two is processed.
+        harness.runtime.beginStop('session-1', 'assistant-1', 42)
+        yield { type: 'text-delta', text: ' step four' } as ModelStreamPart<ToolSet>
+      })()
+    )
+
+    await harness.service.orchestrate('session-1', targetMessage())
+
+    expect(lastPersisted(harness)).toMatchObject({
+      generating: false,
+      finishReason: 'canceled',
+      usage: { inputTokens: 250, outputTokens: 50, totalTokens: 300, cachedInputTokens: 60 },
+    })
+  })
+
   it('wires steering into prepareStep and releases it when generation settles', async () => {
     const basePrepareStep = vi.fn(() => Promise.resolve({ activeTools: ['tool_a'] }))
     harness.setPrepareStep(basePrepareStep)
@@ -1476,7 +1555,8 @@ describe('GenerationService', () => {
 
     // The conversation gate covers every message of this generation's own
     // conversation; mid-run continuations are admitted separately.
-    expect(harness.steeringRegister).toHaveBeenCalledWith('session-1', new Set(['user-1', 'assistant-1']))
+    expect(harness.steeringRegister.mock.calls[0][0]).toBe('session-1')
+    expect(await registeredScope(harness)).toEqual(new Set(['user-1', 'assistant-1']))
     expect(stepResults).toEqual([
       { activeTools: ['tool_a'], messages: [{ role: 'user', content: 'Hello' }] },
       { activeTools: ['tool_a'], messages: [{ role: 'user', content: 'steered' }] },
@@ -1809,6 +1889,7 @@ describe('GenerationService', () => {
         settings: { getSettings: () => harness.globalSettings },
         policy: {
           measure: async () => ({ tokens: 1, budget: { ...thresholdBudget(0), thresholdTokens: 0 } }),
+          getBudget: () => null,
           getCompactionContext: (session, settings, pending) =>
             selectTokenEstimationContext(
               { messages: session.candidateMessages, compactionPoints: session.compactionPoints },
@@ -1907,6 +1988,7 @@ describe('GenerationService', () => {
       settings: { getSettings: () => harness.globalSettings },
       policy: {
         measure: async () => ({ tokens: 1, budget: { ...thresholdBudget(0), thresholdTokens: 0 } }),
+        getBudget: () => null,
         getCompactionContext: (session, settings, pending) =>
           selectTokenEstimationContext(
             { messages: session.candidateMessages, compactionPoints: session.compactionPoints },
@@ -1984,6 +2066,7 @@ describe('GenerationService', () => {
       settings: { getSettings: () => harness.globalSettings },
       policy: {
         measure: async () => ({ tokens: 1, budget: { ...thresholdBudget(0), thresholdTokens: 0 } }),
+        getBudget: () => null,
         getCompactionContext: (session, settings, pending) =>
           selectTokenEstimationContext(
             { messages: session.candidateMessages, compactionPoints: session.compactionPoints },
@@ -2013,6 +2096,14 @@ describe('GenerationService', () => {
     const steps: unknown[] = []
     harness.setChatStreamFactory((_messages, options) =>
       (async function* () {
+        // A result large enough to be offloaded in this run.
+        yield { type: 'tool-call', toolCallId: 'big-tool', toolName: 'search', input: {} } as ModelStreamPart<ToolSet>
+        yield {
+          type: 'tool-result',
+          toolCallId: 'big-tool',
+          toolName: 'search',
+          output: 'x'.repeat(31_000),
+        } as ModelStreamPart<ToolSet>
         yield { type: 'tool-call', toolCallId: 'r-tool', toolName: 'search', input: {} } as ModelStreamPart<ToolSet>
         yield {
           type: 'tool-result',
@@ -2052,6 +2143,8 @@ describe('GenerationService', () => {
       expect(handoff).toContain('report.csv')
       expect(handoff).not.toContain('REPORT ROWS')
       if (!policy) expect(handoff).not.toContain(uploadedFilePath('parsed-report'))
+      // This run's tools were set up before the result was offloaded, so the running request does not point at it.
+      expect(handoff).not.toContain('search-result.txt')
     }
     // The persisted summary carries them to the next request.
     const summary = [
@@ -2062,7 +2155,10 @@ describe('GenerationService', () => {
     ]
       .flat()
       .find((message) => message.id === 'run-summary')
-    expect(summary).toMatchObject({ isSummary: true, compactedFiles: [report] })
+    expect(summary).toMatchObject({
+      isSummary: true,
+      compactedFiles: [report, { name: 'search-result.txt', storageKey: 'tool-result:session-1:big-tool' }],
+    })
   })
 
   it('compacts through the steered user when the continuation keeps all its tool calls', async () => {
@@ -2092,6 +2188,7 @@ describe('GenerationService', () => {
       settings: { getSettings: () => harness.globalSettings },
       policy: {
         measure: async () => ({ tokens: 1, budget: { ...thresholdBudget(0), thresholdTokens: 0 } }),
+        getBudget: () => null,
         getCompactionContext: (session, settings, pending) =>
           selectTokenEstimationContext(
             { messages: session.candidateMessages, compactionPoints: session.compactionPoints },
@@ -3062,8 +3159,7 @@ describe('GenerationService', () => {
 
     await harness.service.orchestrate('session-1', targetMessage(), { operationType: 'send_message' })
 
-    expect(typeof capturedTools()).toBe('function')
-    expect(capturedTools()).not.toBe(probeExecute)
+    await expectStepLimitPause(capturedTools())
   })
 
   it('leaves tools unwrapped for a full access chat so an unattended run is never stalled', async () => {
@@ -3072,7 +3168,10 @@ describe('GenerationService', () => {
 
     await harness.service.orchestrate('session-1', targetMessage(), { operationType: 'send_message' })
 
-    expect(capturedTools()).toBe(probeExecute)
+    const execute = capturedTools() as (input: unknown, options: { toolCallId: string }) => Promise<unknown>
+    for (let call = 0; call <= MAX_TOOL_CALLS_BEFORE_CONFIRMATION; call++) {
+      await expect(execute({}, { toolCallId: `call-${call}` })).resolves.toBe('ok')
+    }
   })
 
   it('keeps the step-limit pause for a full access chat that opted back in', async () => {
@@ -3082,8 +3181,98 @@ describe('GenerationService', () => {
 
     await harness.service.orchestrate('session-1', targetMessage(), { operationType: 'send_message' })
 
-    expect(typeof capturedTools()).toBe('function')
-    expect(capturedTools()).not.toBe(probeExecute)
+    await expectStepLimitPause(capturedTools())
+  })
+
+  it.each([
+    ['a 16K window', 16_384, true],
+    ['an unknown window', 0, false],
+  ])('gives each parallel tool call a share of the step window for %s', async (_label, contextWindow, bounded) => {
+    const windowBudget = getCompactionBudget(contextWindow)
+    harness.setCompaction({ getBudget: () => windowBudget, compact: vi.fn() })
+    const received: ToolOutputBudget[] = []
+    const read = {
+      description: 'read',
+      inputSchema: jsonSchema({ type: 'object' }),
+      execute: (_input: unknown, options: unknown) => {
+        received.push(getToolOutputBudget(options))
+        return Promise.resolve('ok')
+      },
+    }
+    harness.setPreparedTools({ read } as unknown as ToolSet)
+    const stepMessages: ModelMessage[] = [
+      { role: 'system', content: 'system '.repeat(400) },
+      { role: 'user', content: 'Summarize the four reports.' },
+    ]
+    harness.setChatStreamFactory((_messages, options) =>
+      (async function* parallelReads() {
+        const execute = options.tools?.read?.execute as (input: unknown, options: unknown) => Promise<unknown>
+        await Promise.all(
+          [1, 2, 3, 4].map((id) =>
+            execute({ file_path: `report-${id}.txt` }, { toolCallId: `r${id}`, messages: stepMessages })
+          )
+        )
+        yield { type: 'finish', finishReason: 'stop' } as ModelStreamPart<ToolSet>
+      })()
+    )
+
+    await harness.service.orchestrate('session-1', targetMessage(), { operationType: 'send_message' })
+
+    expect(received).toHaveLength(4)
+    if (!bounded || !windowBudget) {
+      expect(received.every((entry) => entry.maxTokens === Number.POSITIVE_INFINITY)).toBe(true)
+      return
+    }
+    const countText = textTokenCounter('default')
+    const requestTokens =
+      estimateModelMessagesTokens(stepMessages, createModelMessageTokenCounter(countText)) +
+      (await estimateToolDefinitionTokens({ read } as unknown as ToolSet, countText))
+    const perCall = perCallToolOutputTokens(windowBudget.usableTokens - requestTokens, 4)
+    expect(received.map((entry) => entry.maxTokens)).toEqual([perCall, perCall, perCall, perCall])
+    expect(requestTokens + 4 * perCall).toBeLessThan(windowBudget.usableTokens)
+  })
+
+  it('takes the step output streamed before a tool call out of its output budget', async () => {
+    const windowBudget = getCompactionBudget(16_384)!
+    harness.setCompaction({ getBudget: () => windowBudget, compact: vi.fn() })
+    const received: ToolOutputBudget[] = []
+    const read = {
+      description: 'read',
+      inputSchema: jsonSchema({ type: 'object' }),
+      execute: (_input: unknown, options: unknown) => {
+        received.push(getToolOutputBudget(options))
+        return Promise.resolve('ok')
+      },
+    }
+    harness.setPreparedTools({ read } as unknown as ToolSet)
+    const stepMessages: ModelMessage[] = [{ role: 'user', content: 'Read the report.' }]
+    const reasoning = 'Thinking about the report. '.repeat(400)
+    const input = '{"file_path":"report.txt"}'
+    harness.setChatStreamFactory((_messages, options) =>
+      (async function* reasonThenRead() {
+        const execute = options.tools?.read?.execute as (input: unknown, options: unknown) => Promise<unknown>
+        // An earlier attempt of the step does not count.
+        options.modelOutput?.onRequestStart()
+        options.modelOutput?.onOutput('Abandoned attempt. '.repeat(400))
+        options.modelOutput?.onRequestStart()
+        options.modelOutput?.onOutput(reasoning)
+        options.modelOutput?.onOutput(input)
+        await execute({ file_path: 'report.txt' }, { toolCallId: 'r1', messages: stepMessages })
+        yield { type: 'finish', finishReason: 'stop' } as ModelStreamPart<ToolSet>
+      })()
+    )
+
+    await harness.service.orchestrate('session-1', targetMessage(), { operationType: 'send_message' })
+
+    const countText = textTokenCounter('default')
+    const requestTokens =
+      estimateModelMessagesTokens(stepMessages, createModelMessageTokenCounter(countText)) +
+      (await estimateToolDefinitionTokens({ read } as unknown as ToolSet, countText))
+    const outputTokens = countText(reasoning + input)
+    expect(outputTokens).toBeGreaterThan(2_000)
+    expect(received.map((entry) => entry.maxTokens)).toEqual([
+      perCallToolOutputTokens(windowBudget.usableTokens - requestTokens - outputTokens, 1),
+    ])
   })
 
   it('still resumes the paused batch when persisting the opt-out fails', async () => {
@@ -3132,6 +3321,97 @@ describe('GenerationService', () => {
       expect.objectContaining({ result: { success: false, errorCode: 'STALE_CONTENT' } }),
     ])
   })
+
+  it.each(['continue', 'retry'] as const)(
+    'passes the history before the step to a resumed tool call on %s',
+    async (operation) => {
+      const execute = vi.fn(() => Promise.resolve({ stdout: '/workspace' }))
+      harness.setTools({ user_exec: { execute } } as unknown as ToolSet)
+      harness.session.messages[1] = {
+        ...targetMessage(),
+        generating: false,
+        ...(operation === 'continue' ? { finishReason: 'tool-call-paused' as const } : { error: 'disconnected' }),
+        contentParts: [
+          {
+            type: 'tool-call',
+            state: 'result',
+            toolCallId: 'earlier-1',
+            toolName: 'tool_inspect',
+            args: { name: 'search_law' },
+            result: 'schema',
+            stepIndex: 0,
+          },
+          { type: 'text', text: 'Running it now.', stepIndex: 1 },
+          {
+            type: 'tool-call',
+            state: operation === 'continue' ? 'paused' : 'call',
+            toolCallId: 'tool-1',
+            toolName: 'user_exec',
+            args: { command: 'pwd' },
+            stepIndex: 1,
+            pauseReason: { type: 'user_exec_approval', command: 'pwd', workdir: '/workspace' },
+          },
+        ],
+      }
+      if (operation === 'continue') {
+        harness.runtime.start('session-1', 'assistant-1')
+        harness.runtime.setPhase('session-1', 'assistant-1', 'paused')
+        await harness.service.continuePausedToolCall('session-1', 'assistant-1', 'tool-1')
+      } else {
+        await harness.service.retryFromLastToolCallAfterApiError('session-1', 'assistant-1', 'tool-1')
+      }
+
+      const { messages } = (execute.mock.calls[0] as unknown[])[1] as { messages: unknown[] }
+      expect(messages[0]).toMatchObject({ role: 'user' })
+      expect(JSON.stringify(messages)).toContain('earlier-1')
+      expect(JSON.stringify(messages)).not.toContain('Running it now.')
+      expect(JSON.stringify(messages)).not.toContain('"tool-1"')
+    }
+  )
+
+  it.each(['continue', 'retry'] as const)(
+    'runs a stored call through the tool that routes it on %s',
+    async (operation) => {
+      const execute = vi.fn(() => Promise.resolve('found'))
+      const tool_invoke = withCallRouting({ execute }, ({ toolName, args }) =>
+        toolName.startsWith('mcp__') ? { toolName: 'tool_invoke', args: { name: toolName, params: args } } : undefined
+      )
+      harness.setTools({ tool_invoke } as unknown as ToolSet)
+      harness.session.messages[1] = {
+        ...targetMessage(),
+        generating: false,
+        ...(operation === 'continue' ? { finishReason: 'tool-call-paused' as const } : { error: 'disconnected' }),
+        contentParts: [
+          {
+            type: 'tool-call',
+            state: operation === 'continue' ? 'paused' : 'call',
+            toolCallId: 'tool-1',
+            toolName: 'mcp__arxiv__search_papers',
+            args: { query: 'attention' },
+            stepIndex: 0,
+            ...(operation === 'continue'
+              ? { pauseReason: { type: 'tool_call_limit' as const, maxToolCalls: 25 } }
+              : {}),
+          },
+        ],
+      }
+      if (operation === 'continue') {
+        harness.runtime.start('session-1', 'assistant-1')
+        harness.runtime.setPhase('session-1', 'assistant-1', 'paused')
+        await harness.service.continuePausedToolCall('session-1', 'assistant-1', 'tool-1')
+      } else {
+        await harness.service.retryFromLastToolCallAfterApiError('session-1', 'assistant-1', 'tool-1')
+      }
+
+      expect(execute).toHaveBeenCalledWith(
+        { name: 'mcp__arxiv__search_papers', params: { query: 'attention' } },
+        expect.objectContaining({ toolCallId: 'tool-1' })
+      )
+      expect(harness.persisted.flatMap((entry) => entry.message.contentParts)).toContainEqual(
+        expect.objectContaining({ toolCallId: 'tool-1', toolName: 'tool_invoke', state: 'result', result: 'found' })
+      )
+    }
+  )
 
   it('continues an approved tool call, persists its result, and resumes generation', async () => {
     const execute = vi.fn(() => Promise.resolve({ stdout: '/workspace' }))
@@ -3183,6 +3463,12 @@ describe('GenerationService', () => {
   })
 
   describe('portable preparation of a resumed tool exchange', () => {
+    const budgetThinking = { claude: { thinking: { type: 'enabled' as const, budgetTokens: 4096 } } }
+    const signedReasoning = {
+      type: 'reasoning' as const,
+      text: 'Check the directory first',
+      providerMetadata: { anthropic: { signature: 'signature' } },
+    }
     const pauses = {
       approval: [{ type: 'user_exec_approval' as const, command: 'pwd', workdir: '/workspace' }],
       'tool limit': [
@@ -3191,21 +3477,24 @@ describe('GenerationService', () => {
       ],
     }
 
-    async function prepareResumedRequest(pause: keyof typeof pauses) {
+    async function prepareResumedRequest(pause: keyof typeof pauses, reasoning: Message['contentParts'][number]) {
       harness.setTools({ user_exec: { execute: async () => ({ stdout: '/workspace' }) } } as unknown as ToolSet)
       harness.session.messages[1] = {
         ...targetMessage(),
         generating: false,
         finishReason: 'tool-call-paused',
-        contentParts: pauses[pause].map((pauseReason, index) => ({
-          type: 'tool-call' as const,
-          state: 'paused' as const,
-          toolCallId: `tool-${index + 1}`,
-          toolName: 'user_exec',
-          args: { command: 'pwd' },
-          pauseReason,
-          stepIndex: 0,
-        })),
+        contentParts: [
+          reasoning,
+          ...pauses[pause].map((pauseReason, index) => ({
+            type: 'tool-call' as const,
+            state: 'paused' as const,
+            toolCallId: `tool-${index + 1}`,
+            toolName: 'user_exec',
+            args: { command: 'pwd' },
+            pauseReason,
+            stepIndex: 0,
+          })),
+        ],
       }
       harness.runtime.start('session-1', 'assistant-1')
       harness.runtime.setPhase('session-1', 'assistant-1', 'paused')
@@ -3220,28 +3509,56 @@ describe('GenerationService', () => {
       )
       return new BasicGenerationPreparation<ModelContext>({
         prepareTools: async () => ({ tools: { user_exec: tool({ inputSchema: jsonSchema({}) }) } }),
-      }).prepare(request)
+      }).prepare({
+        ...request,
+        model: { ...request.model, modelId: 'claude-haiku-4-5', apiStyle: 'anthropic' },
+        settings: { ...request.settings, provider: 'claude' },
+        providerOptions: budgetThinking,
+      })
     }
 
     it.each(Object.keys(pauses) as Array<keyof typeof pauses>)(
-      'keeps the executed tool exchange when continuing a paused %s',
+      'keeps the executed tool exchange and replays its signed thinking when continuing a paused %s',
       async (pause) => {
-        const prepared = await prepareResumedRequest(pause)
+        const prepared = await prepareResumedRequest(pause, signedReasoning)
 
         expect(prepared.promptMessages.at(-1)).toEqual(
           expect.objectContaining({ id: 'assistant-1', role: 'assistant' })
         )
+        expect(prepared.chatOptions.providerOptions).toEqual(budgetThinking)
         const assistant = prepared.coreMessages.find((message) => message.role === 'assistant')
-        expect(assistant?.content).toEqual(
-          pauses[pause].map((_pauseReason, index) =>
+        expect(assistant?.content).toEqual([
+          {
+            type: 'reasoning',
+            text: 'Check the directory first',
+            providerOptions: { anthropic: { signature: 'signature' } },
+          },
+          ...pauses[pause].map((_pauseReason, index) =>
             expect.objectContaining({ type: 'tool-call', toolCallId: `tool-${index + 1}` })
-          )
-        )
+          ),
+        ])
         expect(prepared.coreMessages.find((message) => message.role === 'tool')?.content).toEqual(
           pauses[pause].map((_pauseReason, index) =>
             expect.objectContaining({ type: 'tool-result', toolCallId: `tool-${index + 1}` })
           )
         )
+      }
+    )
+
+    it.each(Object.keys(pauses) as Array<keyof typeof pauses>)(
+      'turns budget thinking off when continuing a paused %s from an unsigned turn',
+      async (pause) => {
+        const prepared = await prepareResumedRequest(pause, { type: 'reasoning', text: 'Legacy unsigned thought' })
+
+        expect(prepared.promptMessages.at(-1)).toEqual(
+          expect.objectContaining({ id: 'assistant-1', role: 'assistant' })
+        )
+        expect(prepared.chatOptions.providerOptions).toEqual({ claude: { thinking: { type: 'disabled' } } })
+        const assistant = prepared.coreMessages.find((message) => message.role === 'assistant')
+        expect(Array.isArray(assistant?.content) && assistant.content.some((part) => part.type === 'reasoning')).toBe(
+          false
+        )
+        expect(JSON.stringify(assistant?.content)).toContain('"toolCallId":"tool-1"')
       }
     )
   })
@@ -3388,6 +3705,51 @@ describe('GenerationService', () => {
     })
   })
 
+  it('resumes a retried tool call with its signed thinking through the portable preparation', async () => {
+    harness.setTools({ user_exec: { execute: async () => ({ stdout: '/workspace' }) } } as unknown as ToolSet)
+    harness.session.messages[1] = {
+      ...targetMessage(),
+      generating: false,
+      error: 'provider disconnected',
+      contentParts: [
+        {
+          type: 'reasoning',
+          text: 'Check the directory first',
+          providerMetadata: { anthropic: { signature: 'signature' } },
+        },
+        { type: 'tool-call', state: 'call', toolCallId: 'tool-1', toolName: 'user_exec', args: { command: 'pwd' } },
+      ],
+    }
+
+    await harness.service.retryFromLastToolCallAfterApiError('session-1', 'assistant-1', 'tool-1')
+
+    const request = harness.preparedRequests.at(-1)
+    if (!request) throw new Error('The resumed request was not prepared')
+    const prepared = await new BasicGenerationPreparation<ModelContext>({
+      prepareTools: async () => ({ tools: { user_exec: tool({ inputSchema: jsonSchema({}) }) } }),
+    }).prepare({
+      ...request,
+      model: { ...request.model, modelId: 'claude-haiku-4-5', apiStyle: 'anthropic' },
+      settings: { ...request.settings, provider: 'claude' },
+      providerOptions: { claude: { thinking: { type: 'enabled', budgetTokens: 4096 } } },
+    })
+    expect(prepared.promptMessages.at(-1)).toEqual(expect.objectContaining({ id: 'assistant-1', role: 'assistant' }))
+    expect(prepared.chatOptions.providerOptions).toEqual({
+      claude: { thinking: { type: 'enabled', budgetTokens: 4096 } },
+    })
+    expect(prepared.coreMessages).toContainEqual({
+      role: 'assistant',
+      content: [
+        {
+          type: 'reasoning',
+          text: 'Check the directory first',
+          providerOptions: { anthropic: { signature: 'signature' } },
+        },
+        expect.objectContaining({ type: 'tool-call', toolCallId: 'tool-1' }),
+      ],
+    })
+  })
+
   it.each(['reject', 'error-result', 'success-result'] as const)(
     'does not resume generation when a canceled tool retry returns %s',
     async (outcome) => {
@@ -3468,8 +3830,17 @@ describe('GenerationService', () => {
     expect(harness.runtime.get('session-1')).toBeUndefined()
   })
 
-  it('retries the last interrupted tool call before resuming generation', async () => {
-    const execute = vi.fn(() => Promise.resolve({ found: true }))
+  it.each(['resume', 'cancel'])('can %s the last interrupted tool call with a legacy signal', async (action) => {
+    const startRuntime = harness.runtime.start.bind(harness.runtime)
+    vi.spyOn(harness.runtime, 'start').mockImplementationOnce((sessionId, messageId) => {
+      const runtime = startRuntime(sessionId, messageId)
+      Object.defineProperty(runtime.abortController.signal, 'throwIfAborted', { value: undefined })
+      return runtime
+    })
+    const execute = vi.fn(() => {
+      if (action === 'cancel') harness.runtime.abort('session-1', 'assistant-1')
+      return Promise.resolve({ found: true })
+    })
     harness.setTools({
       search: {
         execute,
@@ -3494,8 +3865,30 @@ describe('GenerationService', () => {
 
     expect(execute).toHaveBeenCalledWith(
       { query: 'Chatbox' },
-      { toolCallId: 'tool-1', approved: true, approvalDetails: undefined, abortSignal: expect.any(AbortSignal) }
+      {
+        toolCallId: 'tool-1',
+        approved: true,
+        approvalDetails: undefined,
+        abortSignal: expect.any(AbortSignal),
+        messages: expect.any(Array),
+      }
     )
+    if (action === 'cancel') {
+      expect(harness.preparedRequests).toHaveLength(0)
+      expect(lastPersisted(harness)).toMatchObject({
+        generating: false,
+        finishReason: 'canceled',
+        contentParts: [
+          expect.objectContaining({
+            toolCallId: 'tool-1',
+            state: 'error',
+            result: { error: 'Tool execution stopped by user.', cancelled: true },
+          }),
+        ],
+      })
+      return
+    }
+    expect(harness.preparedRequests).toHaveLength(1)
     expect(lastPersisted(harness)).toMatchObject({
       generating: false,
       error: undefined,
@@ -3509,6 +3902,38 @@ describe('GenerationService', () => {
     })
   })
 })
+
+function stepOptions(stepNumber: number, messages: ModelMessage[]) {
+  return {
+    steps: [],
+    stepNumber,
+    model: {},
+    messages,
+    initialMessages: messages,
+    responseMessages: [],
+    instructions: undefined,
+    initialInstructions: undefined,
+    toolsContext: {},
+    runtimeContext: {},
+  } as unknown as Parameters<NonNullable<ChatStreamOptions['prepareStep']>>[0]
+}
+
+function toolRound(toolCallId: string, output: string): ModelMessage[] {
+  return [
+    { role: 'assistant', content: [{ type: 'tool-call', toolCallId, toolName: 'search', input: {} }] },
+    {
+      role: 'tool',
+      content: [{ type: 'tool-result', toolCallId, toolName: 'search', output: { type: 'text', value: output } }],
+    },
+  ]
+}
+
+function toolChunks(toolCallId: string, output: string): ModelStreamPart<ToolSet>[] {
+  return [
+    { type: 'tool-call', toolCallId, toolName: 'search', input: {} },
+    { type: 'tool-result', toolCallId, toolName: 'search', output: { type: 'text', value: output } },
+  ] as ModelStreamPart<ToolSet>[]
+}
 
 describe('last-step retry admission', () => {
   function retryableHarness() {
@@ -3561,5 +3986,172 @@ describe('last-step retry admission', () => {
 
     await retry(harness)
     expect(harness.preparedRequests).toHaveLength(1)
+  })
+})
+
+describe('mid-run compaction after a steered message', () => {
+  const STEER = 'STEER-change-direction'
+
+  it.each([{ steeredSplitFails: true }, { steeredSplitFails: false }])(
+    'keeps the steered message in the next request or the summary input (%o)',
+    async ({ steeredSplitFails }) => {
+      const harness = createHarness()
+      harness.session.settings = harness.sessionSettings
+      const steeredUser: Message = {
+        id: 'steered-user',
+        role: 'user',
+        steered: true,
+        contentParts: [{ type: 'text', text: STEER }],
+      }
+      // Mirrors steering.ts: persist after the anchor, append to this step's request,
+      // and re-splice the same model message at its recorded index on later steps.
+      let record: { index: number; message: ModelMessage } | undefined
+      harness.steeringInject.mockImplementation((messages: ModelMessage[], anchorId: string) => {
+        const effective = [...messages]
+        if (record) {
+          effective.splice(record.index, 0, record.message)
+          return Promise.resolve({ messages: effective, consumed: [] })
+        }
+        if (anchorId !== 'assistant-1') return Promise.resolve({ messages: undefined, consumed: [] })
+        const anchorIndex = harness.session.messages.findIndex((message) => message.id === anchorId)
+        harness.session.messages.splice(anchorIndex + 1, 0, steeredUser)
+        record = { index: effective.length, message: { role: 'user', content: STEER } }
+        effective.push(record.message)
+        return Promise.resolve({ messages: effective, consumed: [steeredUser] })
+      })
+
+      const split = harness.sessions.splitStreamingMessage
+      let splitCalls = 0
+      harness.sessions.splitStreamingMessage = async (...args) => {
+        splitCalls += 1
+        if (steeredSplitFails && splitCalls === 1) throw new Error('steered split write failed')
+        return split?.(...args) ?? false
+      }
+
+      const summaryInputs: string[] = []
+      const generate = vi.fn(async ({ messages }: { messages: Message[] }) => {
+        summaryInputs.push(JSON.stringify(messages))
+        return { success: true, summary: `summary-${summaryInputs.length}` }
+      })
+      const compactionService = new CompactionService({
+        sessions: harness.compactionSessions,
+        settings: { getSettings: () => harness.globalSettings },
+        policy: {
+          measure: async () => ({ tokens: 1, budget: { ...thresholdBudget(0), thresholdTokens: 0 } }),
+          getBudget: () => null,
+          getCompactionContext: (session, settings, pending) =>
+            selectTokenEstimationContext(
+              { messages: session.candidateMessages, compactionPoints: session.compactionPoints },
+              settings.maxContextMessageCount,
+              pending
+            ),
+        },
+        summaries: { generate },
+        createId: (() => {
+          let id = 0
+          return () => `summary-message-${++id}`
+        })(),
+      })
+      harness.setCompaction({
+        getBudget: () => thresholdBudget(200),
+        compact: (id, request, abortSignal) => compactionService.run(id, request, { abortSignal }),
+      })
+      harness.setPreparedTools({ search: { inputSchema: jsonSchema({ type: 'object' }) } } as unknown as ToolSet)
+
+      const big = 'old '.repeat(300)
+      const step1Sdk: ModelMessage[] = [
+        { role: 'user', content: 'task' },
+        ...toolRound('t1', big),
+        ...toolRound('t2', 'recent'),
+      ]
+      const step2Sdk: ModelMessage[] = [...step1Sdk, ...toolRound('t3', big), ...toolRound('t4', 'latest')]
+      const requests: ModelMessage[][] = []
+      harness.setChatStreamFactory((_messages, options) =>
+        (async function* () {
+          const prepareStep = options.prepareStep
+          if (!prepareStep) throw new Error('Expected prepareStep')
+          yield* toolChunks('t1', big)
+          yield* toolChunks('t2', 'recent')
+          yield { type: 'finish-step' } as ModelStreamPart<ToolSet>
+          requests.push((await prepareStep(stepOptions(1, step1Sdk)))?.messages ?? step1Sdk)
+          yield* toolChunks('t3', big)
+          yield* toolChunks('t4', 'latest')
+          yield { type: 'finish-step' } as ModelStreamPart<ToolSet>
+          requests.push((await prepareStep(stepOptions(2, step2Sdk)))?.messages ?? step2Sdk)
+          yield { type: 'finish', finishReason: 'stop' } as ModelStreamPart<ToolSet>
+        })()
+      )
+
+      await harness.service.orchestrate('session-1', targetMessage())
+
+      // Preconditions: the steered message reached the model once, and the later compaction actually summarized.
+      expect(JSON.stringify(requests[0])).toContain(STEER)
+      // After a failed steered split, step 1 is compacted in the same prepareStep and still carries the steer.
+      if (steeredSplitFails) expect(JSON.stringify(requests[0])).toContain('summary-1')
+      expect(generate).toHaveBeenCalled()
+      expect(JSON.stringify(requests[1])).not.toContain(big)
+      // Invariant: the steered message survives either verbatim in the request or inside a summary input.
+      const inRequest = JSON.stringify(requests[1]).includes(STEER)
+      const inSummaryInput = summaryInputs.some((input) => input.includes(STEER))
+      expect(
+        inRequest || inSummaryInput,
+        'steered message is neither in the step-2 request nor in any summary input'
+      ).toBe(true)
+    }
+  )
+})
+
+describe('retry after an API error with an over-window request', () => {
+  const budget = thresholdBudget(200)
+  const oversized: ModelMessage[] = [
+    { role: 'user', content: 'old history '.repeat(1_500) },
+    ...toolRound('tool-1', 'found'),
+  ]
+
+  async function retryWith(reachStepOne: boolean) {
+    const harness = createHarness()
+    harness.setTools({ search: { execute: () => Promise.resolve('found') } } as unknown as ToolSet)
+    harness.session.messages[1] = {
+      ...targetMessage(),
+      generating: false,
+      error: 'context length exceeded',
+      contentParts: [{ type: 'tool-call', state: 'call', toolCallId: 'tool-1', toolName: 'search', args: {} }],
+    }
+    const compact = vi.fn<GenerationCompactionPort['compact']>().mockResolvedValue({
+      status: 'skipped',
+      reason: 'not_needed',
+    })
+    harness.setCompaction({ getBudget: () => budget, compact })
+    harness.setPreparedTools({ search: { inputSchema: jsonSchema({ type: 'object' }) } } as unknown as ToolSet)
+    harness.setPreparedCoreMessages(oversized)
+    const sent: ModelMessage[][] = []
+    harness.setChatStreamFactory((messages, options) =>
+      (async function* () {
+        sent.push((await options.prepareStep?.(stepOptions(0, messages)))?.messages ?? messages)
+        if (reachStepOne) await options.prepareStep?.(stepOptions(1, messages))
+        yield { type: 'text-delta', text: 'done' } as ModelStreamPart<ToolSet>
+        yield { type: 'finish', finishReason: 'stop' } as ModelStreamPart<ToolSet>
+      })()
+    )
+    await harness.service.retryFromLastToolCallAfterApiError('session-1', 'assistant-1', 'tool-1')
+    const countMessage = createModelMessageTokenCounter(textTokenCounter('default'))
+    return { compact, sent, tokens: sent.map((messages) => estimateModelMessagesTokens(messages, countMessage)) }
+  }
+
+  it('attempts compaction before sending the retried over-window request', async () => {
+    const { compact, sent, tokens } = await retryWith(false)
+    // Preconditions: the request went out and is already above the usable window.
+    expect(sent).toHaveLength(1)
+    expect(tokens[0]).toBeGreaterThan(budget.usableTokens)
+    expect(compact, 'over-window retry request was sent without any compaction attempt').toHaveBeenCalled()
+  })
+
+  it('compacts at step 1 with the same wiring', async () => {
+    const { compact } = await retryWith(true)
+    expect(compact).toHaveBeenCalledWith(
+      'session-1',
+      expect.objectContaining({ kind: 'generation', retainedToolCallId: 'tool-1' }),
+      expect.any(AbortSignal)
+    )
   })
 })

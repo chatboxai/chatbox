@@ -19,9 +19,9 @@ import { useTranslation } from 'react-i18next'
 import { rendererApplication } from '@/app/renderer-application'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useIsLargeScreen } from '@/hooks/useScreenChange'
+import { getRouter } from '@/navigation'
 import { copyToClipboard } from '@/packages/navigator'
 import { confirmSessionDeletion } from '@/presentation/session/session-deletion-confirmation'
-import { router } from '@/router'
 import { useSessionAgentMode } from '@/stores/session/agent-mode'
 import {
   clear as clearSession,
@@ -78,7 +78,7 @@ export function SessionMenu({
     }
     try {
       await deleteSession(sessionId)
-      router.navigate({ to: '/', replace: true })
+      getRouter().navigate({ to: '/', replace: true })
     } catch (error) {
       console.error('Failed to delete session:', error)
     }

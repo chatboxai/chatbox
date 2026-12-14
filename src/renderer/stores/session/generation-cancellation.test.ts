@@ -1,11 +1,10 @@
-import { InMemorySessionRepository } from '@chatbox/core/testing'
 import { SessionEventBus } from '@chatbox/core/application/session'
+import { cancelRunningToolCallBatch, GenerationRuntimeStore } from '@chatbox/core/generation'
 import { SessionRowConflictError } from '@chatbox/core/ports'
-import { GenerationRuntimeStore } from '@chatbox/core/generation'
+import { InMemorySessionRepository } from '@chatbox/core/testing'
 import type { Message, Session } from '@shared/types'
 import { describe, expect, it, vi } from 'vitest'
 import {
-  cancelRunningToolCallBatch,
   type GenerationCancellationDependencies,
   stopAllMessageGenerations,
   stopMessageGeneration,

@@ -1,6 +1,6 @@
 import { SessionSearchService } from '@chatbox/core/application/session'
+import { validatedToolSchema } from '@chatbox/core/mcp/schema'
 import { throwIfAborted } from '@chatbox/core/utils/abort'
-import { validatedToolSchema } from '@shared/validated-tool-schema'
 import type { ToolSet } from 'ai'
 import { rendererApplication } from '@/app/renderer-application'
 import { conversationToolRecords, readConversationToolOutput } from './conversation-tool-output'

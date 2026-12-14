@@ -3,7 +3,7 @@ import type { CallChatCompletionOptions } from '@shared/models/types'
 import { convertToModelMessages } from '@shared/services/model-message-converter'
 import { type Message, ModelProviderEnum, type ProviderModelInfo } from '@shared/types'
 import type { ModelDependencies } from '@shared/types/adapters'
-import { resolveReasoningReplayPolicy } from '@shared/utils/reasoning-control'
+import { getReasoningProviderOptions, resolveReasoningReplayPolicy } from '@shared/utils/reasoning-control'
 import type { SentryScope } from '@shared/utils/sentry_adapter'
 import { generateText } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
@@ -25,6 +25,10 @@ class TestOllama extends Ollama {
 class TestDeepSeek extends DeepSeek {
   public exposeCallSettings(options: CallChatCompletionOptions) {
     return this.getCallSettings(options)
+  }
+
+  public exposeChatModel() {
+    return this.getChatModel({})
   }
 }
 
@@ -111,12 +115,12 @@ const supportedQwenModel = (modelId: string): ProviderModelInfo => ({
   providerId: 'qwen',
 })
 
-function createRecordingOllama() {
+function createRecordingOllama(modelInfo = reasoningModel('qwen3.5:9b')) {
   const requests: Array<{ messages?: unknown[] }> = []
   const model = new TestOllama(
     {
       ollamaHost: 'http://127.0.0.1:11434',
-      model: reasoningModel('qwen3.5:9b'),
+      model: modelInfo,
       customFetch: async (_input, init) => {
         requests.push(JSON.parse(String(init?.body)))
         return new Response(
@@ -144,6 +148,59 @@ function createRecordingOllama() {
 }
 
 describe('reasoning request options', () => {
+  it.each(['gemini-2.5-flash', 'gemini-2.5-flash-lite'])(
+    'preserves sampling settings when disabling %s through built-in OpenAI',
+    async (modelId) => {
+      const modelInfo: ProviderModelInfo = {
+        ...reasoningModel(modelId),
+        providerId: ModelProviderEnum.OpenAI,
+        apiStyle: 'openai',
+      }
+      const requests: Record<string, unknown>[] = []
+      const openai = new OpenAI(
+        {
+          apiKey: 'test-key',
+          apiHost: 'https://example.com/v1',
+          model: modelInfo,
+          dalleStyle: 'vivid',
+          injectDefaultMetadata: false,
+          useProxy: false,
+          stream: false,
+          temperature: 0.7,
+          topP: 0.8,
+          customFetch: (_input, init) => {
+            requests.push(JSON.parse(String(init?.body)))
+            return Promise.resolve(
+              new Response(
+                JSON.stringify({
+                  id: 'test',
+                  object: 'chat.completion',
+                  created: 1,
+                  model: modelId,
+                  choices: [{ index: 0, message: { role: 'assistant', content: 'Hello' }, finish_reason: 'stop' }],
+                  usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 },
+                }),
+                { headers: { 'content-type': 'application/json' } }
+              )
+            )
+          },
+        },
+        createDependencies()
+      )
+
+      for (const level of ['low', 'off'] as const) {
+        await openai.chat([{ role: 'user', content: 'Hello' }], {
+          providerOptions: getReasoningProviderOptions(ModelProviderEnum.OpenAI, modelInfo, level),
+        })
+        expect(requests.at(-1)).toMatchObject({
+          reasoning_effort: level === 'off' ? 'none' : 'low',
+          temperature: 0.7,
+          top_p: 0.8,
+        })
+      }
+    }
+  )
+
   it('replays assistant reasoning alongside tool calls using the Ollama wire field', async () => {
     const { model, requests } = createRecordingOllama()
     const result = await model.exposeChatModel().doGenerate({
@@ -185,6 +242,21 @@ describe('reasoning request options', () => {
     expect(result.content).toContainEqual(expect.objectContaining({ type: 'reasoning', text: 'Checked the file' }))
   })
 
+  it('sends reasoning_effort none to Ollama to turn thinking off', async () => {
+    const { model, requests } = createRecordingOllama({
+      ...reasoningModel('qwen3.5:9b'),
+      providerId: ModelProviderEnum.Ollama,
+    })
+    const settings = (model as unknown as ResolveCallSettingsHarness).resolveCallSettings({
+      providerOptions: { openaiCompatible: { reasoningEffort: 'none' } },
+    })
+    await model.exposeChatModel().doGenerate({
+      prompt: [{ role: 'user', content: [{ type: 'text', text: 'Summarize' }] }],
+      providerOptions: settings.providerOptions as LanguageModelV4CallOptions['providerOptions'],
+    })
+    expect(requests[0]).toMatchObject({ reasoning_effort: 'none' })
+  })
+
   it('replays stored assistant reasoning when an Ollama tool exchange resumes from saved messages', async () => {
     const { model, requests } = createRecordingOllama()
     const storedMessages: Message[] = [
@@ -213,6 +285,66 @@ describe('reasoning request options', () => {
     expect(requests[0]?.messages).toContainEqual(
       expect.objectContaining({ role: 'assistant', reasoning: 'I need to read the file' })
     )
+  })
+
+  it('sends stored DeepSeek reasoning back as reasoning_content when a tool exchange resumes', async () => {
+    const requests: Array<{ messages?: unknown[] }> = []
+    vi.stubGlobal('fetch', (_input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push(JSON.parse(String(init?.body)))
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            id: 'test',
+            object: 'chat.completion',
+            created: 1,
+            model: 'deepseek-v4-pro',
+            choices: [{ index: 0, message: { role: 'assistant', content: 'Done' }, finish_reason: 'stop' }],
+            usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+          }),
+          { headers: { 'content-type': 'application/json' } }
+        )
+      )
+    })
+    try {
+      const deepseek = new TestDeepSeek(
+        { apiKey: 'test-key', model: reasoningModel('deepseek-v4-pro') },
+        createDependencies()
+      )
+      const storedMessages: Message[] = [
+        { id: 'user-1', role: 'user', contentParts: [{ type: 'text', text: 'Read the attachment' }] },
+        {
+          id: 'assistant-1',
+          role: 'assistant',
+          contentParts: [
+            { type: 'reasoning', text: 'I need to read the file' },
+            {
+              type: 'tool-call',
+              state: 'result',
+              toolCallId: 'call-1',
+              toolName: 'read_file',
+              args: { path: 'input.txt' },
+              result: 'File contents',
+            },
+          ],
+        },
+      ]
+      const messages = await convertToModelMessages(storedMessages, async () => null, {
+        modelSupportVision: false,
+        ...resolveReasoningReplayPolicy(ModelProviderEnum.DeepSeek, { modelId: 'deepseek-v4-pro', apiStyle: 'openai' }),
+      })
+
+      await generateText({ model: deepseek.exposeChatModel(), messages })
+
+      expect(requests[0]?.messages).toContainEqual(
+        expect.objectContaining({
+          role: 'assistant',
+          reasoning_content: 'I need to read the file',
+          tool_calls: [expect.objectContaining({ id: 'call-1' })],
+        })
+      )
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('adds summarized display to Claude thinking requests before fetch', async () => {

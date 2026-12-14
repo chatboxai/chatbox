@@ -5,15 +5,13 @@ import { TestId } from '@shared/automation/testids'
 import type { SessionHeader, SessionThreadBrief } from '@shared/types'
 import { IconDots, IconEdit, IconFileExport, IconSwitch, IconTrash } from '@tabler/icons-react'
 import clsx from 'clsx'
-import { useAtomValue } from 'jotai'
 import { useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useIsSmallScreen } from '@/hooks/useScreenChange'
-import { currentSessionIdAtom } from '@/stores/atoms'
-import { uiStore } from '@/stores/uiStore'
 import { rendererApplication } from '@/app/renderer-application'
+import { useIsSmallScreen } from '@/hooks/useScreenChange'
 import { useSessionAgentMode } from '@/stores/session/agent-mode'
 import { removeThread, switchThread as switchThreadAction } from '@/stores/session/threads'
+import { uiStore } from '@/stores/uiStore'
 import ActionMenu from '../ActionMenu'
 import { ScalableIcon } from '../common/ScalableIcon'
 
@@ -119,14 +117,13 @@ function ThreadItem(props: {
   const { t } = useTranslation()
   const { thread, goto, switchThread, exportThread, allowStructureActions, sessionId, inlineMenu } = props
   const threadName = thread.name || t('New Thread')
-  const currentSessionId = useAtomValue(currentSessionIdAtom)
   const isSmallScreen = useIsSmallScreen()
 
   const [menuOpened, setMenuOpened] = useState(false)
 
   const onEditButtonClick = useCallback(() => {
-    void NiceModal.show('thread-name-edit', { sessionId: currentSessionId, threadId: thread.id })
-  }, [currentSessionId, thread.id])
+    void NiceModal.show('thread-name-edit', { sessionId, threadId: thread.id })
+  }, [sessionId, thread.id])
 
   const onSwitchButtonClick = useCallback(() => {
     switchThread(thread.id)
@@ -170,12 +167,7 @@ function ThreadItem(props: {
                   doubleCheck: true,
                   text: t('Delete'),
                   icon: IconTrash,
-                  onClick: () => {
-                    if (!currentSessionId) {
-                      return
-                    }
-                    return removeThread(sessionId, thread.id)
-                  },
+                  onClick: () => removeThread(sessionId, thread.id),
                 },
               ]
             : []),

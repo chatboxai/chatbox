@@ -338,6 +338,7 @@ export const MessageStatusSchema = z.discriminatedUnion('type', [
   z.object({
     type: z.literal('preparing_tool_call'),
     toolName: z.string().optional(),
+    startedAt: z.number().optional(),
     progress: z
       .object({
         kind: z.enum(['size_kb', 'lines']),
@@ -434,6 +435,7 @@ export const MessageSchema = z.object({
   compactedLinks: z.array(MessageLinkSchema).optional(),
   isForkMarker: z.boolean().optional(), // Marks a UI-only fork boundary message
   forkedFromSessionId: z.string().optional(),
+  feedback: z.enum(['like', 'dislike']).optional().catch(undefined),
 })
 
 // Compaction point schema (for context management)
@@ -579,6 +581,20 @@ export type ModelProvider = z.infer<typeof ModelProviderSchema>
 export type MessageStatus = z.infer<typeof MessageStatusSchema>
 export type MessageBackgroundTask = z.infer<typeof MessageBackgroundTaskSchema>
 export type Message = z.infer<typeof MessageSchema>
+export type MessageRating = NonNullable<Message['feedback']>
+export type MessageFeedbackReason =
+  | 'solved_problem'
+  | 'followed_instructions'
+  | 'high_quality_output'
+  | 'fast_and_efficient'
+  | 'helpful_autonomy'
+  | 'not_solved'
+  | 'ignored_instructions'
+  | 'incorrect_information'
+  | 'low_quality_output'
+  | 'slow_or_verbose'
+  | 'unwanted_autonomy'
+  | 'other'
 export type SessionType = z.infer<typeof SessionTypeSchema>
 export type CompactionPoint = z.infer<typeof CompactionPointSchema>
 export type Session = z.infer<typeof SessionSchema>

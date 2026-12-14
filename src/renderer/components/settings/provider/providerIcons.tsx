@@ -1,20 +1,8 @@
 import { Image } from '@mantine/core'
-import { ModelProviderEnum } from '@shared/types'
 import ProviderIcon from '@/components/icons/ProviderIcon'
 import { getProviderIconSrc } from '@/utils/providerIconSrc'
 
-export const FEATURED_PROVIDER_IDS: string[] = [
-  ModelProviderEnum.OpenAI,
-  ModelProviderEnum.Claude,
-  ModelProviderEnum.Gemini,
-  ModelProviderEnum.SiliconFlow,
-  ModelProviderEnum.DeepSeek,
-  ModelProviderEnum.XiaomiMiMo,
-  ModelProviderEnum.MiniMax,
-  ModelProviderEnum.GLM,
-  ModelProviderEnum.OpenRouter,
-  ModelProviderEnum.Ollama,
-]
+export { FEATURED_PROVIDER_IDS } from '@shared/provider-settings-presentation'
 
 export function ProviderIconImage({ providerId, size = 32 }: { providerId: string; size?: number }) {
   const iconSrc = getProviderIconSrc(providerId)

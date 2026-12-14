@@ -40,4 +40,21 @@ describe('projectProviderCatalog', () => {
       selectable: true,
     })
   })
+
+  it('projects models resolved the same way as model creation', () => {
+    const settings = createDefaultSettings()
+    settings.licenseKey = 'license'
+    settings.providers = {
+      'chatbox-ai': { models: [{ modelId: 'gateway-model' }, { modelId: 'plain', capabilities: [] }] },
+      deepseek: { apiKey: 'key', models: [{ modelId: 'deepseek-reasoner', capabilities: ['tool_use'] }] },
+    }
+
+    const catalog = projectProviderCatalog(settings, 'mobile')
+    const chatbox = catalog.find((provider) => provider.id === 'chatbox-ai')
+    const deepseek = catalog.find((provider) => provider.id === 'deepseek')
+
+    expect(chatbox?.models.map((model) => model.capabilities)).toEqual([['tool_use'], []])
+    expect(deepseek?.models[0]?.capabilities).toEqual(expect.arrayContaining(['tool_use', 'reasoning']))
+    expect(settings.providers['chatbox-ai']?.models?.[0]).toEqual({ modelId: 'gateway-model' })
+  })
 })

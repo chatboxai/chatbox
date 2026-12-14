@@ -1,3 +1,4 @@
+export { compareSiblingOrder, type ThreadLink, ThreadLinks, ThreadLinksBuilder } from '../session/thread-links'
 export * from './capacitor-compatible-schema'
 export * from './memory-session-record-store'
 export * from './memory-session-row-store'
@@ -18,30 +19,30 @@ export {
   type SessionGraphCodecOptions,
 } from './session-graph'
 export * from './session-message-selection'
-
+export { prepareImportIndex, type SessionImportIndex } from './session-row-import-plan'
 export {
+  readContextPath,
+  readContextWindow,
   readMetadataSelection,
   readRelationsPage,
   requireKnownMetadata,
   type SessionRelationReader,
 } from './session-row-relations-read'
+export { SqlSessionRowStore } from './session-row-sql'
 export {
   type SessionRowSqlBatchOptions,
   type SessionRowSqlBindValue,
   type SessionRowSqlDatabase,
   type SessionRowSqlReadOptions,
   type SessionRowSqlStatement,
-  SqlSessionRowStore,
   validateMessageRow,
   validateThreadRow,
-} from './session-row-sql'
+} from './session-row-sql-encoding'
 export { stagedMetadataStatements } from './session-row-transfer-sql'
 export { textTokenCleanupStatement } from './session-text-token-sql'
 export * from './session-thread-page'
 export * from './session-transcript-read'
 export { SESSION_TRANSCRIPT_SCHEMA_SQL } from './session-transcript-sql'
-export { prepareImportIndex, type SessionImportIndex } from './session-row-import-plan'
-export { ThreadLinks, ThreadLinksBuilder, compareSiblingOrder, type ThreadLink } from '../session/thread-links'
 export { ThreadLinksCache } from './thread-links-cache'
-export { prepareThreadLinksWriteSet, type ThreadLinksSource } from './thread-links-write-set'
 export { threadLinksRelationReader } from './thread-links-relation-reader'
+export { prepareThreadLinksWriteSet, type ThreadLinksSource } from './thread-links-write-set'

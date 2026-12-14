@@ -104,3 +104,9 @@ if (import.meta.hot) {
     queryClient.clear()
   })
 }
+
+/** Session meta repository access for maintenance/setup flows (initializes the service first). */
+export async function getMetaStorage() {
+  await rendererApplication.sessions.initialize()
+  return rendererApplication.sessions.repository.meta
+}

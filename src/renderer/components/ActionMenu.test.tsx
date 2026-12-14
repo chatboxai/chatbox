@@ -27,7 +27,10 @@ Object.defineProperty(window, 'matchMedia', {
 // Radix Presence matches the finished animation name with CSS.escape, which jsdom does not provide.
 vi.stubGlobal('CSS', { escape: (value: string) => value })
 
-afterEach(cleanup)
+afterEach(async () => {
+  cleanup()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+})
 
 describe('mobile action menu', () => {
   it('returns focus to the trigger without scrolling it into view when closed', async () => {

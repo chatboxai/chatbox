@@ -36,7 +36,7 @@ function getTransport(transportId: string) {
 ipcMain.handle('mcp:stdio-transport:create', async (event, serverParams: StdioServerParameters) => {
   logger.info('create stdio transport')
 
-  const postMessage = (channel: string, ...args: any[]) => {
+  const postMessage = (channel: string, ...args: unknown[]) => {
     try {
       event.sender.send(channel, ...args)
     } catch (err) {

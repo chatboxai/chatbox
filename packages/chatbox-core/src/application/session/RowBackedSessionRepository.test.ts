@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
-import { SESSION_TEXT_TOKEN_VERSION, type SessionTextTokenResult } from '../../ports/session-text-tokens'
 import { SessionWriteConflictError } from '../../ports/session-repository'
 import { SessionRowConflictError } from '../../ports/session-row-store'
-import { InMemorySessionRecordStore } from '../../testing/InMemorySessionRecordStore'
-import { InMemorySessionRowStore } from '../../testing/InMemorySessionRowStore'
+import { SESSION_TEXT_TOKEN_VERSION, type SessionTextTokenResult } from '../../ports/session-text-tokens'
+import { InMemorySessionRecordStore } from '../../persistence/memory-session-record-store'
+import { InMemorySessionRowStore } from '../../persistence/memory-session-row-store'
 import type { Message, SessionHeader } from '../../types'
 import { RowBackedSessionRepository } from './RowBackedSessionRepository'
 import { SessionRowWriteQueue } from './SessionRowWriteQueue'
+import { SessionNotFoundError } from './SessionWriteCoordinator'
 
 const message = (id: string, role: Message['role'] = 'user'): Message => ({
   id,
@@ -351,5 +352,15 @@ describe('row-only session repository', () => {
     expect(events).toEqual(['old-meta-deleted', 'created'])
     expect(await records.getRecord('s')).toBeNull()
     expect((await repository.getSessionHeader('s'))?.header.name).toBe('After')
+  })
+
+  it('names a deleted session when its attachment facts are scanned', async () => {
+    const { repository } = setup()
+    const scan = async () => {
+      for await (const _row of repository.iterateSessionAttachmentFacts({ sessionId: 'gone', scope: 'session' })) {
+        // A deleted session yields nothing.
+      }
+    }
+    await expect(scan()).rejects.toBeInstanceOf(SessionNotFoundError)
   })
 })

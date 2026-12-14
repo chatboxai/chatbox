@@ -1,4 +1,4 @@
-import { validatedToolSchema } from '@shared/validated-tool-schema'
+import { validatedToolSchema } from '@chatbox/core/mcp/schema'
 import { ChatboxAIAPIError } from '@shared/models/errors'
 import { createWebSearchTool } from '@shared/web-search-tool'
 import type { ToolSet } from 'ai'

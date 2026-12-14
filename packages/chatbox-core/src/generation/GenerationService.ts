@@ -1,4 +1,5 @@
 import { type AttachmentPolicy, withRequestAttachmentState } from '@shared/context/attachments'
+import { resolveToolCall } from '@shared/models/tool-call-routing'
 import type { ChatStreamOptions, ModelInterface, ModelStreamPart } from '@shared/models/types'
 import { getTokenizerType } from '@shared/token-estimation/tokenizer'
 import type {
@@ -41,9 +42,10 @@ import type {
   SessionContextSource,
 } from '../ports/session-context-source'
 import type { SessionMessagesSource } from '../ports/session-message-source'
-import type { SessionHeader } from '../ports/session-read-model'
+import type { SessionHeader } from '../types/session'
 import { type SessionMessagesRequest, SessionRowConflictError } from '../ports/session-row-store'
 import { contextPathFacts } from '../session/context-path-facts'
+import type { SessionResourceLibraryView } from '../session/resource-library'
 import { throwIfAborted } from '../utils/abort'
 import {
   AGENT_MODE_SUGGESTION_PROMPT,
@@ -71,15 +73,17 @@ import {
   keepContentPartsThroughToolCall,
   markToolCallPaused,
   shouldPersistStreamingChunk,
+  toolCallExecutionHistory,
   updateToolCallPart,
   updateToolCallParts,
   withToolCallLimitPause,
 } from './generation-flow'
 import { MidRunCompactionController } from './MidRunCompactionController'
-import { createModelMessageTokenCounter, textTokenCounter } from './mid-run-compaction'
+import { createModelMessageTokenCounter, estimateModelMessagesTokens, textTokenCounter } from './mid-run-compaction'
 import { estimateRequestOverheadTokens } from './request-overhead'
 import type { GenerationRuntimeStore } from './runtime-store'
 import { createInitialState, processStreamChunk } from './stream-chunk-processor'
+import { withToolOutputBudgets } from './tool-output-budget'
 
 const STREAM_PERSIST_INTERVAL_MS = 2_000
 const CONTEXT_READ_ATTEMPTS = 3
@@ -125,6 +129,7 @@ type ExecutableTool = {
       approvalFileVersion?: string
       approvalDetails?: AppActionApprovalDetails
       abortSignal?: AbortSignal
+      messages?: ModelMessage[]
     }
   ) => unknown
 }
@@ -212,6 +217,8 @@ export interface GenerationPreparationRequest<TContext> {
   messages: Message[]
   targetMessageIndex: number
   history?: SessionContextBeforeTarget
+  /** Session-shared resources, independent of the history path; absent when unavailable. */
+  resources?: SessionResourceLibraryView
   model: ModelInterface
   modelContext: TContext
   attachments: AttachmentContentPort
@@ -514,7 +521,7 @@ export class GenerationService<TContext> {
     let source: SessionContextSource | null
     let session: SessionHeader
     let settings: SessionSettings | null | undefined
-    let conversationScope: ReadonlySet<string> = new Set()
+    let conversationScope: ReadonlySet<string> | (() => Promise<ReadonlySet<string> | null>) = new Set()
     let messages: Message[]
     let targetMessageIndex: number
     let promptTargetMessageIndex: number
@@ -551,8 +558,10 @@ export class GenerationService<TContext> {
         return
       }
       if (this.dependencies.steering && !override) {
-        if (!source.conversationMessageIds) throw new Error('Generation conversation identities are unavailable')
-        conversationScope = new Set(source.conversationMessageIds)
+        // A bounded read freezes the scope lazily; it is only loaded when a steer is requested.
+        if (source.conversationMessageIds) conversationScope = new Set(source.conversationMessageIds)
+        else if (source.conversationScope) conversationScope = source.conversationScope
+        else throw new Error('Generation conversation identities are unavailable')
       }
       session = source.header
       messages =
@@ -647,8 +656,9 @@ export class GenerationService<TContext> {
     const persistAbortedGenerationIfNeeded = async (): Promise<boolean> => {
       if (!controller.signal.aborted) return false
       await segmentTransitions.settle()
+      const usage = processorState.usage ?? processorState.completedStepsUsage
       targetMessage = finishAbortedGeneration(
-        targetMessage,
+        usage ? { ...targetMessage, usage } : targetMessage,
         [...infoParts, ...processorState.contentParts],
         getAbortStoppedAt(controller.signal, host.now())
       )
@@ -743,6 +753,7 @@ export class GenerationService<TContext> {
         messages,
         targetMessageIndex: promptTargetMessageIndex,
         history,
+        resources: source?.resources,
         model,
         modelContext: modelContext.context,
         attachments: this.dependencies.attachments,
@@ -882,7 +893,8 @@ export class GenerationService<TContext> {
             attachmentPolicy: prepared.attachmentPolicy,
             signal: controller.signal,
             getContentParts: () => [...infoParts, ...processorState.contentParts],
-            splitPrefix: (prefix, tail) => splitGeneratingSegment(targetMessage.id, 'compacted', prefix, tail),
+            splitPrefix: (prefix, tail) =>
+              splitGeneratingSegment(lastUnsplitSteerMessageId ?? targetMessage.id, 'compacted', prefix, tail),
             getTargetMessageId: () => targetMessage.id,
             compact: async (request) => {
               // Planning reads persisted ancestry, so publish the retained round before resolving it.
@@ -952,9 +964,34 @@ export class GenerationService<TContext> {
         }
       }
       if (Object.keys(prepared.tools).length > 0) {
+        const windowBudget = compaction?.getBudget(settings, globalSettings) ?? null
+        // The tools' messages are the step request; the step's own output so far is counted upstream
+        // of the stream consumer, which may still be persisting earlier chunks when a tool runs.
+        let stepOutput: string[] = []
+        chatOptions.modelOutput = {
+          onRequestStart: () => {
+            stepOutput = []
+          },
+          onOutput: (text) => {
+            stepOutput.push(text)
+          },
+        }
+        const budgetedTools = withToolOutputBudgets(prepared.tools, {
+          countTokens: countText,
+          getAvailableTokens: async (stepMessages) => {
+            if (!windowBudget) return null
+            const { toolTokens } = await readRequestOverhead()
+            return (
+              windowBudget.usableTokens -
+              estimateModelMessagesTokens([...stepMessages], countMessageTokens) -
+              countText(stepOutput.join('')) -
+              toolTokens
+            )
+          },
+        })
         chatOptions.tools = shouldPauseOnToolCallLimit(settings, globalSettings)
-          ? withToolCallLimitPause(prepared.tools, MAX_TOOL_CALLS_BEFORE_CONFIRMATION)
-          : prepared.tools
+          ? withToolCallLimitPause(budgetedTools, MAX_TOOL_CALLS_BEFORE_CONFIRMATION)
+          : budgetedTools
       }
 
       const stream = model.chatStream(prepared.coreMessages, chatOptions) as AsyncGenerator<ModelStreamPart<ToolSet>>
@@ -1424,20 +1461,29 @@ export class GenerationService<TContext> {
         message,
         controller.signal
       )
+      // A frozen batch shares one step, so its calls answer to the same history.
+      const history = await toolCallExecutionHistory(source.candidateMessages, message, batch[0].toolCallId)
       for (const batchPart of batch) {
         if (controller.signal.aborted) break
 
-        const toolValue = (tools as Record<string, unknown>)[batchPart.toolName]
+        const call = resolveToolCall(tools, { toolName: batchPart.toolName, args: batchPart.args })
+        const toolValue = call ? (tools as Record<string, unknown>)[call.toolName] : undefined
         const executableTool = toolValue && typeof toolValue === 'object' ? (toolValue as ExecutableTool) : undefined
-        if (typeof executableTool?.execute !== 'function') {
+        if (!call || typeof executableTool?.execute !== 'function') {
           throw new Error(`Tool "${batchPart.toolName}" is not available`)
         }
+        // The stored call names the tool it runs as, so later requests see the call the current tools offer.
+        message = updateToolCallPart(message, batchPart.toolCallId, (toolPart) => ({
+          ...toolPart,
+          toolName: call.toolName,
+          args: call.args,
+        }))
 
         try {
-          const result = await executableTool.execute(
-            batchPart.args,
-            createPausedToolCallExecutionContext(batchPart, approvedToolCallId, controller.signal)
-          )
+          const result = await executableTool.execute(call.args, {
+            ...createPausedToolCallExecutionContext(batchPart, approvedToolCallId, controller.signal),
+            messages: history,
+          })
           message = updateToolCallPart(message, batchPart.toolCallId, (toolPart) => ({
             ...toolPart,
             state: 'result',
@@ -1587,16 +1633,23 @@ export class GenerationService<TContext> {
           retryMessage,
           retryRuntime.abortController.signal
         )
-        const toolValue = (tools as Record<string, unknown>)[part.toolName]
+        const call = resolveToolCall(tools, { toolName: part.toolName, args: part.args })
+        const toolValue = call ? (tools as Record<string, unknown>)[call.toolName] : undefined
         const executableTool = toolValue && typeof toolValue === 'object' ? (toolValue as ExecutableTool) : undefined
-        if (typeof executableTool?.execute !== 'function') {
+        if (!call || typeof executableTool?.execute !== 'function') {
           throw new Error(`Tool "${part.toolName}" is not available`)
         }
+        retryMessage = updateToolCallPart(retryMessage, toolCallId, (toolPart) => ({
+          ...toolPart,
+          toolName: call.toolName,
+          args: call.args,
+        }))
 
         throwIfAborted(retryRuntime.abortController.signal)
-        const result = await executableTool.execute(part.args, {
+        const result = await executableTool.execute(call.args, {
           abortSignal: retryRuntime.abortController.signal,
           toolCallId,
+          messages: await toolCallExecutionHistory(source.candidateMessages, retryMessage, toolCallId),
           approved: true,
           ...(part.pauseReason?.type === 'file_mutation_approval' && part.pauseReason.editPreview
             ? { approvalFileVersion: part.pauseReason.editPreview.version }
@@ -1775,7 +1828,7 @@ export class GenerationService<TContext> {
       if (
         part.type === 'tool-call' &&
         part.startTime &&
-        !part.duration &&
+        part.duration === undefined &&
         (part.state === 'result' || part.state === 'error')
       ) {
         part.duration = now - part.startTime

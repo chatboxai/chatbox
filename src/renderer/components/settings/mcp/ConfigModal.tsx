@@ -21,10 +21,10 @@ import { Modal } from '@/components/layout/Overlay'
 import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
 import { useMCPServerStatus } from '@/hooks/mcp'
 import { MCPServer, mcpController } from '@/packages/mcp/controller'
-import type { MCPServerConfig } from '@/packages/mcp/types'
+import type { MCPServerConfig } from '@chatbox/core/mcp'
 import platform from '@/platform'
 import { trackEvent } from '@/utils/track'
-import { getConfigFromFormValues, getFormValuesFromConfig, type MCPServerConfigFormValues } from './utils'
+import { getConfigFromFormValues, getFormValuesFromConfig, type MCPServerConfigFormValues } from '@chatbox/core/mcp'
 
 interface ConnectionTestingResult {
   config: MCPServerConfig

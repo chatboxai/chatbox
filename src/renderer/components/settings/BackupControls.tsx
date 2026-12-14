@@ -1,6 +1,12 @@
 import type { BackupExportFormat } from '@chatbox/core/backup-export'
 import { inspectBackup } from '@chatbox/core/backup-import'
-import { type BackupResult, type BackupSelection, getBackupImportPartialResult } from '@chatbox/core/backup-v3'
+import {
+  type BackupExportErrorPolicy,
+  type BackupExportSkippedSession,
+  type BackupResult,
+  type BackupSelection,
+  getBackupImportPartialResult,
+} from '@chatbox/core/backup-v3'
 import { isAbortError } from '@chatbox/core/utils/abort'
 import { Box, Button, Checkbox, FileButton, Radio, Stack, Text } from '@mantine/core'
 import { IconChevronDown, IconChevronRight, IconCircleCheck, IconInfoCircle } from '@tabler/icons-react'
@@ -14,11 +20,13 @@ import { BackupImportReport } from './BackupImportReport'
 import { SettingRow, SettingsSection } from './SettingsLayout'
 
 type Conversation = Omit<BackupConversationOption, 'selected'>
+const MAX_SKIPPED_CONVERSATION_NAMES = 10
 
 export function BackupControls() {
   const { t } = useTranslation()
   const [exportOpened, setExportOpened] = useState(false)
   const [exportFormat, setExportFormat] = useState<BackupExportFormat>('v3')
+  const [onConversationError, setOnConversationError] = useState<BackupExportErrorPolicy>('abort')
   const [legacyOptionsExpanded, setLegacyOptionsExpanded] = useState(false)
   const legacyOptionsId = useId()
   const [selection, setSelection] = useState<BackupSelection>({
@@ -46,6 +54,7 @@ export function BackupControls() {
     message: string
     warningCount?: number
     missingResources?: number
+    skippedSessions?: BackupExportSkippedSession[]
     importReport?: BackupResult['importReport']
     error?: boolean
   } | null>(null)
@@ -104,6 +113,7 @@ export function BackupControls() {
       ...exportSelection,
       sessionIds: selectedIds === null ? undefined : [...selectedIds],
       ...(selectedIds === null && excludedIds.size ? { excludedSessionIds: [...excludedIds] } : {}),
+      ...(exportSelection.sessions && onConversationError === 'skip' ? { onConversationError } : {}),
     }
     const generating = rendererBackupService.getGeneratingSessionIds(chosen)
     if (generating.length) {
@@ -119,6 +129,7 @@ export function BackupControls() {
         title: t('Backup archive created'),
         warningCount: exported.complete.counts.warning,
         missingResources: exported.missingResources,
+        skippedSessions: exported.skippedSessions,
         message: exported.cleanupPending
           ? t('The backup is complete. Temporary files will be cleaned up on the next start.')
           : t('The backup file is ready.'),
@@ -223,7 +234,13 @@ export function BackupControls() {
           label={t('Export Data')}
           description={t('Save settings, conversations and copilots to a backup file.')}
           control={
-            <Button size="xs" onClick={() => setExportOpened(true)}>
+            <Button
+              size="xs"
+              onClick={() => {
+                setOnConversationError('abort')
+                setExportOpened(true)
+              }}
+            >
               {t('Export Data')}
             </Button>
           }
@@ -411,6 +428,20 @@ export function BackupControls() {
                 ) : null}
               </>
             ) : null}
+            {exportSelection.sessions ? (
+              <Stack gap="xs" mt={conversationsOnly ? 0 : 'md'}>
+                <Radio.Group
+                  label={t('When a conversation fails to export')}
+                  value={onConversationError}
+                  onChange={(value) => setOnConversationError(value === 'skip' ? 'skip' : 'abort')}
+                >
+                  <Stack gap="xs" mt="xs">
+                    <Radio value="abort" label={t('Stop export immediately')} />
+                    <Radio value="skip" label={t('Skip failed conversations and continue')} />
+                  </Stack>
+                </Radio.Group>
+              </Stack>
+            ) : null}
             <Stack gap="xs" mt="md">
               <Button
                 variant="subtle"
@@ -502,7 +533,7 @@ export function BackupControls() {
             ) ? (
               <Text size="sm">
                 {t(
-                  'Settings import also replaces saved credentials, including clearing credentials that are absent from the backup.'
+                  'Credentials in the backup take precedence. Credentials missing from the backup are kept on this device. Model provider and MCP server credentials are kept only if the address is unchanged.'
                 )}
               </Text>
             ) : null}
@@ -522,12 +553,19 @@ export function BackupControls() {
               c={
                 result.error
                   ? 'chatbox-error'
-                  : result.warningCount || result.missingResources || result.importReport?.issueCount
+                  : result.warningCount ||
+                      result.missingResources ||
+                      result.skippedSessions?.length ||
+                      result.importReport?.issueCount
                     ? 'chatbox-warning'
                     : 'chatbox-success'
               }
             >
-              {result.error || result.warningCount || result.missingResources || result.importReport?.issueCount ? (
+              {result.error ||
+              result.warningCount ||
+              result.missingResources ||
+              result.skippedSessions?.length ||
+              result.importReport?.issueCount ? (
                 <IconInfoCircle size={44} stroke={1.5} />
               ) : (
                 <IconCircleCheck size={44} stroke={1.5} />
@@ -539,6 +577,29 @@ export function BackupControls() {
             <Text size="sm" c="dimmed" style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-line' }}>
               {result.message}
             </Text>
+            {result.skippedSessions?.length ? (
+              <Stack gap={4} w="100%">
+                <Text size="sm">
+                  {t('Skipped {{count}} conversations that failed to export. The rest of the backup is complete.', {
+                    count: result.skippedSessions.length,
+                  })}
+                </Text>
+                <Text size="xs" c="dimmed" style={{ overflowWrap: 'anywhere' }}>
+                  {t('Skipped conversations: {{names}}', {
+                    names:
+                      result.skippedSessions.length > MAX_SKIPPED_CONVERSATION_NAMES
+                        ? t('{{names}} and {{count}} more', {
+                            names: result.skippedSessions
+                              .slice(0, MAX_SKIPPED_CONVERSATION_NAMES)
+                              .map((item) => item.name || item.id)
+                              .join(', '),
+                            count: result.skippedSessions.length - MAX_SKIPPED_CONVERSATION_NAMES,
+                          })
+                        : result.skippedSessions.map((item) => item.name || item.id).join(', '),
+                  })}
+                </Text>
+              </Stack>
+            ) : null}
             {result.missingResources ? (
               <Text size="sm">
                 {t(

@@ -4,7 +4,7 @@ import {
   WHOLE_DOCUMENT_READ_GUIDANCE,
 } from '@shared/context/attachment-guidance'
 import type { SessionAttachmentQueryPlan } from '@shared/types'
-import { validatedToolSchema } from '@shared/validated-tool-schema'
+import { validatedToolSchema } from '@chatbox/core/mcp/schema'
 import type { ToolSet } from 'ai'
 import * as remote from '@/packages/remote'
 import platform from '@/platform'

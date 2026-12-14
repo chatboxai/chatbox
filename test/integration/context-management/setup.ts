@@ -46,14 +46,14 @@ vi.mock('@/stores/uiStore', () => ({
 
 vi.mock('@/packages/mcp/controller', () => ({
   mcpController: {
-    getAvailableTools: () => ({}),
+    getAvailableToolGroups: () => [],
   },
 }))
 
-vi.mock('@/router', () => ({
-  router: {
+vi.mock('@/navigation', () => ({
+  getRouter: () => ({
     navigate: vi.fn(),
-  },
+  }),
 }))
 
 vi.mock('@/utils/track', () => ({

@@ -26,6 +26,7 @@ import type {
   SessionForkOptionsPage,
   SessionForkOptionsRequest,
   SessionHeaderRead,
+  SessionOpenPreparationRequest,
   SessionRowRepositoryPort,
   SessionThreadCopyRequest,
   SessionThreadSummariesPage,
@@ -35,6 +36,7 @@ import {
   type SessionRowCommit,
   SessionRowConflictError,
   type SessionRowStorePort,
+  type SessionRowsDiff,
   type SessionThreadPageRequest,
 } from '../../ports/session-row-store'
 import type { SessionSearchCandidatesRequest, SessionSearchWindowRequest } from '../../ports/session-search-source'
@@ -42,12 +44,18 @@ import type { CurrentThreadIdentity } from '../../ports/session-structure-comman
 import type { SessionTextTokenResult, SessionTextTokenWriteResult } from '../../ports/session-text-tokens'
 import type { SessionTokenCacheResult } from '../../ports/session-token-cache'
 import type { SessionTokenPageRequest, SessionTokenPlanRequest } from '../../ports/session-token-source'
-import type { SessionThreadRequest, SessionTranscriptRequest } from '../../ports/session-transcript-source'
+import type {
+  SessionBranchPage,
+  SessionBranchPageRequest,
+  SessionThreadRequest,
+  SessionTranscriptRequest,
+} from '../../ports/session-transcript-source'
 import { iterateRowResourceReferences } from '../../resources/row-resources'
 import { addSummaryRow, deriveMessageFacts, emptyThreadSummary } from '../../session/message-facts'
+import type { SessionResourceLibraryView } from '../../session/resource-library'
 import type { MessageRow, SessionRecordV2, SessionRowRecord, ThreadRow } from '../../session/session-tree/types'
 import { type Message, type SessionHeader, SessionHeaderSchema } from '../../types/session'
-import { throwIfAborted } from '../../utils/abort'
+import { abortError, throwIfAborted } from '../../utils/abort'
 import { applySessionMessageDerivedPatch, type SessionMessageDerivedPatch } from './message-derived-data'
 import { iterateRowArtifactMarkdown } from './row-artifact'
 import { iterateRowAttachmentFacts } from './row-attachments'
@@ -66,6 +74,7 @@ import { planForkStructure } from './session-fork-command'
 import { deriveSessionGenerationControl } from './session-generation-control'
 import { planGenerationSegmentSplit } from './session-generation-segment-command'
 import { planMessageStructure } from './session-message-structure'
+import { ensureSessionResourceLibrary, isVerifiedResourceLibrary } from './session-resource-library'
 import { sessionRowHeader } from './session-row-header'
 import {
   newMessageRow,
@@ -118,6 +127,12 @@ function hasChanges(plan: SessionCommandPlan, previous: SessionRowRecord): boole
   )
 }
 
+interface SharedLibraryRead {
+  promise: Promise<SessionResourceLibraryView | null>
+  abort: AbortController
+  readers: number
+}
+
 /** The write queue owns every mutation and deletion of a session. */
 export class RowBackedSessionRepository implements SessionRowRepositoryPort {
   private readonly records: SessionRecordStorePort
@@ -125,6 +140,10 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
   private readonly writes: SessionRowWriteQueue
   private readonly migration: SessionRowMigration
   private initialization?: Promise<void>
+  /** Revisions at which this instance saw a session's resource library verified. */
+  private readonly verifiedResourceLibraries = new Map<string, number>()
+  /** One running library verification or rebuild per session, shared by every reader. */
+  private readonly libraryReads = new Map<string, SharedLibraryRead>()
 
   constructor(options: RowBackedSessionRepositoryOptions) {
     this.records = options.records
@@ -145,10 +164,11 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
 
   private async ensureRows(
     sessionId: string,
-    upgradeSettings?: SessionHeader['settings']
+    upgradeSettings?: SessionHeader['settings'],
+    onMigrating?: () => void
   ): Promise<SessionRowCommit | null> {
     await this.initialize()
-    const result = await this.migration.ensureRows(sessionId, upgradeSettings)
+    const result = await this.migration.ensureRows(sessionId, upgradeSettings, onMigrating)
     if (result) requireRowRecord(result.record)
     return result
   }
@@ -185,6 +205,11 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
       summary: state.thread.summary,
       control: state.thread.control,
     }
+  }
+
+  async readSessionRevision(sessionId: string): Promise<number | null> {
+    await this.initialize()
+    return this.rows.getRevision(sessionId)
   }
 
   async getSessionHeader(sessionId: string): Promise<SessionHeaderRead | null> {
@@ -264,7 +289,8 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
   }
 
   async *iterateSessionAttachmentFacts(request: SessionAttachmentFactsRequest) {
-    if (!(await this.ensureRows(request.sessionId))) throw new Error('Attachment source session is unavailable')
+    // A caller scanning many sessions must tell a deleted session apart from a failed read.
+    if (!(await this.ensureRows(request.sessionId))) throw new SessionNotFoundError(request.sessionId)
     yield* iterateRowAttachmentFacts(this.rows, request)
   }
 
@@ -486,7 +512,120 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
 
   async getSessionContextSource(request: SessionContextRequest): Promise<SessionContextSource | null> {
     if (!(await this.ensureRows(request.sessionId))) return null
-    return readRowContextSource(this.rows, request)
+    // Resources are a session-level query: they do not depend on the context path. Reading the
+    // library first lets a bounded context read skip the path's resource union when the library
+    // is verified at the same revision. A library failure keeps the path facts as the fallback.
+    const resources = await this.readResourceLibraryView(request.sessionId).catch(() => null)
+    const source = await readRowContextSource(this.rows, request, { libraryRevision: resources?.revision })
+    if (!source) return null
+    return resources ? { ...source, resources } : source
+  }
+
+  /** The library shared by all threads and branches of a session, or null without one. */
+  async readSessionResourceLibrary(
+    sessionId: string,
+    signal?: AbortSignal
+  ): Promise<SessionResourceLibraryView | null> {
+    if (!(await this.ensureRows(sessionId))) return null
+    return this.readResourceLibraryView(sessionId, signal)
+  }
+
+  /**
+   * Prepare a session for its first displayed window: convert a historical record to rows and
+   * verify, or rebuild once, the session's resource library. `onPreparing` is called only when
+   * either step has real work, so a session that is already prepared opens without a loading
+   * state. Concurrent opens and sends share one rebuild; aborting stops it once no reader is
+   * left. A rebuild that keeps losing to concurrent commits resolves without a library; sends
+   * then rebuild or fall back to path facts as before.
+   */
+  async prepareSessionForOpen(request: SessionOpenPreparationRequest): Promise<void> {
+    const { sessionId, signal } = request
+    let reported = false
+    const report = () => {
+      if (reported || signal?.aborted) return
+      reported = true
+      request.onPreparing?.()
+    }
+    throwIfAborted(signal)
+    const commit = await this.ensureRows(sessionId, undefined, report)
+    throwIfAborted(signal)
+    if (!commit || !this.rows.readResourceLibrary) return
+    if (this.verifiedResourceLibraries.get(sessionId) === commit.revision) return
+    if (!this.libraryReads.has(sessionId)) {
+      if (isVerifiedResourceLibrary(await this.rows.readResourceLibrary(sessionId), commit.revision)) {
+        this.verifiedResourceLibraries.set(sessionId, commit.revision)
+        return
+      }
+      throwIfAborted(signal)
+    }
+    report()
+    await this.readResourceLibraryView(sessionId, signal)
+  }
+
+  private readResourceLibraryView(sessionId: string, signal?: AbortSignal): Promise<SessionResourceLibraryView | null> {
+    throwIfAborted(signal)
+    let read = this.libraryReads.get(sessionId)
+    if (!read) {
+      const abort = new AbortController()
+      const started: SharedLibraryRead = {
+        abort,
+        readers: 0,
+        promise: ensureSessionResourceLibrary(this.rows, sessionId, abort.signal)
+          .then((view) => {
+            if (view) this.verifiedResourceLibraries.set(sessionId, view.revision)
+            return view
+          })
+          .finally(() => {
+            if (this.libraryReads.get(sessionId) === started) this.libraryReads.delete(sessionId)
+          }),
+      }
+      read = started
+      this.libraryReads.set(sessionId, read)
+    }
+    const shared = read
+    shared.readers += 1
+    if (!signal) return shared.promise
+    return new Promise((resolve, reject) => {
+      const onAbort = () => {
+        shared.readers -= 1
+        if (shared.readers === 0) {
+          if (this.libraryReads.get(sessionId) === shared) this.libraryReads.delete(sessionId)
+          shared.abort.abort(signal.reason)
+        }
+        reject(abortError(signal.reason))
+      }
+      signal.addEventListener('abort', onAbort, { once: true })
+      shared.promise.then(
+        (view) => {
+          signal.removeEventListener('abort', onAbort)
+          resolve(view)
+        },
+        (error: unknown) => {
+          signal.removeEventListener('abort', onAbort)
+          reject(error)
+        }
+      )
+    })
+  }
+
+  /**
+   * Before a diff may drop or replace message references, make sure every reference the
+   * committed rows hold is registered. Sessions written before the library existed would
+   * otherwise lose them. A verified library is advanced by the store with each diff, so
+   * this is a no-op once verified.
+   */
+  private async captureResourcesBeforeWrite(sessionId: string, revision: number): Promise<void> {
+    if (!this.rows.readResourceLibrary || this.verifiedResourceLibraries.get(sessionId) === revision) return
+    try {
+      if (isVerifiedResourceLibrary(await this.rows.readResourceLibrary(sessionId), revision)) {
+        this.verifiedResourceLibraries.set(sessionId, revision)
+        return
+      }
+      await this.readResourceLibraryView(sessionId)
+    } catch {
+      // A failed capture keeps the previous behavior: the write proceeds and references
+      // dropped by it become unreferenced as before.
+    }
   }
 
   async acceptSessionTokenCacheResults(sessionId: string, results: readonly SessionTokenCacheResult[]): Promise<void> {
@@ -832,8 +971,33 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
           selected
         )
       }
-      return { kind: 'rows', delta: await this.commitPlan(commit, reader.activeThread, plan) }
+      const delta = await this.commitPlan(commit, reader.activeThread, plan)
+      if (command.type === 'structure' && command.operation.action === 'fork-switch' && command.operation.branchPage)
+        delta.branchPage = await this.readSelectedBranchPage(delta, command.operation.branchPage)
+      return { kind: 'rows', delta }
     })
+  }
+
+  private async readSelectedBranchPage(
+    delta: SessionCommandDelta,
+    request: SessionBranchPageRequest
+  ): Promise<SessionBranchPage | undefined> {
+    const navigation = delta.structureResult?.navigation
+    if (navigation?.type !== 'branch' || navigation.mode !== 'select' || !navigation.firstMessageId) return undefined
+    const firstMessageId = navigation.firstMessageId
+    if (request.retainedFirstMessageIds?.includes(firstMessageId)) return { firstMessageId, retained: true }
+    try {
+      const page = await this.rows.readTranscriptWindow({
+        sessionId: delta.sessionId,
+        limit: request.limit,
+        maxBytes: request.maxBytes,
+        origin: { messageId: firstMessageId },
+        expectedRevision: delta.revision,
+      })
+      return page ? { firstMessageId, limit: request.limit, maxBytes: request.maxBytes, page } : undefined
+    } catch {
+      return undefined
+    }
   }
 
   async getCurrentThreadIdentity(sessionId: string): Promise<CurrentThreadIdentity | null> {
@@ -848,6 +1012,7 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
       // The whole-session record goes first: if deletion stops before the rows, the session survives as a
       // row-only session instead of being migrated again from its pre-upgrade content.
       await this.records.removeRecord(sessionId)
+      this.verifiedResourceLibraries.delete(sessionId)
       await this.rows.deleteRows(sessionId, revision)
       await projectDeletion?.()
     })
@@ -886,9 +1051,15 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
     const record = requireRowRecord(previous.record)
     const changed = hasChanges(plan, record)
     const revision = changed ? incrementRevision(previous.revision) : previous.revision
+    const sessionId = plan.diff.sessionId
+    if (changed && touchesMessageReferences(plan.diff))
+      await this.captureResourcesBeforeWrite(sessionId, previous.revision)
     const published = changed
       ? await this.rows.applyDiff(plan.diff, { record: plan.record, revision }, previous.revision)
       : { record: plan.record, revision, threads: [active], messageMetadata: [] }
+    // The store advances a library verified at the expected revision in the same publication.
+    if (changed && this.verifiedResourceLibraries.get(sessionId) === previous.revision)
+      this.verifiedResourceLibraries.set(sessionId, revision)
     const committedRecord = requireRowRecord(published.record)
     const nextActive = published.threads.find((thread) => thread.threadId === committedRecord.activeThreadId)
     if (!nextActive) throw new Error('The committed result has no active thread projection')
@@ -1080,4 +1251,19 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
           : null,
     }
   }
+}
+
+/** Whether a diff can add, replace or remove message rows and therefore their references. */
+function touchesMessageReferences(diff: SessionRowsDiff): boolean {
+  return Boolean(
+    diff.messages.upsert.length ||
+      diff.messages.delete.length ||
+      diff.threads.delete.length ||
+      diff.deleteArchivedThreads ||
+      diff.deleteSessionMessages ||
+      diff.deleteSubtrees?.length ||
+      diff.deleteThreadMessages?.length ||
+      diff.replaceMessagePivots?.length ||
+      diff.insertParents?.length
+  )
 }

@@ -1,4 +1,10 @@
-import type { MessageRowMetadata, SessionMessageFacts } from '@chatbox/core/session/session-tree'
+import {
+  deriveMessageFacts,
+  type MessageRow,
+  type MessageRowMetadata,
+  type SessionMessageFacts,
+} from '@chatbox/core/session/session-tree'
+import { v4 as uuid } from 'uuid'
 
 export const MESSAGE_TREE = 'messageTree'
 export const TREE_MESSAGE_ID = 'byMessage'
@@ -112,4 +118,16 @@ export function readTreeMessage(
     request.onsuccess = () => resolve(request.result ? decodeTreeMetadata(request.result) : null)
     request.onerror = () => reject(request.error)
   })
+}
+
+export function putTranscriptMessage(tx: IDBTransaction, row: MessageRow, payloadBytes?: number): void {
+  const { message, ...metadata } = row
+  tx.objectStore(MESSAGE_TREE).put(
+    encodeTreeMetadata({
+      ...metadata,
+      facts: metadata.facts ?? deriveMessageFacts(message),
+      tokenPayloadId: uuid(),
+      payloadBytes: payloadBytes ?? new TextEncoder().encode(JSON.stringify(message)).length,
+    })
+  )
 }

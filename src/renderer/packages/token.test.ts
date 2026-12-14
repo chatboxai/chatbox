@@ -7,7 +7,6 @@ import {
   getTokenCacheKey,
   getTokenCountForModel,
   isDeepSeekModel,
-  sliceTextByTokenLimit,
 } from './token'
 import {
   estimateDraftTokensImmediately,
@@ -428,66 +427,6 @@ describe('estimateTokensFromMessages', () => {
     })
     const tokens = estimateTokensFromMessages([messageWithToolCall])
     expect(tokens).toBeGreaterThan(0)
-  })
-})
-
-describe('sliceTextByTokenLimit', () => {
-  it('should return empty string for empty input', () => {
-    expect(sliceTextByTokenLimit('', 100)).toBe('')
-  })
-
-  it('should return full text when under limit', () => {
-    const text = 'Hello'
-    const result = sliceTextByTokenLimit(text, 100)
-    expect(result).toBe(text)
-  })
-
-  it('should slice text when over limit', () => {
-    const text = 'The quick brown fox jumps over the lazy dog. '.repeat(50)
-    const result = sliceTextByTokenLimit(text, 50)
-    expect(result.length).toBeLessThan(text.length)
-    expect(estimateTokens(result)).toBeLessThanOrEqual(50)
-  })
-
-  it('should respect token limit boundary', () => {
-    const text = 'a'.repeat(1000)
-    const limit = 10
-    const result = sliceTextByTokenLimit(text, limit)
-    expect(estimateTokens(result)).toBeLessThanOrEqual(limit)
-  })
-
-  it('should use DeepSeek tokenizer when model is DeepSeek', () => {
-    const text = 'Hello 你好 '.repeat(100)
-    const resultDefault = sliceTextByTokenLimit(text, 50)
-    const resultDeepSeek = sliceTextByTokenLimit(text, 50, deepSeekModel)
-
-    expect(resultDefault.length).toBeLessThanOrEqual(text.length)
-    expect(resultDeepSeek.length).toBeLessThanOrEqual(text.length)
-  })
-
-  it('should handle Chinese text', () => {
-    const text = '这是一段很长的中文文本用于测试分词功能'.repeat(20)
-    const result = sliceTextByTokenLimit(text, 100)
-    expect(result.length).toBeLessThanOrEqual(text.length)
-  })
-
-  it('should handle mixed content', () => {
-    const text = 'Hello World '.repeat(50)
-    const result = sliceTextByTokenLimit(text, 100)
-    expect(result.length).toBeLessThanOrEqual(text.length)
-  })
-
-  it('should handle limit of 0', () => {
-    const text = 'Hello'
-    const result = sliceTextByTokenLimit(text, 0)
-    expect(result).toBe('')
-  })
-
-  it('should handle very small limits', () => {
-    const text = 'Hello world!'
-    const result = sliceTextByTokenLimit(text, 1)
-    // Should return as much as fits within 1 token
-    expect(result.length).toBeLessThanOrEqual(text.length)
   })
 })
 

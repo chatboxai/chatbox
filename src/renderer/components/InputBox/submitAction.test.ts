@@ -16,10 +16,19 @@ describe('getSubmitAction', () => {
     expect(getSubmitAction(base)).toBe('send')
   })
 
-  it('blocks when other guards are active or there is no model', () => {
+  it('blocks when other guards are active', () => {
     expect(getSubmitAction({ ...base, blockedForOtherReasons: true })).toBe('block')
-    expect(getSubmitAction({ ...base, hasModel: false })).toBe('block')
     expect(getSubmitAction({ ...base, generating: true, blockedForOtherReasons: true })).toBe('block')
+  })
+
+  it('reports a missing model when the draft could otherwise be submitted', () => {
+    expect(getSubmitAction({ ...base, hasModel: false })).toBe('missing-model')
+    expect(getSubmitAction({ ...base, hasModel: true })).toBe('send')
+  })
+
+  it('prioritizes other blocks over a missing model', () => {
+    expect(getSubmitAction({ ...base, hasModel: false, blockedForOtherReasons: true })).toBe('block')
+    expect(getSubmitAction({ ...base, hasModel: false, sessionType: 'picture' })).toBe('block')
   })
 
   it('queues while generating', () => {

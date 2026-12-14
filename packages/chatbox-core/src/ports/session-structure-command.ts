@@ -36,11 +36,15 @@ export type SessionThreadOperation =
       onlyEmpty?: boolean
     }
 
+export type StructureGuardFlag = boolean | (() => boolean)
+
 export interface SessionMessageStructureGuard {
   action: SessionAction
-  compactionRunning?: boolean
+  compactionRunning?: StructureGuardFlag
   activeGenerationMessageIds?: ReadonlySet<string>
 }
+
+export type MessageRemovalScope = 'message' | 'subtree'
 
 export type SessionMessageStructureOperation = { guard?: SessionMessageStructureGuard } & (
   | {
@@ -60,7 +64,7 @@ export type SessionMessageStructureOperation = { guard?: SessionMessageStructure
     }
   | { action: 'message-retry'; messageId: string; reply: Message; identity: ForkCommandIdentity }
   | { action: 'message-recover'; messageId: string; replacementPivotId: string; bootTime: number; now: number }
-  | { action: 'message-remove'; messageId: string; replacementPivotId: string }
+  | { action: 'message-remove'; messageId: string; replacementPivotId: string; scope?: MessageRemovalScope }
   | { action: 'message-insert-after'; message: Message; previousId: string; requireAnchor?: boolean }
   | { action: 'session-clear'; scope: 'active' | 'all' }
   | { action: 'set-system-prompt'; text: string; messageId: string; replacementPivotId: string; now: number }

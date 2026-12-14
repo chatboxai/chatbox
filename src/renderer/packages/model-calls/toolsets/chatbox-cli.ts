@@ -1,4 +1,4 @@
-import { validatedToolSchema } from '@shared/validated-tool-schema'
+import { validatedToolSchema } from '@chatbox/core/mcp/schema'
 import type { ToolSet } from 'ai'
 import { executeChatboxCli, getChatboxCliDescription } from '@/packages/chatbox-cli'
 import type { ChatboxCliInput, ChatboxCliOptions, ChatboxCliToolContext } from '@/packages/chatbox-cli/types'

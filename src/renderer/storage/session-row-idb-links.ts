@@ -1,6 +1,6 @@
-import { ThreadLinksCache, type ThreadLinks, ThreadLinksBuilder, type ThreadLink } from '@chatbox/core/persistence'
-import { MESSAGE_TREE, decodeTreeMetadata, type StoredTreeMetadata } from './session-row-idb-tree'
-import { messageMetadata } from './session-row-idb-messages'
+import { type ThreadLink, type ThreadLinks, ThreadLinksBuilder, ThreadLinksCache } from '@chatbox/core/persistence'
+import { messageMetadata } from './session-row-idb-records'
+import { decodeTreeMetadata, MESSAGE_TREE, type StoredTreeMetadata } from './session-row-idb-tree'
 
 const BATCH = 2000
 const caches = new WeakMap<IDBDatabase, ThreadLinksCache>()

@@ -74,6 +74,7 @@ export interface ImageGenerationServiceOptions {
   asyncClient: ImageGenerationAsyncClient
   createModel(model: ImageGenerationModel): Promise<Pick<ModelInterface, 'paint'>>
   resolveReferenceImage(key: string): Promise<string | null>
+  prepareReferenceImage?(data: string): Promise<string>
   validateRequest?(params: GenerateImageParams, signal: AbortSignal): Promise<void>
   /** Runs before creating/resetting a record. Reject with AbortError to cancel without changing history. */
   authorizeRequest?(params: GenerateImageParams, signal: AbortSignal, interactive: boolean): Promise<void>

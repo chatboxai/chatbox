@@ -58,9 +58,9 @@ describe('desktop update checks', () => {
     autoUpdater.emit('download-progress', {
       percent: 50,
       bytesPerSecond: 100,
-      delta: 100,
       transferred: 500,
       total: 1000,
+      delta: 500,
     })
     failDownload()
     // Let Node report an unhandled rejection if the app did not consume it.

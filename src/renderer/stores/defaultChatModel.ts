@@ -1,5 +1,5 @@
+import { isChatboxAILowTierPlan } from '@chatbox/core/domain/settings'
 import { type ChatboxAILicenseDetail, ModelProviderEnum, type SessionHeader } from '@shared/types'
-import { isChatboxAILowTierPlan } from './licensePlan'
 
 export type ChatboxLicenseDefaultModelId = NonNullable<ChatboxAILicenseDetail['defaultModel']>
 

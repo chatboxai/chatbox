@@ -46,7 +46,7 @@ vi.mock('@/platform', () => ({
   },
 }))
 
-vi.mock('@/stores/imageGenerationStore', () => ({
+vi.mock('@/stores/imageGenerationActions', () => ({
   useCurrentGeneratingId: useCurrentGeneratingIdMock,
   useImageGenerationRecord: useImageGenerationRecordMock,
 }))

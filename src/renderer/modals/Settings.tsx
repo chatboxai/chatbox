@@ -17,7 +17,7 @@ import { ScalableIcon } from '@/components/common/ScalableIcon'
 import SettingsKnowledgeBaseRouteComponent from '@/components/knowledge-base/KnowledgeBase'
 import { Modal } from '@/components/layout/Overlay'
 import useNeedRoomForWinControls from '@/hooks/useNeedRoomForWinControls'
-import { getSettingsSearchParam, navigateToDynamicPath, router } from '@/router'
+import { getRouter, getSettingsSearchParam, navigateToDynamicPath } from '@/navigation'
 import { RouteComponent as SettingsAboutRouteComponent } from '@/routes/settings/about'
 import { RouteComponent as SettingsAdvancedRouteComponent } from '@/routes/settings/advanced'
 import { RouteComponent as SettingsAgentRouteComponent } from '@/routes/settings/agent'
@@ -33,6 +33,7 @@ import { RouteComponent as SettingsDocumentParserRouteComponent } from '@/routes
 import { RouteComponent as SettingsGeneralRouteComponent } from '@/routes/settings/general'
 import { RouteComponent as SettingsHotkeysRouteComponent } from '@/routes/settings/hotkeys'
 import { RouteComponent as SettingsIndexRouteComponent } from '@/routes/settings/index'
+import { RouteComponent as SettingsLocalModelsRouteComponent } from '@/routes/settings/local-models'
 import { RouteComponent as SettingsMcpRouteComponent } from '@/routes/settings/mcp'
 import { RouteComponent as SettingsProviderProviderIdRouteComponent } from '@/routes/settings/provider/$providerId'
 import { RouteComponent as SettingsProviderChatboxAiRouteComponent } from '@/routes/settings/provider/chatbox-ai'
@@ -162,6 +163,12 @@ const SettingsDefaultModelsRoute = createRoute({
   getParentRoute: () => RootRoute,
 })
 
+const SettingsLocalModelsRoute = createRoute({
+  component: SettingsLocalModelsRouteComponent,
+  path: '/settings/local-models',
+  getParentRoute: () => RootRoute,
+})
+
 const SettingsProviderRouteRoute = createRoute({
   component: SettingsProviderRouteRouteComponent,
   path: '/settings/provider',
@@ -212,6 +219,7 @@ const routeTree = RootRoute.addChildren([
   SettingsDocumentParserRoute,
   SettingsHotkeysRoute,
   SettingsDefaultModelsRoute,
+  SettingsLocalModelsRoute,
   SettingsProviderRouteRoute,
 ])
 
@@ -241,9 +249,9 @@ export const SettingsModal: FC<SettingsModalProps> = (props) => {
   }, [settingsPath])
 
   const onClose = useCallback(() => {
-    const { settings: _closed, ...otherSearch } = router.state.location.search as Record<string, unknown>
+    const { settings: _closed, ...otherSearch } = getRouter().state.location.search as Record<string, unknown>
     navigateToDynamicPath({
-      to: router.state.location.pathname,
+      to: getRouter().state.location.pathname,
       search: otherSearch,
     })
   }, [])

@@ -73,6 +73,18 @@ describe('calculateSvgRasterSize', () => {
     expect(calculateSvgRasterSize(100_000, 100_000)).toEqual({ width: 4096, height: 4096 })
   })
 
+  test('keeps each side of a long narrow SVG inside the canvas side limit', () => {
+    for (const [width, height] of [
+      [33_088, 82],
+      [68_968, 82],
+      [82, 68_968],
+    ]) {
+      const size = calculateSvgRasterSize(width, height)
+      expect(Math.max(size.width, size.height)).toBe(65_535)
+      expect(Math.min(size.width, size.height)).toBeGreaterThan(70)
+    }
+  })
+
   test('rejects invalid source dimensions', () => {
     expect(() => calculateSvgRasterSize(Number.POSITIVE_INFINITY, 100)).toThrow('invalid dimensions')
   })

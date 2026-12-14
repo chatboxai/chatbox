@@ -1,5 +1,6 @@
 import type { SessionBranchMessagesRequest, SessionBranchPreviewRequest } from '../ports/session-branch-source'
 import type {
+  SessionContextWindowRequest,
   SessionMessageMetadataRequest,
   SessionMessageRelationsRequest,
   SessionThreadStateRequest,
@@ -20,7 +21,7 @@ import {
   type SessionThreadPage,
   type SessionThreadPageRequest,
 } from '../ports/session-row-store'
-import type { SessionRowIterationRequest, SessionStoredRow } from '../ports/session-row-transfer'
+import type { SessionRowImportBatch, SessionRowIterationRequest, SessionStoredRow } from '../ports/session-row-transfer'
 import type { SessionTextTokenRead, SessionTextTokenResult, SessionTextTokenSource } from '../ports/session-text-tokens'
 import {
   type SessionTokenCacheRequest,
@@ -28,6 +29,7 @@ import {
   validateTokenCacheRequest,
 } from '../ports/session-token-cache'
 import type { SessionThreadRequest, SessionTranscriptRequest } from '../ports/session-transcript-source'
+import type { SessionResourceLibraryCommit } from '../session/resource-library'
 import type {
   MessageRow,
   MessageRowKind,
@@ -43,12 +45,36 @@ import { validateBranchPreviewRequest } from './session-branch-preview'
 import { readSqlBranchPreview } from './session-branch-preview-sql'
 import { readBranchMessagesPage, validateBranchMessagesRequest } from './session-branch-reader'
 import { assertSessionReadRevision, validateSessionMessagesRequest } from './session-message-selection'
-import { createSqlImportWriter, disposeSqlImportRows } from './session-row-import-sql'
+import {
+  commitSqlResourceLibrary,
+  deleteResourceLibraryStatements,
+  invalidateResourceLibraryStatement,
+  readSqlResourceLibrary,
+  SESSION_RESOURCE_LIBRARY_SCHEMA_SQL,
+} from './session-resource-library-sql'
+import {
+  createSqlImportGroup,
+  createSqlImportWriter,
+  disposeSqlImportRows,
+  type SqlImportGroup,
+} from './session-row-import-sql'
 import { applySqlLocalMutation } from './session-row-local-sql'
 import { queryRowMetadata, sqlMetadataStringBytes } from './session-row-metadata-sql'
-import { parseRowExtra, rowExtra, SESSION_ROW_PROJECTION_SCHEMA_SQL } from './session-row-projection-sql'
-import { readMetadataSelection, readRelationsPage } from './session-row-relations-read'
+import { parseRowExtra, SESSION_ROW_PROJECTION_SCHEMA_SQL } from './session-row-projection-sql'
+import { readContextWindow, readMetadataSelection, readRelationsPage } from './session-row-relations-read'
 import { loadSqlThreadLinks, sqlRelationReader } from './session-row-relations-sql'
+import {
+  MESSAGE_COLUMNS,
+  messageStatements,
+  requireSessionId,
+  type SessionRowSqlBindValue,
+  type SessionRowSqlDatabase,
+  type SessionRowSqlReadOptions,
+  type SessionRowSqlStatement,
+  threadStatement,
+  validateMessageRow,
+  validateThreadRow,
+} from './session-row-sql-encoding'
 import { createSqlRowWriter } from './session-row-transfer-sql'
 import {
   createTextTokenSource,
@@ -68,43 +94,6 @@ import {
   withSqlTranscriptCommit,
 } from './session-transcript-sql'
 import { ThreadLinksCache } from './thread-links-cache'
-
-export type SessionRowSqlBindValue = string | number | null
-
-export interface SessionRowSqlStatement {
-  sql: string
-  params: SessionRowSqlBindValue[]
-  kind?:
-    | 'delete-session-threads'
-    | 'delete-session-messages'
-    | 'guard-revision-exhaustion'
-    | 'advance-session-revision'
-    | 'upsert-thread'
-    | 'upsert-message'
-    | 'delete-stale-text-tokens'
-}
-
-export interface SessionRowSqlBatchOptions {
-  sessionId: string
-  mode: 'replace' | 'delete' | 'local-diff'
-  expectedRevision?: number | null
-  resultRevision?: number
-}
-
-export interface SessionRowSqlDatabase {
-  /** Only JSON bridge transports need a per-statement envelope limit. */
-  readonly maxStatementBytes?: number
-  /** Runs DDL that may hold several statements. */
-  execute(sql: string): Promise<void>
-  query<T>(sql: string, params?: SessionRowSqlBindValue[]): Promise<T[]>
-  /** Consumes statements once and publishes atomically; iteration or execution failure leaves current rows unchanged. */
-  executeBatch(statements: Iterable<SessionRowSqlStatement>, options?: SessionRowSqlBatchOptions): Promise<void>
-}
-
-export interface SessionRowSqlReadOptions {
-  /** JSON bridge budgets are optional for structured native transports. Row and bind limits still apply. */
-  readByteBudget?: 'bounded' | 'none'
-}
 
 interface ThreadRecord {
   session_id: string
@@ -187,12 +176,6 @@ interface SessionIdRecord {
   session_id: string
 }
 
-const THREAD_COLUMNS =
-  'session_id, thread_id, threadOrder, name, created_at, root_message_id, active_leaf_message_id, compaction_points_json, session_prompt_context_snapshot_json, session_record_json, commit_revision, projection_json'
-const MESSAGE_COLUMNS =
-  'session_id, message_id, thread_id, parent_message_id, active_child_id, siblingOrder, kind, status, created_at, updated_at, branch_id, payload_id, payload_utf8_length, row_metadata_json'
-const UPSERT_THREAD_SQL = `INSERT OR REPLACE INTO session_threads (${THREAD_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-const UPSERT_MESSAGE_SQL = `INSERT OR REPLACE INTO session_messages (${MESSAGE_COLUMNS}, message_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 const DELETE_SESSION_THREADS_SQL = 'DELETE FROM session_threads WHERE session_id = ?'
 const DELETE_SESSION_MESSAGES_SQL = 'DELETE FROM session_messages WHERE session_id = ?'
 const GUARD_REVISION_EXHAUSTION_SQL =
@@ -324,9 +307,7 @@ const ROW_ITERATION_BATCH_BYTES = 384 * 1024
 const MESSAGE_PAGE_MAX_ROWS = Math.floor(MESSAGE_PAGE_RESPONSE_BUDGET / 512)
 const MESSAGE_ID_REQUEST_BUDGET = 384 * 1024
 const THREAD_TEXT_SLICE_CHARACTERS = 32 * 1024
-const STRUCTURAL_ID_BYTES = 1024
 const textEncoder = new TextEncoder()
-let payloadSequence = 0
 
 function selectMessageIdsSql(count: number, bounded = true): string {
   const requested = Array.from({ length: count }, (_, index) => `(?, ${index})`).join(', ')
@@ -418,129 +399,6 @@ type SelectedMessageRecord = { request_index: number; last_request_index: number
 
 interface RevisionRecord {
   commit_revision: number | null
-}
-
-function serializeJson(value: unknown, description: string): string {
-  const serialized = JSON.stringify(value)
-  if (serialized === undefined) {
-    throw new Error(`${description} is not JSON serializable`)
-  }
-  return serialized
-}
-
-function requireSessionId(sessionId: string, description: string): void {
-  if (!sessionId) {
-    throw new Error(`${description} is missing a sessionId`)
-  }
-  if (textEncoder.encode(sessionId).byteLength > STRUCTURAL_ID_BYTES) {
-    throw new Error(`${description} has an oversized sessionId`)
-  }
-}
-
-function requireStructuralId(value: string | null, description: string): void {
-  if (value !== null && textEncoder.encode(value).byteLength > STRUCTURAL_ID_BYTES) {
-    throw new Error(`${description} is oversized`)
-  }
-}
-
-export function validateThreadRow(thread: ThreadRow, sessionId: string): void {
-  requireSessionId(thread.sessionId, 'thread row')
-  if (!thread.threadId) {
-    throw new Error('thread row is missing a threadId')
-  }
-  requireStructuralId(thread.threadId, 'threadId')
-  requireStructuralId(thread.rootMessageId, `thread ${thread.threadId} rootMessageId`)
-  requireStructuralId(thread.activeLeafMessageId, `thread ${thread.threadId} activeLeafMessageId`)
-  if (thread.sessionId !== sessionId) {
-    throw new Error(`thread ${thread.threadId} belongs to session ${thread.sessionId}`)
-  }
-  if (thread.threadOrder !== -1 && thread.name === null) {
-    throw new Error(`archived thread ${thread.threadId} is missing a name`)
-  }
-}
-
-export function validateMessageRow(message: MessageRowMetadata, sessionId: string): void {
-  requireSessionId(message.sessionId, 'message row')
-  if (!message.threadId) {
-    throw new Error('message row is missing a threadId')
-  }
-  if (!message.messageId) {
-    throw new Error('message row is missing a messageId')
-  }
-  requireStructuralId(message.threadId, `message ${message.messageId} threadId`)
-  requireStructuralId(message.messageId, 'messageId')
-  requireStructuralId(message.parentMessageId, `message ${message.messageId} parentMessageId`)
-  requireStructuralId(message.activeChildId, `message ${message.messageId} activeChildId`)
-  requireStructuralId(message.pendingBranchId ?? null, `message ${message.messageId} pendingBranchId`)
-  requireStructuralId(message.forkPivotId ?? null, `message ${message.messageId} forkPivotId`)
-  if (message.fork) {
-    requireStructuralId(message.fork.pivotId, 'fork pivotId')
-    requireStructuralId(message.fork.branchPointId, 'fork branchPointId')
-    requireStructuralId(message.fork.selectedBranchId, 'fork selectedBranchId')
-  }
-  requireStructuralId(message.branchId, `message ${message.messageId} branchId`)
-  if (message.sessionId !== sessionId) {
-    throw new Error(`message ${message.messageId} belongs to session ${message.sessionId}`)
-  }
-}
-
-export function threadStatement(thread: ThreadRow, commit?: SessionRowCommit): SessionRowSqlStatement {
-  const activeCommit = thread.threadOrder === -1 ? commit : undefined
-  return {
-    kind: 'upsert-thread',
-    sql: UPSERT_THREAD_SQL,
-    params: [
-      thread.sessionId,
-      thread.threadId,
-      thread.threadOrder,
-      thread.name,
-      thread.createdAt,
-      thread.rootMessageId,
-      thread.activeLeafMessageId,
-      serializeJson(thread.compactionPoints, `thread ${thread.threadId} compaction points`),
-      thread.sessionPromptContextSnapshot === undefined
-        ? null
-        : serializeJson(thread.sessionPromptContextSnapshot, `thread ${thread.threadId} prompt context snapshot`),
-      activeCommit ? serializeJson(activeCommit.record, `thread ${thread.threadId} session record`) : null,
-      activeCommit?.revision ?? null,
-      thread.summary || thread.control ? JSON.stringify({ summary: thread.summary, control: thread.control }) : null,
-    ],
-  }
-}
-
-function createPayloadId(message: MessageRow): string {
-  payloadSequence += 1
-  const runtimeCrypto = (globalThis as typeof globalThis & { crypto?: { randomUUID?: () => string } }).crypto
-  const nonce = runtimeCrypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${payloadSequence.toString(36)}`
-  return `${message.sessionId}:${message.messageId}:${nonce}`
-}
-
-export function* messageStatements(message: MessageRow): Generator<SessionRowSqlStatement> {
-  const payload = { ...message.message }
-  const serialized = serializeJson(payload, `message ${message.messageId}`)
-  const payloadId = createPayloadId(message)
-  const utf8Length = textEncoder.encode(serialized).byteLength
-  yield {
-    kind: 'upsert-message',
-    sql: UPSERT_MESSAGE_SQL,
-    params: [
-      message.sessionId,
-      message.messageId,
-      message.threadId,
-      message.parentMessageId,
-      message.activeChildId,
-      message.siblingOrder,
-      message.kind,
-      message.status,
-      message.createdAt,
-      message.updatedAt,
-      message.branchId,
-      payloadId,
-      utf8Length,
-      rowExtra(message),
-      serialized,
-    ],
-  }
 }
 
 function toThreadRow(record: ThreadRecord): ThreadRow {
@@ -662,7 +520,8 @@ export class SqlSessionRowStore implements SessionRowStorePort {
               SESSION_TEXT_TOKEN_SCHEMA_SQL +
               SESSION_TRANSCRIPT_SCHEMA_SQL +
               SESSION_TOKEN_CACHE_SQL +
-              SESSION_ROW_PROJECTION_SCHEMA_SQL
+              SESSION_ROW_PROJECTION_SCHEMA_SQL +
+              SESSION_RESOURCE_LIBRARY_SCHEMA_SQL
           )
         )
         .catch((error: unknown) => {
@@ -715,6 +574,26 @@ export class SqlSessionRowStore implements SessionRowStorePort {
               )
             )
           ),
+        this.boundedReads
+      )
+    )
+  }
+
+  async readContextWindow(request: SessionContextWindowRequest) {
+    return this.run('read-message-relations', request.sessionId, () =>
+      withSqlTranscriptCommit(
+        this.database,
+        { sessionId: request.sessionId, expectedRevision: request.expectedRevision },
+        () => this.readRevision(request.sessionId),
+        (commit) =>
+          readContextWindow(request, commit, {
+            pathIndex: async (threadId, root) =>
+              (
+                await this.linksCache.get(request.sessionId, threadId, commit.revision, () =>
+                  loadSqlThreadLinks(this.database, request.sessionId, threadId, this.boundedReads)
+                )
+              ).pathIndex(root),
+          }),
         this.boundedReads
       )
     )
@@ -892,16 +771,27 @@ export class SqlSessionRowStore implements SessionRowStorePort {
     }
   }
 
-  async stageImportRows(record: SessionRecordV2, jobId: string) {
+  async stageImportRows(record: SessionRecordV2, jobId: string, group?: SqlImportGroup) {
     const captured = structuredClone(record)
     await this.initialize()
-    const writer = await createSqlImportWriter(this.database, captured, jobId)
+    const writer = await createSqlImportWriter(this.database, captured, jobId, group)
     return {
       ...writer,
       publish: async () => {
         await writer.publish()
         this.linksCache.invalidate(captured.id)
       },
+    }
+  }
+
+  createImportBatch(jobId: string): SessionRowImportBatch {
+    const group = createSqlImportGroup(this.database)
+    return {
+      stageImportRows: async (record) => {
+        await group.ready()
+        return this.stageImportRows(record, jobId, group)
+      },
+      commit: group.commit,
     }
   }
 
@@ -1178,6 +1068,16 @@ export class SqlSessionRowStore implements SessionRowStorePort {
     )
   }
 
+  async readResourceLibrary(sessionId: string) {
+    await this.initialize()
+    return readSqlResourceLibrary(this.database, sessionId, this.boundedReads)
+  }
+
+  async commitResourceLibrary(commit: SessionResourceLibraryCommit): Promise<boolean> {
+    await this.initialize()
+    return commitSqlResourceLibrary(this.database, commit, this.createRowId)
+  }
+
   async readTextTokenResults(sources: readonly SessionTextTokenSource[]): Promise<SessionTextTokenResult[]> {
     await this.initialize()
     return new SessionTextTokenSqlCache(this.database, this.boundedReads).read(sources)
@@ -1224,7 +1124,8 @@ export class SqlSessionRowStore implements SessionRowStorePort {
               return result?.thread ?? null
             },
             this.boundedReads,
-            this.linksCache
+            this.linksCache,
+            this.createRowId
           )
         } catch (error) {
           assertSessionReadRevision(
@@ -1259,6 +1160,8 @@ export class SqlSessionRowStore implements SessionRowStorePort {
           { kind: 'delete-session-threads', sql: DELETE_SESSION_THREADS_SQL, params: [sessionId] },
           { kind: 'delete-session-messages', sql: DELETE_SESSION_MESSAGES_SQL, params: [sessionId] },
           textTokenCleanupStatement(sessionId),
+          // The library belongs to the session and is removed with it.
+          ...deleteResourceLibraryStatements(sessionId),
         ],
         { sessionId, mode: 'delete', expectedRevision }
       )
@@ -1302,6 +1205,8 @@ export class SqlSessionRowStore implements SessionRowStorePort {
       validateCommit(rows.sessionId, rows.threads, commit)
       yield { kind: 'delete-session-threads', sql: DELETE_SESSION_THREADS_SQL, params: [rows.sessionId] }
       yield { kind: 'delete-session-messages', sql: DELETE_SESSION_MESSAGES_SQL, params: [rows.sessionId] }
+      // A replacement keeps registered resources but must be verified again against its rows.
+      yield { kind: 'invalidate-resource-library', ...invalidateResourceLibraryStatement(rows.sessionId) }
       for (const thread of rows.threads) {
         validateThreadRow(thread, rows.sessionId)
         yield threadStatement(thread, commit)

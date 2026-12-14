@@ -1,14 +1,13 @@
 import type { JSONValue, ModelMessage, PrepareStepFunction, TextStreamPart, ToolSet } from 'ai'
-import {
-  type MessageContentParts,
-  type MessageStatus,
-  type ProviderModelInfo,
-  type ProviderOptions,
-  ProviderOptionsSchema,
-  type StreamTextResult,
-  type ToolUseScope,
-} from 'src/shared/types'
-import { z } from 'zod'
+import type {
+  MessageContentParts,
+  MessageStatus,
+  ProviderModelInfo,
+  ProviderOptions,
+  StreamTextResult,
+  ToolUseScope,
+} from '../types'
+import type { TranscribeOptions } from './transcription'
 
 export interface ModelInterface {
   name: string
@@ -23,6 +22,15 @@ export interface ModelInterface {
   isSupportVision(): boolean
   isSupportToolUse(scope?: ToolUseScope): boolean
   isSupportSystemMessage(): boolean
+  /**
+   * Context the service actually loaded the model with, when it reports one. It can be smaller than the
+   * configured window and changes with whoever loaded the model, so callers use it per request and never save it.
+   */
+  getRuntimeContextWindow?(signal: AbortSignal): Promise<number | undefined>
+  /**
+   * One-shot reply. A reply the provider ends through its content filter or an error rejects with
+   * `IncompleteGenerationError`; a reply cut off at the length limit resolves with `finishReason: 'length'`.
+   */
   chat: (messages: ModelMessage[], options: CallChatCompletionOptions) => Promise<StreamTextResult>
   chatStream: (messages: ModelMessage[], options: ChatStreamOptions) => AsyncGenerator<ModelStreamPart>
   /** Apply model-specific normalization after a streamed response has completed. */
@@ -30,6 +38,8 @@ export interface ModelInterface {
     contentParts: MessageContentParts,
     finishReason: string | undefined
   ) => MessageContentParts
+  /** Speech to text for models whose provider exposes an OpenAI-compatible transcription endpoint. */
+  transcribe?: (audio: Uint8Array, options: TranscribeOptions) => Promise<string>
   paint: (
     params: {
       prompt: string
@@ -57,15 +67,6 @@ export interface ResolvedChatRequest {
   tools: ToolSet
   stream: boolean
 }
-
-export const CallChatCompletionOptionsSchema = z.object({
-  sessionId: z.string().optional(),
-  agentMode: z.boolean().optional(),
-  signal: z.instanceof(AbortSignal).optional(),
-  onResultChange: z.custom<OnResultChange>().optional(),
-  tools: z.custom<ToolSet>().optional(),
-  providerOptions: ProviderOptionsSchema.optional(),
-})
 
 export interface CallChatCompletionOptions<Tools extends ToolSet = ToolSet> {
   sessionId?: string
@@ -110,6 +111,15 @@ export interface ChatStreamOptions {
    * failures.
    */
   onRequestResolved?: (request: ResolvedChatRequest) => void | Promise<void>
+  /** Sees each model request's output as it streams, before the SDK runs the tools that request calls. */
+  modelOutput?: ModelOutputObserver
+}
+
+export interface ModelOutputObserver {
+  /** A model request starts: a new step, or a retry of one. */
+  onRequestStart(): void
+  /** Reasoning or text the request streamed, or the input of a tool call it made. */
+  onOutput(text: string): void
 }
 
 export type ModelStatus = MessageStatus

@@ -66,4 +66,12 @@ export interface SessionRowTransferPort {
   stageImportRows?(record: SessionRecordV2, jobId: string): Promise<SessionRowImportWriter>
   /** Removes candidate data directly, including candidates abandoned by a stopped import. */
   disposeImportRows?(candidateId: string): Promise<void>
+  /** Small candidates staged here share atomic commits; each `publish()` settles with its commit. */
+  createImportBatch?(jobId: string): SessionRowImportBatch
+}
+
+export interface SessionRowImportBatch {
+  stageImportRows(record: SessionRecordV2): Promise<SessionRowImportWriter>
+  /** Commits every queued publication. */
+  commit(): Promise<void>
 }

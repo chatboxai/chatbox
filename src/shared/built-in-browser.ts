@@ -1,3 +1,5 @@
+import type { ComposerEnterAction, ComposerSendShortcuts } from './composer-enter-action'
+
 /**
  * Contract between the renderer and the desktop built-in browser.
  *
@@ -24,7 +26,87 @@ export const BUILT_IN_BROWSER_CHANNELS = {
   closeTab: 'built-in-browser:close-tab',
   /** Main → renderer push of {@link BuiltInBrowserTabs} whenever a tab opens, closes or changes. */
   tabs: 'built-in-browser:tabs',
+  shortcut: 'built-in-browser:shortcut',
+  setFloatingChat: 'built-in-browser:set-floating-chat',
+  floatingChatState: 'built-in-browser:floating-chat-state',
+  floatingChatAction: 'built-in-browser:floating-chat-action',
+  floatingChatResize: 'built-in-browser:floating-chat-resize',
+  floatingChatInteract: 'built-in-browser:floating-chat-interact',
 } as const
+
+export type BuiltInBrowserShortcutAction = 'toggle-fullscreen'
+
+export interface BuiltInBrowserShortcutEvent {
+  sessionId?: string
+  action: BuiltInBrowserShortcutAction
+}
+
+export type BuiltInBrowserFloatingVerticalSnap = 'top' | 'bottom'
+
+export interface BuiltInBrowserFloatingPlacement {
+  verticalSnap: BuiltInBrowserFloatingVerticalSnap
+  horizontalRatio: number
+  customWidth: number | null
+}
+
+export const DEFAULT_BUILT_IN_BROWSER_FLOATING_PLACEMENT: BuiltInBrowserFloatingPlacement = {
+  verticalSnap: 'bottom',
+  horizontalRatio: 1,
+  customWidth: null,
+}
+
+export interface BuiltInBrowserFloatingChatLabels {
+  expandPanel: string
+  enlargePanel: string
+  splitLayout: string
+  send: string
+  stop: string
+}
+
+export interface BuiltInBrowserFloatingChatPayload {
+  theme: 'light' | 'dark'
+  accentColor: string
+  activity: 'idle' | 'generating' | 'waiting' | 'failed' | 'completed'
+  hasPendingAction: boolean
+  isGenerating: boolean
+  verticalSnap: BuiltInBrowserFloatingVerticalSnap
+  statusText: string
+  placeholder: string
+  draft: string
+  shortcuts: ComposerSendShortcuts
+  labels: BuiltInBrowserFloatingChatLabels
+}
+
+export type BuiltInBrowserFloatingChatRequest =
+  | { visible: false }
+  | ({
+      visible: true
+      bounds: BuiltInBrowserViewBounds
+      placement: BuiltInBrowserFloatingPlacement
+    } & BuiltInBrowserFloatingChatPayload)
+
+export type BuiltInBrowserFloatingChatInteraction =
+  | { kind: 'drag-start' }
+  | { kind: 'drag-move'; dx: number; dy: number }
+  | { kind: 'drag-end'; dx: number; dy: number }
+  | { kind: 'resize-start'; edge: 'left' | 'right' }
+  | { kind: 'resize-move'; edge: 'left' | 'right'; dx: number }
+  | { kind: 'resize-end'; edge: 'left' | 'right'; dx: number }
+  | { kind: 'resize-reset' }
+
+export type BuiltInBrowserFloatingChatAction =
+  | { kind: 'open-panel' }
+  | { kind: 'open-expanded' }
+  | { kind: 'split-layout' }
+  | { kind: 'draft-change'; text: string }
+  | { kind: 'submit'; text: string; action: ComposerEnterAction }
+  | { kind: 'stop' }
+  | { kind: 'placement-change'; placement: BuiltInBrowserFloatingPlacement }
+
+export interface BuiltInBrowserFloatingChatActionEvent {
+  sessionId?: string
+  action: BuiltInBrowserFloatingChatAction
+}
 
 /** Most pages one conversation keeps open; the model reuses a tab once they are all open. */
 export const BUILT_IN_BROWSER_MAX_TABS = 8
@@ -34,6 +116,11 @@ export const BUILT_IN_BROWSER_DEFAULT_VIEWPORT = { width: 1024, height: 768 } as
 
 export const BUILT_IN_BROWSER_DEFAULT_READ_TIMEOUT_MS = 25_000
 export const BUILT_IN_BROWSER_MAX_READ_TIMEOUT_MS = 60_000
+
+/** Start of the error a request fails with when its page's main-frame load failed. */
+export const BUILT_IN_BROWSER_LOAD_FAILED = 'Failed to load'
+/** Start of the error a request fails with when its page's renderer crashed. */
+export const BUILT_IN_BROWSER_PAGE_CRASHED = 'The page crashed'
 
 /**
  * Which tab an observing request uses. Without `tab`, it uses the model's own tab, the latest one

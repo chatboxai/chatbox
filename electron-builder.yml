@@ -67,6 +67,9 @@ mac:
   entitlements: assets/entitlements.mac.plist
   entitlementsInherit: assets/entitlements.mac.plist
   gatekeeperAssess: false
+  extendInfo:
+    NSMicrophoneUsageDescription: Chatbox uses the microphone for voice input.
+    NSSpeechRecognitionUsageDescription: Chatbox converts your voice input to text on this Mac.
 
 dmg:
   contents:

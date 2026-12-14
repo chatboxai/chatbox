@@ -10,7 +10,6 @@ import {
   cloneMessage,
   countMessageWords,
   finalizeStaleGeneratingMessage,
-  fixMessageRoleSequence,
   getEditableTextPartIndexes,
   getMessageText,
   isEmptyMessage,
@@ -506,87 +505,6 @@ describe('mergeMessages', () => {
     const result = mergeMessages(a, b)
 
     expect(result.contentParts).toEqual([textPart('A')])
-  })
-})
-
-describe('fixMessageRoleSequence', () => {
-  it('returns single message unchanged', () => {
-    const single = [createMessage({ id: 'u1', role: 'user', contentParts: [{ type: 'text', text: 'hi' }] })]
-
-    expect(fixMessageRoleSequence(single)).toEqual(single)
-  })
-
-  it('returns single assistant message after prepending user placeholder', () => {
-    const message = createMessage({ id: 'only', role: 'assistant', contentParts: [textPart('solo')] })
-
-    const result = fixMessageRoleSequence([message])
-
-    expect(result).toHaveLength(2)
-    expect(result[0]).toEqual({ id: 'user_before_assistant_id', role: 'user', contentParts: [textPart('OK.')] })
-    expect(result[1]).toEqual(message)
-  })
-
-  it('merges consecutive same-role messages', () => {
-    const input = [
-      createMessage({ id: 'u1', role: 'user', contentParts: [{ type: 'text', text: 'a' }] }),
-      createMessage({ id: 'u2', role: 'user', contentParts: [{ type: 'text', text: 'b' }] }),
-      createMessage({ id: 'a1', role: 'assistant', contentParts: [{ type: 'text', text: 'c' }] }),
-      createMessage({ id: 'a2', role: 'assistant', contentParts: [{ type: 'text', text: 'd' }] }),
-    ]
-
-    const result = fixMessageRoleSequence(input)
-
-    expect(result).toHaveLength(2)
-    expect(result[0].role).toBe('user')
-    expect(result[0].contentParts).toEqual([
-      { type: 'text', text: 'a' },
-      { type: 'text', text: 'b' },
-    ])
-    expect(result[1].role).toBe('assistant')
-    expect(result[1].contentParts).toEqual([
-      { type: 'text', text: 'c' },
-      { type: 'text', text: 'd' },
-    ])
-  })
-
-  it('merges consecutive messages with the same role', () => {
-    const messages = [
-      createMessage({ id: 'u1', role: 'user', contentParts: [textPart('Q1')] }),
-      createMessage({ id: 'u2', role: 'user', contentParts: [textPart('Q2')] }),
-      createMessage({ id: 'a1', role: 'assistant', contentParts: [textPart('A1')] }),
-      createMessage({ id: 'a2', role: 'assistant', contentParts: [textPart('A2')] }),
-    ]
-
-    const result = fixMessageRoleSequence(messages)
-
-    expect(result).toEqual([
-      createMessage({ id: 'u1', role: 'user', contentParts: [textPart('Q1'), textPart('Q2')] }),
-      createMessage({ id: 'a1', role: 'assistant', contentParts: [textPart('A1'), textPart('A2')] }),
-    ])
-  })
-
-  it('inserts a user message before first assistant when needed', () => {
-    const input = [createMessage({ id: 'a1', role: 'assistant', contentParts: [{ type: 'text', text: 'hello' }] })]
-
-    const result = fixMessageRoleSequence(input)
-
-    expect(result[0]).toEqual({
-      role: 'user',
-      contentParts: [{ type: 'text', text: 'OK.' }],
-      id: 'user_before_assistant_id',
-    })
-    expect(result[1].role).toBe('assistant')
-  })
-
-  it('does not insert a user message when assistant is already preceded by user', () => {
-    const messages = [
-      createMessage({ id: 'u1', role: 'user', contentParts: [textPart('Question')] }),
-      createMessage({ id: 'a1', role: 'assistant', contentParts: [textPart('Answer')] }),
-    ]
-
-    const result = fixMessageRoleSequence(messages)
-
-    expect(result).toEqual(messages)
   })
 })
 

@@ -978,4 +978,28 @@ describe('SessionService', () => {
     await expect(deletionResult).resolves.toEqual(expect.objectContaining({ message: 'bulk deletion failed' }))
     expect(Boolean(harness.repository.inspectSession(delayed.id))).toBe(false)
   })
+
+  test('logs createSession persistence failures with the underlying cause chain before rethrowing', async () => {
+    const harness = createHarness()
+    const cause = new Error('ExecuteSet: prepareSQL step failed rc: 11 message: database disk image is malformed')
+    const writeError = Object.assign(new Error('Session row store operation failed: write-rows (created-session)'), {
+      cause,
+    })
+    vi.spyOn(harness.writes, 'create').mockRejectedValueOnce(writeError)
+
+    await expect(harness.service.createSession({ name: 'New Chat', type: 'chat' })).rejects.toBe(writeError)
+    expect(harness.log).toHaveBeenCalledWith(
+      'error',
+      'Failed to create session in repository',
+      expect.objectContaining({
+        sessionId: 'created-session',
+        error: expect.objectContaining({
+          message: 'Session row store operation failed: write-rows (created-session)',
+          cause: expect.objectContaining({
+            message: 'ExecuteSet: prepareSQL step failed rc: 11 message: database disk image is malformed',
+          }),
+        }),
+      })
+    )
+  })
 })

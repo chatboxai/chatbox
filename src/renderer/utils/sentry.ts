@@ -1,5 +1,5 @@
 import * as Sentry from '@sentry/react'
-import { normalizeErrorForSentry, type SentryErrorPriority } from '@shared/utils/sentry_policy'
+import { normalizeErrorForSentry, type SentryErrorPriority, setErrorScopeTags } from '@shared/utils/sentry_policy'
 
 export interface ReportErrorContext {
   domain: string
@@ -16,13 +16,7 @@ export interface ReportErrorContext {
  */
 export function reportError(error: unknown, context: ReportErrorContext): void {
   Sentry.withScope((scope) => {
-    scope.setTag('component', context.domain)
-    scope.setTag('operation', context.operation)
-    scope.setTag('error_domain', context.domain)
-    scope.setTag('error_operation', context.operation)
-    scope.setTag('error_priority', context.priority ?? 'normal')
-    scope.setTag('error_handled', String(context.handled ?? true))
-
+    setErrorScopeTags(scope, context)
     for (const [key, value] of Object.entries(context.tags ?? {})) {
       scope.setTag(key, value)
     }

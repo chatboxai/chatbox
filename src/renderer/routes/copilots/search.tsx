@@ -1,11 +1,12 @@
-import { Button, Flex, Grid, Stack, Text } from '@mantine/core'
+import { Button, Flex, Stack, Text } from '@mantine/core'
 import { createFileRoute } from '@tanstack/react-router'
 import { zodValidator } from '@tanstack/zod-adapter'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 import { useMyCopilots, useRemoteCopilotsByCursor } from '@/hooks/useCopilots'
-import CopilotItem from './-components/CopilotItem'
+import { useIsSmallScreen } from '@/hooks/useScreenChange'
+import CopilotItem, { CopilotCollection } from './-components/CopilotItem'
 
 const searchSchema = z.object({
   q: z.string().optional(),
@@ -23,6 +24,7 @@ function CopilotSearch() {
   const { copilots: myCopilots } = useMyCopilots()
   const searchParams = Route.useSearch() as { q?: string }
 
+  const isSmallScreen = useIsSmallScreen()
   const term = (searchParams.q ?? '').trim()
   const normalizedTerm = term.toLowerCase()
 
@@ -47,27 +49,28 @@ function CopilotSearch() {
   })
 
   return (
-    <Stack px="sm" py="xl" gap="lg" className="max-w-7xl">
+    <Stack p="md" gap={isSmallScreen ? 'sm' : 'lg'} className="max-w-7xl">
       {filteredMyCopilots.length > 0 && (
-        <Stack gap="md">
-          <Text>{t('My Created & Added Copilots')}</Text>
-
-          <Grid gutter="xs" align="stretch">
+        <Stack gap="sm">
+          <GroupTitle>{`${t('Mine')} · ${filteredMyCopilots.length}`}</GroupTitle>
+          <CopilotCollection>
             {filteredMyCopilots.map((copilot) => (
-              <Grid.Col span={{ base: 12, md: 6, lg: 4, xl: 3 }} key={copilot.id}>
-                <CopilotItem copilot={copilot} type="local" highlightTerm={term} />
-              </Grid.Col>
+              <CopilotItem key={copilot.id} copilot={copilot} type="local" highlightTerm={term} />
             ))}
-          </Grid>
+          </CopilotCollection>
         </Stack>
       )}
 
-      <Stack gap="md">
-        <Text>{t('Chatbox Featured')}</Text>
+      <Stack gap="sm">
+        <GroupTitle>
+          {isLoading
+            ? t('Chatbox Featured')
+            : `${t('Chatbox Featured')} · ${remoteCopilots.length}${hasNextPage ? '+' : ''}`}
+        </GroupTitle>
 
         {isLoading && (
           <div className="py-12 text-center">
-            <Text c="dimmed" size="sm">
+            <Text c="chatbox-tertiary" size="sm">
               {t('Loading...')}
             </Text>
           </div>
@@ -75,31 +78,23 @@ function CopilotSearch() {
 
         {!isLoading && normalizedTerm && remoteCopilots.length === 0 && (
           <div className="py-12 text-center">
-            <Text c="dimmed" size="sm">
+            <Text c="chatbox-tertiary" size="sm">
               {t('No copilots matched your search.')}
             </Text>
           </div>
         )}
 
         {!isLoading && remoteCopilots.length > 0 && (
-          <Grid gutter="xs" align="stretch">
+          <CopilotCollection>
             {remoteCopilots.map((copilot) => (
-              <Grid.Col span={{ base: 12, md: 6, lg: 4, xl: 3 }} key={copilot.id}>
-                <CopilotItem copilot={copilot} type="remote" highlightTerm={term} />
-              </Grid.Col>
+              <CopilotItem key={copilot.id} copilot={copilot} type="remote" highlightTerm={term} />
             ))}
-          </Grid>
+          </CopilotCollection>
         )}
 
         {hasNextPage && (
-          <Flex justify="center" className="pt-sm">
-            <Button
-              variant="outline"
-              color="chatbox-brand"
-              size="sm"
-              onClick={() => fetchNextPage()}
-              loading={isFetchingNextPage}
-            >
+          <Flex justify="center">
+            <Button variant="default" size="sm" onClick={() => fetchNextPage()} loading={isFetchingNextPage}>
               {t('Load More')}
             </Button>
           </Flex>
@@ -110,3 +105,20 @@ function CopilotSearch() {
 }
 
 export default CopilotSearch
+
+/** Group heading with its result count; small screens use the compact tertiary style of list groups. */
+function GroupTitle({ children }: { children: string }) {
+  const isSmallScreen = useIsSmallScreen()
+  return (
+    <Text
+      component="h2"
+      m={0}
+      fz={isSmallScreen ? 12 : 14}
+      fw={600}
+      lh={isSmallScreen ? '18px' : '20px'}
+      c={isSmallScreen ? 'chatbox-tertiary' : undefined}
+    >
+      {children}
+    </Text>
+  )
+}

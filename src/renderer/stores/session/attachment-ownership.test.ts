@@ -1,8 +1,8 @@
-import type { Message, MessageFile, Session } from '@shared/types'
+import { SessionEventBus, SessionService, SessionWriteCoordinator } from '@chatbox/core/application/session'
 import { InMemorySessionRepository } from '@chatbox/core/testing'
-import { SessionService, SessionWriteCoordinator, SessionEventBus } from '@chatbox/core/application/session'
-import { collectSessionOwnership } from '@/adapters/session-ownership'
+import type { Message, MessageFile, Session } from '@shared/types'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { collectSessionOwnership } from '@/adapters/session-ownership'
 
 const { sessionsMock, ownershipMock, generationRuntimeMock, ragControllerMock, guardSessionActionMock } = vi.hoisted(
   () => ({

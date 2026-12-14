@@ -1,9 +1,10 @@
 import { describe, expect, it, vi } from 'vitest'
+import { InMemorySessionRecordStore } from '../../persistence/memory-session-record-store'
+import { InMemorySessionRowStore } from '../../persistence/memory-session-row-store'
 import type { Message, Session } from '../../types'
-import { InMemorySessionRecordStore } from '../../testing/InMemorySessionRecordStore'
-import { InMemorySessionRowStore } from '../../testing/InMemorySessionRowStore'
 import { RowBackedSessionRepository } from './RowBackedSessionRepository'
 import { SessionRowWriteQueue } from './SessionRowWriteQueue'
+
 const message = (id: string, role: Message['role'], chars = 10, extra: Partial<Message> = {}): Message => ({
   id,
   role,
@@ -33,6 +34,8 @@ const pairs = [
 describe('row prompt-cache policy', () => {
   it.each([
     ['first user turn', [message('u', 'user', 5000)], false],
+    ['short completed turn without tools', [message('u', 'user'), message('a', 'assistant')], false],
+    ['long assistant reply', [message('u', 'user'), message('a', 'assistant', 5000), message('next', 'user')], true],
     ['cached prefix', pairs, true],
     ['system-only length', [message('s', 'system', 5000), message('u', 'user'), message('a', 'assistant')], false],
     ['in-flight prefix', [message('u', 'user', 5000), message('a', 'assistant', 0, { generating: true })], true],

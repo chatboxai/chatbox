@@ -1,6 +1,6 @@
 import { vi } from 'vitest'
-import { InMemorySessionRecordStore } from '../../../testing/InMemorySessionRecordStore'
-import { InMemorySessionRowStore } from '../../../testing/InMemorySessionRowStore'
+import { InMemorySessionRecordStore } from '../../../persistence/memory-session-record-store'
+import { InMemorySessionRowStore } from '../../../persistence/memory-session-row-store'
 import { decodeSessionTree } from '../../../session/session-tree/decode'
 import { encodeSessionTree } from '../../../session/session-tree/encode'
 import type { Session } from '../../../types'

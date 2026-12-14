@@ -6,8 +6,8 @@ import { v4 as uuidv4 } from 'uuid'
 import { rendererApplication } from '@/app/renderer-application'
 import * as dom from '@/hooks/dom'
 import { getSessionAgentModeEntry } from './agent-mode'
-import { getSessionHeader } from './session-settings'
 import { switchCurrentSession } from './crud'
+import { getSessionHeader } from './session-settings'
 
 const threadService = new ThreadService({
   sessions: {

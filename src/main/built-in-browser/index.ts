@@ -1,10 +1,14 @@
 import {
   BUILT_IN_BROWSER_CHANNELS,
   type BuiltInBrowserCall,
+  type BuiltInBrowserFloatingChatAction,
+  type BuiltInBrowserFloatingChatInteraction,
+  type BuiltInBrowserFloatingChatRequest,
   type BuiltInBrowserViewRequest,
 } from '@shared/built-in-browser'
 import { BrowserWindow, type IpcMainInvokeEvent, ipcMain } from 'electron'
 import { BuiltInBrowserController } from './controller'
+import { FloatingBrowserChatOverlay } from './floating-overlay'
 import { downloadLocationOf, removeDownloads } from './page-downloads'
 import { SessionPages } from './session-pages'
 
@@ -19,7 +23,25 @@ function hostOf(event: IpcMainInvokeEvent): BrowserWindow {
 
 export function registerBuiltInBrowserHandlers(): void {
   const owners = new Map<number, Map<string, SessionPages>>()
+  const overlays = new Map<number, FloatingBrowserChatOverlay>()
   let clearingProfile: Promise<void> | undefined
+
+  function overlayForSender(senderId: number): FloatingBrowserChatOverlay | undefined {
+    for (const overlay of overlays.values()) {
+      if (overlay.webContents?.id === senderId) return overlay
+    }
+    return undefined
+  }
+
+  function overlayOf(event: IpcMainInvokeEvent): FloatingBrowserChatOverlay {
+    const sender = event.sender
+    let overlay = overlays.get(sender.id)
+    if (!overlay) {
+      overlay = new FloatingBrowserChatOverlay(sender)
+      overlays.set(sender.id, overlay)
+    }
+    return overlay
+  }
 
   function validate(event: IpcMainInvokeEvent, sessionId: string): void {
     hostOf(event)
@@ -38,6 +60,8 @@ export function registerBuiltInBrowserHandlers(): void {
       const release = () => {
         sender.off('did-navigate', release)
         sender.off('destroyed', release)
+        overlays.get(sender.id)?.dispose()
+        overlays.delete(sender.id)
         for (const pages of owners.get(sender.id)?.values() ?? []) pages.dispose()
         owners.delete(sender.id)
       }
@@ -67,6 +91,7 @@ export function registerBuiltInBrowserHandlers(): void {
   })
   ipcMain.handle(BUILT_IN_BROWSER_CHANNELS.dispose, async (event, sessionId: string) => {
     validate(event, sessionId)
+    for (const overlay of overlays.values()) overlay.hideForSession(sessionId)
     // Session deletion applies across windows, unlike ordinary page operations.
     for (const sessions of owners.values()) {
       sessions.get(sessionId)?.dispose()
@@ -99,7 +124,7 @@ export function registerBuiltInBrowserHandlers(): void {
   )
   ipcMain.handle(
     BUILT_IN_BROWSER_CHANNELS.setView,
-    (event, sessionId: string, tabId: string, request: BuiltInBrowserViewRequest) => {
+    async (event, sessionId: string, tabId: string, request: BuiltInBrowserViewRequest) => {
       validate(event, sessionId)
       const host = hostOf(event)
       if (!request.visible) return owners.get(event.sender.id)?.get(sessionId)?.setView(host, tabId, request) ?? null
@@ -107,7 +132,34 @@ export function registerBuiltInBrowserHandlers(): void {
       for (const other of owners.get(event.sender.id)?.values() ?? []) {
         if (other !== pages) other.hideAll(host)
       }
-      return pages.setView(host, tabId, request)
+      const result = await pages.setView(host, tabId, request)
+      if (!request.snapshot) overlays.get(event.sender.id)?.raiseToTop(host)
+      return result
+    }
+  )
+  ipcMain.handle(
+    BUILT_IN_BROWSER_CHANNELS.setFloatingChat,
+    (event, sessionId: string, request: BuiltInBrowserFloatingChatRequest) => {
+      validate(event, sessionId)
+      const host = hostOf(event)
+      if (!request.visible) {
+        overlays.get(event.sender.id)?.update(host, sessionId, request)
+        return
+      }
+      pagesOf(event, sessionId)
+      overlayOf(event).update(host, sessionId, request)
+    }
+  )
+  ipcMain.handle(BUILT_IN_BROWSER_CHANNELS.floatingChatAction, (event, action: BuiltInBrowserFloatingChatAction) => {
+    overlayForSender(event.sender.id)?.forwardAction(action)
+  })
+  ipcMain.handle(BUILT_IN_BROWSER_CHANNELS.floatingChatResize, (event, height: number) => {
+    overlayForSender(event.sender.id)?.resize(height)
+  })
+  ipcMain.handle(
+    BUILT_IN_BROWSER_CHANNELS.floatingChatInteract,
+    (event, interaction: BuiltInBrowserFloatingChatInteraction) => {
+      overlayForSender(event.sender.id)?.interact(interaction)
     }
   )
   ipcMain.handle(BUILT_IN_BROWSER_CHANNELS.clearData, async (event, sessionId: string) => {
@@ -115,6 +167,7 @@ export function registerBuiltInBrowserHandlers(): void {
     if (clearingProfile) return clearingProfile
     // Close every page before clearing shared storage so running scripts cannot repopulate it.
     clearingProfile = Promise.resolve().then(async () => {
+      for (const overlay of overlays.values()) overlay.hide()
       for (const sessions of owners.values()) {
         for (const pages of sessions.values()) pages.closeAll()
       }

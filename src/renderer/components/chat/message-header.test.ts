@@ -15,10 +15,10 @@ const deepseek = {
 const on = { fallbackLabel: 'Assistant', showModelName: true, showTime: true }
 
 describe('Message header', () => {
-  test('names the provider and puts the model id after it', () => {
+  test('names the provider and labels the model id with it', () => {
     expect(getMessageHeader(deepseek, { ...on, showTime: false })).toEqual({
       name: 'DeepSeek',
-      meta: { provider: undefined, model: 'deepseek-chat', time: undefined },
+      meta: { provider: undefined, model: 'DeepSeek (deepseek-chat)', time: undefined },
       detail: 'deepseek-chat',
     })
   })
@@ -26,23 +26,24 @@ describe('Message header', () => {
   test('names the copilot and puts the provider before the model', () => {
     const header = getMessageHeader({ ...deepseek, timestamp: Date.now() }, { ...on, assistantName: 'Mover' })
     expect(header.name).toBe('Mover')
-    expect(header.meta).toMatchObject({ provider: 'DeepSeek', model: 'deepseek-chat' })
+    expect(header.meta).toMatchObject({ provider: 'DeepSeek', model: 'DeepSeek (deepseek-chat)' })
     expect(header.detail).toMatch(/^DeepSeek · deepseek-chat · \d{2}:\d{2}$/)
   })
 
   test('reads replies from before provider names and model ids were recorded', () => {
     expect(getMessageHeader({ model: 'OpenAI (GPT-4o nick)' }, on)).toMatchObject({
       name: 'OpenAI',
-      meta: { model: 'GPT-4o nick' },
+      meta: { model: 'OpenAI (GPT-4o nick)' },
     })
     expect(getMessageHeader({ model: 'Chatbox AI 4' }, on)).toMatchObject({
       name: 'Chatbox AI 4',
-      meta: { model: undefined },
+      meta: { model: 'Chatbox AI 4' },
     })
     expect(getMessageHeader({}, on).name).toBe('Assistant')
     expect(
-      getMessageHeader({ aiProvider: 'custom-1', modelId: 'm' }, { ...on, lookupProviderName: () => 'Gateway' }).name
-    ).toBe('Gateway')
+      getMessageHeader({ aiProvider: 'custom-1', modelId: 'm' }, { ...on, lookupProviderName: () => 'Gateway' })
+    ).toMatchObject({ name: 'Gateway', meta: { model: 'Gateway (m)' } })
+    expect(getMessageHeader({ modelId: 'm' }, on).meta.model).toBe('m')
   })
 
   test('drops only the segments whose settings are off', () => {

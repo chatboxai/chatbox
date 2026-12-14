@@ -1,13 +1,14 @@
 import { describe, expect, it } from 'vitest'
+import { bytesToBase64 } from '../utils/base64'
 import { explainQuickJSError, QUICKJS_EXAMPLE } from './execution-contract'
-import { encodeBase64, decodeBase64 } from './worker/files'
+import { decodeBase64 } from './worker/files'
 import { runRequest } from './worker/runtime'
 
 describe('QuickJS execution guidance', () => {
   it('executes the model-facing example in the actual sandbox', async () => {
     const { result } = await runRequest({
       id: 'example',
-      files: { 'input/data.json': { base64: encodeBase64(new TextEncoder().encode('{"total":42}')) } },
+      files: { 'input/data.json': { base64: bytesToBase64(new TextEncoder().encode('{"total":42}')) } },
       code: QUICKJS_EXAMPLE.slice('Example:\n'.length),
     })
     expect(result.error).toBeUndefined()

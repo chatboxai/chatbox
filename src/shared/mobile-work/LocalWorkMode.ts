@@ -1,7 +1,11 @@
+import type { GenerationPreparationRequest } from '@chatbox/core/generation'
+import { fitTextHead, getToolOutputBudget } from '@chatbox/core/generation/tool-output-budget'
 import type { BlobStoragePort } from '@chatbox/core/ports'
+import { sessionFileResources } from '@chatbox/core/session/resource-library'
 import { type ToolSet, tool } from 'ai'
 import { z } from 'zod'
 import { formatLoadSkillOutput } from '../skills/catalog'
+import { textToBase64 } from '../utils/base64'
 import { throwIfWorkAborted } from './abort'
 import { createLocalBuiltinSkillCatalog, getLocalSkillCapability } from './builtin-skills'
 import { type LocalWorkCapabilityId, resolveLocalWorkCapabilities } from './capabilities'
@@ -17,8 +21,9 @@ import { buildLocalFilesystemTools } from './filesystem-tools'
 import type { MobileExecutionService } from './MobileExecutionService'
 import { buildMobileProductInfoTool, type MobileProductInfoHost } from './product-info-tools'
 import { isMobileSkillEnabled, type MobileSkillPreferences } from './skill-settings'
-import { textToBase64 } from './workspace-path'
-import type { LocalWorkspacePort } from './workspace-port'
+import { describeUnplacedLibraryFiles, workspaceInputPath, workspaceLibraryPath } from './workspace-inputs'
+import { workspacePath } from './workspace-path'
+import type { LocalWorkspacePort, LocalWorkspaceSeedPort } from './workspace-port'
 
 export interface MobileToolGroup {
   id: string
@@ -39,6 +44,8 @@ const loadSkillInput = z.object({ name: z.string().min(1).max(64).describe('The 
 
 export class LocalWorkMode<W extends LocalWorkspacePort> {
   private queues = new Map<string, Promise<unknown>>()
+  /** Per session, the paths of library files the last seed could not place, mapped to their names. */
+  private unplaced = new Map<string, Map<string, string>>()
   private runOperation<T>(sessionId: string, signal: AbortSignal, operation: () => Promise<T>): Promise<T> {
     if (signal.aborted) return Promise.reject(new Error('Tool execution stopped'))
     const prior = this.queues.get(sessionId) ?? Promise.resolve()
@@ -72,6 +79,45 @@ export class LocalWorkMode<W extends LocalWorkspacePort> {
     private readonly productInfoHost?: () => MobileProductInfoHost,
     private readonly documentParser?: WorkDocumentParser
   ) {}
+
+  /**
+   * Seeds the workspace for a generation: attachments of the messages before the target, then the
+   * session's files united with the path's, so files outside the window stay available in
+   * input/library/ while they fit. Returns an instruction naming the files left out, or ''.
+   */
+  async seedForGeneration(
+    this: LocalWorkMode<W & LocalWorkspaceSeedPort>,
+    request: Pick<
+      GenerationPreparationRequest<unknown>,
+      'messages' | 'targetMessageIndex' | 'history' | 'resources'
+    > & {
+      session: { id: string }
+    },
+    blobs: BlobStoragePort
+  ): Promise<string> {
+    const { seeds } = sessionFileResources(request.resources, request.history)
+    const { unplaced } = await this.workspace.seed(
+      request.session.id,
+      request.messages.slice(0, request.targetMessageIndex),
+      blobs,
+      seeds
+    )
+    const paths = new Map<string, string>()
+    for (const file of unplaced)
+      for (const path of [workspaceInputPath(file), workspaceLibraryPath(file)]) if (path) paths.set(path, file.name)
+    if (paths.size) this.unplaced.set(request.session.id, paths)
+    else this.unplaced.delete(request.session.id)
+    return describeUnplacedLibraryFiles(unplaced)
+  }
+
+  /** Rejects a read of a library file the workspace could not hold with the reason. */
+  private assertPlaced(sessionId: string, path: string) {
+    const name = this.unplaced.get(sessionId)?.get(workspacePath(path))
+    if (name !== undefined)
+      throw new Error(
+        `${name} is not in the workspace because the workspace is full. Ask the user to attach it to a new message.`
+      )
+  }
 
   async createTools(context: WorkModeContext, webTools: ToolSet = {}, restoreActive = false) {
     const active = new Set<string>(Object.keys(webTools))
@@ -125,7 +171,10 @@ export class LocalWorkMode<W extends LocalWorkspacePort> {
           return { type: 'text', value: text.trim() ? text : 'Skill instructions are empty.' }
         },
       }),
-      ...buildLocalFilesystemTools(this.workspace, context),
+      ...buildLocalFilesystemTools(this.workspace, {
+        ...context,
+        assertReadable: (path) => this.assertPlaced(context.sessionId, path),
+      }),
       parse_file: tool({
         description: this.documentParser
           ? 'Extract PDF, DOC/DOCX, XLS/XLSX, or PPT/PPTX content. Tries local parsing for PDF and modern Office files; legacy Office and failed or empty local results require Chatbox AI cloud parsing with user confirmation and available compute points. Returns a text file path and short preview; use read_file for paginated content. No skill is required.'
@@ -134,6 +183,7 @@ export class LocalWorkMode<W extends LocalWorkspacePort> {
         execute: async ({ path }, options) => {
           const signal = options.abortSignal ?? context.signal
           throwIfWorkAborted(signal)
+          this.assertPlaced(context.sessionId, path)
           const parser = this.documentParser ?? { parse: this.execution.parseDocument.bind(this.execution) }
           const parsed = await parser.parse(path, await this.workspace.readBase64(context.sessionId, path), signal)
           throwIfWorkAborted(signal)
@@ -164,12 +214,17 @@ export class LocalWorkMode<W extends LocalWorkspacePort> {
           const files = await this.workspace.snapshot(context.sessionId)
           const result = await this.execution.execute(code, files, signal, undefined, context.skillPreferences)
           throwIfWorkAborted(signal)
-          if (!result.error) await this.workspace.commit(context.sessionId, result.files, signal)
+          if (!result.error) await this.workspace.commit(context.sessionId, result.files, signal, result.deleted)
+          const kept = fitTextHead(result.stdout, getToolOutputBudget(options))
           return {
-            stdout: result.stdout,
+            stdout:
+              kept < result.stdout.length
+                ? `${result.stdout.slice(0, kept)}\n[${result.stdout.length - kept} more characters omitted; write large output to a file and read it in parts.]`
+                : result.stdout,
             error: explainQuickJSError(result.error),
             exitCode: result.error ? 1 : 0,
             files: result.error ? [] : Object.keys(result.files),
+            deleted: result.error ? [] : (result.deleted ?? []),
           }
         },
       }),
@@ -211,4 +266,4 @@ export class LocalWorkMode<W extends LocalWorkspacePort> {
   }
 }
 
-export const WORK_INSTRUCTIONS = `Work mode uses a local workspace on this device and the user's configured model. ${QUICKJS_ENVIRONMENT} Complete the requested task and verify outputs before reporting success. Use list_files to find attachments. Use parse_file to extract supported document content to a text file, then read_file to inspect it; no skill is required for parsing. The tool description lists supported formats and whether cloud parsing is available. When available, cloud parsing asks the user before uploading the original file to Chatbox AI and consuming compute points. If the user declines or parsing fails, report that the file could not be read; do not retry cloud parsing without a user request. Input files are read-only; write outputs elsewhere in the workspace. Use console.log for concise results. Call load_skill with a listed skill name when the user's task matches its description; full instructions and relevant system tools are loaded on demand. Use create_download to deliver final files. Loading a skill does not authorize reading system data or changing it. Respect the tools' permission flow and report system changes only after success. When execution is interrupted, inspect saved files before retrying.`
+export const WORK_INSTRUCTIONS = `Work mode uses a local workspace on this device and the user's configured model. ${QUICKJS_ENVIRONMENT} Complete the requested task and verify outputs before reporting success. Use list_files to find attachments. input/library/ holds copies of session files from other turns, threads, or branches while they fit; they may be removed to make room for new attachments. Use parse_file to extract supported document content to a text file, then read_file to inspect it; no skill is required for parsing. The tool description lists supported formats and whether cloud parsing is available. When available, cloud parsing asks the user before uploading the original file to Chatbox AI and consuming compute points. If the user declines or parsing fails, report that the file could not be read; do not retry cloud parsing without a user request. Input files are read-only; write outputs elsewhere in the workspace. Use console.log for concise results. Call load_skill with a listed skill name when the user's task matches its description; full instructions and relevant system tools are loaded on demand. Use create_download to deliver final files. Loading a skill does not authorize reading system data or changing it. Respect the tools' permission flow and report system changes only after success. When execution is interrupted, inspect saved files before retrying.`

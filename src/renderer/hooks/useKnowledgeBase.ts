@@ -1,11 +1,9 @@
 import type { KnowledgeBase } from '@shared/types'
-import { useAtomValue } from 'jotai'
 import { useCallback } from 'react'
-import * as atoms from '@/stores/atoms'
 import { useUIStore } from '@/stores/uiStore'
 
-export function useKnowledgeBase({ isNewSession }: { isNewSession: boolean }) {
-  const currentSessionId = useAtomValue(atoms.currentSessionIdAtom)
+export function useKnowledgeBase({ isNewSession, sessionId }: { isNewSession: boolean; sessionId?: string }) {
+  const currentSessionId = sessionId
 
   const newSessionState = useUIStore((s) => s.newSessionState)
   const setNewSessionState = useUIStore((s) => s.setNewSessionState)

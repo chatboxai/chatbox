@@ -1,3 +1,4 @@
+import type { ResizeImageDataUrl } from '@shared/image-dimensions'
 /**
  * 获取图片base64，在必要时缩小到主流模型支持的尺寸，同时支持将 svg、gif 等文件转成 png 格式
  * @param file 图片文件
@@ -39,6 +40,8 @@ export function calculateImageResizeSize(
 export interface ImageResizeOptions {
   outputType?: 'image/jpeg' | 'image/png' | 'image/webp'
   quality?: number
+  /** Exact output size; defaults to the model upload size from `calculateImageResizeSize`. */
+  size?: { width: number; height: number }
 }
 
 export async function getImageBase64AndResize(file: File, options: ImageResizeOptions = {}) {
@@ -61,7 +64,7 @@ export async function getImageBase64AndResize(file: File, options: ImageResizeOp
       URL.revokeObjectURL(objectUrl)
       let resizeSize: { width: number; height: number }
       try {
-        resizeSize = calculateImageResizeSize(img.width, img.height)
+        resizeSize = options.size ?? calculateImageResizeSize(img.width, img.height)
       } catch (error) {
         reject(error)
         return
@@ -86,8 +89,42 @@ export async function getImageBase64AndResize(file: File, options: ImageResizeOp
   })
 }
 
+export const resizeImageDataUrl: ResizeImageDataUrl = async (dataUrl, size) => {
+  const blob = await fetch(dataUrl).then((response) => response.blob())
+  return getImageBase64AndResize(new File([blob], 'image', { type: blob.type }), {
+    size,
+    outputType: 'image/webp',
+    quality: 0.85,
+  })
+}
+
 export function svgCodeToBase64(svgCode: string) {
   return 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(svgCode)))
+}
+
+/**
+ * Serializes an SVG colored by page stylesheets and CSS variables into standalone code, which an
+ * image cannot read: every element's computed fill and stroke are inlined, and `background` is painted
+ * under the content so light text stays readable when the image is shown on a light backdrop.
+ */
+export function serializeStyledSvg(svg: SVGSVGElement, background: string): string {
+  const copy = svg.cloneNode(true) as SVGSVGElement
+  const sources = [svg, ...Array.from(svg.querySelectorAll<SVGElement>('*'))]
+  const targets = [copy, ...Array.from(copy.querySelectorAll<SVGElement>('*'))]
+  sources.forEach((source, i) => {
+    const { fill, stroke } = getComputedStyle(source)
+    targets[i].style.setProperty('fill', fill)
+    targets[i].style.setProperty('stroke', stroke)
+  })
+  const [x, y, width, height] = (svg.getAttribute('viewBox') ?? '').trim().split(/[\s,]+/)
+  const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
+  for (const [name, value] of Object.entries({ x, y, width, height, fill: background })) {
+    if (value) {
+      rect.setAttribute(name, value)
+    }
+  }
+  copy.prepend(rect)
+  return new XMLSerializer().serializeToString(copy)
 }
 
 export interface SvgRasterizeOptions {
@@ -105,6 +142,7 @@ export interface SvgRasterizeOptions {
  * the smallest limit keeps exports working on every supported device.
  */
 export const MAX_CANVAS_AREA = 4096 * 4096
+const CHROMIUM_MAX_CANVAS_SIDE = 65_535
 
 export function calculateSvgRasterSize(
   sourceWidth: number,
@@ -114,7 +152,7 @@ export function calculateSvgRasterSize(
   if (!Number.isFinite(sourceWidth) || !Number.isFinite(sourceHeight) || sourceWidth <= 0 || sourceHeight <= 0) {
     throw new Error('SVG has invalid dimensions')
   }
-  const maxOutputDimension = options.maxOutputDimension ?? Number.POSITIVE_INFINITY
+  const maxOutputDimension = options.maxOutputDimension ?? CHROMIUM_MAX_CANVAS_SIDE
   const maxOutputArea = options.maxOutputArea ?? MAX_CANVAS_AREA
   if (
     Number.isNaN(maxOutputDimension) ||

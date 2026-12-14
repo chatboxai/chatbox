@@ -247,4 +247,97 @@ describe('row message removal', () => {
     expect(updated.compactionPoints).toBeUndefined()
     expect(ids(switchTo(updated, '2', 0))).toEqual(['1', '2', '3', '4'])
   })
+
+  describe('with following messages', () => {
+    async function removeWithFollowing(session: Session, id: string, activeGenerationMessageIds: string[] = []) {
+      const repository = new InMemorySessionRepository()
+      await repository.seedSession(session)
+      const result = await repository.executeSessionCommand(session.id, {
+        type: 'structure',
+        operation: {
+          action: 'message-remove',
+          messageId: id,
+          replacementPivotId: 'new-root',
+          scope: 'subtree',
+          activeGenerationMessageIds,
+        },
+      })
+      const updated = repository.inspectSession(session.id)
+      if (!updated) throw new Error('Missing row session after message removal')
+      const roundTrip = verifySessionTreeRoundTrip(updated, { activeThreadId: 'active-thread', now: 1 })
+      expect(roundTrip.ok, roundTrip.ok ? '' : roundTrip.reason).toBe(true)
+      return {
+        session: updated,
+        cancelMessageIds: result.delta.structureResult?.cancelMessageIds ?? [],
+        persistedCompactionPoints: repository.rowStore
+          .snapshot()
+          .find((entry) => entry.record.id === session.id)
+          ?.rows.threads.find((thread) => thread.threadId === session.id)?.compactionPoints,
+      }
+    }
+
+    test('removes a fork pivot together with every branch after it', async () => {
+      const { session } = await removeWithFollowing(issueSession(), '2')
+      expect(ids(session)).toEqual(['1'])
+      expect(session.messageForksHash?.['2']).toBeUndefined()
+      expect(getReachableSessionMessages(session).map(({ id }) => id)).toEqual(['1'])
+    })
+
+    test('removes the shown branch from its head and selects the remaining branch', async () => {
+      const { session } = await removeWithFollowing(issueSession(), '5')
+      expect(ids(session)).toEqual(['1', '2', '3', '4'])
+      expect(session.messageForksHash?.['2']).toBeUndefined()
+      expect(
+        getReachableSessionMessages(session)
+          .map(({ id }) => id)
+          .sort()
+      ).toEqual(['1', '2', '3', '4'])
+    })
+
+    test('keeps the fork when other branches remain', async () => {
+      const session = issueSession()
+      session.messageForksHash = { '2': fork(1, ['3', '4'], [], ['7']) }
+      const { session: updated } = await removeWithFollowing(session, '5')
+      expect(ids(updated)).toEqual(['1', '2', '7'])
+      expect(updated.messageForksHash?.['2'].lists).toHaveLength(2)
+      expect(ids(switchTo(updated, '2', 0))).toEqual(['1', '2', '3', '4'])
+    })
+
+    test('clears the thread when removing its root', async () => {
+      const session = issueSession()
+      session.messages = session.messages.slice(1)
+      const { session: updated } = await removeWithFollowing(session, '2')
+      expect(ids(updated)).toEqual([])
+      expect(getReachableSessionMessages(updated)).toEqual([])
+    })
+
+    test.each(['5', '2'])(
+      'drops compaction points inside the removed subtree of %s and keeps those on surviving messages',
+      async (target) => {
+        const session = issueSession()
+        session.messages = [
+          message('1', 'user'),
+          { ...message('kept-summary'), isSummary: true },
+          message('2'),
+          message('5', 'user'),
+          message('6'),
+          { ...message('removed-summary'), isSummary: true },
+          message('7', 'user'),
+        ]
+        session.compactionPoints = [
+          { summaryMessageId: 'kept-summary', boundaryMessageId: '1', createdAt: 1 },
+          { summaryMessageId: 'removed-summary', boundaryMessageId: '6', createdAt: 2 },
+        ]
+        const { session: updated, persistedCompactionPoints } = await removeWithFollowing(session, target)
+        const kept = [{ summaryMessageId: 'kept-summary', boundaryMessageId: '1', createdAt: 1 }]
+        expect(persistedCompactionPoints).toEqual(kept)
+        expect(updated.compactionPoints).toEqual(kept)
+      }
+    )
+
+    test('cancels a generating reply among the removed messages', async () => {
+      const { cancelMessageIds } = await removeWithFollowing(issueSession(), '2', ['6'])
+      expect(cancelMessageIds).toEqual(['6'])
+    })
+  })
 })

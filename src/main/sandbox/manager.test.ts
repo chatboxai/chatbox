@@ -206,6 +206,20 @@ describe('resolveWindowsPowerShell', () => {
     vi.clearAllMocks()
   })
 
+  test('defaults Windows PowerShell 5.1 file cmdlets to UTF-8 before running the script', () => {
+    const customPath = 'D:\\Tools\\powershell.exe'
+    vi.stubEnv('CHATBOX_POWERSHELL_PATH', customPath)
+    ;(spawnSync as unknown as ReturnType<typeof vi.fn>).mockReturnValue({ status: 0 })
+
+    const bootstrap = resolveWindowsPowerShell()?.args.at(-1) ?? ''
+    const encodingDefaults = bootstrap.slice(0, bootstrap.indexOf('[Console]::In.ReadToEnd()'))
+    expect(encodingDefaults).toContain(
+      "if ($PSVersionTable.PSVersion.Major -lt 6) { $PSDefaultParameterValues = @{ 'Get-Content:Encoding' = 'UTF8'; 'Set-Content:Encoding' = 'UTF8'; 'Add-Content:Encoding' = 'UTF8'; 'Out-File:Encoding' = 'UTF8' } }"
+    )
+    expect(bootstrap).not.toMatch(/utf8NoBOM|\*:Encoding/i)
+    expect(bootstrap).toMatch(/^[\x20-\x7e]*$/)
+  })
+
   test('uses an explicit PowerShell override before auto-discovery', () => {
     const customPath = 'D:\\Tools\\pwsh.exe'
     vi.stubEnv('CHATBOX_POWERSHELL_PATH', customPath)
@@ -375,6 +389,7 @@ describe('execCode on Windows without shell runtimes', () => {
         XDG_CACHE_HOME: path.join(workDir, '.cache'),
         npm_config_cache: path.join(workDir, '.cache', 'npm'),
         GIT_CONFIG_GLOBAL: path.join(profileDir, '.gitconfig'),
+        PYTHONUTF8: '1',
       })
 
       // XDG fallback when ~/.gitconfig is absent.

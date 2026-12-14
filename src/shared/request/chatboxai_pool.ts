@@ -1,11 +1,16 @@
 import uniq from 'lodash/uniq'
-import { getChatboxAPIOrigin, isChatboxAPIOriginOverridden, setDynamicChatboxAPIOrigin } from './chatbox-api-origin'
+import {
+  DEFAULT_CHATBOX_API_ORIGIN,
+  getChatboxAPIOrigin,
+  isChatboxAPIOriginOverridden,
+  setDynamicChatboxAPIOrigin,
+} from './chatbox-api-origin'
 
 export { getChatboxAPIOrigin } from './chatbox-api-origin'
 
 /** Built-in origins in fixed priority order; the first one is the primary origin. */
 const DEFAULT_POOL = [
-  'https://api.chatboxai.app',
+  DEFAULT_CHATBOX_API_ORIGIN,
   'https://api.chatbox.run',
   'https://api.chatboxai.com',
   'https://api.ai-chatbox.com',

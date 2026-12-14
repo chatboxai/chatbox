@@ -260,6 +260,36 @@ describe('MidRunCompactionController', () => {
     assert.ok(h.compactions >= 3 && h.compactions <= 6, `compacted ${h.compactions} times in 20 steps`)
   })
 
+  it('skips a summary that cannot help until older rounds become coverable', async () => {
+    // 16K window: threshold 9,216; summarizing only the task frees nothing while the ~10K-token round stays.
+    const h = harness(16_384)
+    h.append('t1', 40_000)
+    const first = await h.controller.prepareStep(h.source, 1)
+    assert.equal(h.compactions, 0)
+    assert.deepEqual(first, h.source)
+
+    const second = await h.controller.prepareStep(h.source, 2)
+    assert.equal(h.compactions, 0)
+    assert.deepEqual(second, h.source)
+
+    // The skip recorded nothing: once that round is older history, the same run compacts it.
+    h.append('t2', 4_000)
+    const third = await h.controller.prepareStep(h.source, 3)
+    assert.equal(h.compactions, 1)
+    assert.ok(!collectToolCallIds(third).has('t1'))
+    assert.ok(collectToolCallIds(third).has('t2'))
+  })
+
+  it('summarizes a small prefix when that brings an overflowing request back inside the usable window', async () => {
+    // 16K window: 12,288 usable. The ~2.8K-token prefix frees less than the 1,843 growth step after the
+    // 1,228 summary allowance, yet takes the ~12.8K-token request back under 12,288.
+    const h = harness(16_384)
+    h.append('t1', 11_000)
+    h.append('t2', 40_000)
+    await h.controller.prepareStep(h.source, 2)
+    assert.equal(h.compactions, 1)
+  })
+
   it('counts request overhead such as tool definitions toward the threshold', async () => {
     const withoutOverhead = harness(16_384)
     const withOverhead = harness(16_384, undefined, { getRequestOverheadTokens: async () => 6_000 })

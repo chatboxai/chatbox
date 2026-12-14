@@ -1,5 +1,6 @@
 import NiceModal, { useModal } from '@ebay/nice-modal-react'
 import { ActionIcon, Button, Flex, Loader, Stack, Text } from '@mantine/core'
+import { base64ToText } from '@shared/utils/base64'
 import {
   IconArrowsMaximize,
   IconArrowsMinimize,
@@ -28,12 +29,6 @@ export interface ArtifactPreviewProps {
   sessionId?: string
 }
 
-function decodeBase64Utf8(base64: string): string {
-  const binary = atob(base64)
-  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0))
-  return new TextDecoder().decode(bytes)
-}
-
 async function readSandboxHtml(sandboxPath: string): Promise<string> {
   if (!platform.sandboxReadFileBase64) {
     throw new Error('Preview not available')
@@ -42,7 +37,7 @@ async function readSandboxHtml(sandboxPath: string): Promise<string> {
   if (!res.success || res.base64 === undefined) {
     throw new Error(res.error || 'Preview not available')
   }
-  return inlineSandboxHtmlAssets(decodeBase64Utf8(res.base64), sandboxPath, (assetPath) => {
+  return inlineSandboxHtmlAssets(base64ToText(res.base64), sandboxPath, (assetPath) => {
     if (!platform.sandboxReadFileBase64) {
       return Promise.resolve({ success: false })
     }

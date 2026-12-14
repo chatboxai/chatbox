@@ -1,4 +1,4 @@
-import type { SessionRowSqlBindValue, SessionRowSqlDatabase } from './session-row-sql'
+import type { SessionRowSqlBindValue, SessionRowSqlDatabase } from './session-row-sql-encoding'
 
 interface RowMetadataJson {
   message_id: string

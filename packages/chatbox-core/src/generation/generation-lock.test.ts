@@ -3,61 +3,10 @@ import {
   hasPendingSessionGeneration,
   resetSessionGenerationLocksForTests,
   trySessionGenerationLock,
-  waitForSessionGenerations,
   withSessionGenerationLock,
 } from './generation-lock'
 
 describe('session generation lock', () => {
-  it('cancels waiting while accepted submission work keeps running', async () => {
-    let finish = () => {}
-    const active = withSessionGenerationLock(
-      'active',
-      () =>
-        new Promise<void>((resolve) => {
-          finish = resolve
-        })
-    )
-    await Promise.resolve()
-    const controller = new AbortController()
-    const waiting = waitForSessionGenerations(controller.signal)
-    controller.abort()
-    try {
-      await expect(waiting).rejects.toMatchObject({ name: 'AbortError' })
-    } finally {
-      finish()
-      await active
-    }
-  }, 1000)
-
-  it('waits for accepted generation preparation and queued submissions across sessions', async () => {
-    let release = () => {}
-    const gate = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const events: string[] = []
-    const first = withSessionGenerationLock('first', async () => {
-      await gate
-      events.push('first')
-    })
-    const next = withSessionGenerationLock('first', async () => {
-      events.push('queued')
-    })
-    const other = withSessionGenerationLock('second', async () => {
-      await gate
-      events.push('second')
-    })
-    const waiting = waitForSessionGenerations().then(() => {
-      events.push('idle')
-    })
-    await Promise.resolve()
-    expect(events).toEqual([])
-    release()
-    await Promise.all([first, next, other, waiting])
-    expect(events.at(-1)).toBe('idle')
-    expect(events).toContain('queued')
-    expect(events).toContain('second')
-  })
-
   it('drops try-lock work while the session has accepted or queued generation work', async () => {
     let finish = () => {}
     const active = withSessionGenerationLock(

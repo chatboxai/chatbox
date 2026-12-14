@@ -1,3 +1,4 @@
+import { resolveProviderModelInfo } from '@shared/providers/model-config'
 import { type ChatboxAILicenseDetail, ModelProviderEnum, type ProviderModelInfo } from '@shared/types'
 import { type QueryFilters, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo } from 'react'
@@ -41,6 +42,7 @@ type ChatboxAIManifestModel = {
   contextWindow?: number
 }
 
+/** Server facts as saved in provider settings; readers resolve them with resolveProviderModelInfo. */
 function toProviderModelInfo(model: ChatboxAIManifestModel): ProviderModelInfo {
   return {
     modelId: model.modelId,
@@ -113,7 +115,10 @@ const useChatboxAIModels = () => {
   })
 
   const allChatboxAIModels = useMemo(
-    () => data?.models || chatboxAISettings?.models || [],
+    () =>
+      (data?.models || chatboxAISettings?.models || []).map((model) =>
+        resolveProviderModelInfo(model, ModelProviderEnum.ChatboxAI)
+      ),
     [data, chatboxAISettings?.models]
   )
 

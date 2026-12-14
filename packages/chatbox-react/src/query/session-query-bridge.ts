@@ -7,7 +7,7 @@ import type {
   SessionMetaRecord,
   Updater,
 } from '@chatbox/core'
-import type { SessionCommandDelta, SessionHeaderRead } from '@chatbox/core/ports'
+import type { SessionBranchPageRequest, SessionCommandDelta, SessionHeaderRead } from '@chatbox/core/ports'
 import { getSessionListGroupRank, sortSessionRecords, uniqueSessionRecords } from '@chatbox/core/utils/session-sort'
 import type { InfiniteData, QueryClient } from '@tanstack/react-query'
 import { QueryKeys } from './query-keys'
@@ -93,6 +93,11 @@ export class SessionQueryBridge {
       controllers.delete(controller)
       if (!controllers.size) this.windows.delete(sessionId)
     }
+  }
+
+  branchPageRequest(sessionId: string): SessionBranchPageRequest | undefined {
+    const [controller] = this.windows.get(sessionId) ?? []
+    return controller?.branchPageRequest()
   }
 
   subscribeCommits(sessionId: string, listener: (delta: SessionCommandDelta) => void): () => void {
@@ -197,6 +202,7 @@ export class SessionQueryBridge {
       for (const controller of this.windows.get(sessionId) ?? [])
         removedThreads.push(...controller.getSnapshot().threads.map((thread) => thread.threadId))
     for (const controller of this.windows.get(sessionId) ?? []) {
+      controller.observeCommit(delta)
       if ((controller.getSnapshot().revision ?? 0) > revision) continue
       if (
         ranges.messages.delete.length &&

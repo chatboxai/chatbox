@@ -55,6 +55,25 @@ export function getSupportedGoogleThinkingLevels(modelId: string): GoogleThinkin
   return match?.[1] || []
 }
 
+export function getGoogleOpenAIReasoningEfforts(modelId: string): Array<GoogleThinkingLevel | 'none' | 'xhigh'> {
+  const id = modelId.toLowerCase().split('/').at(-1) || modelId.toLowerCase()
+  if (/-(?:image|tts|audio)(?:-|$)/.test(id)) return []
+  if (getGoogleThinkingMode(id) === 'budget') {
+    return [...(canDisableGoogleThinking(id) ? ['none' as const] : []), 'minimal', 'low', 'medium', 'high']
+  }
+  if (/^gemini-4(?:[.-]|$)/.test(id)) {
+    return [
+      'minimal',
+      'low',
+      'medium',
+      'high',
+      ...(/^gemini-4-(?:neon|hydrogen)(?:-|$)/.test(id) ? ['xhigh' as const] : []),
+    ]
+  }
+  if (/^gemini-3-pro(?:-|$)/.test(id)) return ['low', 'high']
+  return getSupportedGoogleThinkingLevels(id)
+}
+
 export function getDefaultGoogleThinkingLevel(modelId: string): GoogleThinkingLevel | undefined {
   const supportedLevels = getSupportedGoogleThinkingLevels(modelId)
 

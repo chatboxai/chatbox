@@ -1,5 +1,6 @@
 import type { MessageRowMetadata, SessionMessageFacts, ThreadRow } from './session-tree/types'
 import { addSummaryRow, emptyThreadSummary } from './message-facts'
+import { ContextPathIndex } from './context-path-index'
 
 export type ThreadLink = Omit<MessageRowMetadata, 'selected'> & { facts: SessionMessageFacts }
 
@@ -7,6 +8,8 @@ export type ThreadLink = Omit<MessageRowMetadata, 'selected'> & { facts: Session
 export class ThreadLinks {
   private readonly paths = new Map<string | null, ThreadLink[]>()
   private readonly memberships = new Map<string | null, ReadonlySet<string>>()
+  /** Selected-path indexes, derived on first use and advanced by `withChanges`; null marks a broken path. */
+  private readonly pathIndexes = new Map<string | null, ContextPathIndex | null>()
 
   constructor(
     readonly threadId: string,
@@ -98,6 +101,14 @@ export class ThreadLinks {
     return this.memberships.get(rootId)!
   }
 
+  /** The selected path's context index; built by one walk on first use, then advanced with each change. */
+  pathIndex(rootId: string | null): ContextPathIndex | null {
+    if (this.pathIndexes.has(rootId)) return this.pathIndexes.get(rootId)!
+    const index = ContextPathIndex.build(rootId, (id) => this.get(id))
+    this.pathIndexes.set(rootId, index)
+    return index
+  }
+
   /** Ancestor membership avoids walking an unrelated selected suffix. */
   isOnPath(messageId: string, rootId: string | null): boolean {
     const cached = this.memberships.get(rootId)
@@ -186,6 +197,10 @@ export class ThreadLinks {
       else parents.delete(parent)
     }
     const graph = new ThreadLinks(this.threadId, next, parents)
+    for (const [root, index] of this.pathIndexes) {
+      const advanced = index?.advance(changes, removed, (id) => next.get(id))
+      if (advanced) graph.pathIndexes.set(root, advanced)
+    }
     if (!structural) for (const [root, ids] of this.memberships) graph.memberships.set(root, ids)
     else if (appendOnly)
       for (const [root, ids] of this.memberships) {

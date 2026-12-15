@@ -86,7 +86,7 @@ export const ModelSelectorV2 = forwardRef<HTMLDivElement, ModelSelectorV2Props>(
       (state) => state.providers?.[ModelProviderEnum.ChatboxAI]?.excludedModels || EMPTY_MODEL_IDS
     )
     const [collapsedProviders, setCollapsedProviders] = useAtom(collapsedProvidersAtom)
-    const activeTab = useUIStore((state) => state.modelSelectorTab)
+    const preferredTab = useUIStore((state) => state.modelSelectorTab)
     const setActiveTab = useUIStore((state) => state.setModelSelectorTab)
     const [search, setSearch] = useState('')
     const [mobileOpen, setMobileOpen] = useState(false)
@@ -185,6 +185,21 @@ export const ModelSelectorV2 = forwardRef<HTMLDivElement, ModelSelectorV2Props>(
         (!modelFilter || modelFilter(toProviderModelInfo(model), ModelProviderEnum.ChatboxAI)),
       [chatboxAIExcludedModels, modelFilter]
     )
+
+    const hasEligibleFavorites =
+      favoritedModels?.some(({ model, provider }) =>
+        chatboxAIModelList && provider.id === ModelProviderEnum.ChatboxAI
+          ? false
+          : modelFilter
+            ? modelFilter(model, provider.id)
+            : !model.type || model.type === 'chat'
+      ) ||
+      favoritedModelsSetting?.some(({ model, provider }) => {
+        if (provider !== chatboxProvider?.id) return false
+        const catalogModel = chatboxAIModelList?.models[model]
+        return !!catalogModel && chatboxFilter(catalogModel)
+      })
+    const activeTab = preferredTab ?? (hasEligibleFavorites ? 'favorite' : 'all')
 
     const chatboxGroups = chatboxAIModelList
       ? buildChatboxAIGroupViews({

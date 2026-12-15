@@ -177,7 +177,7 @@ export const uiStore = createStore(
           onSave?: () => void
         } | null,
         widthFull: false, // Stored UI preference
-        modelSelectorTab: 'all' as 'all' | 'favorite',
+        modelSelectorTab: undefined as 'all' | 'favorite' | undefined,
         showCopilotsInNewSession: false,
         sidebarWidth: null as number | null, // Custom sidebar width, null means use default
         collapsedSessionFolderIds: [] as string[],
@@ -552,7 +552,12 @@ export const uiStore = createStore(
     ),
     {
       name: 'ui-store',
-      version: 0,
+      version: 1,
+      migrate: (persistedState) => {
+        const state = persistedState as { modelSelectorTab?: string }
+        // Version 0 persisted All even if the user never chose a tab.
+        return { ...state, modelSelectorTab: state.modelSelectorTab === 'favorite' ? 'favorite' : undefined }
+      },
       partialize: (state) => ({
         widthFull: state.widthFull,
         modelSelectorTab: state.modelSelectorTab,

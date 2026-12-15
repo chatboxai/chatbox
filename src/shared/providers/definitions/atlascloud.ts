@@ -8,8 +8,8 @@ export const atlasCloudProvider = defineProvider({
   type: ModelProviderType.OpenAI,
   description: 'OpenAI-compatible gateway to 300+ models — OpenAI, Anthropic, DeepSeek, Qwen, GLM, Kimi, and more.',
   urls: {
-    website: 'https://www.atlascloud.ai/',
-    apiKey: 'https://www.atlascloud.ai/',
+    website: 'https://www.atlascloud.ai/?utm_source=github&utm_medium=link&utm_campaign=chatbox',
+    apiKey: 'https://www.atlascloud.ai/?utm_source=github&utm_medium=link&utm_campaign=chatbox',
     docs: 'https://docs.atlascloud.ai/',
   },
   defaultSettings: {

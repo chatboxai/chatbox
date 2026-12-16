@@ -1,4 +1,5 @@
 import type { ImagePart, ModelMessage, TextPart } from 'ai'
+import { BUILT_IN_BROWSER_TOOL_NAME } from '../built-in-browser'
 import type { ProviderModelInfo } from '../types'
 
 /**
@@ -7,6 +8,54 @@ import type { ProviderModelInfo } from '../types'
  * resending history, and the UI renders a thumbnail from the storage key.
  */
 export const VIEW_IMAGE_TOOL_NAME = 'view_image'
+
+const READ_FILE_TOOL_NAME = 'read_file'
+
+// The browser yields an image only for its screenshot command and read_file only for image files;
+// their other results carry no image reference.
+const IMAGE_VIEWING_TOOL_NAMES: ReadonlySet<string> = new Set([
+  VIEW_IMAGE_TOOL_NAME,
+  BUILT_IN_BROWSER_TOOL_NAME,
+  READ_FILE_TOOL_NAME,
+])
+
+/** Raster formats read_file returns as visual input. SVG stays text so it can be read and edited as markup. */
+export const READ_FILE_IMAGE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp'] as const
+
+export function isReadFileImagePath(filePath: string): boolean {
+  const lower = filePath.toLowerCase()
+  return READ_FILE_IMAGE_EXTENSIONS.some((extension) => lower.endsWith(extension))
+}
+
+/** Identifies PNG, JPEG, GIF, WebP and BMP data from its leading signature bytes. */
+export function detectImageMediaType(bytes: Uint8Array): string | null {
+  if (bytes.length < 12) return null
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png'
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg'
+  if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) return 'image/gif'
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'image/webp'
+  }
+  if (bytes[0] === 0x42 && bytes[1] === 0x4d) return 'image/bmp'
+  return null
+}
+
+/**
+ * Tools whose result is an image the model asked to look at. Their pending results are always
+ * delivered, while other tool images count against the historical inline limit.
+ */
+export function isImageViewingToolName(toolName: string | undefined): boolean {
+  return toolName !== undefined && IMAGE_VIEWING_TOOL_NAMES.has(toolName)
+}
 
 /**
  * Upper bound for reading raw image bytes into memory, shared by the
@@ -60,18 +109,25 @@ export function supportsToolResultImages(apiStyle: ProviderModelInfo['apiStyle']
   return apiStyle === 'anthropic' || apiStyle === 'google' || apiStyle === 'openai-responses'
 }
 
+/** Leading text of every image-viewing tool result the model sees, embedded or not. */
+export function viewedImageLabel(filePath: string): string {
+  return `Viewed image: ${filePath}`
+}
+
 /**
  * Tool-result text used when the image cannot be embedded in the tool result itself and
  * is delivered as a follow-up user message instead. Shared by the live toolset and the
  * history converter so both paths tell the model the same thing.
  */
 export function viewImageAttachmentNotice(filePath: string): string {
-  return `Viewed image: ${filePath}. The image is attached in the user message directly after this tool result.`
+  return `${viewedImageLabel(filePath)}. The image is attached in the user message directly after this tool result.`
 }
 
 /** Label prefix for the injected user message carrying a view_image result. */
+export const VIEW_IMAGE_FOLLOW_UP_LABEL_PREFIX = '[Image from view_image tool: '
+
 export function viewImageUserMessageLabel(filePath: string): string {
-  return `[Image from view_image tool: ${filePath}]`
+  return `${VIEW_IMAGE_FOLLOW_UP_LABEL_PREFIX}${filePath}]`
 }
 
 /** Build the native tool-result media shape shared by live execution and history resend. */
@@ -79,10 +135,10 @@ export function buildViewImageToolResultContent(injection: ViewImageInjection) {
   return {
     type: 'content' as const,
     value: [
-      { type: 'text' as const, text: `Viewed image: ${injection.filePath}` },
+      { type: 'text' as const, text: viewedImageLabel(injection.filePath) },
       {
-        type: 'image-data' as const,
-        data: injection.base64Data,
+        type: 'file' as const,
+        data: { type: 'data' as const, data: injection.base64Data },
         mediaType: injection.mediaType,
       },
     ],

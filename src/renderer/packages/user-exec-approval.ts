@@ -1,5 +1,6 @@
 /** User exec approval assessment and persistent-pause errors. */
 
+import { isAbortError, throwAbortErrorIfAborted } from '@chatbox/core/utils/abort'
 import type { FileMutationApprovalStats } from '@shared/types'
 import type { UserExecApprovalSource } from '@shared/types/user-exec'
 import type { CommandExplanationResult } from '@/packages/model-calls/command-explanation'
@@ -53,7 +54,8 @@ export class FileMutationApprovalPausedError extends Error {
     readonly toolCallId: string,
     readonly title: string,
     readonly preview: string,
-    readonly stats?: FileMutationApprovalStats
+    readonly stats?: FileMutationApprovalStats,
+    readonly editPreview?: { version: string; diffTruncated?: boolean }
   ) {
     super(`User approval required before mutating file: ${title}`)
     this.name = 'FileMutationApprovalPausedError'
@@ -71,9 +73,9 @@ async function generateApprovalAssessment(
   if (!explanationCtx) return {}
 
   try {
-    throwIfAborted(signal)
+    throwAbortErrorIfAborted(signal)
     const result = await explanationCtx.generateExplanation(command, explanationCtx.userContext, undefined, signal)
-    throwIfAborted(signal)
+    throwAbortErrorIfAborted(signal)
     return {
       explanation: result.explanation ? result.explanation.slice(0, MAX_PERSISTED_EXPLANATION_LENGTH) : undefined,
       safe: Boolean(result.explanation) && result.safe,
@@ -103,19 +105,12 @@ export async function requestUserExecApproval(
   throw new UserExecApprovalPausedError(toolCallId, command, explanation, explanationError, workdir)
 }
 
-function throwIfAborted(signal?: AbortSignal): void {
-  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-}
-
-function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === 'AbortError'
-}
-
 export function requestFileMutationApproval(
   toolCallId: string,
   title: string,
   preview: string,
-  stats?: FileMutationApprovalStats
+  stats?: FileMutationApprovalStats,
+  editPreview?: { version: string; diffTruncated?: boolean }
 ): Promise<boolean> {
-  throw new FileMutationApprovalPausedError(toolCallId, title, preview, stats)
+  throw new FileMutationApprovalPausedError(toolCallId, title, preview, stats, editPreview)
 }

@@ -22,4 +22,15 @@ describe('summarizeConversation', () => {
       contentParts: [{ type: 'text', text: 'Keep exact paths.\n\nPreserve unfinished tasks.' }],
     })
   })
+
+  it.each([undefined, 'Keep exact paths.'])(
+    'appends a length target under the output cap to the %j prompt',
+    (prompt) => {
+      const part = summarizeConversation(messages, 'English', prompt, 1228).at(-1)?.contentParts[0]
+      const text = part?.type === 'text' ? part.text : ''
+      expect(text.startsWith(`${prompt ?? getDefaultCompactionPrompt('English')}\n\n`)).toBe(true)
+      expect(text).toContain('under about 921 tokens')
+      expect(text).toContain('cut off at 1228 tokens')
+    }
+  )
 })

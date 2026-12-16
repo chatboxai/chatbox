@@ -13,6 +13,7 @@ import {
   keepContentPartsThroughToolCall,
   markToolCallPaused,
   shouldPersistStreamingChunk,
+  toolCallExecutionHistory,
   updateToolCallPart,
   withToolCallLimitPause,
 } from './generation-flow'
@@ -41,6 +42,23 @@ function message(parts: Message['contentParts']): Message {
 }
 
 describe('generation flow', () => {
+  it('persists file preview versions and only forwards the approved call binding', () => {
+    const pause = getToolCallPause({
+      name: 'FileMutationApprovalPausedError',
+      toolCallId: 'edit-1',
+      title: 'Edit file',
+      preview: '-a\n+b',
+      editPreview: { version: 'sha256', diffTruncated: false },
+    })
+    expect(pause?.pauseReason).toMatchObject({ type: 'file_mutation_approval', editPreview: { version: 'sha256' } })
+    const part = { toolCallId: 'edit-1', pauseReason: pause?.pauseReason }
+    expect(createPausedToolCallExecutionContext(part, 'edit-1')).toMatchObject({
+      approved: true,
+      approvalFileVersion: 'sha256',
+    })
+    expect(createPausedToolCallExecutionContext(part, 'other')).not.toHaveProperty('approvalFileVersion')
+  })
+
   it.each([
     [
       {
@@ -270,5 +288,39 @@ describe('generation flow', () => {
     expect(shouldPersistStreamingChunk('tool-call', 0, 2_000)).toBe(true)
     expect(shouldPersistStreamingChunk('text-delta', 1_999, 2_000)).toBe(false)
     expect(shouldPersistStreamingChunk('text-delta', 2_000, 2_000)).toBe(true)
+  })
+})
+
+describe('toolCallExecutionHistory', () => {
+  const user: Message = { id: 'user-1', role: 'user', contentParts: [{ type: 'text', text: 'Hello' }] }
+
+  it('keeps earlier steps and drops the step that contains the call', async () => {
+    const message: Message = {
+      id: 'assistant-1',
+      role: 'assistant',
+      contentParts: [toolPart('earlier', 'result', 0), toolPart('sibling', 'result', 1), toolPart('target', 'call', 1)],
+    }
+    const messages = await toolCallExecutionHistory([user], message, 'target')
+    // Tools read earlier calls from these messages by name and arguments.
+    expect(messages).toContainEqual(
+      expect.objectContaining({
+        role: 'assistant',
+        content: expect.arrayContaining([
+          expect.objectContaining({ type: 'tool-call', toolName: 'user_exec', input: { command: 'pwd' } }),
+        ]),
+      })
+    )
+    const history = JSON.stringify(messages)
+    expect(history).toContain('Hello')
+    expect(history).toContain('earlier')
+    expect(history).not.toContain('sibling')
+    expect(history).not.toContain('"target"')
+  })
+
+  it('returns only the previous messages for a call in the first step', async () => {
+    const message: Message = { id: 'assistant-1', role: 'assistant', contentParts: [toolPart('target', 'call', 0)] }
+    expect(await toolCallExecutionHistory([user], message, 'target')).toEqual([
+      { role: 'user', content: [{ type: 'text', text: 'Hello' }] },
+    ])
   })
 })

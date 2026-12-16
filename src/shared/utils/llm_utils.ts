@@ -1,5 +1,3 @@
-import { ModelProviderEnum } from '../types'
-
 export function normalizeOpenAIApiHostAndPath(
   options: { apiHost?: string; apiPath?: string },
   defaults?: { apiHost?: string; apiPath?: string }
@@ -128,29 +126,4 @@ export function normalizeAzureEndpoint(endpoint: string) {
     endpoint: `${origin}/openai`,
     apiPath: '/chat/completions',
   }
-}
-
-export function isOpenAICompatible(providerId: string, _modelId: string) {
-  if (providerId === 'chatbox-ai') {
-    return false
-  }
-  return (
-    [
-      ModelProviderEnum.OpenAI,
-      ModelProviderEnum.SiliconFlow,
-      ModelProviderEnum.OpenRouter,
-      ModelProviderEnum.Ollama,
-      ModelProviderEnum.GLM,
-      ModelProviderEnum.XAI,
-      ModelProviderEnum.Groq,
-      ModelProviderEnum.DeepSeek,
-      ModelProviderEnum.LMStudio,
-      ModelProviderEnum.Qwen,
-      ModelProviderEnum.QwenPortal,
-      ModelProviderEnum.MiniMax,
-      ModelProviderEnum.MiniMaxCN,
-      ModelProviderEnum.Moonshot,
-      ModelProviderEnum.MoonshotCN,
-    ].includes(providerId as ModelProviderEnum) || providerId.startsWith('custom-provider-')
-  )
 }

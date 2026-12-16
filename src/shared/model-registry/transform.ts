@@ -1,5 +1,5 @@
 import { applyRegistryOverlays } from './legacy-overrides'
-import { REVERSE_PROVIDER_MAP } from './provider-mapping'
+import { getModelsDevProviderGroups } from './provider-mapping'
 import type {
   ModelMetadata,
   ModelRegistryData,
@@ -83,16 +83,17 @@ export function transformProviderModels(models: Record<string, ModelsDevModelEnt
 
 /**
  * Transform the full models.dev API response into our internal ModelRegistryData format.
- * Only processes providers that have a mapping in PROVIDER_ID_MAP.
+ * Only processes models.dev providers that a registered Chatbox provider declares as `modelsDevProviderId`.
  */
 export function transformFullResponse(response: ModelsDevResponse): ModelRegistryData {
   const registry: ModelRegistryData = {}
+  const providerGroups = getModelsDevProviderGroups()
 
   for (const [modelsDevId, providerEntry] of Object.entries(response)) {
     if (!providerEntry?.models) continue
 
     // Check if this models.dev provider maps to any Chatbox providers
-    const chatboxIds = REVERSE_PROVIDER_MAP[modelsDevId]
+    const chatboxIds = providerGroups.get(modelsDevId)
     if (!chatboxIds || chatboxIds.length === 0) continue
 
     const providerModels = transformProviderModels(providerEntry.models)

@@ -1,22 +1,14 @@
 const fs = require('fs')
 const path = require('path')
 
-const muslTargetBlock = `  // @neon-rs/load doesn't detect arm musl
-  if (target === "linux-arm-gnueabihf" && familySync() == MUSL) {
-      target = "linux-arm-musleabihf";
-  }
-`
-
-const winArm64GuardBlock = `  if (target === "win32-arm64-msvc") {
-    console.log("[libsql] Windows ARM64 detected - native module not available");
-    return {};
-  }
-`
-
 const directRequireBlock = `  return require(\`@libsql/\${target}\`);
 `
 
-const tryCatchRequireBlock = `  try {
+// Load @libsql/<target> from node_modules; when it is absent, load
+// <resources>/libsql/<target>.node, which electron-builder copies in for
+// targets that have no npm package (see copy-libsql-native.cjs). A target with
+// neither leaves the module without native functions instead of crashing.
+const loaderBlock = `  try {
     return require(\`@libsql/\${target}\`);
   } catch (e) {
     const isMissingTarget =
@@ -24,50 +16,39 @@ const tryCatchRequireBlock = `  try {
       typeof e?.message === "string" &&
       (e.message.includes(\`@libsql/\${target}\`) || e.message.includes(\`@libsql\\\\\${target}\`));
     if (!isMissingTarget) throw e;
+    const bundledBinary = process.resourcesPath
+      ? require("path").join(process.resourcesPath, "libsql", \`\${target}.node\`)
+      : null;
+    if (bundledBinary && require("fs").existsSync(bundledBinary)) {
+      return require(bundledBinary);
+    }
     console.error(\`[libsql] Native module @libsql/\${target} not found\`);
     return {};
   }
 `
 
-const oldIncludeLine = '      e.message.includes(`@libsql/${target}`);'
-const newIncludeLine =
-  '      (e.message.includes(`@libsql/${target}`) || e.message.includes(`@libsql\\${target}`));'
+const libsqlFiles = ['index.js', 'promise.js']
+
+function patchLibsqlLoaderSource(source) {
+  if (source.includes(loaderBlock)) {
+    return { state: 'already-patched', source }
+  }
+  if (!source.includes(directRequireBlock)) {
+    return { state: 'skip-unknown', source }
+  }
+  return { state: 'patched', source: source.replace(directRequireBlock, loaderBlock) }
+}
 
 function patchLibsqlFile(filePath) {
   if (!fs.existsSync(filePath)) {
     return 'missing'
   }
 
-  const source = fs.readFileSync(filePath, 'utf8')
-  let patched = source
-
-  if (patched.includes(oldIncludeLine)) {
-    patched = patched.replaceAll(oldIncludeLine, newIncludeLine)
+  const { state, source } = patchLibsqlLoaderSource(fs.readFileSync(filePath, 'utf8'))
+  if (state === 'patched') {
+    fs.writeFileSync(filePath, source, 'utf8')
   }
-
-  if (!patched.includes('if (target === "win32-arm64-msvc") {') && patched.includes(muslTargetBlock)) {
-    patched = patched.replace(muslTargetBlock, `${muslTargetBlock}${winArm64GuardBlock}`)
-  }
-
-  if (patched.includes(directRequireBlock)) {
-    patched = patched.replace(directRequireBlock, tryCatchRequireBlock)
-  }
-
-  const isFullyPatched =
-    patched.includes('if (target === "win32-arm64-msvc") {') &&
-    patched.includes('Native module @libsql/${target} not found') &&
-    patched.includes('e.message.includes(`@libsql\\\\${target}`)')
-
-  if (!isFullyPatched) {
-    return 'skip-unknown'
-  }
-
-  if (patched === source) {
-    return 'already-patched'
-  }
-
-  fs.writeFileSync(filePath, patched, 'utf8')
-  return 'patched'
+  return state
 }
 
 function getCandidateLibsqlDirs(context) {
@@ -122,6 +103,31 @@ exports.default = async function patchLibsql(context) {
   }
 
   if (!touched) {
-    console.warn('[patch-libsql] no libsql files patched')
+    throw new Error('[patch-libsql] no libsql files were patched during afterPack — bundle may be missing libsql')
+  }
+}
+
+exports.patchLibsqlLoaderSource = patchLibsqlLoaderSource
+
+/**
+ * CLI mode — patch source files in release/app for local dev.
+ * Called from release/app/package.json postinstall.
+ */
+if (require.main === module) {
+  const appDir = path.join(__dirname, '..', '..', 'release', 'app')
+  const libsqlDirs = findLibsqlInSource(appDir)
+  if (libsqlDirs.length === 0) {
+    console.warn('[patch-libsql] no libsql directories found in source, skipping')
+    process.exit(0)
+  }
+
+  const { touched, hasFailure } = patchAllFiles(libsqlDirs, 'postinstall')
+
+  if (hasFailure) {
+    console.warn('[patch-libsql] completed postinstall with some errors')
+  }
+
+  if (!touched) {
+    console.warn('[patch-libsql] no libsql files patched during postinstall')
   }
 }

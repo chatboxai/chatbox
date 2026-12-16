@@ -17,39 +17,11 @@ export const tencentHunyuanProvider = defineProvider({
     apiHost: HUNYUAN_API_HOST,
     models: [
       {
-        modelId: 'hunyuan-turbos-latest',
-        nickname: 'Hunyuan TurboS Latest',
-        capabilities: ['tool_use', 'reasoning'],
-        contextWindow: 256_000,
-        maxOutput: 32_000,
-      },
-      {
         modelId: 'hunyuan-a13b',
         nickname: 'Hunyuan A13B',
         capabilities: ['tool_use', 'reasoning'],
         contextWindow: 224_000,
         maxOutput: 32_000,
-      },
-      {
-        modelId: 'hunyuan-vision-1.5-instruct',
-        nickname: 'Hunyuan Vision 1.5 Instruct',
-        capabilities: ['vision', 'tool_use'],
-        contextWindow: 24_000,
-        maxOutput: 16_000,
-      },
-      {
-        modelId: 'hunyuan-t1-vision-20250916',
-        nickname: 'Hunyuan T1 Vision',
-        capabilities: ['vision', 'reasoning', 'tool_use'],
-        contextWindow: 28_000,
-        maxOutput: 20_000,
-      },
-      {
-        modelId: 'hunyuan-lite',
-        nickname: 'Hunyuan Lite',
-        capabilities: ['tool_use'],
-        contextWindow: 256_000,
-        maxOutput: 4_096,
       },
       {
         modelId: 'hunyuan-role-latest',

@@ -29,6 +29,11 @@ export interface CreateAuthInfoStoreOptions {
   skipHydration?: boolean
 }
 
+/** True when both tokens of a signed-in Chatbox account are present. */
+export function selectIsSignedIn(state: Pick<AuthInfoStoreState, 'accessToken' | 'refreshToken'>): boolean {
+  return Boolean(state.accessToken && state.refreshToken)
+}
+
 export function createAuthInfoStore(options: CreateAuthInfoStoreOptions) {
   return createStore<AuthInfoStoreState>()(
     subscribeWithSelector(

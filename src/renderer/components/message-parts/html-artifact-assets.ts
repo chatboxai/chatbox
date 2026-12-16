@@ -1,3 +1,6 @@
+import { mimeTypeForFileName } from '@shared/mime-types'
+import { base64ToText } from '@shared/utils/base64'
+
 type ReadFileBase64 = (filePath: string) => Promise<{ success: boolean; base64?: string }>
 
 const SCRIPT_SRC_RE = /<script\b([^>]*?)\bsrc=(["'])([^"']+)\2([^>]*)>([\s\S]*?)<\/script>/gi
@@ -43,35 +46,7 @@ function resolveAssetPath(htmlFilePath: string, assetRef: string): string {
 }
 
 function getMimeType(filePath: string): string {
-  const ext = filePath.split(/[\\/]/).pop()?.split('.').pop()?.toLowerCase()
-  switch (ext) {
-    case 'js':
-    case 'mjs':
-      return 'text/javascript'
-    case 'css':
-      return 'text/css'
-    case 'svg':
-      return 'image/svg+xml'
-    case 'png':
-      return 'image/png'
-    case 'jpg':
-    case 'jpeg':
-      return 'image/jpeg'
-    case 'gif':
-      return 'image/gif'
-    case 'webp':
-      return 'image/webp'
-    case 'json':
-      return 'application/json'
-    default:
-      return 'application/octet-stream'
-  }
-}
-
-function decodeBase64Utf8(base64: string): string {
-  const binary = atob(base64)
-  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0))
-  return new TextDecoder().decode(bytes)
+  return mimeTypeForFileName(filePath) ?? 'application/octet-stream'
 }
 
 function joinAttrs(...attrs: string[]): string {
@@ -99,7 +74,7 @@ export async function inlineSandboxHtmlAssets(
     const assetPath = resolveAssetPath(htmlFilePath, src)
     const res = await readFileBase64(assetPath)
     if (!res.success || !res.base64) return full
-    return `<script${joinAttrs(before, after)}>\n${decodeBase64Utf8(res.base64)}\n</script>`
+    return `<script${joinAttrs(before, after)}>\n${base64ToText(res.base64)}\n</script>`
   })
 
   output = await replaceAsync(output, STYLESHEET_RE, async (full, before, _quote, href, after) => {
@@ -107,7 +82,7 @@ export async function inlineSandboxHtmlAssets(
     const assetPath = resolveAssetPath(htmlFilePath, href)
     const res = await readFileBase64(assetPath)
     if (!res.success || !res.base64) return full
-    return `<style>\n${decodeBase64Utf8(res.base64)}\n</style>`
+    return `<style>\n${base64ToText(res.base64)}\n</style>`
   })
 
   output = await replaceAsync(output, IMAGE_SRC_RE, async (full, before, _quote, src, after) => {

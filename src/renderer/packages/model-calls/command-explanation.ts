@@ -1,5 +1,7 @@
+import { validatedToolSchema } from '@chatbox/core/mcp/schema'
+import { throwAbortErrorIfAborted } from '@chatbox/core/utils/abort'
 import type { Message, MessageContentToolCallPart, SessionSettings } from '@shared/types'
-import { jsonSchema, type ToolSet } from 'ai'
+import type { ToolSet } from 'ai'
 import { z } from 'zod'
 import { createModel } from '@/adapters'
 import { languageNameMap } from '@/i18n/locales'
@@ -26,7 +28,7 @@ export interface CommandExplanationResult {
 const commandAssessmentTools: ToolSet = {
   [COMMAND_ASSESSMENT_TOOL_NAME]: {
     description: 'Submit the required safety assessment for the shell command. This is the only valid way to answer.',
-    inputSchema: jsonSchema({
+    inputSchema: validatedToolSchema({
       type: 'object',
       properties: {
         decision: {
@@ -112,7 +114,7 @@ export async function generateCommandExplanation(
   onStreamUpdate?: (text: string) => void,
   signal?: AbortSignal
 ): Promise<CommandExplanationResult> {
-  throwIfAborted(signal)
+  throwAbortErrorIfAborted(signal)
   const model = await createModel(settings)
   if (!model.isSupportSystemMessage()) {
     throw new Error('Command safety assessment requires system message support')
@@ -127,7 +129,7 @@ export async function generateCommandExplanation(
     tools: commandAssessmentTools,
     maxSteps: 1,
   })
-  throwIfAborted(signal)
+  throwAbortErrorIfAborted(signal)
   const assessmentCalls =
     result.contentParts?.filter(
       (part): part is MessageContentToolCallPart =>
@@ -148,8 +150,4 @@ export async function generateCommandExplanation(
     explanation,
     safe: isCommandAssessmentSafe(assessment),
   }
-}
-
-function throwIfAborted(signal?: AbortSignal): void {
-  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
 }

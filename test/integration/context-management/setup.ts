@@ -46,14 +46,14 @@ vi.mock('@/stores/uiStore', () => ({
 
 vi.mock('@/packages/mcp/controller', () => ({
   mcpController: {
-    getAvailableTools: () => ({}),
+    getAvailableToolGroups: () => [],
   },
 }))
 
-vi.mock('@/router', () => ({
-  router: {
+vi.mock('@/navigation', () => ({
+  getRouter: () => ({
     navigate: vi.fn(),
-  },
+  }),
 }))
 
 vi.mock('@/utils/track', () => ({
@@ -65,8 +65,7 @@ vi.mock('@/app/renderer-application', async () => {
   return {
     rendererApplication: {
       queryClient: new QueryClient(),
-      sessions: { updateSessionWithMessages: vi.fn() },
-      sessionQueryBridge: { getSession: vi.fn() },
+      sessions: {},
     },
   }
 })

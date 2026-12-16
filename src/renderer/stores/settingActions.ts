@@ -1,9 +1,9 @@
+import { isChatboxAIProPlan } from '@chatbox/core/domain/settings'
 import { isUsingOAuth, mergeSharedOAuthProviderSettings } from '@shared/oauth'
 import { ModelProviderEnum } from '@shared/types'
 import { getDefaultStore } from 'jotai'
 import platform from '@/platform'
 import * as atoms from './atoms'
-import { isChatboxAIProPlan } from './licensePlan'
 import { settingsStore } from './settingsStore'
 
 export function needEditSetting() {
@@ -62,10 +62,6 @@ export function getLicenseDetail() {
   return settingsStore.getState().licenseDetail
 }
 
-export function isPaid() {
-  return !!getLicenseKey()
-}
-
 export function isPro() {
   const settings = settingsStore.getState()
   return !!settings.licenseKey && isChatboxAIProPlan(settings.licenseDetail, settings.licensePlanName)
@@ -74,10 +70,6 @@ export function isPro() {
 export function getRemoteConfig() {
   const store = getDefaultStore()
   return store.get(atoms.remoteConfigAtom)
-}
-
-export function getAutoGenerateTitle() {
-  return settingsStore.getState().autoGenerateTitle
 }
 
 export function getExtensionSettings() {

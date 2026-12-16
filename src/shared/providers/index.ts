@@ -1,16 +1,19 @@
-import { enrichModelFromRegistry } from '../model-registry/enrich'
+import { ModelProviderNotFoundError } from '../models/errors'
 import type { ModelInterface } from '../models/types'
-import { mergeSharedOAuthProviderSettings, resolveEffectiveApiKey } from '../oauth'
+import { isUsingOAuth, mergeSharedOAuthProviderSettings, resolveEffectiveApiKey } from '../oauth'
+import type { PlatformType } from '../platform'
 import type { Config, ProviderModelInfo, SessionSettings, Settings } from '../types'
 import type { ModelDependencies } from '../types/adapters'
 import { withResolvedModelApiStyle } from './api-style'
 import './builtin-registration'
-import { mergeProviderModelCapabilities } from './model-config'
+import { resolveProviderModelInfo } from './model-config'
+import { bindReasoningReplaySource } from './reasoning-replay-source'
 import {
   clearProviderRegistry,
   defineProvider,
   getAllProviders,
   getProviderDefinition,
+  getProviderDisplayName,
   getSystemProviders,
   hasProvider,
   isProviderAvailableOnPlatform,
@@ -18,11 +21,14 @@ import {
 import type { CreateModelConfig, ProviderDefinition, ProviderDefinitionInput } from './types'
 import { createCustomProviderModel } from './utils'
 
+export { type ProviderCatalogProjection, projectProviderCatalog } from './catalog'
+
 export {
   clearProviderRegistry,
   defineProvider,
   getAllProviders,
   getProviderDefinition,
+  getProviderDisplayName,
   getSystemProviders,
   hasProvider,
   isProviderAvailableOnPlatform,
@@ -41,7 +47,11 @@ export function getBuiltinProviderIds(): string[] {
  * Get provider settings from session and global settings.
  * This is a helper function that extracts and formats provider-related settings.
  */
-export function getProviderSettings(setting: SessionSettings, globalSettings: Settings) {
+export function getProviderSettings(
+  setting: SessionSettings,
+  globalSettings: Settings,
+  platformType: PlatformType = 'desktop'
+) {
   console.debug('getProviderSettings', setting.provider, setting.modelId)
   const provider = setting.provider
   if (!provider) {
@@ -54,11 +64,11 @@ export function getProviderSettings(setting: SessionSettings, globalSettings: Se
   )
 
   if (!providerBaseInfo) {
-    throw new Error(`Cannot find model with provider: ${setting.provider}`)
+    throw new ModelProviderNotFoundError(provider)
   }
   const providerSetting = mergeSharedOAuthProviderSettings(provider, globalSettings.providers)
   // When OAuth is active, use the provider's default API host (OAuth tokens are issued for specific endpoints)
-  const isOAuthActive = providerSetting.activeAuthMode === 'oauth' && !!providerSetting.oauth?.accessToken
+  const isOAuthActive = isUsingOAuth(providerSetting, platformType)
   const formattedApiHost = (
     (isOAuthActive ? '' : providerSetting.apiHost) ||
     providerBaseInfo.defaultSettings?.apiHost ||
@@ -77,23 +87,10 @@ export function getProviderSettings(setting: SessionSettings, globalSettings: Se
 function getModelConfig(settings: SessionSettings, globalSettings: Settings, provider: string): ProviderModelInfo {
   const providerSetting = globalSettings.providers?.[provider] || {}
   const storedModel = providerSetting.models?.find((m) => m.modelId === settings.modelId)
-  const defaultModel =
-    getSystemProviders()
-      .find((p) => p.id === provider)
-      ?.defaultSettings?.models?.find((m) => m.modelId === settings.modelId) ??
-    getProviderDefinition(provider)?.defaultSettings?.models?.find((m) => m.modelId === settings.modelId)
-  let model = mergeProviderModelCapabilities(storedModel, defaultModel)
-  if (!model) {
-    model = {
-      modelId: settings.modelId ?? '',
-    }
+  return {
+    ...resolveProviderModelInfo(storedModel ?? { modelId: settings.modelId ?? '' }, provider),
+    providerId: provider,
   }
-
-  // Enrich with registry metadata (capabilities, contextWindow, maxOutput)
-  // so model instances have accurate data for capability checks.
-  // Stamp the resolving provider id so model instances can evaluate reasoning-control
-  // support using the same provider+model-id logic as the UI.
-  return { ...enrichModelFromRegistry(model, provider), providerId: provider }
 }
 
 /**
@@ -137,7 +134,11 @@ export function getModel(
 
   if (providerDefinition) {
     // Provider is registered - use the new registry-based approach
-    const { providerSetting, formattedApiHost, providerBaseInfo } = getProviderSettings(settings, globalSettings)
+    const { providerSetting, formattedApiHost, providerBaseInfo } = getProviderSettings(
+      settings,
+      globalSettings,
+      dependencies.platformType || 'desktop'
+    )
     const model = withReasoningApiStyle(
       getModelConfig(settings, globalSettings, provider),
       providerBaseInfo.type,
@@ -158,11 +159,15 @@ export function getModel(
       effectiveApiKey,
     }
 
-    return providerDefinition.createModel(createConfig)
+    return bindReasoningReplaySource(providerDefinition.createModel(createConfig), createConfig)
   }
 
   // Provider not registered - check if it's a custom provider
-  const { providerSetting, formattedApiHost, providerBaseInfo } = getProviderSettings(settings, globalSettings)
+  const { providerSetting, formattedApiHost, providerBaseInfo } = getProviderSettings(
+    settings,
+    globalSettings,
+    dependencies.platformType || 'desktop'
+  )
   const model = withReasoningApiStyle(
     getModelConfig(settings, globalSettings, provider),
     providerBaseInfo.type,
@@ -172,22 +177,22 @@ export function getModel(
   if (providerBaseInfo.isCustom) {
     const formattedApiPath = providerSetting.apiPath || providerBaseInfo.defaultSettings?.apiPath || ''
     const effectiveApiKey = resolveEffectiveApiKey(providerSetting, dependencies.platformType || 'desktop')
-    return createCustomProviderModel(
-      {
-        settings,
-        globalSettings,
-        config,
-        dependencies,
-        providerSetting,
-        formattedApiHost,
-        formattedApiPath,
-        model,
-        effectiveApiKey,
-      },
-      providerBaseInfo.type,
-      dependencies
+    const createConfig: CreateModelConfig = {
+      settings,
+      globalSettings,
+      config,
+      dependencies,
+      providerSetting,
+      formattedApiHost,
+      formattedApiPath,
+      model,
+      effectiveApiKey,
+    }
+    return bindReasoningReplaySource(
+      createCustomProviderModel(createConfig, providerBaseInfo.type, dependencies),
+      createConfig
     )
   }
 
-  throw new Error(`Cannot find model with provider: ${settings.provider}`)
+  throw new ModelProviderNotFoundError(provider)
 }

@@ -1,3 +1,5 @@
+import type { SessionTextTokenSource } from '@chatbox/core/ports'
+
 /**
  * Token Estimation System Types
  *
@@ -22,12 +24,6 @@ export type TokenizerType = 'default' | 'deepseek'
  * - 'preview': Calculate tokens for preview content (first N lines)
  */
 export type ContentMode = 'full' | 'preview'
-
-/**
- * Token cache key combining tokenizer type and content mode
- * Matches TokenCacheKey from @shared/types/session
- */
-export type TokenCacheKey = 'default' | 'deepseek' | 'default_preview' | 'deepseek_preview'
 
 /**
  * An exact draft text count from the tokenizer worker, addressed by the draft
@@ -62,6 +58,7 @@ export type AttachmentType = 'file' | 'link'
  * A computation task for token estimation
  */
 export interface ComputationTask {
+  textSource?: SessionTextTokenSource | 'read-current'
   /** Unique task identifier */
   id: string
   /** Type of computation */
@@ -78,6 +75,8 @@ export interface ComputationTask {
   tokenizerType: TokenizerType
   /** Digest of the message text projection this task describes. */
   textDigest?: string
+  /** Exact analyzed text projection, held only in the in-memory queue and bound to textDigest. */
+  textSnapshot?: string
   /** Number of accepted sampling fallbacks for this text projection. */
   retryAttempt?: number
   /** Content mode (full or preview, for attachments) */
@@ -98,12 +97,15 @@ export interface ComputationTask {
 export interface TaskResult {
   /** Whether the computation succeeded */
   success: boolean
+  /** Transient reads may retry within the queue's bounded attempt budget. */
+  retryable?: boolean
   /** Error message if failed */
   error?: string
   /** Whether to suppress error logging */
   silent?: boolean
   /** Computation result (if successful) */
   result?: {
+    textSource?: SessionTextTokenSource
     /** Type of computation */
     type: ComputationTaskType
     /** Session ID */
@@ -114,6 +116,8 @@ export interface TaskResult {
     attachmentId?: string
     /** Attachment type (for attachment tasks) */
     attachmentType?: AttachmentType
+    sourceStorageKey?: string
+    sourceName?: string
     /** Tokenizer used */
     tokenizerType: TokenizerType
     /** Content mode used */
@@ -138,22 +142,6 @@ export interface TaskResult {
     /** Timestamp when calculation completed */
     calculatedAt: number
   }
-}
-
-// ============================================================================
-// Queue State Types
-// ============================================================================
-
-/**
- * State of the computation queue
- */
-export interface QueueState {
-  /** Tasks waiting to be processed */
-  pending: ComputationTask[]
-  /** Tasks currently being processed */
-  running: Map<string, ComputationTask>
-  /** IDs of completed tasks */
-  completed: Set<string>
 }
 
 // ============================================================================
@@ -211,43 +199,4 @@ export interface TokenEstimationResult {
     /** Breakdown for context messages */
     context: TokenBreakdown
   }
-}
-
-// ============================================================================
-// Cache Types
-// ============================================================================
-
-/**
- * Cache entry for computed token values
- */
-export interface TokenCacheEntry {
-  /** Computed token count */
-  tokens: number
-  /** Timestamp when calculated */
-  calculatedAt: number
-  /** Content hash for validation (optional) */
-  contentHash?: string
-}
-
-/**
- * Token cache map keyed by cache key
- */
-export type TokenCache = Partial<Record<TokenCacheKey, TokenCacheEntry>>
-
-// ============================================================================
-// Configuration Types
-// ============================================================================
-
-/**
- * Configuration for the token estimation system
- */
-export interface TokenEstimationConfig {
-  /** Maximum concurrent computation tasks */
-  maxConcurrency: number
-  /** Debounce delay for input changes (ms) */
-  debounceDelay: number
-  /** Number of lines for preview mode */
-  previewLines: number
-  /** Line count threshold for using preview mode */
-  previewThreshold: number
 }

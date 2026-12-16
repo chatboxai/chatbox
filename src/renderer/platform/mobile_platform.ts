@@ -1,9 +1,11 @@
 import { App } from '@capacitor/app'
 import { Browser } from '@capacitor/browser'
 import { Device } from '@capacitor/device'
+import type { SessionRowStorePort } from '@chatbox/core/ports'
 import { type AnalyticsEventParams, GOOGLE_ANALYTICS_MEASUREMENT_ID } from '@shared/analytics'
 import * as defaults from '@shared/defaults'
 import type { Config, Settings, ShortcutSetting } from '@shared/types'
+import { bytesToBase64 } from '@shared/utils/base64'
 import localforage from 'localforage'
 import { v4 as uuidv4 } from 'uuid'
 import { parseLocale } from '@/i18n/parser'
@@ -11,12 +13,14 @@ import type { ImageGenerationStorage } from '@/storage/ImageGenerationStorage'
 import type { SessionMetaStorage } from '@/storage/SessionMetaStorage'
 import { SQLiteImageGenerationStorage } from '@/storage/SQLiteImageGenerationStorage'
 import { SQLiteSessionMetaStorage } from '@/storage/SQLiteSessionMetaStorage'
+import { SQLiteSessionRowStore } from '@/storage/SQLiteSessionRowStorage'
 import { CHATBOX_BUILD_PLATFORM } from '@/variables'
 import { getBrowser, getOS } from '../packages/navigator'
 import type { Platform, PlatformType } from './interfaces'
 import type { KnowledgeBaseController } from './knowledge-base/interface'
 import MobileExporter from './mobile_exporter'
 import mobileLogger from './mobile_logger'
+import { createMobileSystemSpeech, requestRecordingAccess } from './mobile_system_speech'
 import type { SessionAttachmentRagController } from './session-attachment-rag/interface'
 import { MobileSQLiteStorage } from './storages'
 import { parseFileLocallyInBrowser } from './web_platform_utils'
@@ -26,10 +30,13 @@ export default class MobilePlatform extends MobileSQLiteStorage implements Platf
   public readonly isDesktopLike = false
 
   public exporter = new MobileExporter()
+  public systemSpeech = createMobileSystemSpeech()
+  public requestMicrophoneAccess = CHATBOX_BUILD_PLATFORM === 'android' ? requestRecordingAccess : undefined
 
   private navigationCallback: ((path: string) => void) | null = null
   private _imageGenerationStorage: ImageGenerationStorage | null = null
   private _sessionMetaStorage: SessionMetaStorage | null = null
+  private _sessionRowStore: SessionRowStorePort | null = null
 
   constructor() {
     super()
@@ -148,9 +155,6 @@ export default class MobilePlatform extends MobileSQLiteStorage implements Platf
     } catch {
       return document.visibilityState === 'visible'
     }
-  }
-  public onUpdateDownloaded(callback: () => void): () => void {
-    return () => null
   }
   public async openLink(url: string): Promise<void> {
     try {
@@ -277,6 +281,22 @@ export default class MobilePlatform extends MobileSQLiteStorage implements Platf
   }
 
   async parseFileLocally(file: File): Promise<{ key?: string; isSupported: boolean; errorCode?: string }> {
+    if (/\.(docx|xlsx|pptx)$/i.test(file.name)) {
+      const { capacitorExecution } = await import('@/packages/mobile-work-mode/execution-service')
+      if (file.size > 10 * 1024 * 1024) return { isSupported: false, errorCode: 'local_parser_file_too_large' }
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      const parsed = await capacitorExecution.parseDocument(
+        file.name,
+        bytesToBase64(bytes),
+        new AbortController().signal
+      )
+      const key = `parseFile-${uuidv4()}`
+      await this.setStoreBlob(
+        key,
+        parsed.text + (parsed.truncated ? '\n[Document text truncated at the local parsing limit.]' : '')
+      )
+      return { key, isSupported: true }
+    }
     const result = await parseFileLocallyInBrowser(file)
     if (!result.isSupported) {
       return { isSupported: false, errorCode: result.errorCode }
@@ -287,11 +307,7 @@ export default class MobilePlatform extends MobileSQLiteStorage implements Platf
   }
 
   getLocalFilePath(file: File): string {
-    return file.path || ''
-  }
-
-  public async parseUrl(url: string): Promise<{ key: string; title: string }> {
-    throw new Error('Not implemented')
+    return 'path' in file && typeof file.path === 'string' ? file.path : ''
   }
 
   public async isFullscreen() {
@@ -326,6 +342,13 @@ export default class MobilePlatform extends MobileSQLiteStorage implements Platf
       this._sessionMetaStorage = new SQLiteSessionMetaStorage()
     }
     return this._sessionMetaStorage
+  }
+
+  public getSessionRowStore(): SessionRowStorePort {
+    if (!this._sessionRowStore) {
+      this._sessionRowStore = new SQLiteSessionRowStore()
+    }
+    return this._sessionRowStore
   }
 
   public minimize() {

@@ -3,8 +3,8 @@ import type { CallChatCompletionOptions } from '@shared/models/types'
 import type { ProviderModelInfo } from '@shared/types'
 import type { ModelDependencies } from '@shared/types/adapters'
 import {
-  getReasoningControlOptions,
   getReasoningControlLevel,
+  getReasoningControlOptions,
   getReasoningProviderOptions,
 } from '@shared/utils/reasoning-control'
 import { describe, expect, it, vi } from 'vitest'

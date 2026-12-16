@@ -14,7 +14,8 @@ import {
 
 // 'default' sends no reasoning-related parameters at all (the provider's server-side
 // default applies); 'off' force-sends the provider's explicit disable parameters.
-export type ReasoningControlLevel = 'default' | 'off' | 'low' | 'medium' | 'high'
+type StandardLevel = 'default' | 'off' | 'low' | 'medium' | 'high'
+export type ReasoningControlLevel = StandardLevel | 'xhigh' | 'max'
 
 /**
  * Session-level storage for reasoning provider options. `providerOptionsByModel`
@@ -97,7 +98,7 @@ export interface ReasoningControlCapabilities {
 
 export interface ReasoningControlOption {
   level: ReasoningControlLevel
-  label: 'default' | 'off' | 'on' | 'low' | 'medium' | 'high'
+  label: ReasoningControlLevel | 'on'
 }
 
 const DEFAULT_CAPABILITIES: ReasoningControlCapabilities = {
@@ -105,7 +106,7 @@ const DEFAULT_CAPABILITIES: ReasoningControlCapabilities = {
   kind: 'toggle',
 }
 
-type ReasoningEffortLevel = Exclude<ReasoningControlLevel, 'default' | 'off'>
+type ReasoningEffortLevel = Exclude<StandardLevel, 'default' | 'off'>
 type DeepSeekReasoningEffort = 'low' | 'high' | 'max'
 
 const CLAUDE_BUDGET_BY_LEVEL: Record<ReasoningEffortLevel, number> = {
@@ -652,10 +653,58 @@ function turnStartsWithSignedThinking(parts: MessageContentParts): boolean {
   return false
 }
 
+const COMPATIBLE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
+
+// Only for custom Chat Completions endpoints. A gateway's explicit parameter
+// list takes precedence over the upstream model's documented defaults.
+function compatibleLevels(model: ProviderModelInfo): ReasoningControlLevel[] | undefined {
+  if ((model.type && model.type !== 'chat') || (model.apiStyle && model.apiStyle !== 'openai')) return
+  const id = model.modelId.split('/').pop() || ''
+  const qwen = /^qwen4-max$/i.test(id)
+  const glmOrKimi = /^(glm-5\.(3(-flashx?)?|4)|kimi-k3\.1-pro(-highspeed)?)$/i.test(id)
+  const minimax = /^minimax-m4(-highspeed)?$/i.test(id)
+  const declared = model.reasoningParameters
+  if (!qwen && !glmOrKimi && !minimax && !(declared?.includes('reasoning_effort') && model.reasoningEfforts)) return
+  if (
+    isDeepSeekReasoningModel(model.modelId) ||
+    isGptEffortModel(model.modelId) ||
+    getGoogleThinkingMode(model.modelId) !== 'none'
+  )
+    return
+
+  const allowed =
+    model.reasoningEfforts ??
+    (qwen ? ['low', 'high', 'xhigh'] : glmOrKimi ? ['low', 'high', 'max'] : COMPATIBLE_EFFORTS)
+  const levels: ReasoningControlLevel[] = []
+  if (qwen && (!declared || declared.includes('enable_thinking'))) levels.push('off')
+  if (!declared || declared.includes('reasoning_effort')) {
+    levels.push(...COMPATIBLE_EFFORTS.filter((effort) => allowed.includes(effort)))
+  }
+  return levels
+}
+
+function customLevels(provider: ModelProvider | undefined, model?: ProviderModelInfo | null) {
+  return model && isCustomProviderId(provider) ? compatibleLevels(model) : undefined
+}
+
+export function pickCustomReasoningOptions(
+  model: ProviderModelInfo,
+  options?: ProviderOptions
+): ProviderOptions['openaiCompatible'] {
+  const levels = compatibleLevels(model)
+  if (!levels) return pickOpenAICompatibleReasoningOptions(model.modelId, options)
+  const params = options?.openaiCompatible
+  if (params?.enable_thinking === false && levels.includes('off')) return { enable_thinking: false }
+  const effort = levels.find((level) => level !== 'off' && level === params?.reasoningEffort)
+  return effort ? { reasoningEffort: effort } : undefined
+}
+
 export function getReasoningControlCapabilities(
   provider: ModelProvider | undefined,
   model?: ProviderModelInfo | null
 ): ReasoningControlCapabilities {
+  const levels = customLevels(provider, model)
+  if (levels) return levels.length ? { supported: true, kind: 'openai-effort' } : DEFAULT_CAPABILITIES
   const modelId = model?.modelId
   if (!provider || !modelId) {
     return DEFAULT_CAPABILITIES
@@ -783,6 +832,12 @@ export function getReasoningControlLevel(
   model: ProviderModelInfo | null | undefined,
   providerOptions?: ProviderOptions
 ): ReasoningControlLevel {
+  const levels = customLevels(provider, model)
+  if (levels && model) {
+    const params = pickCustomReasoningOptions(model, providerOptions)
+    if (params?.enable_thinking === false) return 'off'
+    return levels.find((level) => level === params?.reasoningEffort) ?? 'default'
+  }
   const level = deriveReasoningControlLevel(provider, model, providerOptions)
   if (level !== 'off') return level
   // Stale options (written by older versions or under another model) can read back as
@@ -887,6 +942,11 @@ export function getReasoningControlOptions(
   provider: ModelProvider | undefined,
   model?: ProviderModelInfo | null
 ): ReasoningControlOption[] {
+  const levels = customLevels(provider, model)
+  if (levels)
+    return levels.length
+      ? [{ level: 'default', label: 'default' }, ...levels.map((level) => ({ level, label: level }))]
+      : []
   const capabilities = getReasoningControlCapabilities(provider, model)
   if (!capabilities.supported) return []
 
@@ -931,6 +991,13 @@ export function getReasoningProviderOptions(
   level: ReasoningControlLevel,
   previous?: ProviderOptions
 ): ProviderOptions | undefined {
+  const levels = customLevels(provider, model)
+  if (levels) {
+    const clean = stripReasoningProviderOptions(previous)
+    if (!levels.includes(level)) return clean
+    return { ...clean, openaiCompatible: level === 'off' ? { enable_thinking: false } : { reasoningEffort: level } }
+  }
+  if (level === 'xhigh' || level === 'max') return previous
   const capabilities = getReasoningControlCapabilities(provider, model)
   if (!capabilities.supported) return previous
 
@@ -1133,7 +1200,7 @@ function isOpenRouterReasoningModel(model: ProviderModelInfo | null | undefined)
 
 export function getOpenAIReasoningEffort(
   modelId: string,
-  level: Exclude<ReasoningControlLevel, 'default'>
+  level: Exclude<StandardLevel, 'default'>
 ): NonNullable<ProviderOptions['openai']>['reasoningEffort'] {
   const geminiEfforts = getGoogleOpenAIReasoningEfforts(modelId)
   if (geminiEfforts.length > 0) {

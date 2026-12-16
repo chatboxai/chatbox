@@ -12,7 +12,8 @@ describe('fetchRemoteModels', () => {
               id: 'vendor/model',
               context_length: 131072,
               architecture: { input_modalities: ['text', 'image'] },
-              supported_parameters: ['tools', 'reasoning'],
+              supported_parameters: ['tools', 'reasoning_effort'],
+              supported_reasoning_efforts: ['low', 'max'],
             },
             {
               id: 'text-model',
@@ -34,9 +35,11 @@ describe('fetchRemoteModels', () => {
         modelId: 'vendor/model',
         type: 'chat',
         contextWindow: 131072,
+        reasoningParameters: ['reasoning_effort'],
+        reasoningEfforts: ['low', 'max'],
         capabilities: ['vision', 'reasoning', 'tool_use'],
       },
-      { modelId: 'text-model', type: 'chat', capabilities: [] },
+      { modelId: 'text-model', type: 'chat', capabilities: [], reasoningParameters: [] },
       { modelId: 'vision-only-catalog', type: 'chat' },
       { modelId: 'plain-model', type: 'chat' },
     ])

@@ -73,6 +73,26 @@ describe('ReasoningControlButton', () => {
     expect(onChange).toHaveBeenCalledWith(level)
   })
 
+  test('selects max directly on a custom Kimi endpoint without offering off', async () => {
+    const onChange = vi.fn()
+    render(
+      <MantineProvider>
+        <ReasoningControlButton
+          provider="custom-test"
+          model={{ modelId: 'Kimi-K3.1-Pro', apiStyle: 'openai' }}
+          iconSize={22}
+          onChange={onChange}
+        />
+      </MantineProvider>
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Thinking: Default' }))
+    const max = await screen.findByTestId(TestId.reasoning.level('max'))
+    expect(screen.queryByTestId(TestId.reasoning.level('off'))).toBeNull()
+    expect(screen.queryByTestId(TestId.reasoning.level('medium'))).toBeNull()
+    fireEvent.click(max)
+    expect(onChange).toHaveBeenCalledWith('max')
+  })
+
   test('shows Astra thinking controls and lets the user choose high effort', async () => {
     const onChange = vi.fn()
     render(

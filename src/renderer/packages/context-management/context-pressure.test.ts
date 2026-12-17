@@ -1,62 +1,58 @@
-import type { Message } from '@shared/types'
-import { describe, expect, it, vi } from 'vitest'
-import { DEFAULT_COMPACTION_THRESHOLD, OUTPUT_RESERVE_TOKENS } from './compaction-detector'
-import { assessContextPressure, TOOL_RESULT_STUB_PRESSURE_RATIO } from './context-pressure'
+import { resolveProviderModelInfo } from '@shared/providers/model-config'
+import { beforeEach, describe, expect, it } from 'vitest'
+import { getConfiguredContextWindow, getEffectiveContextWindow } from './context-pressure'
+import { clearRuntimeContextWindows, refreshRuntimeContextWindow } from './runtime-context'
 
-vi.mock('../model-registry', () => ({
-  getModelContextWindowSync: vi.fn((modelId: string) => (modelId === 'known-model' ? 128_000 : null)),
-}))
-
-function messageWithToolResult(id: string, resultChars: number): Message {
-  return {
-    id,
-    role: 'assistant',
-    contentParts: [
-      {
-        type: 'tool-call',
-        state: 'result',
-        toolCallId: `tc-${id}`,
-        toolName: 'search',
-        args: {},
-        result: 'r'.repeat(resultChars),
-      },
-    ],
-  }
-}
-
-describe('assessContextPressure', () => {
-  const threshold = Math.floor((128_000 - OUTPUT_RESERVE_TOKENS) * DEFAULT_COMPACTION_THRESHOLD)
-
-  it('keeps everything below the stub ratio', () => {
-    const result = assessContextPressure({
-      contextMessages: [messageWithToolResult('m1', 1000)],
-      providerId: 'openai',
-      modelId: 'known-model',
-    })
-
-    expect(result.thresholdTokens).toBe(threshold)
-    expect(result.toolCleanupMode).toBe('none')
+describe('getConfiguredContextWindow', () => {
+  it('reads the matching provider model window', () => {
+    expect(
+      getConfiguredContextWindow(
+        {
+          providers: {
+            openai: {
+              models: [{ modelId: 'gpt-4o', contextWindow: 128_000 }],
+            },
+          },
+        },
+        'openai',
+        'gpt-4o'
+      )
+    ).toBe(128_000)
   })
 
-  it('activates stubbing at the pressure ratio, driven by tool-call weight', () => {
-    // Tool tokens ≈ chars/4; push past ratio × threshold with a huge result.
-    const charsNeeded = Math.ceil(threshold * TOOL_RESULT_STUB_PRESSURE_RATIO * 4) + 4000
-    const result = assessContextPressure({
-      contextMessages: [messageWithToolResult('m1', charsNeeded)],
-      providerId: 'openai',
-      modelId: 'known-model',
-    })
-
-    expect(result.toolCleanupMode).toBe('stub-old-results')
-    expect(result.contextTokens).toBeGreaterThan(Math.floor(threshold * TOOL_RESULT_STUB_PRESSURE_RATIO))
+  it('falls back to built-in defaults and the provider catalog like model creation', () => {
+    expect(getConfiguredContextWindow({}, 'deepseek', 'deepseek-v4-flash')).toBe(
+      resolveProviderModelInfo({ modelId: 'deepseek-v4-flash' }, 'deepseek').contextWindow
+    )
+    expect(getConfiguredContextWindow({}, 'deepseek', 'deepseek-v4-flash')).toBeGreaterThan(0)
   })
 
-  it('returns none with a null threshold when no model is known', () => {
-    const result = assessContextPressure({
-      contextMessages: [messageWithToolResult('m1', 1_000_000)],
-    })
+  it('returns undefined when no source knows the model', () => {
+    expect(getConfiguredContextWindow({}, 'custom-provider', 'private-model')).toBeUndefined()
+    expect(getConfiguredContextWindow({}, undefined, undefined)).toBeUndefined()
+  })
+})
 
-    expect(result.thresholdTokens).toBeNull()
-    expect(result.toolCleanupMode).toBe('none')
+describe('getEffectiveContextWindow', () => {
+  const settings = { providers: { ollama: { models: [{ modelId: 'qwen3', contextWindow: 40_960 }] } } }
+  beforeEach(() => clearRuntimeContextWindows())
+
+  it('uses the configured window until the runtime context is known', () => {
+    expect(getEffectiveContextWindow(settings, 'ollama', 'qwen3')).toBe(40_960)
+  })
+
+  it('caps the configured window by a smaller runtime context', async () => {
+    await refreshRuntimeContextWindow('ollama', 'qwen3', async () => 4096)
+    expect(getEffectiveContextWindow(settings, 'ollama', 'qwen3')).toBe(4096)
+  })
+
+  it('keeps the configured window when the runtime context is larger', async () => {
+    await refreshRuntimeContextWindow('ollama', 'qwen3', async () => 131_072)
+    expect(getEffectiveContextWindow(settings, 'ollama', 'qwen3')).toBe(40_960)
+  })
+
+  it('uses the runtime context when nothing is configured', async () => {
+    await refreshRuntimeContextWindow('ollama', 'private-model', async () => 8192)
+    expect(getEffectiveContextWindow({}, 'ollama', 'private-model')).toBe(8192)
   })
 })

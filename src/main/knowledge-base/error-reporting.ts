@@ -21,15 +21,6 @@ export function getErrorMessage(error: unknown): string {
   return stringProperty(record, 'message') ?? String(error)
 }
 
-export function getErrorName(error: unknown): string {
-  if (error instanceof Error) {
-    return error.name
-  }
-
-  const record = toRecord(error)
-  return stringProperty(record, 'name') ?? ''
-}
-
 export function getErrorStatusCode(error: unknown): number | undefined {
   const record = toRecord(error)
   const response = toRecord(record?.response)

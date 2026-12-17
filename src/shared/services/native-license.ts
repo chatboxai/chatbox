@@ -1,4 +1,9 @@
+import { resolveChatboxAPIOrigin } from '../request/chatbox-api-origin'
+import type { AbortSignalLike } from '../types/adapters'
 import type { ChatboxAILicenseDetail } from '../types/settings'
+
+type NativeFetchInit = NonNullable<Parameters<typeof fetch>[1]>
+type NativeFetch = (input: string, init?: NativeFetchInit) => Promise<Response>
 
 /**
  * Chatbox license client (`/api/license/*`) with injectable origin/fetch/headers.
@@ -14,15 +19,9 @@ export interface NativeLicenseActivationResult {
 
 export interface NativeLicenseRequestOptions {
   apiOrigin?: string
-  fetchFn?: typeof fetch
-  signal?: AbortSignal
+  fetchFn?: NativeFetch
+  signal?: AbortSignalLike
   headers?: Record<string, string>
-}
-
-const DEFAULT_API_ORIGIN = 'https://api.chatboxai.app'
-
-function resolveOrigin(origin: string | undefined): string {
-  return (origin?.trim() || DEFAULT_API_ORIGIN).replace(/\/+$/, '')
 }
 
 async function postLicense(
@@ -31,12 +30,12 @@ async function postLicense(
   options: NativeLicenseRequestOptions
 ): Promise<unknown> {
   const fetchFn = options.fetchFn ?? fetch
-  const response = await fetchFn(`${resolveOrigin(options.apiOrigin)}${path}`, {
+  const response = await fetchFn(`${resolveChatboxAPIOrigin(options.apiOrigin)}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...options.headers },
     body: JSON.stringify(body),
-    signal: options.signal,
-  })
+    signal: options.signal as NativeFetchInit['signal'],
+  } as NativeFetchInit)
   let payload: unknown = null
   try {
     payload = await response.json()
@@ -77,11 +76,11 @@ export async function validateNativeLicense(
   const payload = (await postLicense('/api/license/validate', { licenseKey, instanceId }, options)) as {
     data?: { valid?: boolean }
   } | null
-  // Only an explicit boolean is authoritative. A garbage 200 response (captive
-  // portal / proxy HTML / empty body) must NOT be read as "invalid": the caller
-  // (premiumActions.useAutoValidate) clears the user's license on `valid === false`,
-  // so an indeterminate response has to throw and be treated like a network error
-  // (license kept), matching the old remote.validateLicense which threw on res.json().
+  /**
+   * Only an explicit boolean is authoritative. A garbage 200 response (captive portal, proxy HTML,
+   * empty body) must not read as "invalid": the renderer's license auto-validation clears the license
+   * on `valid === false`, so an indeterminate response throws and is treated like a network error.
+   */
   if (typeof payload?.data?.valid !== 'boolean') {
     throw new Error('License validation response was not understood')
   }
@@ -111,11 +110,24 @@ export async function fetchNativeLicenseDetail(
   licenseKey: string,
   options: NativeLicenseRequestOptions = {}
 ): Promise<NativeLicenseDetailResult> {
+  return fetchLicenseDetail(licenseKey, options, 'realtime')
+}
+
+/** Read-only account details; this result must not activate credentials. */
+export function fetchNativeLicenseInspection(licenseKey: string, options: NativeLicenseRequestOptions = {}) {
+  return fetchLicenseDetail(licenseKey, options, 'all_status')
+}
+
+async function fetchLicenseDetail(
+  licenseKey: string,
+  options: NativeLicenseRequestOptions,
+  endpoint: 'realtime' | 'all_status'
+): Promise<NativeLicenseDetailResult> {
   const fetchFn = options.fetchFn ?? fetch
-  const response = await fetchFn(`${resolveOrigin(options.apiOrigin)}/api/license/detail/realtime`, {
+  const response = await fetchFn(`${resolveChatboxAPIOrigin(options.apiOrigin)}/api/license/detail/${endpoint}`, {
     headers: { Authorization: licenseKey, ...options.headers },
-    signal: options.signal,
-  })
+    signal: options.signal as NativeFetchInit['signal'],
+  } as NativeFetchInit)
   let payload: NativeLicenseDetailPayload | null = null
   try {
     payload = (await response.json()) as NativeLicenseDetailPayload

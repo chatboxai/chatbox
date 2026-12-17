@@ -12,8 +12,9 @@ import type { ModelMessage } from 'ai'
 import { describe, expect, it } from 'vitest'
 import TestPlatform from '../../../src/renderer/platform/test_platform'
 import { settings as getDefaultSettings, newConfigs, SystemProviders } from '../../../src/shared/defaults'
-import { aiProviderNameHash, getModel } from '../../../src/shared/models'
+import { aiProviderNameHash } from '../../../src/shared/models'
 import type AbstractAISDKModel from '../../../src/shared/models/abstract-ai-sdk'
+import { getModel } from '../../../src/shared/providers'
 import {
   type ModelProvider,
   ModelProviderEnum,

@@ -11,6 +11,8 @@ export interface AdaptiveSelectProps extends Omit<MantineSelectProps, 'onChange'
 export function AdaptiveSelect(props: AdaptiveSelectProps) {
   const isSmallScreen = useIsSmallScreen()
   const [drawerOpened, setDrawerOpened] = useState(false)
+  // A select labelled by the row around it names its drawer with its accessible name.
+  const title = props.label ?? props['aria-label']
 
   return isSmallScreen ? (
     <Drawer.NestedRoot open={drawerOpened} onOpenChange={(open) => setDrawerOpened(open)} noBodyStyles>
@@ -22,15 +24,16 @@ export function AdaptiveSelect(props: AdaptiveSelectProps) {
 
         <Drawer.Content className="flex flex-col h-fit fixed bottom-0 left-0 right-0 outline-none bg-chatbox-background-primary rounded-t-lg max-h-[80vh] overflow-hidden select-none">
           <Drawer.Handle />
-          {props.label && (
+          {title && (
             <Text c="chatbox-tertiary" size="xs" className="text-center my-xxs">
-              {props.label}
+              {title}
             </Text>
           )}
           <Stack gap="xs" p="sm" pb={0} className="overflow-y-auto">
             {props.data?.map((item) => {
               let label: string = ''
               let value: string = ''
+              let itemDisabled = false
 
               if (typeof item === 'string') {
                 value = item
@@ -38,20 +41,36 @@ export function AdaptiveSelect(props: AdaptiveSelectProps) {
               } else if (typeof item === 'object' && 'value' in item && 'label' in item) {
                 value = item.value
                 label = item.label
+                itemDisabled = Boolean(item.disabled)
               }
 
               if (!value || !label) return null
 
+              const option = { value, label, disabled: itemDisabled }
+              const content = props.renderOption
+                ? props.renderOption({ option, checked: props.value === value })
+                : label
+              const button = (
+                <Button
+                  key={value}
+                  variant="transparent"
+                  color="chatbox-primary"
+                  disabled={itemDisabled}
+                  h={props.renderOption ? 'auto' : undefined}
+                  py={props.renderOption ? 6 : undefined}
+                  className={itemDisabled ? 'flex-none !bg-transparent opacity-40' : 'flex-none'}
+                  styles={props.renderOption ? { label: { whiteSpace: 'normal', textAlign: 'left' } } : undefined}
+                  onClick={itemDisabled ? undefined : () => props.onChange?.(value)}
+                >
+                  {content}
+                </Button>
+              )
+
+              if (itemDisabled) return button
+
               return (
                 <Drawer.Close key={value} asChild>
-                  <Button
-                    variant="transparent"
-                    color="chatbox-primary"
-                    className="flex-none"
-                    onClick={() => props.onChange?.(value)}
-                  >
-                    {label}
-                  </Button>
+                  {button}
                 </Drawer.Close>
               )
             })}

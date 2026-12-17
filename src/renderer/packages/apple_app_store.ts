@@ -1,4 +1,5 @@
 import NiceModal from '@ebay/nice-modal-react'
+import { isRendererCleanScreenshotMode } from '../utils/dev-launch'
 import { CHATBOX_BUILD_PLATFORM } from '../variables'
 import { store as keypairStore } from './keypairs'
 
@@ -34,7 +35,7 @@ export async function recordAppStoreRatingClick() {
 
 let tickCount = 0
 export function tickAfterMessageGenerated() {
-  if (CHATBOX_BUILD_PLATFORM !== 'ios') {
+  if (CHATBOX_BUILD_PLATFORM !== 'ios' || isRendererCleanScreenshotMode()) {
     return
   }
   tickCount++

@@ -1,5 +1,7 @@
 import { SystemProviders } from '@shared/defaults'
-import { isUsingOAuth, mergeSharedOAuthProviderSettings } from '@shared/oauth'
+import { mergeSharedOAuthProviderSettings } from '@shared/oauth'
+import { isSettingsProviderActivated } from '@shared/provider-settings-presentation'
+import { isProviderAvailableOnPlatform } from '@shared/providers'
 import { ModelProviderEnum, type ProviderInfo } from '@shared/types'
 import { useCallback, useMemo } from 'react'
 import { enrichModelsFromRegistry, useModelRegistryVersion } from '@/packages/model-registry'
@@ -29,14 +31,7 @@ export const useProviders = () => {
               ...providerSettings,
               models: chatboxAIModels,
             }
-          } else if (
-            (!p.isCustom &&
-              (providerSettings?.apiKey ||
-                isUsingOAuth(providerSettings || {}, platform.type) ||
-                (p.id === ModelProviderEnum.Bedrock && providerSettings?.accessKey && providerSettings?.secretKey))) ||
-            ((p.isCustom || p.id === ModelProviderEnum.Ollama || p.id === ModelProviderEnum.LMStudio) &&
-              providerSettings?.models?.length)
-          ) {
+          } else if (isSettingsProviderActivated(p, { licenseKey, providers: providerSettingsMap }, platform.type)) {
             const baseModels = providerSettings?.models || p.defaultSettings?.models || []
             return {
               ...p,

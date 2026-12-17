@@ -1,25 +1,11 @@
-export type HomeWelcomeCardMode = 'none' | 'login' | 'no-license' | 'expired-license'
+import { getHomeWelcomeCardMode as getCoreHomeWelcomeCardMode } from '@chatbox/core/application/settings'
+import type { HomeWelcomeCardMode as BaseHomeWelcomeCardMode } from '@chatbox/core/application/settings'
+import { isRendererCleanScreenshotMode } from './dev-launch'
 
-export function getHomeWelcomeCardMode(params: {
-  providerCount: number
-  isLoggedIn: boolean
-  hasLicense: boolean
-  hasExpiredLicense: boolean
-  hideForStoreReview?: boolean
-}): HomeWelcomeCardMode {
-  const { providerCount, isLoggedIn, hasLicense, hasExpiredLicense, hideForStoreReview } = params
+export type HomeWelcomeCardMode = BaseHomeWelcomeCardMode | 'provider-setup'
 
-  if (hideForStoreReview) {
-    return 'none'
-  }
-
-  if (providerCount > 0 || hasLicense) {
-    return 'none'
-  }
-
-  if (isLoggedIn) {
-    return hasExpiredLicense ? 'expired-license' : 'no-license'
-  }
-
-  return 'login'
+/** The home welcome card mode, hidden in clean screenshot mode. */
+export function getHomeWelcomeCardMode(params: Parameters<typeof getCoreHomeWelcomeCardMode>[0]): HomeWelcomeCardMode {
+  if (isRendererCleanScreenshotMode()) return 'none'
+  return getCoreHomeWelcomeCardMode(params)
 }

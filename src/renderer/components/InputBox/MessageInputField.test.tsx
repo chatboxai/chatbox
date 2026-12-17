@@ -3,7 +3,8 @@
 import { MantineProvider } from '@mantine/core'
 import { act, fireEvent, waitFor } from '@testing-library/react'
 import { type ComponentProps, createRef, type Ref } from 'react'
-import { describe, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
+import { settingsStore } from '@/stores/settingsStore'
 import { render, screen } from '@/test-utils'
 import type { MessageInputFieldRef } from './MessageInputField'
 
@@ -37,7 +38,7 @@ vi.mock('@/hooks/useMessageInput', async () => {
 import { MessageInputField } from './MessageInputField'
 
 const defaultProps = {
-  isNewSession: false,
+  draftKey: 'draft-a',
   viewportHeight: 800,
   isReadOnly: false,
   placeholder: 'Waiting for approval',
@@ -60,7 +61,21 @@ function textareaValue(input: HTMLElement): string {
   return (input as HTMLTextAreaElement).value
 }
 
+const initialFontSize = settingsStore.getState().fontSize
+
 describe('MessageInputField', () => {
+  afterEach(() => {
+    settingsStore.setState({ fontSize: initialFontSize })
+  })
+
+  test.each([14, 22])('follows the Font Size setting (%ipx)', (fontSize) => {
+    settingsStore.setState({ fontSize })
+    renderField()
+
+    const input = screen.getByRole('textbox', { name: 'Type your question here...' })
+    expect(input.style.fontSize).toBe(`${fontSize}px`)
+  })
+
   test('exposes a localized accessible name independently from its placeholder', () => {
     renderField({ isReadOnly: true })
 
@@ -112,6 +127,33 @@ describe('MessageInputField', () => {
     await waitFor(() => expect(textareaValue(input)).toBe('prefix 你x'))
     expect(onValueChange).toHaveBeenCalledWith('prefix 你x')
     expect(onUserInput).toHaveBeenCalledTimes(2)
+  })
+
+  test.each(['Escape', 'Enter', 'ArrowUp', 'ArrowDown', 'Tab'])('leaves %s to the IME while composing', (key) => {
+    const onKeyDown = vi.fn()
+    const onValueChange = vi.fn()
+    renderField({ onKeyDown, onValueChange })
+    const input = screen.getByRole('textbox')
+    fireEvent.input(input, { target: { value: 'prefix ' } })
+    fireEvent.compositionStart(input)
+    fireEvent.input(input, { target: { value: 'prefix ni' }, isComposing: true })
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+    fireEvent(input, event)
+    expect(event.defaultPrevented).toBe(false)
+    expect(onKeyDown).not.toHaveBeenCalled()
+    expect(onValueChange).not.toHaveBeenCalledWith('prefix ni')
+    fireEvent.input(input, { target: { value: 'prefix ' }, isComposing: true })
+    fireEvent.compositionEnd(input, { data: '' })
+    expect(textareaValue(input)).toBe('prefix ')
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(onKeyDown).toHaveBeenCalledTimes(1)
+  })
+
+  test.each([{ isComposing: true }, { keyCode: 229 }])('honors native IME key metadata %j', (metadata) => {
+    const onKeyDown = vi.fn()
+    renderField({ onKeyDown })
+    fireEvent.keyDown(screen.getByRole('textbox'), { key: 'Escape', ...metadata })
+    expect(onKeyDown).not.toHaveBeenCalled()
   })
 
   test('does not persist composing nine-key digits as the committed value', () => {

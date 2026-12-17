@@ -1,5 +1,5 @@
-import { describe, expect, test } from 'vitest'
-import { readRasterImageBounds } from './image-dimensions'
+import { describe, expect, test, vi } from 'vitest'
+import { fitModelImageDimensions, readRasterImageBounds } from './image-dimensions'
 
 function pngHeader(width: number, height: number): Uint8Array {
   const bytes = Uint8Array.from([
@@ -118,5 +118,46 @@ describe('readRasterImageBounds', () => {
 
   test('rejects truncated headers', () => {
     expect(readRasterImageBounds(pngHeader(640, 480).subarray(0, 20), 'image/png')).toBeNull()
+  })
+})
+
+describe('fitModelImageDimensions', () => {
+  const pngDataUrl = (width: number, height: number) =>
+    `data:image/png;base64,${btoa(String.fromCharCode(...pngHeader(width, height)))}`
+
+  test('downscales an image whose longest side exceeds vision API limits', async () => {
+    const dataUrl = pngDataUrl(610, 10468)
+    const resize = vi.fn(() => Promise.resolve('data:image/webp;base64,resized'))
+
+    await expect(fitModelImageDimensions(dataUrl, resize)).resolves.toBe('data:image/webp;base64,resized')
+    expect(resize).toHaveBeenCalledWith(dataUrl, { width: 466, height: 8000 })
+  })
+
+  test('returns images within the limit unchanged without resizing', async () => {
+    const dataUrl = pngDataUrl(610, 8000)
+    const resize = vi.fn()
+
+    await expect(fitModelImageDimensions(dataUrl, resize)).resolves.toBe(dataUrl)
+    expect(resize).not.toHaveBeenCalled()
+  })
+
+  test('returns unreadable or non-data-url images unchanged', async () => {
+    const resize = vi.fn()
+
+    await expect(fitModelImageDimensions('data:image/png;base64,AAAA', resize)).resolves.toBe(
+      'data:image/png;base64,AAAA'
+    )
+    await expect(fitModelImageDimensions('https://example.com/a.png', resize)).resolves.toBe(
+      'https://example.com/a.png'
+    )
+    expect(resize).not.toHaveBeenCalled()
+  })
+
+  test('keeps the original image when resizing fails', async () => {
+    const dataUrl = pngDataUrl(10000, 600)
+
+    await expect(fitModelImageDimensions(dataUrl, () => Promise.reject(new Error('decode failed')))).resolves.toBe(
+      dataUrl
+    )
   })
 })

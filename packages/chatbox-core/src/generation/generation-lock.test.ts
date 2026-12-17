@@ -1,7 +1,35 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { resetSessionGenerationLocksForTests, withSessionGenerationLock } from './generation-lock'
+import {
+  hasPendingSessionGeneration,
+  resetSessionGenerationLocksForTests,
+  trySessionGenerationLock,
+  withSessionGenerationLock,
+} from './generation-lock'
 
 describe('session generation lock', () => {
+  it('drops try-lock work while the session has accepted or queued generation work', async () => {
+    let finish = () => {}
+    const active = withSessionGenerationLock(
+      'busy',
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve
+        })
+    )
+    const dropped = vi.fn(async () => 'dropped')
+    await expect(trySessionGenerationLock('busy', dropped)).resolves.toBeUndefined()
+    expect(dropped).not.toHaveBeenCalled()
+    await expect(trySessionGenerationLock('idle', async () => 'ran')).resolves.toBe('ran')
+
+    const first = trySessionGenerationLock('try', async () => 'first')
+    await expect(trySessionGenerationLock('try', async () => 'second')).resolves.toBeUndefined()
+    await expect(first).resolves.toBe('first')
+
+    finish()
+    await active
+    await expect(trySessionGenerationLock('busy', async () => 'after')).resolves.toBe('after')
+  })
+
   afterEach(() => {
     resetSessionGenerationLocksForTests()
   })
@@ -54,5 +82,29 @@ describe('session generation lock', () => {
     await expect(second).resolves.toBe('second')
     releaseFirst()
     await first
+  })
+
+  it('reports a pending generation turn until the last task releases it', async () => {
+    expect(hasPendingSessionGeneration('session-1')).toBe(false)
+
+    let releaseTask = () => {}
+    const taskGate = new Promise<void>((resolve) => {
+      releaseTask = resolve
+    })
+    const first = withSessionGenerationLock('session-1', () => taskGate)
+    // A submission that has not produced a generating message yet still owns the turn.
+    expect(hasPendingSessionGeneration('session-1')).toBe(true)
+    expect(hasPendingSessionGeneration('session-2')).toBe(false)
+
+    const secondTask = vi.fn(() => Promise.resolve('second'))
+    const second = withSessionGenerationLock('session-1', secondTask)
+    expect(hasPendingSessionGeneration('session-1')).toBe(true)
+
+    releaseTask()
+    await first
+    // The queued task keeps the turn until it finishes too.
+    expect(hasPendingSessionGeneration('session-1')).toBe(true)
+    await expect(second).resolves.toBe('second')
+    expect(hasPendingSessionGeneration('session-1')).toBe(false)
   })
 })

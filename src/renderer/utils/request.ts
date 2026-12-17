@@ -1,3 +1,5 @@
+import { isBackgroundStreamRequest } from '@shared/utils/background-stream'
+import { backgroundStreamPrototypeEnabled } from '@/native/background-stream'
 import platform from '@/platform'
 import { ApiError, BaseError, NetworkError } from '../../shared/models/errors'
 import { isLocalHost } from '../../shared/utils/network_utils'
@@ -42,7 +44,7 @@ async function retryRequest<T>(fn: () => Promise<T>, retry: number, url: string)
 
 function buildHeaders(options: RequestOptions, url: string): Headers {
   const headers = new Headers(options.headers)
-  headers.set('Content-Type', 'application/json')
+  if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
 
   if (options.useProxy && !isLocalHost(url) && platform.type !== 'mobile' && platform.type !== 'desktop') {
     headers.set('CHATBOX-TARGET-URI', url)
@@ -56,6 +58,8 @@ async function doRequest(url: string, options: RequestOptions): Promise<Response
   const { signal, retry = 3, useProxy = false, body, method } = options
   let requestUrl = url
   const headers = buildHeaders(options, url)
+  const nativeBackgroundStream =
+    platform.type === 'mobile' && backgroundStreamPrototypeEnabled && isBackgroundStreamRequest(url, body, headers)
 
   if (useProxy && !isLocalHost(url) && platform.type !== 'mobile' && platform.type !== 'desktop') {
     const version = await platform.getVersion()
@@ -65,7 +69,7 @@ async function doRequest(url: string, options: RequestOptions): Promise<Response
 
   const makeRequest = async () => {
     let res: Response
-    if (platform.type === 'mobile' && useProxy) {
+    if (platform.type === 'mobile' && (useProxy || nativeBackgroundStream)) {
       res = await handleMobileRequest(requestUrl, method, headers, body, signal)
     } else if (platform.type === 'desktop' && useProxy && !isLocalHost(url)) {
       res = await desktopDirectRequestFromWindow(requestUrl, method, headers, body, signal)
@@ -75,12 +79,18 @@ async function doRequest(url: string, options: RequestOptions): Promise<Response
 
     if (!res.ok) {
       const err = await res.text().catch(() => null)
-      throw new ApiError(`Status Code ${res.status}`, err ?? undefined)
+      throw new ApiError(
+        `Status Code ${res.status}`,
+        err ?? undefined,
+        res.status,
+        undefined,
+        res.headers.get('retry-after') ?? undefined
+      )
     }
     return res
   }
 
-  return retryRequest(makeRequest, retry, requestUrl)
+  return retryRequest(makeRequest, nativeBackgroundStream ? 0 : retry, requestUrl)
 }
 
 export const apiRequest = {
@@ -96,14 +106,4 @@ export const apiRequest = {
   async get(url: string, headers: Record<string, string>, options?: Partial<RequestOptions>) {
     return doRequest(url, { ...options, method: 'GET', headers })
   },
-}
-
-export async function fetchWithProxy(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  return doRequest(input.toString(), {
-    method: init?.method || 'GET',
-    headers: init?.headers,
-    body: init?.body,
-    signal: init?.signal || undefined,
-    useProxy: true,
-  })
 }

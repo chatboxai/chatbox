@@ -1,7 +1,7 @@
-/** biome-ignore-all lint/security/noDangerouslySetInnerHtml: Mermaid sanitizes the generated SVG before returning it */
+/** biome-ignore-all lint/security/noDangerouslySetInnerHtml: Pele escapes diagram text and filters styles; links and images are disabled */
 import DataObjectIcon from '@mui/icons-material/DataObject'
 import { ChartBarStacked } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Gallery, Item } from 'react-photoswipe-gallery'
 import { trackJkAutoEvent } from '@/analytics/jk'
@@ -9,15 +9,18 @@ import { JK_EVENTS, JK_PAGE_NAMES } from '@/analytics/jk-events'
 import { cn } from '@/lib/utils'
 import { copyToClipboard } from '@/packages/navigator'
 import * as picUtils from '@/packages/pic_utils'
+import { getMinStripScale } from '@/packages/strip-image-layout'
 import platform from '@/platform'
 import { useUIStore } from '@/stores/uiStore'
 import * as toastActions from '../stores/toastActions'
+import './mermaid-diagram.css'
 
-export function MessageMermaid(props: { source: string; theme: 'light' | 'dark'; generating?: boolean }) {
-  const { source, theme, generating } = props
+const MIN_LEGIBLE_RASTER_SCALE = 0.5
 
-  const [svgId, setSvgId] = useState('')
-  const [svgCode, setSvgCode] = useState('')
+export function MessageMermaid(props: { source: string; generating?: boolean }) {
+  const { source, generating } = props
+
+  const [diagram, setDiagram] = useState({ svg: '', width: 0, height: 0 })
   const [renderError, setRenderError] = useState<string | null>(null)
   useEffect(() => {
     if (generating) {
@@ -26,16 +29,14 @@ export function MessageMermaid(props: { source: string; theme: 'light' | 'dark';
 
     let cancelled = false
     setRenderError(null)
-    setSvgCode('')
-    setSvgId('')
+    setDiagram({ svg: '', width: 0, height: 0 })
     void (async () => {
       try {
-        const { id, svg } = await mermaidCodeToSvgCode(source, theme)
+        const result = await renderMermaid(source)
         if (cancelled) {
           return
         }
-        setSvgCode(svg)
-        setSvgId(id)
+        setDiagram(result)
       } catch (error) {
         if (cancelled) {
           return
@@ -59,7 +60,7 @@ export function MessageMermaid(props: { source: string; theme: 'light' | 'dark';
     return () => {
       cancelled = true
     }
-  }, [source, theme, generating])
+  }, [source, generating])
 
   if (generating) {
     // 测试下来，发现这种方法是视觉效果最好的。
@@ -73,7 +74,12 @@ export function MessageMermaid(props: { source: string; theme: 'light' | 'dark';
 
   return (
     // <SVGPreview xmlCode={svgCode} />
-    <MermaidSVGPreviewDangerous svgId={svgId} svgCode={svgCode} mermaidCode={source} />
+    <MermaidSVGPreviewDangerous
+      svgCode={diagram.svg}
+      width={diagram.width}
+      height={diagram.height}
+      mermaidCode={source}
+    />
   )
 }
 
@@ -108,38 +114,52 @@ export function Loading() {
 }
 
 /**
- * 直接将 svg 代码注入到页面中，通过浏览器自身的修复能力处理 svg 代码，再通过 serializeToString 得到规范的 svg 代码。
- * 经过各种测试，发现有时候 mermaid 生成的 svg 代码并不规范，直接转化 base64 将无法完整显示。
- * 这里的做法是直接将 svg 代码注入到页面中，通过浏览器自身的修复能力处理 svg 代码，再通过 serializeToString 得到规范的 svg 代码。
+ * 直接将 svg 代码注入到页面中渲染；点击预览时按页面上的实际配色导出 PNG。
  */
 export function MermaidSVGPreviewDangerous(props: {
   svgCode: string
-  svgId: string
+  width: number
+  height: number
   mermaidCode: string
   className?: string
   generating?: boolean
 }) {
-  const { svgId, svgCode, mermaidCode, className, generating } = props
+  const { svgCode, width, height, mermaidCode, className, generating } = props
   const { t } = useTranslation()
   const setPictureShow = useUIStore((s) => s.setPictureShow)
+  const containerRef = useRef<HTMLDivElement>(null)
   if (!svgCode.includes('</svg') && generating) {
     return <Loading />
   }
   return (
     <div
-      className={cn('cursor-pointer my-2', className)}
+      // 配色见 mermaid-diagram.css；图表自带底色，放在任何背景的气泡里都保持对比
+      className={cn('chatbox-mermaid cursor-pointer my-2 rounded-md p-3 bg-[var(--pele-bg)]', className)}
       onClick={async () => {
-        const svg = document.getElementById(svgId)
+        const svg = containerRef.current?.querySelector('svg')
         if (!svg) {
           return
         }
-        const serializedSvgCode = new XMLSerializer().serializeToString(svg)
-        const base64 = picUtils.svgCodeToBase64(serializedSvgCode)
-        const pngBase64 = await picUtils.svgToPngBase64(base64)
+        let pngBase64: string
+        try {
+          const exportSvgCode = picUtils.serializeStyledSvg(svg, getComputedStyle(svg).getPropertyValue('--pele-bg'))
+          pngBase64 = await picUtils.svgToPngBase64(picUtils.svgCodeToBase64(exportSvgCode))
+        } catch (error) {
+          console.error('Failed to open Mermaid diagram preview:', error)
+          toastActions.add(t('Unable to open the diagram preview. The diagram may be too large.'))
+          return
+        }
+        const rasterScale = picUtils.calculateSvgRasterSize(width, height).width / width
         setPictureShow({
           picture: {
             url: pngBase64,
           },
+          notice:
+            rasterScale < MIN_LEGIBLE_RASTER_SCALE
+              ? t(
+                  'This diagram is too large to show at full size. Text may be hard to read in the preview and the saved image.'
+                ) || undefined
+              : undefined,
           extraButtons: [
             {
               onClick: () => {
@@ -153,13 +173,46 @@ export function MermaidSVGPreviewDangerous(props: {
       }}
     >
       {/* 这里直接注入了 svg 代码 */}
-      <div dangerouslySetInnerHTML={{ __html: svgCode }} />
+      <div className="overflow-x-auto">
+        <div
+          ref={containerRef}
+          style={{ minWidth: width * getMinStripScale({ width, height }) }}
+          dangerouslySetInnerHTML={{ __html: svgCode }}
+        />
+      </div>
     </div>
   )
 }
 
+/**
+ * Mobile saves a PNG so the system share sheet treats it as a photo. When rasterizing fails, the
+ * original SVG is shared instead so the download still produces a usable file.
+ */
+export async function downloadSvgPreview(svgBase64: string, t: (key: string, options?: object) => string) {
+  const basename = `svg_${Math.random().toString(36).substring(7)}`
+  if (platform.type !== 'mobile') {
+    await platform.exporter.exportByUrl(basename, svgBase64)
+    return
+  }
+  try {
+    const pngBase64 = await picUtils.svgToPngBase64(svgBase64)
+    await platform.exporter.exportImageFile(basename, pngBase64)
+  } catch (error) {
+    try {
+      await platform.exporter.exportImageFile(basename, svgBase64)
+    } catch (fallbackError) {
+      toastActions.add(
+        t('Failed to export file: {{error}}', {
+          error: fallbackError instanceof Error ? fallbackError.message : String(fallbackError),
+        })
+      )
+    }
+  }
+}
+
 export function SVGPreview(props: { xmlCode: string; className?: string; generating?: boolean }) {
   let { xmlCode, className, generating } = props
+  const { t } = useTranslation()
   const svgBase64 = useMemo(() => {
     if (!xmlCode.includes('</svg') && generating) {
       return ''
@@ -213,14 +266,7 @@ export function SVGPreview(props: { xmlCode: string; className?: string; generat
             outlineID: 'pswp__icn-download',
           },
           appendTo: 'bar',
-          onClick: async () => {
-            if (platform.type === 'mobile') {
-              const pngBase64 = await picUtils.svgToPngBase64(svgBase64)
-              platform.exporter.exportImageFile(`svg_${Math.random().toString(36).substring(7)}`, pngBase64)
-            } else {
-              platform.exporter.exportByUrl(`svg_${Math.random().toString(36).substring(7)}`, svgBase64)
-            }
-          },
+          onClick: () => void downloadSvgPreview(svgBase64, t),
         },
       ]}
     >
@@ -243,17 +289,15 @@ export function SVGPreview(props: { xmlCode: string; className?: string; generat
   )
 }
 
-async function mermaidCodeToSvgCode(source: string, theme: 'light' | 'dark') {
-  if (typeof structuredClone !== 'function') {
-    await import('core-js/actual/structured-clone.js')
-  }
-  const { default: mermaid } = await import('mermaid')
-  mermaid.initialize({ theme: theme === 'light' ? 'default' : 'dark', suppressErrorRendering: true })
-  const id = `mermaidtmp${Math.random().toString(36).substring(2, 15)}`
-  const result = await mermaid.render(id, source)
-  // 考虑到 mermaid 工具内部本身已经使用了 dompurify 进行处理，因此可以先假设它的输出是安全的
-  // 经过测试，发现 dompurify.sanitize 有时候会导致最终的 svg 显示不完整
-  // 考虑到现代浏览器都不会执行 svg 中的 script 标签，所以这里不进行 sanitize。参考：https://stackoverflow.com/questions/7917008/xss-when-loading-untrusted-svg-using-img-tag
-  // return dompurify.sanitize(result.svg, { USE_PROFILES: { svg: true, svgFilters: true } })
-  return { id, svg: result.svg }
+async function renderMermaid(source: string) {
+  const { renderAsync } = await import('pele/lazy')
+  return renderAsync(source, {
+    // 图表来自模型输出：不发出外链和图片请求
+    links: false,
+    images: false,
+    // 同一页面有多张图时，避免 marker / clipPath 等 id 互相串用
+    idPrefix: `mermaid${Math.random().toString(36).substring(2, 15)}`,
+    // 用界面字体测量文字宽度，节点尺寸才和实际显示的字体一致
+    fontFamily: getComputedStyle(document.body).fontFamily,
+  })
 }

@@ -17,16 +17,23 @@ import { ScalableIcon } from '@/components/common/ScalableIcon'
 import SettingsKnowledgeBaseRouteComponent from '@/components/knowledge-base/KnowledgeBase'
 import { Modal } from '@/components/layout/Overlay'
 import useNeedRoomForWinControls from '@/hooks/useNeedRoomForWinControls'
-import { getSettingsSearchParam, navigateToDynamicPath, router } from '@/router'
+import { getRouter, getSettingsSearchParam, navigateToDynamicPath } from '@/navigation'
+import { RouteComponent as SettingsAboutRouteComponent } from '@/routes/settings/about'
+import { RouteComponent as SettingsAdvancedRouteComponent } from '@/routes/settings/advanced'
 import { RouteComponent as SettingsAgentRouteComponent } from '@/routes/settings/agent'
+import { RouteComponent as SettingsAppIconRouteComponent } from '@/routes/settings/app-icon'
+import { RouteComponent as SettingsAppearanceRouteComponent } from '@/routes/settings/appearance'
 import { RouteComponent as SettingsArchiveRouteComponent } from '@/routes/settings/archive'
 import { RouteComponent as SettingsChatRouteComponent } from '@/routes/settings/chat'
 import { RouteComponent as SettingsChatboxAiRouteComponent } from '@/routes/settings/chatbox-ai'
+import { RouteComponent as SettingsContextRouteComponent } from '@/routes/settings/context'
+import { RouteComponent as SettingsDataRouteComponent } from '@/routes/settings/data'
 import { RouteComponent as SettingsDefaultModelsRouteComponent } from '@/routes/settings/default-models'
 import { RouteComponent as SettingsDocumentParserRouteComponent } from '@/routes/settings/document-parser'
 import { RouteComponent as SettingsGeneralRouteComponent } from '@/routes/settings/general'
 import { RouteComponent as SettingsHotkeysRouteComponent } from '@/routes/settings/hotkeys'
 import { RouteComponent as SettingsIndexRouteComponent } from '@/routes/settings/index'
+import { RouteComponent as SettingsLocalModelsRouteComponent } from '@/routes/settings/local-models'
 import { RouteComponent as SettingsMcpRouteComponent } from '@/routes/settings/mcp'
 import { RouteComponent as SettingsProviderProviderIdRouteComponent } from '@/routes/settings/provider/$providerId'
 import { RouteComponent as SettingsProviderChatboxAiRouteComponent } from '@/routes/settings/provider/chatbox-ai'
@@ -57,6 +64,42 @@ const SettingsChatboxAiRoute = createRoute({
 const SettingsGeneralRoute = createRoute({
   component: SettingsGeneralRouteComponent,
   path: '/settings/general',
+  getParentRoute: () => RootRoute,
+})
+
+const SettingsAppearanceRoute = createRoute({
+  component: SettingsAppearanceRouteComponent,
+  path: '/settings/appearance',
+  getParentRoute: () => RootRoute,
+})
+
+const SettingsDataRoute = createRoute({
+  component: SettingsDataRouteComponent,
+  path: '/settings/data',
+  getParentRoute: () => RootRoute,
+})
+
+const SettingsAdvancedRoute = createRoute({
+  component: SettingsAdvancedRouteComponent,
+  path: '/settings/advanced',
+  getParentRoute: () => RootRoute,
+})
+
+const SettingsAboutRoute = createRoute({
+  component: SettingsAboutRouteComponent,
+  path: '/settings/about',
+  getParentRoute: () => RootRoute,
+})
+
+const SettingsContextRoute = createRoute({
+  component: SettingsContextRouteComponent,
+  path: '/settings/context',
+  getParentRoute: () => RootRoute,
+})
+
+const SettingsAppIconRoute = createRoute({
+  component: SettingsAppIconRouteComponent,
+  path: '/settings/app-icon',
   getParentRoute: () => RootRoute,
 })
 
@@ -120,6 +163,12 @@ const SettingsDefaultModelsRoute = createRoute({
   getParentRoute: () => RootRoute,
 })
 
+const SettingsLocalModelsRoute = createRoute({
+  component: SettingsLocalModelsRouteComponent,
+  path: '/settings/local-models',
+  getParentRoute: () => RootRoute,
+})
+
 const SettingsProviderRouteRoute = createRoute({
   component: SettingsProviderRouteRouteComponent,
   path: '/settings/provider',
@@ -154,7 +203,13 @@ const routeTree = RootRoute.addChildren([
   SettingsIndexRoute,
   SettingsChatboxAiRoute,
   SettingsGeneralRoute,
+  SettingsAppearanceRoute,
+  SettingsDataRoute,
+  SettingsAdvancedRoute,
+  SettingsAboutRoute,
+  SettingsAppIconRoute,
   SettingsChatRoute,
+  SettingsContextRoute,
   SettingsArchiveRoute,
   SettingsWebSearchRoute,
   SettingsMcpRoute,
@@ -164,6 +219,7 @@ const routeTree = RootRoute.addChildren([
   SettingsDocumentParserRoute,
   SettingsHotkeysRoute,
   SettingsDefaultModelsRoute,
+  SettingsLocalModelsRoute,
   SettingsProviderRouteRoute,
 ])
 
@@ -193,9 +249,9 @@ export const SettingsModal: FC<SettingsModalProps> = (props) => {
   }, [settingsPath])
 
   const onClose = useCallback(() => {
-    const { settings: _closed, ...otherSearch } = router.state.location.search as Record<string, unknown>
+    const { settings: _closed, ...otherSearch } = getRouter().state.location.search as Record<string, unknown>
     navigateToDynamicPath({
-      to: router.state.location.pathname,
+      to: getRouter().state.location.pathname,
       search: otherSearch,
     })
   }, [])
@@ -217,7 +273,11 @@ export const SettingsModal: FC<SettingsModalProps> = (props) => {
       }}
       transitionProps={{ transition: 'fade-up' }}
     >
-      <Flex flex="0 0 auto" className="title-bar border-0 border-b border-chatbox-border-primary border-solid">
+      <Flex
+        flex="0 0 auto"
+        pt="var(--mobile-safe-area-inset-top, 0px)"
+        className="title-bar border-0 border-b border-chatbox-border-primary border-solid"
+      >
         <div className={clsx('flex-[1_1_0]', needRoomForMacWindowControls ? 'min-w-16' : '')} />
         <Flex p="sm" align="center" w={'100%'} maw={1200} gap="xs">
           <Title order={3} flex={1}>

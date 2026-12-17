@@ -2,10 +2,11 @@ import CloseIcon from '@mui/icons-material/Close'
 import SaveIcon from '@mui/icons-material/Save'
 import { Fab, useTheme } from '@mui/material'
 import type { MessagePicture } from '@shared/types'
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { TransformComponent, TransformWrapper } from 'react-zoom-pan-pinch'
 import { Img } from '@/components/Image'
 import { useBlob, useFetchBlob } from '@/hooks/useBlob'
+import { getPreviewLayout } from '@/packages/strip-image-layout'
 import platform from '@/platform'
 import { useUIStore } from '@/stores/uiStore'
 
@@ -18,23 +19,31 @@ export default function PictureDialog(props: {}) {
     return null
   }
   return (
-    <_PictureDialog picture={pictureShow.picture} onSave={pictureShow.onSave} extraButtons={pictureShow.extraButtons} />
+    <_PictureDialog
+      picture={pictureShow.picture}
+      notice={pictureShow.notice}
+      onSave={pictureShow.onSave}
+      extraButtons={pictureShow.extraButtons}
+    />
   )
 }
 
 function _PictureDialog(props: {
   picture: MessagePicture
+  notice?: string
   onSave?: () => void
   extraButtons?: {
     onClick: () => void
     icon: React.ReactNode
   }[]
 }) {
-  const { picture, onSave, extraButtons } = props
+  const { picture, notice, onSave, extraButtons } = props
   const theme = useTheme()
   const setPictureShow = useUIStore((s) => s.setPictureShow)
   const { data: blobData } = useBlob(picture.url ? undefined : picture.storageKey)
   const fetchBlob = useFetchBlob()
+  const [layout, setLayout] = useState<ReturnType<typeof getPreviewLayout>>()
+  const strip = layout?.strip
 
   const url = picture.url
     ? picture.url
@@ -163,7 +172,16 @@ function _PictureDialog(props: {
             overflow: 'hidden',
           }}
         >
-          <TransformWrapper initialScale={1} centerOnInit={true} minScale={0.1} maxScale={8} limitToBounds={false}>
+          <TransformWrapper
+            key={strip ? 'strip' : 'fit'}
+            initialScale={1}
+            initialPositionX={strip?.x}
+            initialPositionY={strip?.y}
+            centerOnInit={!strip}
+            minScale={layout?.minScale ?? 0.1}
+            maxScale={layout?.maxScale ?? 8}
+            limitToBounds={false}
+          >
             <TransformComponent
               wrapperStyle={{
                 width: '100%',
@@ -191,6 +209,15 @@ function _PictureDialog(props: {
               <Img
                 src={url}
                 className="max-w-[90vw] max-h-[90vh] w-auto h-auto object-contain"
+                style={strip && { width: strip.width, height: strip.height, maxWidth: 'none', maxHeight: 'none' }}
+                onLoad={({ currentTarget: { naturalWidth, naturalHeight } }) =>
+                  setLayout(
+                    getPreviewLayout(
+                      { width: naturalWidth, height: naturalHeight },
+                      { width: window.innerWidth, height: window.innerHeight }
+                    )
+                  )
+                }
                 onClick={(e) => {
                   e.preventDefault()
                   e.stopPropagation()
@@ -198,6 +225,15 @@ function _PictureDialog(props: {
               />
             </TransformComponent>
           </TransformWrapper>
+        </div>
+      )}
+      {notice && (
+        <div
+          role="status"
+          className="absolute z-[1001] max-w-[90vw] rounded-md bg-black/70 px-3 py-2 text-sm text-white pointer-events-none"
+          style={{ bottom: 'calc(20px + var(--mobile-safe-area-inset-bottom, 0px))' }}
+        >
+          {notice}
         </div>
       )}
     </div>

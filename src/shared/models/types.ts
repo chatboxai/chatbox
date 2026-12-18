@@ -11,6 +11,9 @@ import type {
 import type { TranscribeOptions } from './transcription'
 
 export interface ModelInterface {
+  configuredApiHost?: string
+  directoryListingId?: string
+  getRequestBaseURL?(): string | undefined
   name: string
   modelId: string
   /**

@@ -10,7 +10,6 @@ import { v4 as uuidv4 } from 'uuid'
 import { AdaptiveSelect } from '@/components/AdaptiveSelect'
 import { AdaptiveModal } from '@/components/common/AdaptiveModal'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
-import { useStoreReview } from '@/hooks/useStoreReview'
 import { useSettingsStore } from '@/stores/settingsStore'
 
 interface AddProviderModalProps {
@@ -21,7 +20,6 @@ interface AddProviderModalProps {
 export function AddProviderModal({ opened, onClose }: AddProviderModalProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const hideForStoreReview = useStoreReview()
   const setSettings = useSettingsStore((s) => s.setSettings)
   const customProviders = useSettingsStore((s) => s.customProviders)
   const [newProviderName, setNewProviderName] = useState('')
@@ -52,7 +50,7 @@ export function AddProviderModal({ opened, onClose }: AddProviderModalProps) {
   return (
     <AdaptiveModal size="sm" opened={opened} onClose={onClose} centered title={t('Add provider')}>
       <Stack gap="xs">
-        {!hideForStoreReview && PROVIDER_DIRECTORY_BROWSE_ENABLED && (
+        {PROVIDER_DIRECTORY_BROWSE_ENABLED && (
           <UnstyledButton
             onClick={() => {
               onClose()

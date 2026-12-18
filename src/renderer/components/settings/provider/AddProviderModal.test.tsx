@@ -3,7 +3,6 @@
 import { MantineProvider } from '@mantine/core'
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { StoreReviewContext } from '@/hooks/useStoreReview'
 import { AddProviderModal } from './AddProviderModal'
 
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn() }))
@@ -33,25 +32,17 @@ beforeAll(() => {
 
 afterEach(cleanup)
 
-function renderModal(hideForStoreReview: boolean) {
+function renderModal() {
   render(
     <MantineProvider>
-      <StoreReviewContext.Provider value={hideForStoreReview}>
-        <AddProviderModal opened onClose={vi.fn()} />
-      </StoreReviewContext.Provider>
+      <AddProviderModal opened onClose={vi.fn()} />
     </MantineProvider>
   )
 }
 
 describe('AddProviderModal provider directory entry', () => {
   it('hides the directory entry while the directory listing is unavailable', () => {
-    renderModal(false)
-    expect(screen.queryByText('Browse provider directory')).toBeNull()
-    expect(screen.getByText('Name')).toBeTruthy()
-  })
-
-  it('hides the directory entry during store review', () => {
-    renderModal(true)
+    renderModal()
     expect(screen.queryByText('Browse provider directory')).toBeNull()
     expect(screen.getByText('Name')).toBeTruthy()
   })

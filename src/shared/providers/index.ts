@@ -194,10 +194,13 @@ export function getModel(
       model: route.model,
       effectiveApiKey,
     }
-    return bindReasoningReplaySource(
+    const customModel = bindReasoningReplaySource(
       createCustomProviderModel(createConfig, route.type, dependencies),
       createConfig
     )
+    customModel.configuredApiHost = route.apiHost
+    customModel.directoryListingId = providerBaseInfo.directoryListingId
+    return customModel
   }
 
   throw new ModelProviderNotFoundError(provider)

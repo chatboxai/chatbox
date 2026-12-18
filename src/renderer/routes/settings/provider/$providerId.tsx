@@ -892,7 +892,7 @@ function ProviderSettings({ providerId }: { providerId: string }) {
               {endpointApiTypes.map((apiType) => (
                 <SettingRow
                   key={apiType}
-                  id={`provider-endpoint-${apiType}`}
+                  settingId={`provider-endpoint-${apiType}`}
                   label={t('{{format}} endpoint', { format: CUSTOM_API_TYPE_NAMES[apiType] })}
                   description={t('Models set to this API format use this address.')}
                   controlLayout="block"
@@ -933,7 +933,7 @@ function ProviderSettings({ providerId }: { providerId: string }) {
               ))}
               {addableEndpointApiTypes.length > 0 && (
                 <SettingRow
-                  id="provider-endpoint-add"
+                  settingId="provider-endpoint-add"
                   label={t('Endpoints for other API formats')}
                   controlLayout="block"
                   control={(fieldId) => (

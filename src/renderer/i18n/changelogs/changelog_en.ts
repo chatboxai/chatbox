@@ -1,4 +1,15 @@
 const changelog = `
+## v1.25.1 - 2026.12.18
+1. Turn on Conversation History Search to let the model find earlier messages in the current chat
+2. View token usage by model or provider under Token Usage in Settings
+3. Attach a Chatbox chat export in the message box to import it and pick up where you left off
+4. Export individual threads from Thread History
+5. Choose a different API format for each model from the same custom provider
+6. Improved sending speed and scrolling smoothness in long conversations
+7. Fixed an issue where one unreadable image could prevent the remaining images from being attached
+8. Fixed an issue where Ollama chats could reach the context limit too early
+9. Fixed an issue that prevented some Gemini Nano Banana models from generating images in Image Creator
+
 ## v1.25.0 - 2026.12.10
 1. Added voice input with on-device and cloud transcription, plus optional transcript correction
 2. Added a Local Models settings page on desktop to detect Ollama and LM Studio models and start chats directly

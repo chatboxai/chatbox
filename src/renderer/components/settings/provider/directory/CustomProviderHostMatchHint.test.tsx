@@ -10,7 +10,6 @@ import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { CustomProviderHostMatchHint } from './CustomProviderHostMatchHint'
 
 const mocks = vi.hoisted(() => ({
-  hideForStoreReview: false,
   fetchProviderDirectoryMatch: vi.fn(),
   fetchProviderDirectorySite: vi.fn(),
   setSettings: vi.fn(),
@@ -29,7 +28,6 @@ vi.mock('react-i18next', () => ({
       options ? key.replace(/{{(\w+)}}/g, (_, name) => options[name] ?? '') : key,
   }),
 }))
-vi.mock('@/hooks/useStoreReview', () => ({ useStoreReview: () => mocks.hideForStoreReview }))
 vi.mock('@/stores/toastActions', () => ({ add: (...args: unknown[]) => mocks.toast(...args) }))
 vi.mock('@/stores/settingsStore', () => ({
   settingsStore: {
@@ -62,7 +60,6 @@ afterEach(() => {
   cleanup()
   vi.useRealTimers()
   vi.clearAllMocks()
-  mocks.hideForStoreReview = false
   mocks.state.customProviders = []
   mocks.state.providers = {}
   mocks.navigate.mockClear()
@@ -264,7 +261,7 @@ describe('CustomProviderHostMatchHint', () => {
     expect(mocks.navigate).not.toHaveBeenCalled()
   })
 
-  it('hides when already linked, dismissed, in store review, or using local/IP hosts', async () => {
+  it('hides when already linked, dismissed, or using local/IP hosts', async () => {
     vi.useFakeTimers()
     mocks.fetchProviderDirectoryMatch.mockResolvedValue(siteDetail)
 
@@ -278,15 +275,6 @@ describe('CustomProviderHostMatchHint', () => {
     expect(screen.queryByText('Matched Example Relay in provider directory')).toBeNull()
     cleanup()
 
-    mocks.hideForStoreReview = true
-    mocks.fetchProviderDirectoryMatch.mockClear()
-    renderHint({ providerId: 'custom-1', apiHost: 'https://api.relay.example.com' })
-    await flushDebounceAndQueries()
-    expect(mocks.fetchProviderDirectoryMatch).not.toHaveBeenCalled()
-    expect(screen.queryByText('Matched Example Relay in provider directory')).toBeNull()
-    cleanup()
-
-    mocks.hideForStoreReview = false
     renderHint({ providerId: 'custom-1', apiHost: 'https://api.relay.example.com' })
     await flushDebounceAndQueries()
     expect(screen.getByText('Matched Example Relay in provider directory')).toBeTruthy()

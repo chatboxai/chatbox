@@ -171,6 +171,13 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
 
   protected abstract getChatModel(options: CallChatCompletionOptions): LanguageModelV4
 
+  public configuredApiHost?: string
+  public directoryListingId?: string
+
+  public getRequestBaseURL(): string | undefined {
+    return this.configuredApiHost
+  }
+
   private prepareChatModel(baseModel: LanguageModelV4, callType: TokenUsageCallType): LanguageModelV4 {
     const preparedModel = this.prepareStreamingChatModel(baseModel)
     const recorder = this.dependencies.tokenUsage

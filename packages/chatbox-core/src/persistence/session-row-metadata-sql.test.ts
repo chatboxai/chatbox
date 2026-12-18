@@ -27,7 +27,10 @@ it('bounds the bridge-escaped size of metadata strings and stays exact for plain
   ]
   const escaped = ['a/b', 'a<b>&c', "it's", 'a`b', 'é界😀', 'line\nbreak', 'tab\tstop', 'nul\u0000x', 'del\u007f']
   for (const value of [...plain, ...escaped]) {
-    const [row] = await database.query<{ bytes: number }>(`SELECT ${sqlMetadataStringBytes('?1')} AS bytes`, [value])
+    const [row] = await database.query<{ bytes: number }>(
+      `SELECT ${sqlMetadataStringBytes('value')} AS bytes FROM (SELECT ? AS value)`,
+      [value]
+    )
     expect(row.bytes, value).toBeGreaterThanOrEqual(bridgeStringBytes(value))
     if (plain.includes(value)) expect(row.bytes, value).toBe(bridgeStringBytes(value))
   }

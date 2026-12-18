@@ -14,7 +14,6 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { v4 as uuidv4 } from 'uuid'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
-import { useStoreReview } from '@/hooks/useStoreReview'
 import { providerDirectoryMatchQuery } from '@/packages/provider-directory/queries'
 import { settingsStore } from '@/stores/settingsStore'
 import { add as addToast } from '@/stores/toastActions'
@@ -42,7 +41,6 @@ export function CustomProviderHostMatchHint({
   directoryListingId,
 }: CustomProviderHostMatchHintProps) {
   const { t } = useTranslation()
-  const hideForStoreReview = useStoreReview()
   const navigate = useNavigate()
   const [debouncedHost, setDebouncedHost] = useState(apiHost)
   const [dismissedSiteIds, setDismissedSiteIds] = useState<string[]>([])
@@ -53,15 +51,15 @@ export function CustomProviderHostMatchHint({
     return () => clearTimeout(timer)
   }, [apiHost])
 
-  const normalizedHost = hideForStoreReview ? null : extractMatchableDirectoryHost(debouncedHost)
+  const normalizedHost = extractMatchableDirectoryHost(debouncedHost)
 
   const matchQuery = useQuery({
     ...providerDirectoryMatchQuery(normalizedHost ?? ''),
-    enabled: !hideForStoreReview && Boolean(normalizedHost),
+    enabled: Boolean(normalizedHost),
   })
 
   const site = matchQuery.data
-  if (hideForStoreReview || !site) return null
+  if (!site) return null
   if (apiHost !== debouncedHost) return null
   if (directoryListingId === site.id || dismissedSiteIds.includes(site.id)) return null
 

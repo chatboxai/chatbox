@@ -271,11 +271,30 @@ async function searchNativeBocha(query: string, options: NativeWebSearchOptions)
 }
 
 export const QUERIT_SEARCH_URL = 'https://api.querit.ai/v1/search'
+export const QUERIT_CONTENTS_URL = 'https://api.querit.ai/v1/contents'
+
+function extractQueritErrorDetail(payload: { error_msg?: unknown; error?: unknown } | null): string | null {
+  return nonEmptyString(payload?.error_msg) ?? nonEmptyString(payload?.error)
+}
+
+function formatQueritError(
+  prefix: string,
+  payload: { error_code?: unknown; error_msg?: unknown; error?: unknown } | null
+): string {
+  const code = typeof payload?.error_code === 'number' ? payload.error_code : null
+  const detail = extractQueritErrorDetail(payload)
+  const parts = [prefix]
+  if (code !== null) parts.push(`code ${code}`)
+  if (detail) parts.push(detail)
+  return parts.length > 1 ? `${parts[0]} (${parts.slice(1).join(': ')})` : parts[0]
+}
 
 async function searchNativeQuerit(
   query: string,
   options: NativeWebSearchOptions
 ): Promise<NativeWebSearchResultItem[]> {
+  const apiKey = options.apiKey?.trim()
+  if (!apiKey) throw new Error('Querit API key is required')
   const fetchFn = options.fetchFn ?? fetch
   const timeRange = options.queritTimeRange === 'none' ? null : (options.queritTimeRange ?? null)
   const body: { query: string; count: number; filters?: { timeRange: { date: string } } } = {
@@ -290,33 +309,49 @@ async function searchNativeQuerit(
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${options.apiKey ?? ''}`,
+      Authorization: `Bearer ${apiKey}`,
     },
     body: JSON.stringify(body),
     signal: options.signal as NativeFetchInit['signal'],
   } as NativeFetchInit)
-  if (!response.ok) {
-    throw new Error(`Querit search failed with status ${response.status}`)
-  }
-  const payload = (await response.json()) as {
-    error_code?: number
+  const payload = (await response.json().catch(() => null)) as {
+    error_code?: unknown
+    error_msg?: unknown
     error?: unknown
-    results?: { result?: Array<{ title: string; url: string; snippet: string }> }
+    results?: {
+      result?: Array<{
+        title?: unknown
+        url?: unknown
+        snippet?: unknown
+        site_name?: unknown
+        sentence?: unknown
+      }>
+    }
+  } | null
+  if (!response.ok) {
+    const detail = extractQueritErrorDetail(payload)
+    throw new Error(`Querit search failed with status ${response.status}${detail ? `: ${detail}` : ''}`)
   }
-  if (payload.error_code !== 200) {
-    // Keep the renderer's diagnostic: an HTTP 200 with a business error_code
-    // (e.g. invalid/expired key) otherwise yields zero results with no trace.
-    console.error('Querit search API error:', payload.error_code, payload.error)
+  if (payload?.error_code !== 200) {
+    throw new Error(formatQueritError('Querit search API error', payload))
+  }
+  if (!Array.isArray(payload.results?.result)) {
     return []
   }
-  if (!payload.results?.result || !Array.isArray(payload.results.result)) {
-    return []
-  }
-  return payload.results.result.map((result) => ({
-    title: result.title,
-    link: result.url,
-    snippet: result.snippet,
-  }))
+  return payload.results.result.flatMap((result) => {
+    if (!result || typeof result !== 'object') return []
+    const link = nonEmptyString(result.url) ?? ''
+    const sentences = Array.isArray(result.sentence)
+      ? result.sentence
+          .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+          .map((item) => item.trim())
+          .join(' ')
+      : ''
+    const snippet = nonEmptyString(result.snippet) ?? sentences
+    const title = nonEmptyString(result.title) ?? nonEmptyString(result.site_name) ?? link
+    if (!link && !title && !snippet) return []
+    return [{ title, link, snippet }]
+  })
 }
 
 async function searchNativeTavily(
@@ -574,4 +609,83 @@ export async function fetchNativeDeepSeekPage(
   if (payload?.error) throw new Error(`DeepSeek fetch failed${detail ? `: ${detail}` : ''}`)
   if (typeof payload?.content !== 'string') throw new Error('DeepSeek returned an invalid fetch response')
   return { url: target, title: nonEmptyString(payload.title) ?? parsed.hostname, content: payload.content }
+}
+
+/**
+ * Reads one web page as Markdown through the Querit Contents API (`POST /v1/contents`).
+ * The URL must be an HTTP(S) URL with a host. An untitled page is labeled by its hostname.
+ */
+export async function fetchNativeQueritPage(
+  url: string,
+  options: Pick<NativeWebSearchOptions, 'apiKey' | 'signal' | 'fetchFn'>
+): Promise<NativeWebPage> {
+  const target = url.trim()
+  let parsed: URL | null = null
+  try {
+    parsed = new URL(target)
+  } catch {}
+  if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+    throw new Error('Querit contents only accepts valid HTTP or HTTPS URLs')
+  }
+  const apiKey = options.apiKey?.trim()
+  if (!apiKey) throw new Error('Querit API key is required')
+
+  const response = await (options.fetchFn ?? fetch)(QUERIT_CONTENTS_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      urls: [target],
+      format: 'markdown',
+      extrasMeta: true,
+    }),
+    signal: options.signal as NativeFetchInit['signal'],
+  } as NativeFetchInit)
+  const payload = (await response.json().catch(() => null)) as {
+    error_code?: unknown
+    error_msg?: unknown
+    error?: unknown
+    results?: Array<{
+      id?: unknown
+      url?: unknown
+      content?: unknown
+      extrasMeta?: { title?: unknown; url?: unknown }
+    }>
+    statuses?: Array<{ id?: unknown; status?: unknown }>
+  } | null
+  if (!response.ok) {
+    const detail = extractQueritErrorDetail(payload)
+    throw new Error(`Querit contents failed with status ${response.status}${detail ? `: ${detail}` : ''}`)
+  }
+  if (payload?.error_code !== 200) {
+    throw new Error(formatQueritError('Querit contents API error', payload))
+  }
+
+  const page = Array.isArray(payload.results) ? payload.results[0] : undefined
+  const statuses = Array.isArray(payload.statuses) ? payload.statuses : []
+  const pageId = nonEmptyString(page?.id)
+  const matchedStatus =
+    (pageId !== null ? statuses.find((entry) => nonEmptyString(entry?.id) === pageId) : undefined) ??
+    (statuses.length === 1 && (pageId === null || nonEmptyString(statuses[0]?.id) === null) ? statuses[0] : undefined)
+  if (matchedStatus?.status === 'failed' || (!page && statuses.some((entry) => entry?.status === 'failed'))) {
+    throw new Error(`Querit contents could not fetch ${target}`)
+  }
+  const content = typeof page?.content === 'string' ? page.content.trim() : ''
+  if (!content) {
+    throw new Error(`Querit contents returned empty content for ${target}`)
+  }
+  const resultUrl = nonEmptyString(page?.url) ?? nonEmptyString(page?.extrasMeta?.url) ?? target
+  let fallbackTitle = parsed.hostname
+  try {
+    const hostname = new URL(resultUrl).hostname
+    if (hostname) fallbackTitle = hostname
+  } catch {}
+  return {
+    url: resultUrl,
+    title: nonEmptyString(page?.extrasMeta?.title) ?? fallbackTitle,
+    content,
+  }
 }

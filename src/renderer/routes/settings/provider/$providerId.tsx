@@ -68,6 +68,7 @@ import { AdaptiveModal } from '@/components/common/AdaptiveModal'
 import PopoverConfirm from '@/components/common/PopoverConfirm'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
 import { ModelList } from '@/components/ModelList'
+import { ProviderBalanceSection } from '@/components/settings/provider/ProviderBalanceSection'
 import { SettingRow, SettingSwitchRow, SettingsPage, SettingsSection } from '@/components/settings/SettingsLayout'
 import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
 import { useOAuth } from '@/hooks/useOAuth'
@@ -1092,6 +1093,8 @@ function ProviderSettings({ providerId }: { providerId: string }) {
           )}
         </SettingsSection>
       )}
+
+      <ProviderBalanceSection providerId={baseInfo.id} />
 
       {/* Models */}
       <SettingsSection

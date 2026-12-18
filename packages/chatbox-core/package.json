@@ -23,6 +23,7 @@
     "./message-approval": "./src/message-approval.ts",
     "./model": "./src/model.ts",
     "./persistence": "./src/persistence/index.ts",
+    "./provider-balance": "./src/provider-balance.ts",
     "./provider-directory": "./src/provider-directory.ts",
     "./resources": "./src/resources/index.ts",
     "./ports": "./src/ports/index.ts",

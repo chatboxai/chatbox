@@ -8,6 +8,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./copilots": "./src/copilots/index.ts",
+    "./provider-balance": "./src/use-provider-balance.ts",
     "./query": "./src/query/index.ts",
     "./retry": "./src/retry.ts",
     "./stores": "./src/stores/index.ts",

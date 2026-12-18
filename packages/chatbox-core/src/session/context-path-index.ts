@@ -1,3 +1,4 @@
+import { QUOTA_INTERRUPTED_CONTENT_VERSION } from '@shared/context/message-eligibility'
 import type { MessageRowMetadata, SessionMessageFacts } from './session-tree/types'
 
 /** The row fields the selected-path index reads; graph rows satisfy it as they are. */
@@ -14,6 +15,7 @@ export interface ContextPathStats {
   /** Rows the context selector keeps without a compaction point: eligible, not a summary, not failed. */
   qualifying: number
   qualifyingNonSystem: number
+  errorContentCandidates: number
   user: number
   assistant: number
   legacyCommand: number
@@ -30,6 +32,7 @@ export interface ContextPathStats {
 const EMPTY: ContextPathStats = Object.freeze({
   qualifying: 0,
   qualifyingNonSystem: 0,
+  errorContentCandidates: 0,
   user: 0,
   assistant: 0,
   legacyCommand: 0,
@@ -55,7 +58,27 @@ export function isContextEligibleRow(row: ContextPathIndexRow): boolean {
 }
 
 export function isQualifyingRow(row: ContextPathIndexRow, eligible = isContextEligibleRow(row)): boolean {
-  return eligible && row.kind !== 'summary' && !row.facts.hasError
+  return eligible && row.kind !== 'summary' && (!row.facts.hasError || readErrorContentDecision(row.facts) === true)
+}
+
+type ErrorContentFacts = Pick<SessionMessageFacts, 'retainsContentAfterError' | 'errorContentVersion'>
+
+export function readErrorContentDecision(facts: ErrorContentFacts): boolean | undefined {
+  return facts.errorContentVersion === QUOTA_INTERRUPTED_CONTENT_VERSION ? facts.retainsContentAfterError : undefined
+}
+
+export function mayHaveQuotaInterruptedContent(row: {
+  kind: MessageRowMetadata['kind']
+  facts: Pick<SessionMessageFacts, 'role' | 'hasError' | 'hasToolCall' | 'promptCacheChars'> & ErrorContentFacts
+}): boolean {
+  const { facts } = row
+  return (
+    row.kind === 'message' &&
+    facts.role === 'assistant' &&
+    Boolean(facts.hasError) &&
+    readErrorContentDecision(facts) === undefined &&
+    (facts.hasToolCall || facts.promptCacheChars > 0)
+  )
 }
 
 function hashId(hash: number, id: string, prime: number): number {
@@ -87,6 +110,7 @@ function nextStats(
   return {
     qualifying: previous.qualifying + Number(qualifying),
     qualifyingNonSystem: previous.qualifyingNonSystem + Number(qualifying && facts.role !== 'system'),
+    errorContentCandidates: previous.errorContentCandidates + Number(eligible && mayHaveQuotaInterruptedContent(row)),
     user: previous.user + Number(facts.role === 'user'),
     assistant: previous.assistant + Number(facts.role === 'assistant'),
     legacyCommand: previous.legacyCommand + Number(facts.hasLegacyCommand),
@@ -144,6 +168,7 @@ function sameIndexedRow(left: ContextPathIndexRow, right: ContextPathIndexRow): 
     a.steered === b.steered &&
     a.finishReason === b.finishReason &&
     Boolean(a.hasError) === Boolean(b.hasError) &&
+    readErrorContentDecision(a) === readErrorContentDecision(b) &&
     a.hasToolCall === b.hasToolCall &&
     a.promptCacheChars === b.promptCacheChars &&
     a.hasLegacyCommand === b.hasLegacyCommand &&

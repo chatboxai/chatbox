@@ -106,6 +106,8 @@ export interface SessionContextPathEntry {
     | 'steered'
     | 'finishReason'
     | 'hasError'
+    | 'retainsContentAfterError'
+    | 'errorContentVersion'
     | 'hasToolCall'
     | 'promptCacheChars'
   >

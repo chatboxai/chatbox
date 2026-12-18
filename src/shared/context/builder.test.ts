@@ -1,3 +1,4 @@
+import { MESSAGE_ERROR_CODES } from '@shared/models/errors'
 import { sandboxAttachmentParsedRelPath, sandboxAttachmentRelPath } from '@shared/sandbox/attachment-path'
 import type { CompactionPoint, Message } from '@shared/types'
 import { UPLOADED_FILE_PATH_PREFIX, uploadedFilePath } from '@shared/uploaded-file-tools'
@@ -49,6 +50,51 @@ describe('buildContext', () => {
       const result = await buildContext(messages, { attachmentResolver: createMockResolver() })
 
       expect(result.map((m) => m.id)).toEqual(['1', '2'])
+    })
+
+    it.each([
+      MESSAGE_ERROR_CODES.CHATBOX_AI_QUOTA_EXHAUSTED,
+      MESSAGE_ERROR_CODES.CHATBOX_AI_FREE_QUOTA_EXHAUSTED,
+      MESSAGE_ERROR_CODES.CHATBOX_AI_FREE_AGENT_MODE_QUOTA_EXHAUSTED,
+    ])('preserves partial assistant output after quota error %s', async (errorCode) => {
+      const partial = createMessage({
+        id: 'partial',
+        role: 'assistant',
+        error: 'Points exhausted',
+        errorCode,
+        contentParts: [
+          { type: 'text', text: 'I checked the file.' },
+          {
+            type: 'tool-call',
+            state: 'result',
+            toolCallId: 'check-file',
+            toolName: 'read_file',
+            args: {},
+            result: { text: 'File content' },
+          },
+        ],
+      })
+      const result = await buildContext(
+        [
+          createMessage({ id: 'first', role: 'user' }),
+          partial,
+          createMessage({ id: 'empty', role: 'assistant', errorCode, contentParts: [] }),
+          createMessage({
+            id: 'pending',
+            role: 'assistant',
+            errorCode,
+            contentParts: [
+              { type: 'tool-call', state: 'call', toolCallId: 'pending', toolName: 'read_file', args: {} },
+            ],
+          }),
+          createMessage({ id: 'unrelated', role: 'assistant', errorCode: 10001 }),
+          createMessage({ id: 'next', role: 'user' }),
+        ],
+        { attachmentResolver: createMockResolver() }
+      )
+
+      expect(result.map((message) => message.id)).toEqual(['first', 'partial', 'next'])
+      expect(result[1].contentParts).toEqual(partial.contentParts)
     })
 
     it('should return empty array for empty messages', async () => {

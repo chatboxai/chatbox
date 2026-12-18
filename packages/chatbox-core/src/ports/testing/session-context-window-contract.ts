@@ -1,7 +1,13 @@
+import { MESSAGE_ERROR_CODES } from '@shared/models/errors'
 import { type ContextSelectionEntry, selectContextEntries } from '@shared/context/builder'
 import { describe, expect, it, vi } from 'vitest'
 import { RowBackedSessionRepository } from '../../application/session/RowBackedSessionRepository'
-import { createRowTokenPlan, readRowContextPlan, readRowContextSource } from '../../application/session/row-context'
+import {
+  createRowTokenPlan,
+  readRowContextPlan,
+  readRowContextSource,
+  resolveRowContextErrors,
+} from '../../application/session/row-context'
 import { SessionRowWriteQueue } from '../../application/session/SessionRowWriteQueue'
 import { InMemorySessionRecordStore } from '../../persistence/memory-session-record-store'
 import { contextPathIndexStats } from '../../session/context-path-index'
@@ -76,15 +82,16 @@ async function oracleTokenPlan(
 ) {
   const plan = await readRowContextPlan(rows, request)
   if (!plan) return null
+  const { entries } = await resolveRowContextErrors(rows, plan)
   const draft: ContextSelectionEntry = { id: 'token-draft', role: 'user' }
   const options = {
     compactionPoints: plan.thread.compactionPoints,
     maxContextMessageCount: request.maxContextMessageCount,
   }
-  const selected = selectContextEntries<ContextSelectionEntry>([...plan.entries, draft], options).filter(
+  const selected = selectContextEntries<ContextSelectionEntry>([...entries, draft], options).filter(
     (entry) => entry !== draft
   )
-  const full = selectContextEntries(plan.entries, { compactionPoints: plan.thread.compactionPoints })
+  const full = selectContextEntries(entries, { compactionPoints: plan.thread.compactionPoints })
   return {
     messageIds: selected.map((entry) => entry.id),
     projectionEntries: selected.map(({ role, isSummary }) => ({ role, isSummary })),
@@ -214,6 +221,43 @@ export function describeSessionContextWindowContract(label: string, factory: Ses
         used += await expectAllRequests(context, 's', reply)
       }
       expect(used).toBeGreaterThan(100)
+    })
+
+    it('keeps completed tool work from a quota-interrupted reply in the bounded window', async () => {
+      const context = await setup(factory)
+      const interrupted = text('interrupted', 'assistant', {
+        generating: false,
+        errorCode: MESSAGE_ERROR_CODES.CHATBOX_AI_QUOTA_EXHAUSTED,
+        contentParts: [
+          {
+            type: 'tool-call',
+            state: 'result',
+            toolCallId: 'read-result',
+            toolName: 'read_file',
+            args: {},
+            result: { content: 'completed work' },
+          },
+        ],
+      })
+      await context.repository.createSessionRows({ id: 's', name: 'S' }, [
+        text('original', 'user'),
+        text('interrupted', 'assistant', { generating: true }),
+      ])
+      expect(await expectSameAsWholePath(context, { sessionId: 's' })).toBe(true)
+      await context.repository.executeSessionCommand('s', {
+        type: 'update',
+        messageId: interrupted.id,
+        updater: () => interrupted,
+      })
+      await context.repository.executeSessionCommand('s', { type: 'append', messages: [text('next', 'user')] })
+
+      const request = { sessionId: 's', maxContextMessageCount: 1 }
+      expect(await expectSameAsWholePath(context, request)).toBe(true)
+      const source = await readRowContextSource(context.rows, request)
+      expect(source?.candidateMessages.map((message) => message.id)).toEqual(['interrupted', 'next'])
+      expect(source?.candidateMessages[0].contentParts).toEqual(interrupted.contentParts)
+      const plan = await createRowTokenPlan(context.rows, { ...request, maxContextMessageCount: 2 })
+      expect(plan?.messageIds).toEqual(['interrupted', 'next'])
     })
 
     it('applies the latest-createdAt compaction point and follows edits, regenerations and branch switches', async () => {

@@ -29,6 +29,7 @@ export type TreeMetadata = Omit<MessageRowMetadata, 'selected'> & {
 export type StoredTreeMetadata = Omit<TreeMetadata, 'facts'> &
   Pick<SessionMessageFacts, 'role' | 'promptCacheChars'> &
   Partial<Pick<SessionMessageFacts, 'finishReason' | 'timestamp' | (typeof ARRAYS)[number]>> & {
+    errorContent?: { payloadId?: string; retained: boolean; version: number }
     flags: number
     presence: number
   }
@@ -43,6 +44,12 @@ export function encodeTreeMetadata(row: TreeMetadata): StoredTreeMetadata {
     flags: FLAGS.reduce((mask, name, bit) => mask | (Number(Boolean(facts[name])) << bit), 0),
     presence: Number(facts.isForkMarker !== undefined) | (Number(facts.hasError !== undefined) << 1),
   }
+  if (facts.retainsContentAfterError !== undefined && facts.errorContentVersion !== undefined)
+    packed.errorContent = {
+      payloadId: row.tokenPayloadId,
+      retained: facts.retainsContentAfterError,
+      version: facts.errorContentVersion,
+    }
   if (facts.finishReason !== undefined) packed.finishReason = facts.finishReason
   if (facts.timestamp !== undefined) packed.timestamp = facts.timestamp
   for (const [bit, name] of ARRAYS.entries()) {
@@ -56,6 +63,7 @@ export function decodeTreeMetadata(row: StoredTreeMetadata): TreeMetadata {
   const {
     role,
     promptCacheChars,
+    errorContent,
     finishReason,
     timestamp,
     flags,
@@ -93,6 +101,9 @@ export function decodeTreeMetadata(row: StoredTreeMetadata): TreeMetadata {
     attachmentOwnershipIds: attachmentOwnershipIds ?? [],
     ...(presence & 1 ? { isForkMarker: Boolean(flags & 8) } : {}),
     ...(presence & 2 ? { hasError: Boolean(flags & 512) } : {}),
+    ...(errorContent && errorContent.payloadId === metadata.tokenPayloadId
+      ? { retainsContentAfterError: errorContent.retained, errorContentVersion: errorContent.version }
+      : {}),
     ...(finishReason !== undefined ? { finishReason } : {}),
     ...(timestamp !== undefined ? { timestamp } : {}),
     ...(presence & 4 ? { seedAttachments: seedAttachments ?? [] } : {}),

@@ -1,6 +1,6 @@
 import { type ContextSelectionEntry, selectContextEntries } from '@shared/context/builder'
 import { findLatestApplicableCompactionPoint } from '@shared/context/compaction-points'
-import { isContextEligibleMessage } from '@shared/context/message-eligibility'
+import { hasContentFromQuotaInterruptedReply, isContextEligibleMessage } from '@shared/context/message-eligibility'
 import { orderSteeredMessagesForModel } from '@shared/utils/message'
 import type {
   SessionContextBeforeTarget,
@@ -26,7 +26,11 @@ import type {
   SessionTokenPlanRequest,
 } from '../../ports/session-token-source'
 import { rowPathFacts } from '../../session/context-path-facts'
-import { fingerprintPathIds } from '../../session/context-path-index'
+import {
+  fingerprintPathIds,
+  mayHaveQuotaInterruptedContent,
+  readErrorContentDecision,
+} from '../../session/context-path-index'
 import type { SessionRecordV2, ThreadRow } from '../../session/session-tree/types'
 import type { Message, SessionHeader } from '../../types'
 
@@ -58,7 +62,7 @@ export function contextEntry(row: SessionContextPathEntry): RowContextEntry {
     generating: !row.facts.contextEligible,
     steered: row.facts.steered,
     finishReason: row.facts.finishReason,
-    error: row.facts.hasError ? 'Message failed' : undefined,
+    error: row.facts.hasError && !readErrorContentDecision(row.facts) ? 'Message failed' : undefined,
     row,
   }
 }
@@ -289,6 +293,50 @@ export async function readMessageBodies(
 
 type ReadMessageBodies = (ids: readonly string[], revision: number) => Promise<Map<string, Message>>
 
+async function readContextPayloads(
+  readBodies: ReadMessageBodies,
+  ids: readonly string[],
+  revision: number,
+  loaded: Map<string, Message>
+): Promise<Map<string, Message>> {
+  const missing = ids.filter((id) => !loaded.has(id))
+  if (missing.length) {
+    for (const [id, message] of await readBodies(missing, revision)) loaded.set(id, message)
+  }
+  return loaded
+}
+
+export async function resolveRowContextErrors(
+  rows: SessionRowStorePort,
+  plan: NonNullable<Awaited<ReturnType<typeof readRowContextPlan>>>,
+  {
+    entries = plan.entries,
+    loaded = new Map<string, Message>(),
+    readBodies = (ids, revision) => readMessageBodies(rows, plan.record.id, ids, revision),
+  }: { entries?: RowContextEntry[]; loaded?: Map<string, Message>; readBodies?: ReadMessageBodies } = {}
+) {
+  const ordered = orderSteeredMessagesForModel(entries).filter(isContextEligibleMessage)
+  const point = findLatestApplicableCompactionPoint(ordered, plan.thread.compactionPoints)
+  const boundary = point ? ordered.findIndex((entry) => entry.id === point.boundaryMessageId) : -1
+  const unresolved = ordered.slice(boundary + 1).filter(({ row }) => mayHaveQuotaInterruptedContent(row))
+  if (!unresolved.length) return { entries, point, loaded }
+
+  await readContextPayloads(
+    readBodies,
+    unresolved.map(({ id }) => id),
+    plan.revision,
+    loaded
+  )
+  return {
+    point,
+    loaded,
+    entries: entries.map((entry) => {
+      const message = loaded.get(entry.id)
+      return message && hasContentFromQuotaInterruptedReply(message) ? { ...entry, error: undefined } : entry
+    }),
+  }
+}
+
 async function readWindowContextSource(
   rows: SessionRowStorePort,
   request: SessionContextRequest,
@@ -331,6 +379,8 @@ export async function readRowContextSource(
   request: SessionContextRequest,
   options: { libraryRevision?: number; readBodies?: ReadMessageBodies } = {}
 ): Promise<SessionContextSource | null> {
+  const readBodies: ReadMessageBodies =
+    options.readBodies ?? ((ids, revision) => readMessageBodies(rows, request.sessionId, ids, revision))
   if (!request.includePathMessageIds) {
     const bounded = await readRowContextWindow(rows, request, {
       reserveCurrentInput: Boolean(request.reserveCurrentInput),
@@ -338,23 +388,16 @@ export async function readRowContextSource(
       // A library verified at this very revision holds every resource of the path.
       pathResources: (revision) => options.libraryRevision !== revision,
     })
-    if (bounded)
-      return readWindowContextSource(
-        rows,
-        request,
-        bounded,
-        options.readBodies ?? ((ids, revision) => readMessageBodies(rows, request.sessionId, ids, revision))
-      )
+    if (bounded) return readWindowContextSource(rows, request, bounded, readBodies)
   }
   const plan = await readRowContextPlan(rows, request)
   if (!plan) return null
-  const entries = plan.entries.map((entry) =>
-    request.includeTarget && entry.id === plan.target?.messageId ? { ...entry, generating: false } : entry
-  )
-  const point = findLatestApplicableCompactionPoint(
-    orderSteeredMessagesForModel(entries).filter(isContextEligibleMessage),
-    plan.thread.compactionPoints
-  )
+  const { entries, point, loaded } = await resolveRowContextErrors(rows, plan, {
+    entries: plan.entries.map((entry) =>
+      request.includeTarget && entry.id === plan.target?.messageId ? { ...entry, generating: false } : entry
+    ),
+    readBodies,
+  })
   const draft: ContextSelectionEntry = { id: 'context-current-input', role: 'user' }
   const selection = selectContextEntries<ContextSelectionEntry>(
     request.reserveCurrentInput ? [...entries, draft] : entries,
@@ -396,16 +439,7 @@ export async function readRowContextSource(
     }
   }
   const ids = [...new Set([...candidates.map((entry) => entry.id), ...(plan.target ? [plan.target.messageId] : [])])]
-  const messages = new Map<string, Message>()
-  for (let index = 0; index < ids.length; index += SESSION_TOKEN_PAGE_MESSAGES) {
-    const selection = await rows.readMessages({
-      sessionId: request.sessionId,
-      messageIds: ids.slice(index, index + SESSION_TOKEN_PAGE_MESSAGES),
-      expectedRevision: plan.revision,
-    })
-    if (!selection) throw new SessionRowConflictError(request.sessionId, plan.revision, null)
-    for (const row of selection.messages) messages.set(row.messageId, row.message)
-  }
+  const messages = await readContextPayloads(readBodies, ids, plan.revision, loaded)
   const get = (id: string) => {
     const message = messages.get(id)
     if (!message) throw new Error(`Context message ${id} is missing`)
@@ -453,15 +487,16 @@ export async function createRowTokenPlan(
   }
   const plan = await readRowContextPlan(rows, request)
   if (!plan) return null
+  const { entries } = await resolveRowContextErrors(rows, plan)
   const draft: ContextSelectionEntry = { id: 'token-draft', role: 'user' }
   const options = {
     compactionPoints: plan.thread.compactionPoints,
     maxContextMessageCount: request.maxContextMessageCount,
   }
-  const selected = selectContextEntries<ContextSelectionEntry>([...plan.entries, draft], options).filter(
+  const selected = selectContextEntries<ContextSelectionEntry>([...entries, draft], options).filter(
     (entry) => entry !== draft
   )
-  const full = selectContextEntries(plan.entries, { compactionPoints: plan.thread.compactionPoints })
+  const full = selectContextEntries(entries, { compactionPoints: plan.thread.compactionPoints })
   return {
     sessionId: request.sessionId,
     revision: plan.revision,

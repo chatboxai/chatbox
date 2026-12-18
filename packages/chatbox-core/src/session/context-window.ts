@@ -7,6 +7,7 @@ import {
   type ContextPathStats,
   isContextEligibleRow,
   isQualifyingRow,
+  mayHaveQuotaInterruptedContent,
 } from './context-path-index'
 
 export interface ContextWindowRequest {
@@ -42,7 +43,7 @@ export type ContextWindowOutcome =
   | { status: 'ready'; selection: ContextWindowSelection }
   | {
       status: 'unavailable'
-      reason: 'target-off-path' | 'leaf-mismatch' | 'legacy-steering' | 'empty-path'
+      reason: 'target-off-path' | 'leaf-mismatch' | 'legacy-steering' | 'empty-path' | 'error-content-needs-payloads'
     }
 
 /**
@@ -84,6 +85,7 @@ export function selectContextWindow(index: ContextPathIndex, request: ContextWin
       ...stored,
       qualifying: previous.qualifying + Number(qualifies),
       qualifyingNonSystem: previous.qualifyingNonSystem + Number(qualifies && value.facts.role !== 'system'),
+      errorContentCandidates: previous.errorContentCandidates + Number(after && mayHaveQuotaInterruptedContent(value)),
       firstEligibleSystem:
         previous.firstEligibleSystem >= 0 || !(after && value.facts.role === 'system')
           ? previous.firstEligibleSystem
@@ -128,7 +130,10 @@ export function selectContextWindow(index: ContextPathIndex, request: ContextWin
   }
   const listed = prefix.filter((depth) => !row(depth).facts.hasError)
   const after = point ? boundary : -1
-  const qualifyingCount = endStats.qualifying - stats(after).qualifying
+  const prefixStats = stats(after)
+  if (endStats.errorContentCandidates > prefixStats.errorContentCandidates)
+    return { status: 'unavailable', reason: 'error-content-needs-payloads' }
+  const qualifyingCount = endStats.qualifying - prefixStats.qualifying
   const draft = Boolean(request.reserveCurrentInput)
   const total = listed.length + qualifyingCount + Number(draft)
 
@@ -171,7 +176,7 @@ export function selectContextWindow(index: ContextPathIndex, request: ContextWin
 
   const canManualCompact =
     listed.some((depth) => row(depth).kind !== 'summary' && row(depth).facts.role !== 'system') ||
-    endStats.qualifyingNonSystem - stats(after).qualifyingNonSystem > 0
+    endStats.qualifyingNonSystem - prefixStats.qualifyingNonSystem > 0
 
   // rowPathFacts over the path through the leaf, leaving a target out.
   const factsEnd = request.isTarget ? leaf - 1 : leaf

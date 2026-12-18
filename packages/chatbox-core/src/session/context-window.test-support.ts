@@ -4,7 +4,7 @@ import { isContextEligibleMessage } from '@shared/context/message-eligibility'
 import { orderSteeredMessagesForModel } from '@shared/utils/message'
 import type { CompactionPoint, Message } from '../types/session'
 import { rowPathFacts } from './context-path-facts'
-import type { ContextPathIndexRow } from './context-path-index'
+import { readErrorContentDecision, type ContextPathIndexRow } from './context-path-index'
 import { deriveMessageFacts } from './message-facts'
 import type { ThreadLink } from './thread-links'
 
@@ -89,7 +89,7 @@ function entryOf(row: ContextPathIndexRow): ContextSelectionEntry {
     generating: !row.facts.contextEligible,
     steered: row.facts.steered,
     finishReason: row.facts.finishReason,
-    error: row.facts.hasError ? 'Message failed' : undefined,
+    error: row.facts.hasError && !readErrorContentDecision(row.facts) ? 'Message failed' : undefined,
   }
 }
 

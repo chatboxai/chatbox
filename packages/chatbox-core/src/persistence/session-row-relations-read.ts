@@ -88,6 +88,8 @@ function contextPathEntry(row: ContextPathRow): SessionContextPathEntry {
       steered: facts.steered,
       finishReason: facts.finishReason,
       hasError: facts.hasError,
+      retainsContentAfterError: facts.retainsContentAfterError,
+      errorContentVersion: facts.errorContentVersion,
       hasToolCall: facts.hasToolCall,
       promptCacheChars: facts.promptCacheChars,
     },

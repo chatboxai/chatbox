@@ -29,6 +29,10 @@ vi.mock('@/stores/settingsStore', () => ({
   },
 }))
 vi.mock('@/utils/sentry', () => ({ reportError: vi.fn() }))
+vi.mock('@/packages/model-setting-utils', () => ({
+  getModelDisplayName: vi.fn(async (settings: { modelId?: string }) => `OpenAI (${settings.modelId})`),
+  getMessageProviderName: vi.fn(() => 'OpenAI'),
+}))
 
 import { summarizeConversation } from '@shared/prompts'
 import { generateSummaryWithStream } from './summary-generator'
@@ -59,6 +63,31 @@ describe('generateSummaryWithStream', () => {
     ).resolves.toMatchObject({ success: true, summary: 'Summary' })
 
     expect(chatMock).toHaveBeenCalledWith(expect.any(Array), expect.objectContaining({ sessionId: 'session-1' }))
+  })
+
+  it('reports the model and usage of the summary request', async () => {
+    chatMock.mockResolvedValue({
+      contentParts: [{ type: 'text', text: 'Summary' }],
+      usage: { inputTokens: 900, outputTokens: 100, totalTokens: 1000, cachedInputTokens: 600 },
+      finishReason: 'stop',
+    })
+    const messages: Message[] = [{ id: 'user-1', role: 'user', contentParts: [{ type: 'text', text: 'Conversation' }] }]
+
+    const result = await generateSummaryWithStream({
+      sessionId: 'session-1',
+      messages,
+      language: 'en',
+      sessionSettings: { provider: 'openai', modelId: 'gpt-5' },
+    })
+
+    expect(result.generationInfo).toEqual({
+      aiProvider: 'openai',
+      aiProviderName: 'OpenAI',
+      model: 'OpenAI (gpt-5)',
+      modelId: 'gpt-5',
+      usage: { inputTokens: 900, outputTokens: 100, totalTokens: 1000, cachedInputTokens: 600 },
+      finishReason: 'stop',
+    })
   })
 
   it('turns reasoning off and caps the summary reply', async () => {

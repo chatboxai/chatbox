@@ -290,6 +290,36 @@ describe('CompactionService', () => {
     expect(harness.generate).toHaveBeenLastCalledWith(expect.objectContaining({ prompt: 'Saved instructions' }))
   })
 
+  test('records the summary model and usage on the committed summary message', async () => {
+    const harness = createHarness()
+    harness.generate.mockResolvedValueOnce({
+      success: true,
+      summary: 'Final summary',
+      generationInfo: {
+        aiProvider: 'openai',
+        aiProviderName: 'OpenAI',
+        model: 'OpenAI (gpt-4.1-mini)',
+        modelId: 'gpt-4.1-mini',
+        usage: { inputTokens: 1200, outputTokens: 300, totalTokens: 1500, cachedInputTokens: 800 },
+        finishReason: 'stop',
+      },
+    })
+
+    const result = await harness.service.run('session-1', { kind: 'automatic' })
+
+    expect(result.status).toBe('compacted')
+    expect(harness.session.messages.at(-1)).toMatchObject({
+      role: 'assistant',
+      isSummary: true,
+      aiProvider: 'openai',
+      aiProviderName: 'OpenAI',
+      model: 'OpenAI (gpt-4.1-mini)',
+      modelId: 'gpt-4.1-mini',
+      usage: { inputTokens: 1200, outputTokens: 300, totalTokens: 1500, cachedInputTokens: 800 },
+      finishReason: 'stop',
+    })
+  })
+
   test('appends a summary and exact boundary through an atomic row commit', async () => {
     const harness = createHarness()
     const streamUpdates: string[] = []

@@ -1,10 +1,15 @@
-import { createSummaryModel, summaryRequestFits } from '@chatbox/core/application/context'
+import {
+  type CompactionSummaryGenerationInfo,
+  createSummaryModel,
+  summaryRequestFits,
+} from '@chatbox/core/application/context'
 import { isExpectedGenerationError } from '@shared/models/error-classification'
 import * as promptFormat from '@shared/prompts'
 import type { Language, Message, ModelProvider, SessionSettings, Settings } from '@shared/types'
 import { createModel } from '@/adapters'
 import { languageNameMap } from '@/i18n/locales'
 import { convertToModelMessages } from '@/packages/model-calls/message-utils'
+import { getMessageProviderName, getModelDisplayName } from '@/packages/model-setting-utils'
 import * as settingActions from '@/stores/settingActions'
 import { settingsStore } from '@/stores/settingsStore'
 import { reportError } from '@/utils/sentry'
@@ -21,6 +26,7 @@ export interface SummaryResult {
   success: boolean
   summary?: string
   error?: Error
+  generationInfo?: CompactionSummaryGenerationInfo
 }
 
 function buildModelSettings(globalSettings: Settings, sessionSettings?: SessionSettings): SessionSettings & Settings {
@@ -122,7 +128,18 @@ export async function generateSummaryWithStream(options: StreamingSummaryOptions
 
     const cleanedSummary = summary.replace(/<think>.*?<\/think>/gs, '').trim()
 
-    return { success: true, summary: cleanedSummary }
+    return {
+      success: true,
+      summary: cleanedSummary,
+      generationInfo: {
+        aiProvider: settings.provider,
+        aiProviderName: getMessageProviderName(settings, globalSettings),
+        model: await getModelDisplayName(settings, globalSettings, 'chat'),
+        modelId: settings.modelId,
+        usage: result.usage,
+        finishReason: result.finishReason,
+      },
+    }
   } catch (e: unknown) {
     if (!isExpectedGenerationError(e)) {
       reportError(e, {

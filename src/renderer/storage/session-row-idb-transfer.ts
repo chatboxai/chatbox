@@ -36,7 +36,7 @@ interface StageMessage {
   kind: 'message'
   id: string
   value: MessageRow
-  pathDepth?: number
+  payloadBytes: number
 }
 type StageRow = StageThread | StageMessage
 const sessionRange = (id: string) => IDBKeyRange.bound([id], [id, []])
@@ -89,6 +89,9 @@ function assertRevision(sessionId: string, expected: number | null, actual: numb
 const ITERATION_BATCH_ROWS = 128
 const ITERATION_BATCH_BYTES = 512 * 1024
 const UNKNOWN_PAYLOAD_BYTES = 512 * 1024
+const STAGE_MEMORY_ROWS = 4096
+const STAGE_MEMORY_BYTES = 8 * 1024 * 1024
+const STAGE_THREAD_BYTES = 512
 
 async function readMessageBatch(
   tx: IDBTransaction,
@@ -188,21 +191,51 @@ export async function* iterateIndexedDBRows(
     })
 }
 
-function visitStage(tx: IDBTransaction, id: string, visit: (row: StageRow) => void | Promise<void>): Promise<void> {
+function visitStage(tx: IDBTransaction, id: string, visit: (row: StageRow) => void): Promise<void> {
   return new Promise((resolve, reject) => {
     const request = tx.objectStore(ROW_TRANSFER_STAGE).openCursor(sessionRange(id))
     request.onerror = () => reject(request.error)
-    request.onsuccess = async () => {
+    request.onsuccess = () => {
       try {
         const cursor = request.result
         if (!cursor) return resolve()
-        await visit(cursor.value as StageRow)
+        visit(cursor.value as StageRow)
         cursor.continue()
       } catch (error) {
         reject(error)
       }
     }
   })
+}
+
+type StagedLink = Pick<MessageRow, 'threadId' | 'parentMessageId' | 'activeChildId'>
+
+function selectStagedPaths(
+  threads: Iterable<ThreadRow>,
+  links: ReadonlyMap<string, StagedLink>,
+  activeThreadId: string
+): Set<string> {
+  const selected = new Set<string>()
+  let activeThreads = 0
+  for (const thread of threads) {
+    if (thread.threadOrder === -1) {
+      activeThreads++
+      if (thread.threadId !== activeThreadId) throw new Error('Active copied thread is missing')
+    }
+    let next = thread.rootMessageId
+    let parent: string | null = null
+    while (next !== null) {
+      const link = links.get(next)
+      if (!link || link.threadId !== thread.threadId || link.parentMessageId !== parent || selected.has(next))
+        throw new Error('Invalid selected row path')
+      selected.add(next)
+      parent = next
+      next = link.activeChildId
+    }
+    if (parent !== thread.activeLeafMessageId) throw new Error('Invalid selected row leaf')
+  }
+  if (activeThreads !== 1) throw new Error('Active copied thread is missing')
+  return selected
 }
 
 export async function stageIndexedDBRows(
@@ -226,19 +259,45 @@ export async function stageIndexedDBRows(
   const stageId = uuid()
   let phase: 'collecting' | 'published' | 'failed' | 'disposed' = 'collecting'
   let tail: Promise<void> = Promise.resolve()
+  let buffered: StageRow[] = []
+  let bufferedBytes = 0
+  let spilled = false
+  const threads = new Map<string, ThreadRow>()
+  const links = new Map<string, StagedLink>()
   const enqueue = (work: () => Promise<void>) => {
     const result = tail.then(work)
     tail = result.catch(() => {})
     return result
   }
-  const append = (inputRow: StageRow): Promise<void> => {
+  const spill = async () => {
+    const rows = buffered
+    buffered = []
+    bufferedBytes = 0
+    spilled = true
+    await transaction(
+      db,
+      'readwrite',
+      async (tx) => {
+        const stage = tx.objectStore(ROW_TRANSFER_STAGE)
+        await Promise.all(rows.map((row) => requestValue(stage.add(row))))
+      },
+      [ROW_TRANSFER_STAGE]
+    )
+  }
+  const publishRow = (tx: IDBTransaction, entry: StageRow, selected: ReadonlySet<string>) => {
+    if (entry.kind === 'thread') {
+      tx.objectStore(THREADS).put(entry.value)
+      return
+    }
+    const row = entry.value
+    row.selected = selected.has(entry.id)
+    tx.objectStore(MESSAGES).put({ ...messageMetadata(row), message: row.message })
+    putTranscriptMessage(tx, row, entry.payloadBytes)
+  }
+  const append = (capture: () => StageRow): Promise<void> => {
     let row: StageRow
     try {
-      row = structuredClone(inputRow)
-      if (row.kind === 'message') {
-        row.value.facts = deriveMessageFacts(row.value.message)
-        row.value.selected = false
-      }
+      row = capture()
     } catch (error) {
       return enqueue(async () => {
         if (phase === 'collecting') phase = 'failed'
@@ -250,16 +309,20 @@ export async function stageIndexedDBRows(
       try {
         if (row.value.sessionId !== sessionId || !row.value.threadId || row.value.threadId === REVISION_HEAD_THREAD_ID)
           throw new Error('Row candidate has an invalid identity')
-        if (row.kind === 'message' && (!row.id || !row.value.message || row.value.message.id !== row.id))
-          throw new Error('Row candidate message body is invalid')
-        await transaction(
-          db,
-          'readwrite',
-          async (tx) => {
-            await requestValue(tx.objectStore(ROW_TRANSFER_STAGE).add(row))
-          },
-          [ROW_TRANSFER_STAGE]
-        )
+        if (row.kind === 'message') {
+          if (!row.id || !row.value.message || row.value.message.id !== row.id)
+            throw new Error('Row candidate message body is invalid')
+          if (links.has(row.id)) throw new Error('Row candidate message is duplicated')
+          const { threadId, parentMessageId, activeChildId } = row.value
+          links.set(row.id, { threadId, parentMessageId, activeChildId })
+          bufferedBytes += row.payloadBytes
+        } else {
+          if (threads.has(row.id)) throw new Error('Row candidate thread is duplicated')
+          threads.set(row.id, row.value)
+          bufferedBytes += STAGE_THREAD_BYTES
+        }
+        buffered.push(row)
+        if (buffered.length >= STAGE_MEMORY_ROWS || bufferedBytes >= STAGE_MEMORY_BYTES) await spill()
       } catch (error) {
         phase = 'failed'
         throw error
@@ -267,8 +330,16 @@ export async function stageIndexedDBRows(
     })
   }
   return {
-    appendThread: (thread) => append({ stageId, kind: 'thread', id: thread.threadId, value: thread }),
-    appendMessage: (message) => append({ stageId, kind: 'message', id: message.messageId, value: message }),
+    appendThread: (thread) =>
+      append(() => ({ stageId, kind: 'thread', id: thread.threadId, value: structuredClone(thread) })),
+    appendMessage: (message) =>
+      append(() => {
+        const value = structuredClone(message)
+        value.facts = deriveMessageFacts(value.message)
+        value.selected = false
+        const payloadBytes = new TextEncoder().encode(JSON.stringify(value.message)).length
+        return { stageId, kind: 'message', id: value.messageId, value, payloadBytes }
+      }),
     publish: () =>
       enqueue(async () => {
         if (phase !== 'collecting') throw new Error('Row candidate is closed')
@@ -278,54 +349,18 @@ export async function stageIndexedDBRows(
             'readwrite',
             async (tx) => {
               assertRevision(sessionId, expectedRevision, storedRevision(await head(tx, sessionId)))
-              let activeThreads = 0
-              const stage = tx.objectStore(ROW_TRANSFER_STAGE)
-              await visitStage(tx, stageId, async (entry) => {
-                if (entry.kind !== 'thread') return
-                const thread = entry.value
-                if (thread.threadOrder === -1) {
-                  activeThreads++
-                  if (thread.threadId !== commit.record.activeThreadId)
-                    throw new Error('Active copied thread is missing')
-                }
-                let next = thread.rootMessageId
-                let parent: string | null = null
-                let depth = 0
-                while (next !== null) {
-                  const message = await requestValue<StageMessage | undefined>(stage.get([stageId, 'message', next]))
-                  if (
-                    !message ||
-                    message.value.threadId !== thread.threadId ||
-                    message.value.parentMessageId !== parent ||
-                    message.value.selected
-                  )
-                    throw new Error('Invalid selected row path')
-                  message.value.selected = true
-                  message.pathDepth = depth++
-                  await requestValue(stage.put(message))
-                  parent = next
-                  next = message.value.activeChildId
-                }
-                if (parent !== thread.activeLeafMessageId) throw new Error('Invalid selected row leaf')
-              })
-              if (activeThreads !== 1) throw new Error('Active copied thread is missing')
+              const selected = selectStagedPaths(threads.values(), links, commit.record.activeThreadId)
               for (const store of [THREADS, MESSAGES, MESSAGE_TREE, SESSION_ROW_TOKEN_CACHE_STORE])
                 await requestValue(tx.objectStore(store).delete(sessionRange(sessionId)))
-              await visitStage(tx, stageId, (entry) => {
-                if (entry.kind === 'thread') {
-                  tx.objectStore(THREADS).put(entry.value)
-                } else {
-                  const row = entry.value
-                  tx.objectStore(MESSAGES).put({ ...messageMetadata(row), message: row.message })
-                  putTranscriptMessage(tx, row)
-                }
-              })
+              if (spilled) await visitStage(tx, stageId, (entry) => publishRow(tx, entry, selected))
+              for (const entry of buffered) publishRow(tx, entry, selected)
               await requestValue(tx.objectStore(THREADS).put(revisionHead(sessionId, commit)))
               invalidateIndexedDBResources(tx, sessionId)
-              await requestValue(tx.objectStore(ROW_TRANSFER_STAGE).delete(sessionRange(stageId)))
+              if (spilled) await requestValue(tx.objectStore(ROW_TRANSFER_STAGE).delete(sessionRange(stageId)))
             },
             [...ROW_STORES, ROW_TRANSFER_STAGE]
           )
+          buffered = []
           phase = 'published'
         } catch (error) {
           phase = 'failed'
@@ -335,14 +370,16 @@ export async function stageIndexedDBRows(
     dispose: () =>
       enqueue(async () => {
         if (phase === 'disposed') return
-        await transaction(
-          db,
-          'readwrite',
-          async (tx) => {
-            await requestValue(tx.objectStore(ROW_TRANSFER_STAGE).delete(sessionRange(stageId)))
-          },
-          [ROW_TRANSFER_STAGE]
-        )
+        buffered = []
+        if (spilled && phase !== 'published')
+          await transaction(
+            db,
+            'readwrite',
+            async (tx) => {
+              await requestValue(tx.objectStore(ROW_TRANSFER_STAGE).delete(sessionRange(stageId)))
+            },
+            [ROW_TRANSFER_STAGE]
+          )
         phase = 'disposed'
       }),
   }

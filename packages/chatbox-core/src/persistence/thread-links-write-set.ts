@@ -19,7 +19,7 @@ export async function prepareThreadLinksWriteSet(
   commit: SessionRowCommit
 ) {
   const oldGraphs = new Map<string, ThreadLinks>()
-  const working = new Map<string, Map<string, ThreadLink>>()
+  const working = new Map<string, WorkingLinks>()
   const identities = new Map<string, string>([
     ...diff.messages.upsert.map((row) => [row.messageId, row.threadId] as const),
     ...(diff.messageMetadataUpsert ?? []).map((row) => [row.messageId, row.threadId] as const),
@@ -34,13 +34,19 @@ export async function prepareThreadLinksWriteSet(
     if (!old) {
       old = await source.loadThreadLinks(threadId)
       oldGraphs.set(threadId, old)
-      working.set(threadId, new Map([...old.values()].map((row) => [row.messageId, row])))
-      for (const row of old.values()) identities.set(row.messageId, threadId)
+      working.set(threadId, new WorkingLinks(old))
     }
     return old
   }
   async function find(id: string, old: boolean): Promise<ThreadLink | null> {
     let threadId = identities.get(id)
+    if (threadId === undefined)
+      for (const [loadedThreadId, loaded] of oldGraphs)
+        if (loaded.get(id)) {
+          threadId = loadedThreadId
+          identities.set(id, threadId)
+          break
+        }
     if (threadId === undefined) {
       const found = await source.message(id)
       if (!found) return null
@@ -59,9 +65,7 @@ export async function prepareThreadLinksWriteSet(
     children: async (threadId, parentId, after, limit, old = false) => {
       const previous = await graph(threadId)
       if (old) return previous.childrenPage(parentId, after, limit)
-      const children = [...working.get(threadId)!.values()]
-        .filter((row) => row.parentMessageId === parentId)
-        .sort(compareSiblingOrder)
+      const children = working.get(threadId)!.children(parentId)
       return children.filter((row) => !after || compareSiblingOrder(row, after) > 0).slice(0, limit)
     },
     links: async (threadId) => {
@@ -78,7 +82,7 @@ export async function prepareThreadLinksWriteSet(
     },
     childStats: async (threadId, parentId, boundary) => {
       await graph(threadId)
-      const children = [...working.get(threadId)!.values()].filter((row) => row.parentMessageId === parentId)
+      const children = working.get(threadId)!.children(parentId)
       return {
         count: children.length,
         before: boundary ? children.filter((row) => compareSiblingOrder(row, boundary) < 0).length : 0,
@@ -110,6 +114,7 @@ export async function prepareThreadLinksWriteSet(
       for (const id of threadId === undefined ? await source.threadIds() : [threadId]) {
         await graph(id)
         for (const row of working.get(id)!.values()) {
+          identities.set(row.messageId, id)
           deleted.add(row.messageId)
           metadata.delete(row.messageId)
           bodies.delete(row.messageId)
@@ -126,4 +131,50 @@ export async function prepareThreadLinksWriteSet(
   if (diff.deleteArchivedThreads)
     for (const id of await source.threadIds()) if (id !== commit.record.activeThreadId) graphs.set(id, null)
   return { result, metadata, bodies, deleted, threads, graphs }
+}
+
+class WorkingLinks {
+  private readonly changed = new Map<string, ThreadLink>()
+  private readonly removed = new Set<string>()
+  private cleared = false
+
+  constructor(private readonly base: ThreadLinks) {}
+
+  get(id: string): ThreadLink | undefined {
+    const row = this.changed.get(id)
+    if (row || this.cleared || this.removed.has(id)) return row
+    return this.base.get(id) ?? undefined
+  }
+
+  set(id: string, row: ThreadLink): void {
+    this.removed.delete(id)
+    this.changed.set(id, row)
+  }
+
+  delete(id: string): void {
+    this.changed.delete(id)
+    this.removed.add(id)
+  }
+
+  clear(): void {
+    this.changed.clear()
+    this.removed.clear()
+    this.cleared = true
+  }
+
+  *values(): Generator<ThreadLink> {
+    if (!this.cleared)
+      for (const row of this.base.values())
+        if (!this.changed.has(row.messageId) && !this.removed.has(row.messageId)) yield row
+    yield* this.changed.values()
+  }
+
+  children(parentId: string | null): ThreadLink[] {
+    const result: ThreadLink[] = []
+    if (!this.cleared)
+      for (const row of this.base.children(parentId))
+        if (!this.changed.has(row.messageId) && !this.removed.has(row.messageId)) result.push(row)
+    for (const row of this.changed.values()) if (row.parentMessageId === parentId) result.push(row)
+    return result.sort(compareSiblingOrder)
+  }
 }

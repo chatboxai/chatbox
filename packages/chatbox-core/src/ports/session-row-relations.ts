@@ -1,6 +1,4 @@
-import type { SessionContextBeforeTarget } from './session-context-source'
 import type { ContextWindowRequest } from '../session/context-window'
-import type { CompactionPoint } from '../types/session'
 import type {
   MessageRowKind,
   MessageRowMetadata,
@@ -9,6 +7,8 @@ import type {
   SessionThreadSummary,
   ThreadRow,
 } from '../session/session-tree/types'
+import type { CompactionPoint } from '../types/session'
+import type { SessionContextBeforeTarget } from './session-context-source'
 import type { SessionRowCommit, SessionThreadPageCursor, SessionThreadPageRequest } from './session-row-store'
 import type { SessionTranscriptThread } from './session-transcript-source'
 
@@ -37,6 +37,7 @@ export type SessionMessageRelationsSelector =
       branchId?: string
     }
   | { kind: 'ancestors'; messageId: string }
+  | { kind: 'branch-origin'; messageId: string }
   | { kind: 'selected-path'; messageId: string; includeStart?: boolean }
   | { kind: 'subtree'; rootMessageId: string }
   | { kind: 'selected-facts'; paused: true }

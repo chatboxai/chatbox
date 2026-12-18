@@ -61,8 +61,13 @@ import {
 import { applySqlLocalMutation } from './session-row-local-sql'
 import { queryRowMetadata, sqlMetadataStringBytes } from './session-row-metadata-sql'
 import { parseRowExtra, SESSION_ROW_PROJECTION_SCHEMA_SQL } from './session-row-projection-sql'
-import { readContextWindow, readMetadataSelection, readRelationsPage } from './session-row-relations-read'
-import { loadSqlThreadLinks, sqlRelationReader } from './session-row-relations-sql'
+import {
+  readContextWindow,
+  readMetadataSelection,
+  readRelationsPage,
+  type SessionRelationReader,
+} from './session-row-relations-read'
+import { loadSqlMessageLink, loadSqlThreadLinks, sqlRelationReader } from './session-row-relations-sql'
 import {
   MESSAGE_COLUMNS,
   messageStatements,
@@ -93,7 +98,9 @@ import {
   sqlTranscriptReader,
   withSqlTranscriptCommit,
 } from './session-transcript-sql'
+import { SqlCommitRecordCache } from './sql-commit-record-cache'
 import { ThreadLinksCache } from './thread-links-cache'
+import { threadLinksRelationReader } from './thread-links-relation-reader'
 
 interface ThreadRecord {
   session_id: string
@@ -424,6 +431,38 @@ function toThreadRow(record: ThreadRecord): ThreadRow {
   return thread
 }
 
+function storedThreadRecord(thread: ThreadRow, commit: SessionRowCommit): ThreadRecord {
+  const [
+    session_id,
+    thread_id,
+    threadOrder,
+    name,
+    created_at,
+    root_message_id,
+    active_leaf_message_id,
+    compaction_points_json,
+    session_prompt_context_snapshot_json,
+    session_record_json,
+    commit_revision,
+    projection_json,
+  ] = threadStatement(thread, commit).params
+  return {
+    session_id: String(session_id),
+    thread_id: String(thread_id),
+    threadOrder: Number(threadOrder),
+    name: name === null ? null : String(name),
+    created_at: Number(created_at),
+    root_message_id: root_message_id === null ? null : String(root_message_id),
+    active_leaf_message_id: active_leaf_message_id === null ? null : String(active_leaf_message_id),
+    compaction_points_json: String(compaction_points_json),
+    session_prompt_context_snapshot_json:
+      session_prompt_context_snapshot_json === null ? null : String(session_prompt_context_snapshot_json),
+    session_record_json: session_record_json === null ? null : String(session_record_json),
+    commit_revision: commit_revision === null ? null : Number(commit_revision),
+    projection_json: projection_json === null ? null : String(projection_json),
+  }
+}
+
 function readCommitMetadata(
   sessionId: string,
   records: Pick<ThreadRecord, 'threadOrder' | 'thread_id' | 'session_record_json' | 'commit_revision'>[],
@@ -492,14 +531,19 @@ function toMessageMetadata(record: MessageRecord): MessageRowMetadata {
  */
 export class SqlSessionRowStore implements SessionRowStorePort {
   private readonly linksCache = new ThreadLinksCache()
+  private readonly commitRecords = new SqlCommitRecordCache()
+  private readonly sessionsWithTextTokens = new Set<string>()
   private initializePromise: Promise<void> | null = null
   private readonly boundedReads: boolean
 
+  private readonly database: SessionRowSqlDatabase
+
   constructor(
-    private readonly database: SessionRowSqlDatabase,
+    database: SessionRowSqlDatabase,
     private readonly createRowId?: () => string,
     options: SessionRowSqlReadOptions = {}
   ) {
+    this.database = this.commitRecords.observeDatabase(database)
     this.boundedReads = options.readByteBudget !== 'none'
   }
 
@@ -547,13 +591,9 @@ export class SqlSessionRowStore implements SessionRowStorePort {
         this.database,
         request,
         () => this.readRevision(request.sessionId),
-        (commit) =>
-          readMetadataSelection(
-            request,
-            commit,
-            sqlRelationReader(this.database, request.sessionId, this.boundedReads)
-          ),
-        this.boundedReads
+        (commit) => readMetadataSelection(request, commit, this.metadataReader(request.sessionId, commit.revision)),
+        this.boundedReads,
+        this.commitRecords
       )
     )
   }
@@ -568,13 +608,16 @@ export class SqlSessionRowStore implements SessionRowStorePort {
           readRelationsPage(
             request,
             commit,
-            sqlRelationReader(this.database, request.sessionId, this.boundedReads, (threadId) =>
-              this.linksCache.get(request.sessionId, threadId, commit.revision, () =>
-                loadSqlThreadLinks(this.database, request.sessionId, threadId, this.boundedReads)
-              )
-            )
+            this.linksCache.peek(request.sessionId, request.threadId, commit.revision)
+              ? this.graphRelationReader(request.sessionId, commit.revision)
+              : sqlRelationReader(this.database, request.sessionId, this.boundedReads, (threadId) =>
+                  this.linksCache.get(request.sessionId, threadId, commit.revision, () =>
+                    loadSqlThreadLinks(this.database, request.sessionId, threadId, this.boundedReads)
+                  )
+                )
           ),
-        this.boundedReads
+        this.boundedReads,
+        this.commitRecords
       )
     )
   }
@@ -594,13 +637,20 @@ export class SqlSessionRowStore implements SessionRowStorePort {
                 )
               ).pathIndex(root),
           }),
-        this.boundedReads
+        this.boundedReads,
+        this.commitRecords
       )
     )
   }
 
   async prefetchThreadLinks(request: SessionThreadRequest & { signal?: AbortSignal }): Promise<void> {
     await this.initialize()
+    if (
+      request.threadId !== undefined &&
+      request.expectedRevision !== undefined &&
+      this.linksCache.peek(request.sessionId, request.threadId, request.expectedRevision)
+    )
+      return
     const state = await this.readThread(request)
     if (!state) return
     await this.linksCache.get(request.sessionId, state.thread.threadId, state.revision, async () => {
@@ -639,20 +689,83 @@ export class SqlSessionRowStore implements SessionRowStorePort {
         () => this.readRevision(request.sessionId),
         async (commit) => {
           const threadId = request.threadId ?? commit.record.activeThreadId
-          const metadata = await this.database.query<ThreadMetadataRecord>(
-            `SELECT ${threadMetadataColumns(this.boundedReads)} FROM session_threads WHERE session_id=? AND thread_id=?`,
-            [request.sessionId, threadId]
-          )
-          const [stored] = await this.readThreadRecords(metadata)
-          if (!stored) return null
-          const thread = toThreadRow(stored)
+          const thread =
+            this.commitRecords.readThread(request.sessionId, threadId, commit.revision) ??
+            (await this.readThreadRow(request.sessionId, threadId, commit.revision))
+          if (!thread) return null
           return thread.summary
             ? { ...commit, status: 'ready' as const, thread: { ...thread, summary: thread.summary } }
             : { ...commit, status: 'projection-unavailable' as const, messageIds: [], threadIds: [threadId] }
         },
-        this.boundedReads
+        this.boundedReads,
+        this.commitRecords
       )
     )
+  }
+
+  private rememberPublishedThreads(commit: SessionRowCommit, threads: readonly ThreadRow[]): void {
+    const sessionId = commit.record.id
+    for (const thread of threads) {
+      const stored = storedThreadRecord(thread, commit)
+      if (stored.session_record_json !== null)
+        this.commitRecords.remember(sessionId, commit.revision, stored.session_record_json)
+      this.commitRecords.rememberThread(sessionId, commit.revision, toThreadRow(stored))
+    }
+  }
+
+  private graphRelationReader(sessionId: string, revision: number): SessionRelationReader {
+    return threadLinksRelationReader({
+      message: async (id) =>
+        this.linksCache.residentMessage(sessionId, id, revision) ??
+        loadSqlMessageLink(this.database, sessionId, id, this.boundedReads),
+      thread: async (id) =>
+        this.commitRecords.threadRoot(sessionId, id, revision) ??
+        (
+          await this.database.query<{ root_message_id: string | null }>(
+            'SELECT root_message_id FROM session_threads WHERE session_id=? AND thread_id=?',
+            [sessionId, id]
+          )
+        ).map((row) => ({ rootMessageId: row.root_message_id }))[0] ??
+        null,
+      loadThreadLinks: (id) =>
+        this.linksCache.get(sessionId, id, revision, () =>
+          loadSqlThreadLinks(this.database, sessionId, id, this.boundedReads)
+        ),
+    })
+  }
+
+  private metadataReader(sessionId: string, revision: number): SessionRelationReader {
+    const sql = sqlRelationReader(
+      this.database,
+      sessionId,
+      this.boundedReads,
+      undefined,
+      this.linksCache.hasResident(sessionId, revision)
+        ? (threadId) => this.linksCache.peek(sessionId, threadId, revision)
+        : undefined
+    )
+    const graph = this.graphRelationReader(sessionId, revision)
+    return {
+      ...sql,
+      messages: async (ids) => {
+        const unique = [...new Set(ids)]
+        if (!unique.every((id) => this.linksCache.residentMessage(sessionId, id, revision))) return sql.messages!(ids)
+        const rows = await Promise.all(unique.map((id) => graph.message(id)))
+        return rows.filter((row) => row !== null)
+      },
+    }
+  }
+
+  private async readThreadRow(sessionId: string, threadId: string, revision: number): Promise<ThreadRow | null> {
+    const metadata = await this.database.query<ThreadMetadataRecord>(
+      `SELECT ${threadMetadataColumns(this.boundedReads)} FROM session_threads WHERE session_id=? AND thread_id=?`,
+      [sessionId, threadId]
+    )
+    const [stored] = await this.readThreadRecords(metadata)
+    if (!stored) return null
+    const thread = toThreadRow(stored)
+    this.commitRecords.rememberThread(sessionId, revision, thread)
+    return thread
   }
 
   async readThreadSummariesPage(request: SessionThreadPageRequest) {
@@ -687,7 +800,8 @@ export class SqlSessionRowStore implements SessionRowStorePort {
                 : null,
           }
         },
-        this.boundedReads
+        this.boundedReads,
+        this.commitRecords
       )
     )
   }
@@ -699,7 +813,8 @@ export class SqlSessionRowStore implements SessionRowStorePort {
         { sessionId },
         () => this.readRevision(sessionId),
         async (commit) => commit,
-        this.boundedReads
+        this.boundedReads,
+        this.commitRecords
       )
     )
   }
@@ -715,7 +830,8 @@ export class SqlSessionRowStore implements SessionRowStorePort {
         request,
         () => this.readRevision(request.sessionId),
         (commit) => readSqlTranscriptThread(request, commit, this.transcriptReader(request.sessionId)),
-        this.boundedReads
+        this.boundedReads,
+        this.commitRecords
       )
     )
   }
@@ -728,7 +844,8 @@ export class SqlSessionRowStore implements SessionRowStorePort {
         request,
         () => this.readRevision(request.sessionId),
         (commit) => readSqlBranchPreview(this.database, request, commit, this.boundedReads),
-        this.boundedReads
+        this.boundedReads,
+        this.commitRecords
       )
     )
   }
@@ -741,7 +858,8 @@ export class SqlSessionRowStore implements SessionRowStorePort {
         { sessionId: request.sessionId, expectedRevision: request.expectedRevision ?? request.cursor?.revision },
         () => this.readRevision(request.sessionId),
         (commit) => readBranchMessagesPage(request, commit, this.transcriptReader(request.sessionId)),
-        this.boundedReads
+        this.boundedReads,
+        this.commitRecords
       )
     )
   }
@@ -754,7 +872,8 @@ export class SqlSessionRowStore implements SessionRowStorePort {
         request,
         () => this.readRevision(request.sessionId),
         (commit) => readTranscriptPage(request, commit, this.transcriptReader(request.sessionId)),
-        this.boundedReads
+        this.boundedReads,
+        this.commitRecords
       )
     )
   }
@@ -767,6 +886,7 @@ export class SqlSessionRowStore implements SessionRowStorePort {
       publish: async () => {
         await writer.publish()
         this.linksCache.invalidate(commit.record.id)
+        this.commitRecords.invalidate(commit.record.id)
       },
     }
   }
@@ -780,6 +900,7 @@ export class SqlSessionRowStore implements SessionRowStorePort {
       publish: async () => {
         await writer.publish()
         this.linksCache.invalidate(captured.id)
+        this.commitRecords.invalidate(captured.id)
       },
     }
   }
@@ -975,7 +1096,8 @@ export class SqlSessionRowStore implements SessionRowStorePort {
         request,
         () => this.readRevision(request.sessionId),
         async (commit) => ({ ...commit, entries: await readSqlTokenCache(this.database, request) }),
-        this.boundedReads
+        this.boundedReads,
+        this.commitRecords
       )
     )
   }
@@ -1000,7 +1122,8 @@ export class SqlSessionRowStore implements SessionRowStorePort {
           )
           return { ...commit, messages, textTokens: await this.readTokenSnapshot(sources) }
         },
-        this.boundedReads
+        this.boundedReads,
+        this.commitRecords
       )
     })
   }
@@ -1080,12 +1203,12 @@ export class SqlSessionRowStore implements SessionRowStorePort {
 
   async readTextTokenResults(sources: readonly SessionTextTokenSource[]): Promise<SessionTextTokenResult[]> {
     await this.initialize()
-    return new SessionTextTokenSqlCache(this.database, this.boundedReads).read(sources)
+    return new SessionTextTokenSqlCache(this.database, this.boundedReads, this.sessionsWithTextTokens).read(sources)
   }
 
   async acceptTextTokenResults(results: readonly SessionTextTokenResult[]): Promise<SessionTextTokenResult[]> {
     await this.initialize()
-    return new SessionTextTokenSqlCache(this.database, this.boundedReads).accept(results)
+    return new SessionTextTokenSqlCache(this.database, this.boundedReads, this.sessionsWithTextTokens).accept(results)
   }
 
   private async readTokenSnapshot(sources: Record<string, SessionTextTokenSource>): Promise<SessionTextTokenRead> {
@@ -1125,7 +1248,8 @@ export class SqlSessionRowStore implements SessionRowStorePort {
             },
             this.boundedReads,
             this.linksCache,
-            this.createRowId
+            this.createRowId,
+            (threads) => this.rememberPublishedThreads(commit, threads)
           )
         } catch (error) {
           assertSessionReadRevision(
@@ -1229,8 +1353,10 @@ export class SqlSessionRowStore implements SessionRowStorePort {
     await this.initialize()
     try {
       const result = await task()
-      if (sessionId && (operation === 'write-rows' || operation === 'delete-rows'))
+      if (sessionId && (operation === 'write-rows' || operation === 'delete-rows')) {
         this.linksCache.invalidate(sessionId)
+        this.commitRecords.invalidate(sessionId)
+      }
       return result
     } catch (error) {
       if (error instanceof SessionRowConflictError) throw error

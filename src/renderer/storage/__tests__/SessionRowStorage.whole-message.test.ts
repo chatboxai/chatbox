@@ -1,10 +1,10 @@
 import 'fake-indexeddb/auto'
 import { SessionRowConflictError, type SessionRowSnapshot } from '@chatbox/core/ports'
 import { prepareSessionRowsFixture, storageRowFixture } from '@chatbox/core/ports/testing/session-row-fixtures'
-import { IDBFactory } from 'fake-indexeddb'
+import { IDBDatabase as FakeIDBDatabase, IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { IndexedDBSessionRowStore } from '../SessionRowStorage'
-import { SESSION_ROW_DB_NAME, SESSION_ROW_MESSAGE_STORE } from '../session-row-idb-records'
+import { ROW_TRANSFER_STAGE, SESSION_ROW_DB_NAME, SESSION_ROW_MESSAGE_STORE } from '../session-row-idb-records'
 
 const opened: IndexedDBSessionRowStore[] = []
 beforeEach(() => {
@@ -182,4 +182,80 @@ it('captures commit and queued append values before the caller can mutate their 
   expect((await rows.readMessages({ sessionId: expected.record.id, messageIds: ['a', 'b'] }))?.messages).toEqual(
     expected.rows.messages
   )
+})
+
+function longFixture(id: string, count: number, text = 'turn'): SessionRowSnapshot {
+  const tree = prepareSessionRowsFixture({
+    id,
+    name: 'Synthetic long conversation',
+    type: 'chat',
+    messages: Array.from({ length: count }, (_, index) => ({
+      id: `m${index}`,
+      role: index % 2 === 0 ? ('user' as const) : ('assistant' as const),
+      contentParts: [{ type: 'text' as const, text: `${text} ${index}` }],
+    })),
+  })
+  return storageRowFixture({
+    record: tree.session,
+    revision: 1,
+    rows: { sessionId: tree.session.id, threads: tree.threads, messages: tree.messages },
+  })
+}
+
+async function publishCandidate(rows: IndexedDBSessionRowStore, source: SessionRowSnapshot) {
+  const candidate = await rows.stageRows({ record: source.record, revision: 1 }, null)
+  for (const thread of source.rows.threads) await candidate.appendThread(thread)
+  for (const message of source.rows.messages) await candidate.appendMessage(message)
+  await candidate.publish()
+  await candidate.dispose()
+}
+
+it('publishes a candidate that fits in memory with one write transaction', async () => {
+  const rows = store()
+  const source = longFixture('one-write', 300)
+  await rows.readCommit(source.record.id)
+  const transactions = vi.spyOn(FakeIDBDatabase.prototype, 'transaction')
+  await publishCandidate(rows, source)
+  expect(transactions.mock.calls.filter(([, mode]) => mode === 'readwrite')).toHaveLength(1)
+  transactions.mockRestore()
+  const stored = await rows.readMessageMetadata({
+    sessionId: source.record.id,
+    messageIds: ['m0', 'm299'],
+    expectedRevision: 1,
+  })
+  expect(stored?.status === 'ready' && stored.rows.map((row) => [row.messageId, row.selected])).toEqual([
+    ['m0', true],
+    ['m299', true],
+  ])
+})
+
+it('spills a candidate larger than the memory budget to the stage in bounded batches', async () => {
+  const rows = store()
+  const source = longFixture('spilled', 6, 'x'.repeat(2 * 1024 * 1024))
+  await rows.readCommit(source.record.id)
+  const transactions = vi.spyOn(FakeIDBDatabase.prototype, 'transaction')
+  await publishCandidate(rows, source)
+  expect(transactions.mock.calls.filter(([, mode]) => mode === 'readwrite')).toHaveLength(2)
+  transactions.mockRestore()
+  const exported = []
+  for await (const row of rows.iterateRows({ sessionId: source.record.id, expectedRevision: 1 })) exported.push(row)
+  expect(exported.filter((row) => row.kind === 'message')).toHaveLength(6)
+  const leaf = await rows.readMessageMetadata({
+    sessionId: source.record.id,
+    messageIds: ['m5'],
+    expectedRevision: 1,
+  })
+  expect(leaf?.status === 'ready' && leaf.rows[0].selected).toBe(true)
+  expect(await rawRead(ROW_TRANSFER_STAGE, (table) => table.count())).toBe(0)
+})
+
+it('rejects a candidate row staged twice', async () => {
+  const rows = store()
+  const source = fixture('duplicate')
+  const candidate = await rows.stageRows({ record: source.record, revision: 1 }, null)
+  await candidate.appendMessage(source.rows.messages[0])
+  await expect(candidate.appendMessage(source.rows.messages[0])).rejects.toThrow()
+  await expect(candidate.publish()).rejects.toThrow('Row candidate is closed')
+  await candidate.dispose()
+  expect(await rows.readCommit(source.record.id)).toBeNull()
 })

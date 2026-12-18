@@ -4,7 +4,7 @@ import type { SessionRelationReader } from './session-row-relations-read'
 
 export interface ThreadLinksReadSource {
   message(id: string): Promise<ThreadLink | null>
-  thread(id: string): Promise<ThreadRow | null>
+  thread(id: string): Promise<Pick<ThreadRow, 'rootMessageId'> | null>
   loadThreadLinks(id: string): Promise<ThreadLinks>
 }
 

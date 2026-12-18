@@ -52,14 +52,18 @@ import type {
 } from '../../ports/session-transcript-source'
 import { iterateRowResourceReferences } from '../../resources/row-resources'
 import { addSummaryRow, deriveMessageFacts, emptyThreadSummary } from '../../session/message-facts'
-import type { SessionResourceLibraryView } from '../../session/resource-library'
+import {
+  collectMessageResources,
+  type SessionResourceEntry,
+  type SessionResourceLibraryView,
+} from '../../session/resource-library'
 import type { MessageRow, SessionRecordV2, SessionRowRecord, ThreadRow } from '../../session/session-tree/types'
 import { type Message, type SessionHeader, SessionHeaderSchema } from '../../types/session'
 import { abortError, throwIfAborted } from '../../utils/abort'
 import { applySessionMessageDerivedPatch, type SessionMessageDerivedPatch } from './message-derived-data'
 import { iterateRowArtifactMarkdown } from './row-artifact'
 import { iterateRowAttachmentFacts } from './row-attachments'
-import { createRowTokenPlan, readRowContextSource, readRowTokenPage } from './row-context'
+import { createRowTokenPlan, readMessageBodies, readRowContextSource, readRowTokenPage } from './row-context'
 import { readRowConversationState } from './row-conversation-state'
 import { readRowPromptCacheDecision } from './row-prompt-cache'
 import { readRowSearchWindow, selectedSearchCandidates } from './row-search'
@@ -73,6 +77,7 @@ import { prepareSessionCopyShape } from './session-copy-shape'
 import { planForkStructure } from './session-fork-command'
 import { deriveSessionGenerationControl } from './session-generation-control'
 import { planGenerationSegmentSplit } from './session-generation-segment-command'
+import { SessionMessageBodyCache } from './session-message-body-cache'
 import { planMessageStructure } from './session-message-structure'
 import { ensureSessionResourceLibrary, isVerifiedResourceLibrary } from './session-resource-library'
 import { sessionRowHeader } from './session-row-header'
@@ -85,6 +90,7 @@ import {
 } from './session-structure-plan'
 import { currentThreadIdentity, planThreadStructure } from './session-thread-command'
 import { copyThreadMetadata, stageSessionCopy } from './session-thread-copy'
+import { SessionTokenEntryCache } from './session-token-entry-cache'
 
 export interface RowBackedSessionRepositoryOptions {
   records: SessionRecordStorePort
@@ -142,6 +148,9 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
   private initialization?: Promise<void>
   /** Revisions at which this instance saw a session's resource library verified. */
   private readonly verifiedResourceLibraries = new Map<string, number>()
+  private readonly contextBodies = new SessionMessageBodyCache()
+  private readonly tokenEntries = new SessionTokenEntryCache()
+  private readonly publishedSessions = new Set<string>()
   /** One running library verification or rebuild per session, shared by every reader. */
   private readonly libraryReads = new Map<string, SharedLibraryRead>()
 
@@ -162,6 +171,11 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
     return this.initialization
   }
 
+  private async hasRows(sessionId: string): Promise<boolean> {
+    if (this.publishedSessions.has(sessionId)) return true
+    return Boolean(await this.ensureRows(sessionId))
+  }
+
   private async ensureRows(
     sessionId: string,
     upgradeSettings?: SessionHeader['settings'],
@@ -169,7 +183,10 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
   ): Promise<SessionRowCommit | null> {
     await this.initialize()
     const result = await this.migration.ensureRows(sessionId, upgradeSettings, onMigrating)
-    if (result) requireRowRecord(result.record)
+    if (result) {
+      requireRowRecord(result.record)
+      this.publishedSessions.add(sessionId)
+    } else this.publishedSessions.delete(sessionId)
     return result
   }
 
@@ -226,7 +243,7 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
     sessionId: string,
     project: (current: SessionHeaderRead | null) => Promise<T>
   ): Promise<T> {
-    await this.ensureRows(sessionId)
+    await this.hasRows(sessionId)
     return this.writes.run(sessionId, async () => {
       const commit = await this.rows.readCommit(sessionId)
       return project(commit ? await this.readHeader(commit) : null)
@@ -239,7 +256,7 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
     read: (current: SessionHeaderRead) => Promise<T>
   ): Promise<T | null> {
     throwIfAborted(signal)
-    if (!(await this.ensureRows(sessionId))) return null
+    if (!(await this.hasRows(sessionId))) return null
     throwIfAborted(signal)
     return this.writes.run(sessionId, async () => {
       throwIfAborted(signal)
@@ -269,33 +286,33 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
   }
 
   async readSessionTranscriptWindow(request: SessionTranscriptRequest) {
-    if (!(await this.ensureRows(request.sessionId))) return null
+    if (!(await this.hasRows(request.sessionId))) return null
     return this.rows.readTranscriptWindow(request)
   }
 
   async readSessionBranchPreview(request: SessionBranchPreviewRequest) {
-    if (!(await this.ensureRows(request.sessionId))) return null
+    if (!(await this.hasRows(request.sessionId))) return null
     return this.rows.readBranchPreview(request)
   }
 
   async readSessionBranchMessagesPage(request: SessionBranchMessagesRequest) {
-    if (!(await this.ensureRows(request.sessionId))) return null
+    if (!(await this.hasRows(request.sessionId))) return null
     return this.rows.readBranchMessagesPage(request)
   }
 
   async *iterateSessionResourceReferences(sessionId: string, signal?: AbortSignal) {
-    if (!(await this.ensureRows(sessionId))) throw new Error('Resource scan session is unavailable')
+    if (!(await this.hasRows(sessionId))) throw new Error('Resource scan session is unavailable')
     yield* iterateRowResourceReferences(this.rows, sessionId, signal)
   }
 
   async *iterateSessionAttachmentFacts(request: SessionAttachmentFactsRequest) {
     // A caller scanning many sessions must tell a deleted session apart from a failed read.
-    if (!(await this.ensureRows(request.sessionId))) throw new SessionNotFoundError(request.sessionId)
+    if (!(await this.hasRows(request.sessionId))) throw new SessionNotFoundError(request.sessionId)
     yield* iterateRowAttachmentFacts(this.rows, request)
   }
 
   async readSessionGeneratingMessageIds(sessionId: string): Promise<string[]> {
-    if (!(await this.ensureRows(sessionId))) return []
+    if (!(await this.hasRows(sessionId))) return []
     return (await this.rows.findMessagesByStatus('generating'))
       .filter((ref) => ref.sessionId === sessionId)
       .map((ref) => ref.messageId)
@@ -324,30 +341,15 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
     for (const row of rows.filter((entry) => control.cancellableMessageIds.includes(entry.messageId))) {
       let current = row
       if (current.branchId === null && current.parentMessageId !== null) {
-        let cursor: SessionMessageRelationsCursor | undefined
-        const positions = new Set<string>()
-        do {
-          const page = await this.rows.readMessageRelationsPage({
-            sessionId: request.sessionId,
-            threadId: row.threadId,
-            selector: { kind: 'ancestors', messageId: row.messageId },
-            limit: 200,
-            expectedRevision: commit.revision,
-            cursor,
-          })
-          if (!page || page.status !== 'ready') throw new Error('Generation branch ancestry is unavailable')
-          const branch = page.rows.find((ancestor) => ancestor.branchId !== null)
-          if (branch) {
-            current = branch
-            break
-          }
-          current = page.rows.at(-1) ?? current
-          cursor = page.nextCursor ?? undefined
-          if (cursor) {
-            if (positions.has(cursor.position)) throw new Error('Generation branch ancestry contains a cycle')
-            positions.add(cursor.position)
-          }
-        } while (cursor)
+        const page = await this.rows.readMessageRelationsPage({
+          sessionId: request.sessionId,
+          threadId: row.threadId,
+          selector: { kind: 'branch-origin', messageId: row.messageId },
+          limit: 1,
+          expectedRevision: commit.revision,
+        })
+        if (!page || page.status !== 'ready') throw new Error('Generation branch ancestry is unavailable')
+        current = page.rows[0] ?? current
       }
       const point =
         current.branchId && current.parentMessageId ? await readMetadata(reader, current.parentMessageId) : undefined
@@ -389,16 +391,16 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
   }
 
   async prefetchSessionThreadLinks(request: SessionThreadRequest & { signal?: AbortSignal }): Promise<void> {
-    if (await this.ensureRows(request.sessionId)) await this.rows.prefetchThreadLinks?.(request)
+    if (await this.hasRows(request.sessionId)) await this.rows.prefetchThreadLinks?.(request)
   }
 
   async readSessionThread(request: SessionThreadRequest) {
-    if (!(await this.ensureRows(request.sessionId))) return null
+    if (!(await this.hasRows(request.sessionId))) return null
     return this.rows.readThread(request)
   }
 
   async readSessionThreadSummariesPage(request: SessionThreadPageRequest): Promise<SessionThreadSummariesPage | null> {
-    if (!(await this.ensureRows(request.sessionId))) return null
+    if (!(await this.hasRows(request.sessionId))) return null
     const page = await this.rows.readThreadSummariesPage(request)
     return page
       ? {
@@ -413,12 +415,12 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
 
   async *iterateSessionArtifactMarkdown(request: SessionArtifactRequest): AsyncIterable<string> {
     throwIfAborted(request.signal)
-    await this.ensureRows(request.sessionId)
+    await this.hasRows(request.sessionId)
     yield* iterateRowArtifactMarkdown(this.rows, request)
   }
 
   async readSessionMessages(request: SessionMessagesRequest): Promise<SessionMessagesSource | null> {
-    if (!(await this.ensureRows(request.sessionId))) return null
+    if (!(await this.hasRows(request.sessionId))) return null
     const read = await this.rows.readMessages(request)
     return read
       ? {
@@ -430,7 +432,7 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
   }
 
   async readSessionConversationState(request: SessionConversationStateRequest) {
-    if (!(await this.ensureRows(request.sessionId))) return null
+    if (!(await this.hasRows(request.sessionId))) return null
     return readRowConversationState(this.rows, request)
   }
 
@@ -477,7 +479,7 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
   async readSessionPromptCacheDecision(
     request: import('../../ports/session-prompt-cache-source').SessionPromptCacheRequest
   ) {
-    if (!(await this.ensureRows(request.sessionId))) return false
+    if (!(await this.hasRows(request.sessionId))) return false
     return readRowPromptCacheDecision(this.rows, request)
   }
 
@@ -511,14 +513,29 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
   }
 
   async getSessionContextSource(request: SessionContextRequest): Promise<SessionContextSource | null> {
-    if (!(await this.ensureRows(request.sessionId))) return null
+    if (!(await this.hasRows(request.sessionId))) return null
     // Resources are a session-level query: they do not depend on the context path. Reading the
     // library first lets a bounded context read skip the path's resource union when the library
     // is verified at the same revision. A library failure keeps the path facts as the fallback.
     const resources = await this.readResourceLibraryView(request.sessionId).catch(() => null)
-    const source = await readRowContextSource(this.rows, request, { libraryRevision: resources?.revision })
+    const source = await readRowContextSource(this.rows, request, {
+      libraryRevision: resources?.revision,
+      readBodies: (ids, revision) => this.readContextBodies(request.sessionId, ids, revision),
+    })
     if (!source) return null
     return resources ? { ...source, resources } : source
+  }
+
+  private async readContextBodies(
+    sessionId: string,
+    ids: readonly string[],
+    revision: number
+  ): Promise<Map<string, Message>> {
+    const { found, missing } = this.contextBodies.read(sessionId, revision, ids)
+    const read = await readMessageBodies(this.rows, sessionId, missing, revision)
+    this.contextBodies.remember(sessionId, revision, [...read.values()])
+    for (const [id, message] of read) found.set(id, message)
+    return found
   }
 
   /** The library shared by all threads and branches of a session, or null without one. */
@@ -526,7 +543,7 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
     sessionId: string,
     signal?: AbortSignal
   ): Promise<SessionResourceLibraryView | null> {
-    if (!(await this.ensureRows(sessionId))) return null
+    if (!(await this.hasRows(sessionId))) return null
     return this.readResourceLibraryView(sessionId, signal)
   }
 
@@ -636,13 +653,13 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
   }
 
   async createSessionTokenPlan(request: SessionTokenPlanRequest) {
-    if (!(await this.ensureRows(request.sessionId))) return null
+    if (!(await this.hasRows(request.sessionId))) return null
     return createRowTokenPlan(this.rows, request)
   }
 
   async readSessionTokenPage(request: SessionTokenPageRequest) {
     await this.initialize()
-    return readRowTokenPage(this.rows, request)
+    return readRowTokenPage(this.rows, request, this.tokenEntries)
   }
 
   async acceptSessionTextTokenResults(
@@ -651,7 +668,7 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
   ): Promise<SessionTextTokenWriteResult> {
     if (results.some((result) => result.source.sessionId !== sessionId))
       throw new Error('Text token source belongs to another session')
-    if (!(await this.ensureRows(sessionId))) return { sessionId, results: [] }
+    if (!(await this.hasRows(sessionId))) return { sessionId, results: [] }
     return this.writes.run(sessionId, async () => {
       if (!(await this.rows.readCommit(sessionId))) return { sessionId, results: [] }
       if (!this.rows.acceptTextTokenResults) throw new Error('Text token row storage is unavailable')
@@ -663,7 +680,7 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
     sessionId: string,
     patches: SessionMessageDerivedPatch[]
   ): Promise<SessionMessageDerivedWriteResult> {
-    if (!(await this.ensureRows(sessionId))) throw new SessionNotFoundError(sessionId)
+    if (!(await this.hasRows(sessionId))) throw new SessionNotFoundError(sessionId)
     return this.withWrite(sessionId, async () => {
       const commit = await this.requireCommit(sessionId)
       const reader = await this.commandReader(commit)
@@ -756,6 +773,7 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
       if ((await this.rows.readCommit(record.id)) || (await this.records.getRecord(record.id)))
         throw new Error('Session identity already exists')
       const revision = incrementRevision(expectedTargetRevision ?? 0)
+      const resources = new Map<string, SessionResourceEntry>()
       await stageSessionCopy({
         store: this.rows,
         sourceSessionId: request.sessionId,
@@ -767,8 +785,13 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
         mapThreadId,
         transformActiveMessage: shape?.transform,
         appendMessages: shape ? [shape.marker] : undefined,
+        onCopiedMessage: (row) => {
+          for (const entry of collectMessageResources(row.message))
+            if (!resources.has(entry.id)) resources.set(entry.id, entry)
+        },
         verifySource,
       })
+      await this.registerCopiedResources(record.id, revision, [...resources.values()])
       return {
         record,
         revision,
@@ -779,6 +802,18 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
         appendedMessageIds: [],
       }
     })
+  }
+
+  private async registerCopiedResources(
+    sessionId: string,
+    revision: number,
+    entries: readonly SessionResourceEntry[]
+  ): Promise<void> {
+    if (!this.rows.commitResourceLibrary) return
+    const verified = await this.rows
+      .commitResourceLibrary({ sessionId, expectedRevision: revision, entries })
+      .catch(() => false)
+    if (verified) this.verifiedResourceLibraries.set(sessionId, revision)
   }
 
   async createSessionRows(header: SessionHeader, messages: readonly Message[]): Promise<SessionCommandDelta> {
@@ -846,7 +881,7 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
     command: SessionCommand,
     expectedRevision?: number
   ): Promise<{ kind: 'rows'; delta: SessionCommandDelta }> {
-    if (!(await this.ensureRows(sessionId))) throw new SessionNotFoundError(sessionId)
+    if (!(await this.hasRows(sessionId))) throw new SessionNotFoundError(sessionId)
     return this.withWrite(sessionId, async () => {
       const commit = await this.requireCommit(sessionId)
       if (expectedRevision !== undefined && expectedRevision !== commit.revision)
@@ -1013,6 +1048,7 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
       // row-only session instead of being migrated again from its pre-upgrade content.
       await this.records.removeRecord(sessionId)
       this.verifiedResourceLibraries.delete(sessionId)
+      this.publishedSessions.delete(sessionId)
       await this.rows.deleteRows(sessionId, revision)
       await projectDeletion?.()
     })
@@ -1054,9 +1090,18 @@ export class RowBackedSessionRepository implements SessionRowRepositoryPort {
     const sessionId = plan.diff.sessionId
     if (changed && touchesMessageReferences(plan.diff))
       await this.captureResourcesBeforeWrite(sessionId, previous.revision)
+    const changedBodyIds = [
+      ...plan.diff.messages.upsert.map((row) => row.messageId),
+      ...plan.diff.messages.delete,
+      ...(plan.diff.messageMetadataUpsert ?? []).map((row) => row.messageId),
+    ]
     const published = changed
       ? await this.rows.applyDiff(plan.diff, { record: plan.record, revision }, previous.revision)
       : { record: plan.record, revision, threads: [active], messageMetadata: [] }
+    if (changed) {
+      this.contextBodies.committed(sessionId, previous.revision, revision, changedBodyIds)
+      this.tokenEntries.committed(sessionId, previous.revision, revision, changedBodyIds)
+    }
     // The store advances a library verified at the expected revision in the same publication.
     if (changed && this.verifiedResourceLibraries.get(sessionId) === previous.revision)
       this.verifiedResourceLibraries.set(sessionId, revision)

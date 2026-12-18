@@ -1,5 +1,4 @@
-import { SESSION_TOKEN_PAGE_BYTES, SESSION_TOKEN_PAGE_MESSAGES } from '../../ports/session-token-cache'
-import { selectContextEntries, type ContextSelectionEntry } from '@shared/context/builder'
+import { type ContextSelectionEntry, selectContextEntries } from '@shared/context/builder'
 import { findLatestApplicableCompactionPoint } from '@shared/context/compaction-points'
 import { isContextEligibleMessage } from '@shared/context/message-eligibility'
 import { orderSteeredMessagesForModel } from '@shared/utils/message'
@@ -14,17 +13,22 @@ import type {
   SessionKnownMessageMetadata,
   SessionMessageRelationsCursor,
 } from '../../ports/session-row-relations'
-import { fingerprintPathIds } from '../../session/context-path-index'
 import { SessionRowConflictError, type SessionRowStorePort } from '../../ports/session-row-store'
+import {
+  SESSION_TOKEN_PAGE_BYTES,
+  SESSION_TOKEN_PAGE_MESSAGES,
+  type SessionTokenCacheEntry,
+} from '../../ports/session-token-cache'
 import type {
+  SessionTokenPage,
+  SessionTokenPageRequest,
   SessionTokenPlan,
   SessionTokenPlanRequest,
-  SessionTokenPageRequest,
-  SessionTokenPage,
 } from '../../ports/session-token-source'
-import type { SessionHeader, Message } from '../../types'
-import type { SessionRecordV2, ThreadRow } from '../../session/session-tree/types'
 import { rowPathFacts } from '../../session/context-path-facts'
+import { fingerprintPathIds } from '../../session/context-path-index'
+import type { SessionRecordV2, ThreadRow } from '../../session/session-tree/types'
+import type { Message, SessionHeader } from '../../types'
 
 export function contextHeader(record: SessionRecordV2, activeThread: ThreadRow): SessionHeader {
   const {
@@ -263,10 +267,33 @@ export async function readRowContextPlan(rows: SessionRowStorePort, request: Ses
   }
 }
 
+export async function readMessageBodies(
+  rows: SessionRowStorePort,
+  sessionId: string,
+  ids: readonly string[],
+  revision: number
+): Promise<Map<string, Message>> {
+  const messages = new Map<string, Message>()
+  const batches = Array.from({ length: Math.ceil(ids.length / SESSION_TOKEN_PAGE_MESSAGES) }, (_, batch) =>
+    ids.slice(batch * SESSION_TOKEN_PAGE_MESSAGES, (batch + 1) * SESSION_TOKEN_PAGE_MESSAGES)
+  )
+  const selections = await Promise.all(
+    batches.map((messageIds) => rows.readMessages({ sessionId, messageIds, expectedRevision: revision }))
+  )
+  for (const selection of selections) {
+    if (!selection) throw new SessionRowConflictError(sessionId, revision, null)
+    for (const row of selection.messages) messages.set(row.messageId, row.message)
+  }
+  return messages
+}
+
+type ReadMessageBodies = (ids: readonly string[], revision: number) => Promise<Map<string, Message>>
+
 async function readWindowContextSource(
   rows: SessionRowStorePort,
   request: SessionContextRequest,
-  bounded: NonNullable<Awaited<ReturnType<typeof readRowContextWindow>>>
+  bounded: NonNullable<Awaited<ReturnType<typeof readRowContextWindow>>>,
+  readBodies: ReadMessageBodies
 ): Promise<SessionContextSource> {
   const { window } = bounded
   const targetId = request.targetMessageId
@@ -275,19 +302,7 @@ async function readWindowContextSource(
     return request.includeTarget && entry.id === targetId ? { ...entry, generating: false } : entry
   })
   const ids = [...new Set([...candidates.map((entry) => entry.id), ...(targetId ? [targetId] : [])])]
-  const messages = new Map<string, Message>()
-  const batches = Array.from({ length: Math.ceil(ids.length / SESSION_TOKEN_PAGE_MESSAGES) }, (_, batch) =>
-    ids.slice(batch * SESSION_TOKEN_PAGE_MESSAGES, (batch + 1) * SESSION_TOKEN_PAGE_MESSAGES)
-  )
-  const selections = await Promise.all(
-    batches.map((messageIds) =>
-      rows.readMessages({ sessionId: request.sessionId, messageIds, expectedRevision: bounded.revision })
-    )
-  )
-  for (const selection of selections) {
-    if (!selection) throw new SessionRowConflictError(request.sessionId, bounded.revision, null)
-    for (const row of selection.messages) messages.set(row.messageId, row.message)
-  }
+  const messages = await readBodies(ids, bounded.revision)
   const get = (id: string) => {
     const message = messages.get(id)
     if (!message) throw new Error(`Context message ${id} is missing`)
@@ -314,7 +329,7 @@ async function readWindowContextSource(
 export async function readRowContextSource(
   rows: SessionRowStorePort,
   request: SessionContextRequest,
-  options: { libraryRevision?: number } = {}
+  options: { libraryRevision?: number; readBodies?: ReadMessageBodies } = {}
 ): Promise<SessionContextSource | null> {
   if (!request.includePathMessageIds) {
     const bounded = await readRowContextWindow(rows, request, {
@@ -323,7 +338,13 @@ export async function readRowContextSource(
       // A library verified at this very revision holds every resource of the path.
       pathResources: (revision) => options.libraryRevision !== revision,
     })
-    if (bounded) return readWindowContextSource(rows, request, bounded)
+    if (bounded)
+      return readWindowContextSource(
+        rows,
+        request,
+        bounded,
+        options.readBodies ?? ((ids, revision) => readMessageBodies(rows, request.sessionId, ids, revision))
+      )
   }
   const plan = await readRowContextPlan(rows, request)
   if (!plan) return null
@@ -454,9 +475,53 @@ export async function createRowTokenPlan(
   }
 }
 
+export interface TokenEntryMemory {
+  read(
+    sessionId: string,
+    revision: number,
+    cacheKey: string,
+    ids: readonly string[]
+  ): { found: Map<string, SessionTokenCacheEntry>; missing: string[] }
+  remember(sessionId: string, revision: number, cacheKey: string, entries: readonly SessionTokenCacheEntry[]): void
+}
+
+async function readTokenEntries(
+  rows: SessionRowStorePort,
+  plan: SessionTokenPlan,
+  cacheKey: string,
+  ids: readonly string[],
+  memory?: TokenEntryMemory
+): Promise<SessionTokenCacheEntry[]> {
+  const known = memory?.read(plan.sessionId, plan.revision, cacheKey, ids)
+  const missing = known ? known.missing : ids
+  const stored = new Map<string, SessionTokenCacheEntry>()
+  if (missing.length) {
+    const cache = await rows.readTokenCache({
+      sessionId: plan.sessionId,
+      messageIds: missing,
+      cacheKey,
+      expectedRevision: plan.revision,
+    })
+    if (!cache) throw new SessionRowConflictError(plan.sessionId, plan.revision, null)
+    if (
+      cache.entries.length !== missing.length ||
+      cache.entries.some((entry, index) => entry.messageId !== missing[index])
+    )
+      throw new Error('Token source is missing')
+    memory?.remember(plan.sessionId, plan.revision, cacheKey, cache.entries)
+    for (const entry of cache.entries) stored.set(entry.messageId, entry)
+  }
+  return ids.map((id) => {
+    const entry = known?.found.get(id) ?? stored.get(id)
+    if (!entry) throw new Error('Token source is missing')
+    return entry
+  })
+}
+
 export async function readRowTokenPage(
   rows: SessionRowStorePort,
-  request: SessionTokenPageRequest
+  request: SessionTokenPageRequest,
+  memory?: TokenEntryMemory
 ): Promise<SessionTokenPage> {
   const { plan, offset, limit } = request
   if (
@@ -468,21 +533,13 @@ export async function readRowTokenPage(
   )
     throw new Error('Invalid token page')
   const ids = plan.messageIds.slice(offset, offset + limit)
-  const cache = await rows.readTokenCache({
-    sessionId: plan.sessionId,
-    messageIds: ids,
-    cacheKey: request.cacheKey,
-    expectedRevision: plan.revision,
-  })
-  if (!cache) throw new SessionRowConflictError(plan.sessionId, plan.revision, null)
-  if (cache.entries.length !== ids.length || cache.entries.some((entry, index) => entry.messageId !== ids[index]))
-    throw new Error('Token source is missing')
+  const cached = await readTokenEntries(rows, plan, request.cacheKey, ids, memory)
   const maxBytes = request.maxBytes ?? SESSION_TOKEN_PAGE_BYTES
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > SESSION_TOKEN_PAGE_BYTES)
     throw new Error('Invalid token payload budget')
-  const entries: typeof cache.entries = []
+  const entries: SessionTokenCacheEntry[] = []
   let payloadBytes = 0
-  for (const entry of cache.entries) {
+  for (const entry of cached) {
     if (!Number.isSafeInteger(entry.payloadBytes) || entry.payloadBytes < 0)
       throw new Error('Invalid token payload identity')
     const bytes = entry.value ? 0 : entry.payloadBytes

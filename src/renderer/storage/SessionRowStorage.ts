@@ -321,6 +321,12 @@ export class IndexedDBSessionRowStore implements SessionRowStorePort {
 
   async prefetchThreadLinks(request: SessionThreadRequest & { signal?: AbortSignal }): Promise<void> {
     const db = await this.ensureDatabase('read-thread', request.sessionId)
+    if (
+      request.threadId !== undefined &&
+      request.expectedRevision !== undefined &&
+      treeLinksCache(db).peek(request.sessionId, request.threadId, request.expectedRevision)
+    )
+      return
     const state = await this.readThread(request)
     if (!state) return
     await prefetchTreeLinks(

@@ -41,7 +41,8 @@ export async function applySqlLocalMutation(
   readThread: (id: string) => Promise<ThreadRow | null>,
   bounded = true,
   cache = new ThreadLinksCache(),
-  createId: () => string = uuid
+  createId: () => string = uuid,
+  onPublished?: (threads: readonly ThreadRow[]) => void
 ) {
   const sessionId = diff.sessionId
   const mutationId = createId()
@@ -208,6 +209,7 @@ export async function applySqlLocalMutation(
       resultRevision: commit.revision,
     })
     cache.committed(sessionId, expectedRevision, commit.revision, plan.graphs)
+    onPublished?.([...plan.threads.values()])
     return plan.result
   } catch (error) {
     pending.length = 0

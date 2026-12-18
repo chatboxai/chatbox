@@ -1,9 +1,9 @@
-import type { SessionRowCommit } from '../ports/session-row-store'
-import { rowPathFacts } from '../session/context-path-facts'
 import type {
   SessionContextPathEntry,
   SessionContextPathRead,
   SessionContextPathRequest,
+  SessionContextWindowRead,
+  SessionContextWindowRequest,
   SessionKnownMessageMetadata,
   SessionMessageMetadataRead,
   SessionMessageMetadataRequest,
@@ -11,10 +11,11 @@ import type {
   SessionMessageRelationsRequest,
   SessionMessageRelationsSelector,
 } from '../ports/session-row-relations'
-import type { MessageRowMetadata, SessionMessageFacts } from '../session/session-tree/types'
+import type { SessionRowCommit } from '../ports/session-row-store'
+import { rowPathFacts } from '../session/context-path-facts'
 import type { ContextPathIndex } from '../session/context-path-index'
 import { selectContextWindow } from '../session/context-window'
-import type { SessionContextWindowRead, SessionContextWindowRequest } from '../ports/session-row-relations'
+import type { MessageRowMetadata, SessionMessageFacts } from '../session/session-tree/types'
 
 export interface SessionRelationReader {
   /** Includes the start row; native readers bound traversal and transport to this page. */
@@ -229,6 +230,7 @@ function selectorKey(selector: SessionMessageRelationsSelector): string {
     case 'selected-path':
       return JSON.stringify([selector.kind, selector.messageId, selector.includeStart !== false])
     case 'ancestors':
+    case 'branch-origin':
       return JSON.stringify([selector.kind, selector.messageId])
     case 'status':
       return JSON.stringify([selector.kind, selector.status])
@@ -296,6 +298,38 @@ export async function readRelationsPage(
     }
     const continuation = nextId(rows.at(-1) ?? last)
     if (continuation) next = { id: continuation, phase: 'emit' }
+  } else if (selector.kind === 'branch-origin') {
+    if (previous) throw new Error('Branch origin reads have no continuation')
+    let startId: string | null = selector.messageId
+    while (startId !== null) {
+      const found = await reader.path(request.threadId, startId, 'ancestors', 201)
+      if (!found.length) {
+        if (startId === selector.messageId) return { ...commit, status: 'target-missing', messageId: startId }
+        throw new Error('Missing message relationship')
+      }
+      if (found.length > 201 || found[0].messageId !== startId) throw new Error('Invalid relation path page')
+      let origin: MessageRowMetadata | undefined
+      for (let index = 0; index < found.length && !origin; index++) {
+        const row = found[index]
+        if (row.sessionId !== request.sessionId || row.threadId !== request.threadId)
+          throw new Error('Relation crosses a thread boundary')
+        if (seen.has(row.messageId) || row.parentMessageId === row.messageId)
+          throw new Error('Cyclic message relationship')
+        seen.add(row.messageId)
+        if (index > 0 && found[index - 1].parentMessageId !== row.messageId)
+          throw new Error('Broken message relationship')
+        if (row.branchId !== null) origin = row
+      }
+      if (origin) {
+        if (!requireKnownMetadata(origin))
+          return { ...commit, status: 'projection-unavailable', messageIds: [origin.messageId], threadIds: [] }
+        rows.push(origin)
+        break
+      }
+      const last = found.at(-1)!
+      if (found.length < 201 && last.parentMessageId !== null) throw new Error('Missing message relationship')
+      startId = last.parentMessageId
+    }
   } else if (selector.kind === 'status') {
     if (selector.status !== 'generating' || (previous && previous.phase !== 'emit'))
       throw new Error('Invalid message status page')

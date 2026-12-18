@@ -341,6 +341,14 @@ export default function SessionList(props: Props) {
     [activeDragId, displayItems]
   )
   const routerState = useRouterState()
+  const { sessionListViewportRef } = props
+  const attachViewport = useCallback(
+    (ref: HTMLElement | Window | null) => {
+      if (ref instanceof HTMLDivElement) sessionListViewportRef.current = ref
+    },
+    [sessionListViewportRef]
+  )
+  const startReordering = useCallback(() => setIsReordering(true), [])
   const onEndReached = useCallback(() => {
     if (hasNextPage && !isFetchingNextPage) {
       fetchNextPage()
@@ -451,11 +459,7 @@ export default function SessionList(props: Props) {
             }}
             groupCounts={groupedItems.counts}
             computeItemKey={(index) => displayItems[index]?.id ?? index}
-            scrollerRef={(ref) => {
-              if (ref instanceof HTMLDivElement) {
-                props.sessionListViewportRef.current = ref
-              }
-            }}
+            scrollerRef={attachViewport}
             endReached={onEndReached}
             atBottomStateChange={setAtListEnd}
             components={virtuosoComponents}
@@ -503,7 +507,7 @@ export default function SessionList(props: Props) {
                     session={item.session}
                     hideAvatar={item.nested}
                     isReordering={Boolean(touchLayout && isReordering)}
-                    onStartReordering={() => setIsReordering(true)}
+                    onStartReordering={startReordering}
                     switchShortcutDigit={switchShortcutDigits.get(item.session.id)}
                   />
                 </SortableItem>

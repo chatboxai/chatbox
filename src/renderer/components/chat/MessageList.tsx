@@ -66,7 +66,7 @@ import MessageMinimapRail from './MessageMinimapRail'
 import MessageNavigation, { FLOATING_BUTTON_GLASS_PROPS, ScrollToBottomButton } from './MessageNavigation'
 import { getSessionAssistantName } from './message-header'
 import { areMinimapAnchorsEqual, buildMessageMinimapAnchors } from './message-navigation-utils'
-import { buildTranscriptRenderItems } from './message-render-items'
+import { buildTranscriptRenderItems, type MessageRenderItem } from './message-render-items'
 import { SessionPreparationStatus } from './SessionPreparationStatus'
 import SummaryMessage from './SummaryMessage'
 import { createSendFollowIntent, sendFromHistoryFollowsTail } from './send-follow-intent'
@@ -1046,7 +1046,7 @@ const MessageList = forwardRef<
                 ref={virtuoso}
                 data={items}
                 firstItemIndex={position.firstItemIndex}
-                computeItemKey={(_, item) => item.key}
+                computeItemKey={transcriptItemKey}
                 followOutput={followingTail ? followOutputToBottom : false}
                 // Editing can replace rows without changing their count. Let Virtuoso restore the tail after measuring them.
                 scrollIntoViewOnChange={followingTail ? followChangedRowsToBottom : undefined}
@@ -1212,6 +1212,8 @@ function TranscriptEdgeLoading({ hasMore }: { hasMore: boolean }) {
     </div>
   )
 }
+const transcriptItemKey = (_index: number, item: MessageRenderItem) => item.key
+
 const transcriptListComponents = {
   Header: ({ context }: ContextProp<TranscriptListContext>) => (
     <>

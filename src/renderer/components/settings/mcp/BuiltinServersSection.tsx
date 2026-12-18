@@ -14,6 +14,7 @@ const ServerRow: FC<{
   onEnabledChange: (id: string, checked: boolean) => void
   accessible: boolean
 }> = (props) => {
+  const { t } = useTranslation()
   const status = useMCPServerStatus(props.config.id)
   return (
     <SettingRow
@@ -24,7 +25,7 @@ const ServerRow: FC<{
           {props.config.name}
         </div>
       }
-      description={props.config.description}
+      description={t(props.config.description)}
       control={
         <Switch
           size="md"

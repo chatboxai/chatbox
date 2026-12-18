@@ -169,6 +169,13 @@ function _errorI18nKeys(t: (key: string) => string) {
 }
 
 function _otherI18nKeys(t: (key: string) => string) {
+  // Built-in MCP descriptions are translated when the settings rows render.
+  t(
+    'This server enables LLMs to retrieve and process content from web pages, converting HTML to markdown for easier consumption.'
+  )
+  t('MCP server for accessing arXiv papers')
+  t('Retrieves up-to-date documentation and code examples for any library.')
+
   // src/renderer/components/settings/settingsNav.tsx
   t('Account')
   t('Models')

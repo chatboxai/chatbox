@@ -54,6 +54,7 @@ export function buildImportedProviderSettingsUpdate(params: {
     apiPath,
     apiKey,
     ...credentialFields,
+    ...(importedConfig.endpoints ? { endpoints: importedConfig.endpoints } : {}),
     models: uniqueModels,
   }
 
@@ -77,6 +78,9 @@ export function buildImportedProviderSettingsUpdate(params: {
     iconUrl: 'iconUrl' in importedConfig ? importedConfig.iconUrl : undefined,
     urls,
     isCustom: true,
+    ...('directoryListingId' in importedConfig && importedConfig.directoryListingId
+      ? { directoryListingId: importedConfig.directoryListingId }
+      : {}),
   }
 
   return {

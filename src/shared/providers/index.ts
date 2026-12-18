@@ -4,7 +4,7 @@ import { isUsingOAuth, mergeSharedOAuthProviderSettings, resolveEffectiveApiKey 
 import type { PlatformType } from '../platform'
 import type { Config, ProviderModelInfo, SessionSettings, Settings } from '../types'
 import type { ModelDependencies } from '../types/adapters'
-import { withResolvedModelApiStyle } from './api-style'
+import { resolveCustomProviderRoute, withResolvedModelApiStyle } from './api-style'
 import './builtin-registration'
 import { resolveProviderModelInfo } from './model-config'
 import { bindReasoningReplaySource } from './reasoning-replay-source'
@@ -175,7 +175,13 @@ export function getModel(
   )
 
   if (providerBaseInfo.isCustom) {
-    const formattedApiPath = providerSetting.apiPath || providerBaseInfo.defaultSettings?.apiPath || ''
+    const route = resolveCustomProviderRoute({
+      primaryType: providerBaseInfo.type,
+      providerSetting,
+      apiHost: formattedApiHost,
+      apiPath: providerSetting.apiPath || providerBaseInfo.defaultSettings?.apiPath || '',
+      model,
+    })
     const effectiveApiKey = resolveEffectiveApiKey(providerSetting, dependencies.platformType || 'desktop')
     const createConfig: CreateModelConfig = {
       settings,
@@ -183,13 +189,13 @@ export function getModel(
       config,
       dependencies,
       providerSetting,
-      formattedApiHost,
-      formattedApiPath,
-      model,
+      formattedApiHost: route.apiHost,
+      formattedApiPath: route.apiPath,
+      model: route.model,
       effectiveApiKey,
     }
     return bindReasoningReplaySource(
-      createCustomProviderModel(createConfig, providerBaseInfo.type, dependencies),
+      createCustomProviderModel(createConfig, route.type, dependencies),
       createConfig
     )
   }

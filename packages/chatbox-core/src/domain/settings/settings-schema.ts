@@ -87,10 +87,23 @@ export const ProviderModelGroupSchema = z.object({
   modelIds: z.array(z.string()),
 })
 
+export const ProviderEndpointSchema = z.object({
+  apiHost: z.string().optional().catch(undefined),
+  apiPath: z.string().optional().catch(undefined),
+})
+
+export const ProviderEndpointsSchema = z.object({
+  [ModelProviderType.OpenAI]: ProviderEndpointSchema.optional().catch(undefined),
+  [ModelProviderType.OpenAIResponses]: ProviderEndpointSchema.optional().catch(undefined),
+  [ModelProviderType.Claude]: ProviderEndpointSchema.optional().catch(undefined),
+  [ModelProviderType.Gemini]: ProviderEndpointSchema.optional().catch(undefined),
+})
+
 export const ProviderSettingsSchema = z.object({
   apiKey: z.string().optional().catch(undefined),
   apiHost: z.string().optional().catch(undefined),
   apiPath: z.string().optional().catch(undefined),
+  endpoints: ProviderEndpointsSchema.optional().catch(undefined),
   models: z.array(ProviderModelInfoSchema).optional().catch(undefined),
   modelGroups: z.array(ProviderModelGroupSchema).optional().catch(undefined),
   excludedModels: z.array(z.string()).optional().catch(undefined),
@@ -136,6 +149,7 @@ const CustomProviderBaseInfoSchema = BuiltinProviderBaseInfoSchema.extend({
   id: z.string(),
   iconUrl: z.string().optional().catch(undefined),
   isCustom: z.literal(true),
+  directoryListingId: z.string().optional().catch(undefined),
 })
 
 const ProviderBaseInfoSchema = z.discriminatedUnion('isCustom', [

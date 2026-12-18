@@ -1,4 +1,5 @@
 import { Box, Button, Flex, ScrollArea, Stack, Text, TextInput, type TextInputProps } from '@mantine/core'
+import { buildImportedProviderSettingsUpdate } from '@shared/providers/import-provider-settings'
 import type { ModelProviderEnum, ProviderInfo, ProviderSettings } from '@shared/types'
 import { ModelProviderType } from '@shared/types'
 import { IconAlertTriangle } from '@tabler/icons-react'
@@ -8,7 +9,6 @@ import { useTranslation } from 'react-i18next'
 import { AdaptiveModal } from '@/components/common/AdaptiveModal'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
 import { ModelList } from '@/components/ModelList'
-import { buildImportedProviderSettingsUpdate } from '@/components/settings/provider/importProviderState'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { add as addToast } from '@/stores/toastActions'
 

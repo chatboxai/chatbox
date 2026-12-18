@@ -3,7 +3,17 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { app, BrowserWindow, ipcMain } from 'electron'
 import type { TokenUsageEvent, TokenUsageRecorder } from '../shared/models/token-usage-recording'
-import { writeFileAtomic } from './model-call-telemetry'
+
+async function writeFileAtomic(file: string, data: string): Promise<void> {
+  const temp = `${file}.${process.pid}.${randomUUID()}.tmp`
+  try {
+    await fs.promises.writeFile(temp, data, 'utf8')
+    await fs.promises.rename(temp, file)
+  } catch (error) {
+    await fs.promises.rm(temp, { force: true })
+    throw error
+  }
+}
 
 export const TOKEN_USAGE_RECORDED_CHANNEL = 'token-usage:recorded'
 export const TOKEN_USAGE_DRAIN_CHANNEL = 'token-usage:drain'

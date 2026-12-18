@@ -220,6 +220,15 @@ describe('applyModelEdit', () => {
   const saved: ProviderModelInfo = { modelId: 'model', type: 'chat', capabilities: ['tool_use'], contextWindow: 8192 }
   const shown = { modelId: 'model', type: 'chat' as const, capabilities: ['tool_use' as const], contextWindow: 32000 }
 
+  it('sets and clears the API format only when the editor offers one', () => {
+    const claude = applyModelEdit(saved, shown, { ...shown, apiStyle: 'anthropic' })
+    expect(claude.apiStyle).toBe('anthropic')
+    expect(
+      applyModelEdit(claude, { ...shown, apiStyle: 'anthropic' }, { ...shown, apiStyle: undefined })
+    ).not.toHaveProperty('apiStyle')
+    expect(applyModelEdit(claude, { ...shown, apiStyle: 'anthropic' }, shown).apiStyle).toBe('anthropic')
+  })
+
   it('saves nothing new when nothing changed', () => {
     expect(applyModelEdit(saved, shown, { ...shown, capabilities: ['tool_use'] })).toEqual(saved)
   })

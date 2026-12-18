@@ -1,6 +1,6 @@
 import { ModelProviderEnum, ModelProviderType } from '@shared/types'
 import { describe, expect, it } from 'vitest'
-import { buildImportedProviderSettingsUpdate } from './importProviderState'
+import { buildImportedProviderSettingsUpdate } from './import-provider-settings'
 
 describe('buildImportedProviderSettingsUpdate', () => {
   it('updates only provider settings for builtin providers', () => {

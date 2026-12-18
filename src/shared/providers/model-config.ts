@@ -88,6 +88,7 @@ export interface ModelEditValues {
   capabilities?: ProviderModelInfo['capabilities']
   contextWindow?: number
   maxOutput?: number
+  apiStyle?: ProviderModelInfo['apiStyle']
 }
 
 /** What both model editors show for a model that does not exist yet. */
@@ -121,6 +122,7 @@ export function applyModelEdit(
   if (nickname !== shownNickname) base.nickname = nickname
   // Editors show an unset type as chat.
   if ((edited.type ?? 'chat') !== (shown.type ?? 'chat')) base.type = edited.type
+  if ('apiStyle' in edited && edited.apiStyle !== shown.apiStyle) base.apiStyle = edited.apiStyle
   const overrides: ProviderModelOverrides = { ...saved?.overrides }
   if (!sameCapabilities(edited.capabilities, shown.capabilities)) overrides.capabilities = edited.capabilities ?? []
   if (edited.contextWindow !== shown.contextWindow) overrides.contextWindow = edited.contextWindow || undefined
@@ -128,6 +130,7 @@ export function applyModelEdit(
   const result = withOverrides(base, overrides)
   if (result.nickname === undefined) delete result.nickname
   if (result.type === undefined) delete result.type
+  if (result.apiStyle === undefined) delete result.apiStyle
   return result
 }
 

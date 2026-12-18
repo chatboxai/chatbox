@@ -84,3 +84,61 @@ describe('CustomProviderSettingUtil network compatibility', () => {
     expect(apiRequest).toHaveBeenCalledWith(expect.objectContaining({ useProxy: true }))
   })
 })
+
+describe('CustomProviderSettingUtil API formats', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  function respondByHost(responses: Record<string, unknown>) {
+    return vi.fn((options: ApiRequestOptions) => {
+      const host = new URL(options.url).hostname
+      const body = responses[host]
+      return body === undefined
+        ? Promise.resolve(new Response('fail', { status: 500 }))
+        : Promise.resolve(new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } }))
+    })
+  }
+
+  it('lists every configured format and tags models of other formats', async () => {
+    const apiRequest = respondByHost({
+      'api.relay.example': { data: [{ id: 'gpt-6.2' }, { id: 'shared' }] },
+      'claude.relay.example': {
+        data: [
+          { id: 'claude-opus-5', type: 'model' },
+          { id: 'shared', type: 'model' },
+        ],
+      },
+    })
+    vi.mocked(createModelDependencies).mockResolvedValue(createDependencies(apiRequest))
+    const util = new TestCustomProviderSettingUtil('relay', ModelProviderType.OpenAI)
+
+    const models = await util.listModels({
+      apiHost: 'https://api.relay.example',
+      apiKey: 'k',
+      endpoints: { claude: { apiHost: 'https://claude.relay.example' } },
+    })
+
+    expect(models.map((model) => [model.modelId, model.apiStyle])).toEqual([
+      ['gpt-6.2', undefined],
+      ['shared', undefined],
+      ['claude-opus-5', 'anthropic'],
+    ])
+  })
+
+  it('keeps the models of formats that answered when another format fails', async () => {
+    const apiRequest = respondByHost({
+      'claude.relay.example': { data: [{ id: 'claude-opus-5', type: 'model' }] },
+    })
+    vi.mocked(createModelDependencies).mockResolvedValue(createDependencies(apiRequest))
+    const util = new TestCustomProviderSettingUtil('relay', ModelProviderType.OpenAI)
+
+    const models = await util.listModels({
+      apiHost: 'https://api.relay.example',
+      apiKey: 'k',
+      endpoints: { claude: { apiHost: 'https://claude.relay.example' } },
+    })
+
+    expect(models.map((model) => model.modelId)).toEqual(['claude-opus-5'])
+  })
+})

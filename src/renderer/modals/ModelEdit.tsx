@@ -1,9 +1,16 @@
 import NiceModal, { useModal } from '@ebay/nice-modal-react'
 import { Button, Checkbox, Flex, Loader, NumberInput, Stack, Text, TextInput, UnstyledButton } from '@mantine/core'
 import { TestId } from '@shared/automation/testids'
+import {
+  API_STYLE_BY_PROVIDER_TYPE,
+  CUSTOM_API_TYPE_NAMES,
+  type CustomProviderApiType,
+  providerTypeFromApiStyle,
+  settingsWithModelApiStyle,
+} from '@shared/providers/api-style'
 import type { ModelEditValues } from '@shared/providers/model-config'
 import type { ProviderModelInfo } from '@shared/types'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { createModelDependencies } from '@/adapters'
 import { AdaptiveSelect } from '@/components/AdaptiveSelect'
@@ -13,7 +20,9 @@ import platform from '@/platform'
 import { settingsStore } from '@/stores/settingsStore'
 import { type ModelTestState, testModelCapabilities } from '@/utils/model-tester'
 
-const ModelEdit = NiceModal.create((props: { model?: ProviderModelInfo; providerId?: string }) => {
+type ModelEditProps = { model?: ProviderModelInfo; providerId?: string; apiTypes?: CustomProviderApiType[] }
+
+const ModelEdit = NiceModal.create((props: ModelEditProps) => {
   const modal = useModal()
   const { t } = useTranslation()
 
@@ -24,9 +33,44 @@ const ModelEdit = NiceModal.create((props: { model?: ProviderModelInfo; provider
   const [type, setType] = useState<ProviderModelInfo['type']>(props.model?.type || 'chat')
   const [contextWindow, setContextWindow] = useState<number | undefined>(props.model?.contextWindow)
   const [maxOutput, setMaxOutput] = useState<number | undefined>(props.model?.maxOutput)
+  const apiTypes = props.apiTypes ?? []
+  const primaryApiType = apiTypes[0]
+  const shownApiType = (model?: ProviderModelInfo) => {
+    const requested = providerTypeFromApiStyle(model?.apiStyle)
+    return requested && apiTypes.includes(requested) ? requested : primaryApiType
+  }
+  const [apiType, setApiType] = useState<CustomProviderApiType | undefined>(shownApiType(props.model))
   const [testState, setTestState] = useState<ModelTestState>({
     testing: false,
   })
+  const testRun = useRef(0)
+  const testAddedCapabilities = useRef(new Set<'vision' | 'tool_use'>())
+  const editedApiStyle = (selected: CustomProviderApiType | undefined) =>
+    selected && selected !== primaryApiType ? API_STYLE_BY_PROVIDER_TYPE[selected] : undefined
+
+  const discardTestResults = () => {
+    testRun.current += 1
+    const added = testAddedCapabilities.current
+    if (added.size > 0) {
+      setCapabilities((prev = []) => prev.filter((capability) => !added.has(capability as 'vision' | 'tool_use')))
+    }
+    testAddedCapabilities.current = new Set()
+    setTestState({ testing: false })
+  }
+
+  const addTestedCapability = (capability: 'vision' | 'tool_use') => {
+    setCapabilities((prev = []) => {
+      if (prev.includes(capability)) return prev
+      testAddedCapabilities.current.add(capability)
+      return [...prev, capability]
+    })
+  }
+
+  const handleApiTypeChange = (value: CustomProviderApiType) => {
+    if (value === apiType) return
+    discardTestResults()
+    setApiType(value)
+  }
 
   const typeOptions = [
     { value: 'chat', label: t('Chat')?.toString() ?? 'Chat' },
@@ -43,31 +87,38 @@ const ModelEdit = NiceModal.create((props: { model?: ProviderModelInfo; provider
     setType(props.model?.type || 'chat')
     setContextWindow(props.model?.contextWindow)
     setMaxOutput(props.model?.maxOutput)
+    setApiType(shownApiType(props.model))
+    testRun.current += 1
+    testAddedCapabilities.current = new Set()
     setTestState({ testing: false })
   }, [props])
 
   const handleTestModel = async () => {
     if (!modelId || !props.providerId) return
 
+    const run = ++testRun.current
+    const providerId = props.providerId
+    const savedSettings = settingsStore.getState()
+    const settings =
+      apiTypes.length > 1
+        ? settingsWithModelApiStyle(savedSettings, providerId, modelId, editedApiStyle(apiType))
+        : savedSettings
     const configs = await platform.getConfig()
     const dependencies = await createModelDependencies()
 
     await testModelCapabilities({
-      providerId: props.providerId,
+      providerId,
       modelId,
-      settings: settingsStore.getState(),
+      settings,
       configs,
       dependencies,
       onStateChange: (state) => {
+        if (run !== testRun.current) return
         setTestState(state)
 
         // Auto-enable capabilities based on test results
-        if (state.visionTest?.status === 'success') {
-          setCapabilities((prev = []) => (prev.includes('vision') ? prev : [...prev, 'vision']))
-        }
-        if (state.toolTest?.status === 'success') {
-          setCapabilities((prev = []) => (prev.includes('tool_use') ? prev : [...prev, 'tool_use']))
-        }
+        if (state.visionTest?.status === 'success') addTestedCapability('vision')
+        if (state.toolTest?.status === 'success') addTestedCapability('tool_use')
       },
     })
   }
@@ -85,6 +136,7 @@ const ModelEdit = NiceModal.create((props: { model?: ProviderModelInfo; provider
       capabilities,
       contextWindow,
       maxOutput,
+      ...(apiTypes.length > 1 ? { apiStyle: editedApiStyle(apiType) } : {}),
     }
     modal.resolve(edited)
     modal.hide()
@@ -148,6 +200,23 @@ const ModelEdit = NiceModal.create((props: { model?: ProviderModelInfo; provider
           />
         </Stack>
 
+        {apiTypes.length > 1 && (
+          <Stack gap="xs">
+            <Text fw="600">{t('API Mode')}</Text>
+            <AdaptiveSelect
+              classNames={{ dropdown: 'pointer-events-auto' }}
+              comboboxProps={{ withinPortal: false }}
+              allowDeselect={false}
+              data={apiTypes.map((value) => ({ value, label: CUSTOM_API_TYPE_NAMES[value] }))}
+              value={apiType}
+              onChange={(value) => {
+                const selected = apiTypes.find((candidate) => candidate === value)
+                if (selected) handleApiTypeChange(selected)
+              }}
+            />
+          </Stack>
+        )}
+
         {/* Capabilities */}
         {type === 'chat' && (
           <Stack gap="xs">
@@ -159,6 +228,7 @@ const ModelEdit = NiceModal.create((props: { model?: ProviderModelInfo; provider
                 checked={capabilities?.includes('vision')}
                 onChange={(e) => {
                   const checked = e.currentTarget.checked
+                  testAddedCapabilities.current.delete('vision')
                   if (checked) {
                     setCapabilities([...(capabilities || []), 'vision'])
                   } else {
@@ -186,6 +256,7 @@ const ModelEdit = NiceModal.create((props: { model?: ProviderModelInfo; provider
                 checked={capabilities?.includes('tool_use')}
                 onChange={(e) => {
                   const checked = e.currentTarget.checked
+                  testAddedCapabilities.current.delete('tool_use')
                   if (checked) {
                     setCapabilities([...(capabilities || []), 'tool_use'])
                   } else {

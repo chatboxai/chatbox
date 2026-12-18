@@ -17,6 +17,14 @@ import { SystemProviders } from '@shared/defaults'
 import { type OAuthProviderInfo, toOAuthProviderId, toOAuthSettingsProviderId } from '@shared/oauth'
 import { getProviderDefinition } from '@shared/providers'
 import {
+  asCustomProviderApiType,
+  CUSTOM_API_TYPE_NAMES,
+  CUSTOM_PROVIDER_API_TYPES,
+  type CustomProviderApiType,
+  customProviderApiTypes,
+  customProviderEndpointTypes,
+} from '@shared/providers/api-style'
+import {
   applyModelEdit,
   type ModelEditValues,
   NEW_MODEL_EDIT_VALUES,
@@ -326,6 +334,28 @@ function ProviderSettings({ providerId }: { providerId: string }) {
       apiPath: e.currentTarget.value,
     })
   }
+  const customApiTypes = baseInfo?.isCustom ? customProviderApiTypes(baseInfo.type, providerSettings) : []
+  const endpointApiTypes = baseInfo?.isCustom ? customProviderEndpointTypes(baseInfo.type, providerSettings) : []
+  const addableEndpointApiTypes = baseInfo?.isCustom
+    ? CUSTOM_PROVIDER_API_TYPES.filter(
+        (apiType) => apiType !== asCustomProviderApiType(baseInfo.type) && !endpointApiTypes.includes(apiType)
+      )
+    : []
+
+  const handleEndpointChange = (apiType: CustomProviderApiType, change: { apiHost?: string; apiPath?: string }) => {
+    setProviderSettings({
+      endpoints: {
+        ...providerSettings?.endpoints,
+        [apiType]: { ...providerSettings?.endpoints?.[apiType], ...change },
+      },
+    })
+  }
+
+  const handleEndpointRemove = (apiType: CustomProviderApiType) => {
+    const { [apiType]: _removed, ...endpoints } = providerSettings?.endpoints ?? {}
+    setProviderSettings({ endpoints })
+  }
+
   const normalizedBuiltinApiHost = baseInfo
     ? normalizeAPIHost(
         {
@@ -338,7 +368,10 @@ function ProviderSettings({ providerId }: { providerId: string }) {
     : { apiHost: '', apiPath: '' }
 
   const handleAddModel = async () => {
-    const edited: ModelEditValues | undefined = await NiceModal.show('model-edit', { providerId })
+    const edited: ModelEditValues | undefined = await NiceModal.show('model-edit', {
+      providerId,
+      apiTypes: customApiTypes,
+    })
     if (!edited?.modelId) {
       return
     }
@@ -354,7 +387,11 @@ function ProviderSettings({ providerId }: { providerId: string }) {
   }
 
   const editModel = async (model: ProviderModelInfo) => {
-    const edited: ModelEditValues | undefined = await NiceModal.show('model-edit', { model, providerId })
+    const edited: ModelEditValues | undefined = await NiceModal.show('model-edit', {
+      model,
+      providerId,
+      apiTypes: customApiTypes,
+    })
     if (!edited?.modelId) {
       return
     }
@@ -841,6 +878,68 @@ function ProviderSettings({ providerId }: { providerId: string }) {
                   </Stack>
                 )}
               />
+              {endpointApiTypes.map((apiType) => (
+                <SettingRow
+                  key={apiType}
+                  id={`provider-endpoint-${apiType}`}
+                  label={t('{{format}} endpoint', { format: CUSTOM_API_TYPE_NAMES[apiType] })}
+                  description={t('Models set to this API format use this address.')}
+                  controlLayout="block"
+                  control={
+                    <Stack gap={4}>
+                      <Flex align="center" gap="xs">
+                        <TextInput
+                          flex={1}
+                          aria-label={t('API Host') ?? undefined}
+                          value={providerSettings?.endpoints?.[apiType]?.apiHost ?? ''}
+                          onChange={(e) => handleEndpointChange(apiType, { apiHost: e.currentTarget.value })}
+                          inputMode="url"
+                          autoCapitalize="none"
+                          autoCorrect="off"
+                          spellCheck={false}
+                        />
+                        <ActionIcon
+                          variant="subtle"
+                          color="chatbox-gray"
+                          size="lg"
+                          aria-label={t('Remove') ?? undefined}
+                          onClick={() => handleEndpointRemove(apiType)}
+                        >
+                          <ScalableIcon icon={IconTrash} size={18} />
+                        </ActionIcon>
+                      </Flex>
+                      {(apiType === ModelProviderType.OpenAI || apiType === ModelProviderType.OpenAIResponses) && (
+                        <TextInput
+                          aria-label={t('API Path') ?? undefined}
+                          placeholder={t('API Path') ?? undefined}
+                          value={providerSettings?.endpoints?.[apiType]?.apiPath ?? ''}
+                          onChange={(e) => handleEndpointChange(apiType, { apiPath: e.currentTarget.value })}
+                        />
+                      )}
+                    </Stack>
+                  }
+                />
+              ))}
+              {addableEndpointApiTypes.length > 0 && (
+                <SettingRow
+                  id="provider-endpoint-add"
+                  label={t('Endpoints for other API formats')}
+                  controlLayout="block"
+                  control={(fieldId) => (
+                    <AdaptiveSelect
+                      id={fieldId}
+                      aria-label={t('Endpoints for other API formats') ?? undefined}
+                      placeholder={t('Add an API format endpoint') ?? undefined}
+                      value={null}
+                      data={addableEndpointApiTypes.map((value) => ({ value, label: CUSTOM_API_TYPE_NAMES[value] }))}
+                      onChange={(value) => {
+                        const apiType = CUSTOM_PROVIDER_API_TYPES.find((candidate) => candidate === value)
+                        if (apiType) handleEndpointChange(apiType, { apiHost: '' })
+                      }}
+                    />
+                  )}
+                />
+              )}
             </>
           )}
 

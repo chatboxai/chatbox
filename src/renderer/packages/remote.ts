@@ -5,6 +5,12 @@ import {
   type ImageGenerationAPIResponse,
 } from '@chatbox/core/application/image-generation'
 import { throwIfAborted } from '@chatbox/core/utils/abort'
+import {
+  type DirectoryList,
+  DirectoryListSchema,
+  type DirectorySiteDetail,
+  DirectorySiteDetailSchema,
+} from '@shared/provider-directory/schema'
 import { ofetch } from 'ofetch'
 import { z } from 'zod'
 import { getLogger } from '@/lib/utils'
@@ -689,6 +695,26 @@ export async function getModelManifest(params: { aiProvider: ModelProvider; lice
     throw error
   }
   return data.data
+}
+
+async function getProviderDirectoryJSON(path: string, signal?: AbortSignal): Promise<unknown> {
+  const afetch = await getAfetch()
+  const res = await afetch(
+    `${getAPIOrigin()}${path}`,
+    { method: 'GET', headers: await getChatboxHeaders(), signal },
+    { parseChatboxRemoteError: true, retry: 1 }
+  )
+  return await res.json()
+}
+
+export async function fetchProviderDirectory(signal?: AbortSignal): Promise<DirectoryList> {
+  return DirectoryListSchema.parse(await getProviderDirectoryJSON('/api/provider_directory', signal))
+}
+
+export async function fetchProviderDirectorySite(siteId: string, signal?: AbortSignal): Promise<DirectorySiteDetail> {
+  return DirectorySiteDetailSchema.parse(
+    await getProviderDirectoryJSON(`/api/provider_directory/${encodeURIComponent(siteId)}`, signal)
+  )
 }
 
 const ChatboxAIModelAccessSchema = z.object({

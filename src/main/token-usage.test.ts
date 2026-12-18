@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest'
 import type { TokenUsageEvent } from '../shared/models/token-usage-recording'
 
 vi.mock('electron', () => ({ app: {}, BrowserWindow: { getAllWindows: () => [] }, ipcMain: { handle: vi.fn() } }))
-vi.mock('./model-call-telemetry', () => ({ writeFileAtomic: vi.fn() }))
 
 const { MAX_PENDING_TOKEN_USAGE_EVENTS, PendingTokenUsage } = await import('./token-usage')
 

@@ -23,6 +23,7 @@
     "./message-approval": "./src/message-approval.ts",
     "./model": "./src/model.ts",
     "./persistence": "./src/persistence/index.ts",
+    "./provider-directory": "./src/provider-directory.ts",
     "./resources": "./src/resources/index.ts",
     "./ports": "./src/ports/index.ts",
     "./ports/testing/session-repository-contract": "./src/ports/testing/session-repository-contract.ts",

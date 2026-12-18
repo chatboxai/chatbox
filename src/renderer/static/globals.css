@@ -42,6 +42,11 @@
   --chatbox-tint-error-disabled: #ff8787;
   --chatbox-tint-warning: #fab005;
   --chatbox-tint-success: #12b886;
+  --chatbox-chart-1: #228be6;
+  --chatbox-chart-2: #e8590c;
+  --chatbox-chart-3: #7048e8;
+  --chatbox-chart-4: #12b886;
+  --chatbox-chart-5: #fab005;
 
   --chatbox-border-primary: #dee2e6;
   --chatbox-border-secondary: #ced4da;
@@ -137,6 +142,11 @@
   --chatbox-tint-error-disabled: rgb(255, 107, 107, 0.5);
   --chatbox-tint-warning: #ffd43b;
   --chatbox-tint-success: #63e6be;
+  --chatbox-chart-1: #4dabf7;
+  --chatbox-chart-2: #ff922b;
+  --chatbox-chart-3: #9775fa;
+  --chatbox-chart-4: #38d9a9;
+  --chatbox-chart-5: #ffd43b;
 
   --chatbox-border-primary: rgb(255 255 255 / 12%);
   --chatbox-border-secondary: rgb(255 255 255 / 24%);

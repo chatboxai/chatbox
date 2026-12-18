@@ -1,3 +1,4 @@
+import type { TokenUsageRecorder } from '../models/token-usage-recording'
 import type { OAuthCredentials } from '../oauth/types'
 import type { PlatformType } from '../platform'
 import type { SentryAdapter } from '../utils/sentry_adapter'
@@ -49,4 +50,5 @@ export interface ModelDependencies {
   oauth?: OAuthAdapter
   /** Current platform type, used for OAuth auth resolution */
   platformType?: PlatformType
+  tokenUsage?: TokenUsageRecorder
 }

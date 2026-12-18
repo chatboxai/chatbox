@@ -13,6 +13,7 @@ export type BackupGlobalCategory =
   | 'global-memory'
   | 'copilot-memory'
   | 'memory-identities'
+  | 'token-usage'
 
 export type BackupBusinessRecord =
   | { type: 'session'; session: BackupSession; meta?: { sortOrder: number; createdAt: number } }

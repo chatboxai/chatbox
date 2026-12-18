@@ -6,6 +6,7 @@ import {
   IconBook,
   IconBrain,
   IconCategory,
+  IconChartBar,
   IconCircleDottedLetterM,
   IconCpu,
   IconDatabase,
@@ -36,6 +37,7 @@ export type SettingsPageKey =
   | 'provider'
   | 'default-models'
   | 'local-models'
+  | 'token-usage'
   | 'web-search'
   | 'mcp'
   | 'knowledge-base'
@@ -101,6 +103,7 @@ export function getSettingsNavGroups(): SettingsNavGroup[] {
         ...(platform.type === 'desktop'
           ? [{ key: 'local-models' as const, label: 'Local Models', icon: IconCpu }]
           : []),
+        { key: 'token-usage', label: 'Token Usage', icon: IconChartBar },
       ],
     },
     { title: 'Capabilities', items: capabilities },

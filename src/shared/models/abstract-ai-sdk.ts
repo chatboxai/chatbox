@@ -48,6 +48,7 @@ import {
 import { isExpectedGenerationError } from './error-classification'
 import { ApiError, BaseError, ChatboxAIAPIError, IncompleteGenerationError, NetworkError } from './errors'
 import { toMessageUsage } from './message-usage'
+import { type TokenUsageCallType, withTokenUsageRecording } from './token-usage-recording'
 import { wrapOpenAICompatibleNonStreamingModel } from './openai-compatible-non-streaming'
 import { openAIResponsesToolStrictMiddleware } from './openai-responses-tool-strict'
 import { stopWhenPersistentToolCallPause } from './persistent-tool-call-pause'
@@ -170,7 +171,15 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
 
   protected abstract getChatModel(options: CallChatCompletionOptions): LanguageModelV4
 
-  private prepareChatModel(baseModel: LanguageModelV4): LanguageModelV4 {
+  private prepareChatModel(baseModel: LanguageModelV4, callType: TokenUsageCallType): LanguageModelV4 {
+    const preparedModel = this.prepareStreamingChatModel(baseModel)
+    const recorder = this.dependencies.tokenUsage
+    const providerId = this.options.model.providerId
+    if (!recorder || !providerId) return preparedModel
+    return withTokenUsageRecording(preparedModel, { recorder, providerId, modelId: this.modelId, callType })
+  }
+
+  private prepareStreamingChatModel(baseModel: LanguageModelV4): LanguageModelV4 {
     const usageModel = withCacheReadUsage(baseModel)
     const model =
       this.apiStyle === 'openai-responses'
@@ -351,7 +360,7 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
     messages: ModelMessage[],
     options: ChatStreamOptions
   ): AsyncGenerator<ModelStreamPart<T>> {
-    const baseModel = this.prepareChatModel(this.getChatModel(options))
+    const baseModel = this.prepareChatModel(this.getChatModel(options), options.agentMode ? 'agent' : 'chat')
     const callSettings = this.resolveCallSettings(options)
     const basePrepareStep = options.prepareStep as PrepareStepFunction<T> | undefined
     const onRequestResolved = options.onRequestResolved
@@ -913,7 +922,11 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
     coreMessages: ModelMessage[],
     options: CallChatCompletionOptions<T>
   ): Promise<StreamTextResult> {
-    const baseModel = this.prepareChatModel(this.getChatModel(options))
+    const scenario = options.scenario ?? 'chat'
+    const baseModel = this.prepareChatModel(
+      this.getChatModel(options),
+      scenario === 'chat' && options.agentMode ? 'agent' : scenario
+    )
     const callSettings = this.resolveCallSettings(options)
 
     const model = createRetryableChatModel(baseModel, (status) => options.onStatusChange?.(status))

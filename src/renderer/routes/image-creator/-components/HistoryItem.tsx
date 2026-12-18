@@ -158,7 +158,14 @@ export function HistoryItem({ record, isActive, isMobile, modelDisplayName, onCl
       onChange={setMenuOpened}
       position="bottom-end"
       withinPortal={!isMobile}
-      items={[{ text: t('Delete'), icon: IconTrash, doubleCheck: true, onClick: () => onDelete(record.id) }]}
+      items={[
+        {
+          text: t('Delete'),
+          icon: IconTrash,
+          doubleCheck: { text: t<string>('Delete this chat?') },
+          onClick: () => onDelete(record.id),
+        },
+      ]}
     >
       <div className="group relative min-w-0">
         {isMobile ? (

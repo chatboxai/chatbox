@@ -1,12 +1,15 @@
 import NiceModal, { useModal } from '@ebay/nice-modal-react'
 import { Button, Checkbox, Flex, Loader, NumberInput, Stack, Text, TextInput, UnstyledButton } from '@mantine/core'
 import { TestId } from '@shared/automation/testids'
+import { SystemProviders } from '@shared/defaults'
+import { CLAUDE_IMAGE_OUTPUT_UNSUPPORTED } from '@shared/models/image-api-error'
 import {
   API_STYLE_BY_PROVIDER_TYPE,
   CUSTOM_API_TYPE_NAMES,
   type CustomProviderApiType,
   providerTypeFromApiStyle,
   settingsWithModelApiStyle,
+  withResolvedModelApiStyle,
 } from '@shared/providers/api-style'
 import type { ModelEditValues } from '@shared/providers/model-config'
 import type { ProviderModelInfo } from '@shared/types'
@@ -17,7 +20,7 @@ import { AdaptiveSelect } from '@/components/AdaptiveSelect'
 import { AdaptiveModal } from '@/components/common/AdaptiveModal'
 import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
 import platform from '@/platform'
-import { settingsStore } from '@/stores/settingsStore'
+import { settingsStore, useSettingsStore } from '@/stores/settingsStore'
 import { type ModelTestState, testModelCapabilities } from '@/utils/model-tester'
 
 type ModelEditProps = { model?: ProviderModelInfo; providerId?: string; apiTypes?: CustomProviderApiType[] }
@@ -31,6 +34,11 @@ const ModelEdit = NiceModal.create((props: ModelEditProps) => {
   const [nickname, setNickname] = useState(props.model?.nickname || '')
   const [capabilities, setCapabilities] = useState(props.model?.capabilities || [])
   const [type, setType] = useState<ProviderModelInfo['type']>(props.model?.type || 'chat')
+  const [imageGeneration, setImageGeneration] = useState(props.model?.imageGeneration ?? true)
+  const [imageEditing, setImageEditing] = useState(props.model?.imageEditing ?? true)
+  const customProviderType = useSettingsStore(
+    (state) => state.customProviders?.find((provider) => provider.id === props.providerId)?.type
+  )
   const [contextWindow, setContextWindow] = useState<number | undefined>(props.model?.contextWindow)
   const [maxOutput, setMaxOutput] = useState<number | undefined>(props.model?.maxOutput)
   const apiTypes = props.apiTypes ?? []
@@ -48,6 +56,13 @@ const ModelEdit = NiceModal.create((props: ModelEditProps) => {
   const editedApiStyle = (selected: CustomProviderApiType | undefined) =>
     selected && selected !== primaryApiType ? API_STYLE_BY_PROVIDER_TYPE[selected] : undefined
 
+  const apiStyle = withResolvedModelApiStyle(
+    { ...props.model, modelId, apiStyle: apiType ? API_STYLE_BY_PROVIDER_TYPE[apiType] : props.model?.apiStyle },
+    {
+      providerId: props.providerId,
+      providerType: customProviderType ?? SystemProviders().find((provider) => provider.id === props.providerId)?.type,
+    }
+  ).apiStyle
   const discardTestResults = () => {
     testRun.current += 1
     const added = testAddedCapabilities.current
@@ -85,6 +100,8 @@ const ModelEdit = NiceModal.create((props: ModelEditProps) => {
     setNickname(props.model?.nickname || '')
     setCapabilities(props.model?.capabilities || [])
     setType(props.model?.type || 'chat')
+    setImageGeneration(props.model?.imageGeneration ?? true)
+    setImageEditing(props.model?.imageEditing ?? true)
     setContextWindow(props.model?.contextWindow)
     setMaxOutput(props.model?.maxOutput)
     setApiType(shownApiType(props.model))
@@ -132,6 +149,7 @@ const ModelEdit = NiceModal.create((props: ModelEditProps) => {
     const edited: ModelEditValues = {
       modelId,
       type,
+      ...(type === 'image' ? { imageGeneration, imageEditing } : {}),
       nickname: nickname || undefined,
       capabilities,
       contextWindow,
@@ -198,6 +216,18 @@ const ModelEdit = NiceModal.create((props: ModelEditProps) => {
             value={type}
             onChange={(v) => setType(v as ProviderModelInfo['type'])}
           />
+          {type === 'image' && apiStyle === 'anthropic' && (
+            <Text size="sm" c="chatbox-secondary">
+              {t(CLAUDE_IMAGE_OUTPUT_UNSUPPORTED)}
+            </Text>
+          )}
+          {type === 'image' && apiStyle === 'openai-responses' && (
+            <Text size="sm" c="chatbox-secondary">
+              {t(
+                'Responses image generation requires a mainline model that supports the image_generation tool. Dedicated GPT Image and DALL-E model IDs use the provider’s Images API.'
+              )}
+            </Text>
+          )}
         </Stack>
 
         {apiTypes.length > 1 && (
@@ -218,6 +248,23 @@ const ModelEdit = NiceModal.create((props: ModelEditProps) => {
         )}
 
         {/* Capabilities */}
+        {type === 'image' && (
+          <Stack gap="xs">
+            <Text fw="600">{t('Capabilities')}</Text>
+            <Flex align="center" gap="md" wrap="wrap">
+              <Checkbox
+                label={t('Image Generation')}
+                checked={imageGeneration}
+                onChange={(event) => setImageGeneration(event.currentTarget.checked)}
+              />
+              <Checkbox
+                label={t('Image Editing')}
+                checked={imageEditing}
+                onChange={(event) => setImageEditing(event.currentTarget.checked)}
+              />
+            </Flex>
+          </Stack>
+        )}
         {type === 'chat' && (
           <Stack gap="xs">
             <Text fw="600">{t('Capabilities')}</Text>

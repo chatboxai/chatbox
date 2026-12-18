@@ -41,6 +41,7 @@ export const ImageGenerationSchema = z.object({
   imageGenerateNum: z.number().optional(),
   status: ImageGenerationStatusSchema,
   parentIds: z.array(z.string()).optional(), // for tracking iteration DAG (multiple parents possible)
+  conversationId: z.string().optional(), // Stable Image Creator chat identity, independent of reference images.
   error: z.string().optional(),
   // 数字 code 来自 ChatboxAI API 错误；字符串 code 来自异步生图 item.error_code。
   errorCode: z.union([z.number(), z.string()]).optional(),

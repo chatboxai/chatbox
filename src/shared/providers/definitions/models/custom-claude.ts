@@ -4,6 +4,7 @@ import type { ModelMessage } from 'ai'
 import AbstractAISDKModel, { type CallSettings } from '../../../models/abstract-ai-sdk'
 import { applyAnthropicCacheBreakpoints } from '../../../models/anthropic-cache'
 import { ApiError } from '../../../models/errors'
+import { CLAUDE_IMAGE_OUTPUT_UNSUPPORTED } from '../../../models/image-api-error'
 import type { CallChatCompletionOptions } from '../../../models/types'
 import { createFetchWithProxy } from '../../../models/utils/fetch-proxy'
 import type { ProviderModelInfo } from '../../../types'
@@ -53,6 +54,10 @@ export default class CustomClaude extends AbstractAISDKModel {
   protected getChatModel(options: CallChatCompletionOptions): LanguageModelV4 {
     const provider = this.getProvider(options)
     return provider.languageModel(this.options.model.modelId)
+  }
+
+  protected override getImageModel(): never {
+    throw new ApiError(CLAUDE_IMAGE_OUTPUT_UNSUPPORTED)
   }
 
   protected getCallSettings(options: CallChatCompletionOptions): CallSettings {

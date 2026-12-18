@@ -251,6 +251,7 @@ export class ImageGenerationService {
         model: { ...params.model },
         referenceImages: [...params.referenceImages],
         parentIds: params.parentIds ? [...new Set(params.parentIds)] : undefined,
+        conversationId: params.conversationId,
         aspectRatio: params.aspectRatio === 'auto' ? undefined : params.aspectRatio,
       }
       await this.initialize()

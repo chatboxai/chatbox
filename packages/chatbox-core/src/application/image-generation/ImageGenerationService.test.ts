@@ -115,6 +115,32 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals())
 
 describe('ImageGenerationService', () => {
+  it('durably preserves conversation identity through successive image edits', async () => {
+    const f = fixture()
+    const initial = await (
+      await f.service.start({
+        ...params,
+        model: { provider: 'openai', modelId: 'gpt-image-1' },
+        conversationId: 'chat-1',
+      })
+    ).completion
+    expect(initial?.conversationId).toBe('chat-1')
+    const edited = await (
+      await f.service.start({
+        ...params,
+        model: { provider: 'openai', modelId: 'gpt-image-1' },
+        referenceImages: initial?.generatedImages ?? [],
+        parentIds: initial ? [initial.id] : [],
+        conversationId: 'chat-1',
+      })
+    ).completion
+    expect(edited?.conversationId).toBe('chat-1')
+    expect(edited?.parentIds).toEqual([initial?.id])
+    expect(f.paint.mock.calls[1][0].images).toEqual([{ imageUrl: 'data:image/png;base64,AAAA' }])
+    const separate = await (await f.service.start({ ...params, conversationId: 'chat-2' })).completion
+    expect(separate?.conversationId).toBe('chat-2')
+    expect(f.records.size).toBe(3)
+  })
   it.each(['user', 'background'] as const)(
     'classifies an ordinary native fetch error after %s cancellation and releases its lock',
     async (reason) => {

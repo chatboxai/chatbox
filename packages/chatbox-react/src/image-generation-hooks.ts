@@ -18,6 +18,7 @@ import { useSyncExternalStore } from 'react'
 export const ImageGenerationQueryKeys = {
   record: (id: string | null) => ['image-generation', id] as const,
   history: ['image-generation-list'] as const,
+  conversations: ['image-generation-conversation-records'] as const,
 }
 
 export type InfiniteImageGenerationData = InfiniteData<ImageGenerationPage, number>
@@ -132,12 +133,65 @@ export class ImageGenerationQueryBridge {
     })
   }
 
+  /** Load metadata across record pages so an edit chain cannot be split into separate chats. */
+  conversationRecordsOptions() {
+    return queryOptions({
+      queryKey: ImageGenerationQueryKeys.conversations,
+      staleTime: 300_000,
+      structuralSharing: (_previous: unknown, incoming: unknown) =>
+        (incoming as ImageGeneration[]).flatMap((record) => {
+          const cached = this.queryClient.getQueryData<ImageGeneration | null>(
+            ImageGenerationQueryKeys.record(record.id)
+          )
+          return cached === null ? [] : [cached ?? record]
+        }),
+      queryFn: async ({ signal }): Promise<ImageGeneration[]> => {
+        let membershipChanged = false
+        const updates = new Map<string, ImageGenerationRecordEvent>()
+        const unsubscribe = this.service.subscribeRecords((event) => {
+          updates.set(event.type === 'deleted' ? event.id : event.record.id, event)
+          if (event.type !== 'updated') membershipChanged = true
+        })
+        try {
+          let records: ImageGeneration[]
+          do {
+            membershipChanged = false
+            records = []
+            let cursor: number | null = 0
+            while (cursor !== null) {
+              throwIfAborted(signal)
+              const page: ImageGenerationPage = await this.service.getPage(cursor, 100)
+              records.push(...page.items)
+              cursor = page.nextCursor
+            }
+            // Offset pagination shifts when records are added or removed during a read.
+          } while (membershipChanged)
+          throwIfAborted(signal)
+          const latest = new Map(records.map((record) => [record.id, record]))
+          for (const [id, event] of updates) {
+            if (event.type === 'deleted') latest.delete(id)
+            else latest.set(id, event.record)
+          }
+          return [...latest.values()]
+        } finally {
+          unsubscribe()
+        }
+      },
+    })
+  }
+
   private onRecord(event: ImageGenerationRecordEvent): void {
     const recordId = event.type === 'deleted' ? event.id : event.record.id
     this.queryClient.setQueryData<ImageGeneration | null>(
       ImageGenerationQueryKeys.record(recordId),
       event.type === 'deleted' ? null : event.record
     )
+    this.queryClient.setQueryData<ImageGeneration[]>(ImageGenerationQueryKeys.conversations, (records) => {
+      if (!records) return records
+      const next = records.filter((record) => record.id !== recordId)
+      if (event.type !== 'deleted') next.push(event.record)
+      return next
+    })
     if (event.type !== 'updated') {
       // An in-flight offset query was issued against the old ordering. Cancel before replacing loaded pages.
       void this.queryClient.cancelQueries({ queryKey: ImageGenerationQueryKeys.history })

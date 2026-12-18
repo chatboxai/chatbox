@@ -383,7 +383,6 @@ class RendererBackupService {
           controller.signal
         )
         await Promise.allSettled([rendererApplication.sessions.reloadFromStorage()])
-        void rendererApplication.queryClient.resetQueries().catch(() => {})
         return result
       } finally {
         await workspace.dispose().catch(() => undefined)

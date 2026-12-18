@@ -2,15 +2,16 @@ import {
   parseTokenUsageHourKey,
   TOKEN_USAGE_COUNT_FIELDS,
   type TokenUsageCounts,
+  type TokenUsageEntry,
   type TokenUsageLedger,
-  toTokenUsageHourKey,
-} from '@shared/token-usage/ledger'
+} from './ledger'
 
-export type TokenUsageGranularity = 'day' | 'week'
+export type TokenUsageGranularity = 'today' | 'hours' | 'day' | 'week'
 export const ALL_TOKEN_USAGE_DEVICES = 'all'
 
 export const TOKEN_USAGE_DAY_BUCKETS = 14
 export const TOKEN_USAGE_WEEK_BUCKETS = 12
+export const TOKEN_USAGE_HOUR_BUCKETS = 24
 export const TOKEN_USAGE_CHART_PROVIDERS = 5
 
 export interface TokenUsageDeviceOption {
@@ -37,10 +38,21 @@ export interface TokenUsageProviderSummary {
   models: TokenUsageModelSummary[]
 }
 
+export interface TokenUsageFilter {
+  providerId?: string
+  modelId?: string
+}
+
+export interface TokenUsageModelOption {
+  providerId: string
+  modelIds: string[]
+}
+
 export interface TokenUsageSummary {
   counts: TokenUsageCounts
   buckets: TokenUsageChartBucket[]
   chartKeys: string[]
+  chartSegment: 'provider' | 'model'
   providers: TokenUsageProviderSummary[]
   callTypes: { callType: string; counts: TokenUsageCounts }[]
   devices: { device: TokenUsageDeviceOption; counts: TokenUsageCounts }[]
@@ -56,7 +68,27 @@ export function emptyTokenUsageCounts(): TokenUsageCounts {
     outputTokens: 0,
     reasoningTokens: 0,
     cachedInputTokens: 0,
+    cacheWriteTokens: 0,
+    cacheReportedInputTokens: 0,
   }
+}
+
+export function reportedRequests(counts: Pick<TokenUsageCounts, 'requests' | 'unreportedRequests'>): number {
+  return counts.requests - counts.unreportedRequests
+}
+
+export function cacheHitRate(
+  counts: Pick<TokenUsageCounts, 'cachedInputTokens' | 'cacheReportedInputTokens'>
+): number | undefined {
+  return counts.cacheReportedInputTokens > 0
+    ? Math.min(counts.cachedInputTokens / counts.cacheReportedInputTokens, 1)
+    : undefined
+}
+
+function matchesFilter(entry: TokenUsageEntry, filter: TokenUsageFilter | undefined): boolean {
+  if (filter?.providerId !== undefined && entry.providerId !== filter.providerId) return false
+  if (filter?.modelId !== undefined && entry.modelId !== filter.modelId) return false
+  return true
 }
 
 export function totalTokens(counts: Pick<TokenUsageCounts, 'inputTokens' | 'outputTokens'>): number {
@@ -90,11 +122,38 @@ function localDayKey(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
-function localDayOfHour(hour: string): Date {
-  return startOfDay(parseTokenUsageHourKey(hour))
+const HOUR_MS = 60 * 60 * 1000
+
+export function tokenUsageHourMidpoint(hour: string): Date {
+  return new Date(parseTokenUsageHourKey(hour).getTime() + HOUR_MS / 2)
+}
+
+function startOfRealHour(date: Date): Date {
+  return new Date(Math.floor(date.getTime() / HOUR_MS) * HOUR_MS)
+}
+
+function nextDay(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1)
+}
+
+function hourStartsOfDay(day: Date): Date[] {
+  const dayEnd = nextDay(day).getTime()
+  const starts: Date[] = []
+  for (let time = startOfRealHour(day).getTime(); time + HOUR_MS / 2 < dayEnd; time += HOUR_MS) {
+    if (time + HOUR_MS / 2 >= day.getTime()) starts.push(new Date(time))
+  }
+  return starts
 }
 
 export function getTokenUsageBucketStarts(granularity: TokenUsageGranularity, now: Date): Date[] {
+  if (granularity === 'today') return hourStartsOfDay(startOfDay(now))
+  if (granularity === 'hours') {
+    const hour = startOfRealHour(now).getTime()
+    return Array.from(
+      { length: TOKEN_USAGE_HOUR_BUCKETS },
+      (_, index) => new Date(hour - (TOKEN_USAGE_HOUR_BUCKETS - 1 - index) * HOUR_MS)
+    )
+  }
   if (granularity === 'day') {
     const today = startOfDay(now)
     return Array.from(
@@ -109,6 +168,43 @@ export function getTokenUsageBucketStarts(granularity: TokenUsageGranularity, no
     (_, index) =>
       new Date(week.getFullYear(), week.getMonth(), week.getDate() - 7 * (TOKEN_USAGE_WEEK_BUCKETS - 1 - index))
   )
+}
+
+function bucketEnd(granularity: TokenUsageGranularity, lastStart: Date): Date {
+  switch (granularity) {
+    case 'today':
+    case 'hours':
+      return new Date(lastStart.getTime() + HOUR_MS)
+    case 'day':
+      return nextDay(lastStart)
+    case 'week':
+      return new Date(lastStart.getFullYear(), lastStart.getMonth(), lastStart.getDate() + 7)
+  }
+}
+
+function bucketIndex(starts: readonly Date[], end: Date, hour: string): number {
+  const time = tokenUsageHourMidpoint(hour).getTime()
+  if (time < starts[0].getTime() || time >= end.getTime()) return -1
+  let index = starts.length - 1
+  while (index > 0 && starts[index].getTime() > time) index -= 1
+  return index
+}
+
+export function listTokenUsageModels(ledger: TokenUsageLedger, deviceId: string): TokenUsageModelOption[] {
+  const models = new Map<string, Set<string>>()
+  for (const [id, device] of Object.entries(ledger.devices)) {
+    if (deviceId !== ALL_TOKEN_USAGE_DEVICES && id !== deviceId) continue
+    for (const entries of Object.values(device.hours)) {
+      for (const entry of entries) {
+        const ids = models.get(entry.providerId) ?? new Set<string>()
+        ids.add(entry.modelId)
+        models.set(entry.providerId, ids)
+      }
+    }
+  }
+  return [...models]
+    .map(([providerId, ids]) => ({ providerId, modelIds: [...ids].sort((left, right) => left.localeCompare(right)) }))
+    .sort((left, right) => left.providerId.localeCompare(right.providerId))
 }
 
 export function listTokenUsageDevices(ledger: TokenUsageLedger, currentDeviceId: string): TokenUsageDeviceOption[] {
@@ -136,15 +232,13 @@ export function summarizeTokenUsage(
     devices: TokenUsageDeviceOption[]
     granularity: TokenUsageGranularity
     now: Date
+    filter?: TokenUsageFilter
   }
 ): TokenUsageSummary {
   const starts = getTokenUsageBucketStarts(options.granularity, options.now)
-  const rangeStart = toTokenUsageHourKey(starts[0])
-  const bucketOf = (hour: string) => {
-    const date = localDayOfHour(hour)
-    const start = options.granularity === 'day' ? date : startOfWeek(date)
-    return starts.findIndex((candidate) => candidate.getTime() === start.getTime())
-  }
+  const end = bucketEnd(options.granularity, starts[starts.length - 1])
+  const chartSegment = options.filter?.providerId !== undefined ? 'model' : 'provider'
+  const segmentKey = (entry: TokenUsageEntry) => (chartSegment === 'model' ? entry.modelId : entry.providerId)
 
   const counts = emptyTokenUsageCounts()
   const providerCounts = new Map<string, TokenUsageCounts>()
@@ -156,10 +250,10 @@ export function summarizeTokenUsage(
   for (const [deviceId, device] of Object.entries(ledger.devices)) {
     if (options.deviceId !== ALL_TOKEN_USAGE_DEVICES && deviceId !== options.deviceId) continue
     for (const [hour, entries] of Object.entries(device.hours)) {
-      if (hour < rangeStart) continue
-      const bucket = bucketOf(hour)
+      const bucket = bucketIndex(starts, end, hour)
       if (bucket < 0) continue
       for (const entry of entries) {
+        if (!matchesFilter(entry, options.filter)) continue
         add(counts, entry)
         add(counted(providerCounts, entry.providerId), entry)
         let models = modelCounts.get(entry.providerId)
@@ -171,7 +265,7 @@ export function summarizeTokenUsage(
         add(counted(callTypeCounts, entry.callType), entry)
         add(counted(deviceCounts, deviceId), entry)
         const providers = bucketProviders[bucket]
-        providers.set(entry.providerId, (providers.get(entry.providerId) ?? 0) + totalTokens(entry))
+        providers.set(segmentKey(entry), (providers.get(segmentKey(entry)) ?? 0) + totalTokens(entry))
       }
     }
   }
@@ -189,13 +283,15 @@ export function summarizeTokenUsage(
     }))
     .sort(byUsage)
 
-  const charted = providers
-    .filter((provider) => totalTokens(provider.counts) > 0)
+  const segments: { key: string; counts: TokenUsageCounts }[] =
+    chartSegment === 'model'
+      ? providers.flatMap((provider) => provider.models.map((model) => ({ key: model.modelId, counts: model.counts })))
+      : providers.map((provider) => ({ key: provider.providerId, counts: provider.counts }))
+  const charted = segments
+    .filter((segment) => totalTokens(segment.counts) > 0)
     .slice(0, TOKEN_USAGE_CHART_PROVIDERS)
-    .map((provider) => provider.providerId)
-  const hasOther = providers.some(
-    (provider) => totalTokens(provider.counts) > 0 && !charted.includes(provider.providerId)
-  )
+    .map((segment) => segment.key)
+  const hasOther = segments.some((segment) => totalTokens(segment.counts) > 0 && !charted.includes(segment.key))
   const chartKeys = hasOther ? [...charted, OTHER_PROVIDERS_KEY] : charted
 
   const buckets = starts.map((start, index) => {
@@ -217,6 +313,7 @@ export function summarizeTokenUsage(
     counts,
     buckets,
     chartKeys,
+    chartSegment,
     providers,
     callTypes: [...callTypeCounts]
       .map(([callType, callTypeTotals]) => ({ callType, counts: callTypeTotals }))
@@ -249,7 +346,7 @@ function activityLevel(value: number, thresholds: number[]): number {
 
 export function summarizeTokenUsageActivity(
   ledger: TokenUsageLedger,
-  options: { deviceId: string; now: Date }
+  options: { deviceId: string; now: Date; filter?: TokenUsageFilter }
 ): TokenUsageActivity {
   const today = startOfDay(options.now)
   const currentWeek = startOfWeek(today)
@@ -258,16 +355,17 @@ export function summarizeTokenUsageActivity(
     currentWeek.getMonth(),
     currentWeek.getDate() - 7 * (TOKEN_USAGE_ACTIVITY_WEEKS - 1)
   )
-  const rangeStart = toTokenUsageHourKey(firstDay)
 
   const days = new Map<string, { totalTokens: number; requests: number }>()
   for (const [deviceId, device] of Object.entries(ledger.devices)) {
     if (options.deviceId !== ALL_TOKEN_USAGE_DEVICES && deviceId !== options.deviceId) continue
     for (const [hour, entries] of Object.entries(device.hours)) {
-      if (hour < rangeStart) continue
-      const day = localDayKey(localDayOfHour(hour))
+      const midpoint = tokenUsageHourMidpoint(hour)
+      if (midpoint < firstDay) continue
+      const day = localDayKey(midpoint)
       const value = days.get(day) ?? { totalTokens: 0, requests: 0 }
       for (const entry of entries) {
+        if (!matchesFilter(entry, options.filter)) continue
         value.totalTokens += totalTokens(entry)
         value.requests += entry.requests
       }

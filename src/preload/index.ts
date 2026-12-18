@@ -78,6 +78,7 @@ const electronHandler: ElectronIPC = {
   onBuiltInBrowserFloatingChatAction: createListener('built-in-browser:floating-chat-action'),
   onSpeechPrepareProgress: createListener('speech:prepare-progress'),
   onOnDeviceEmbeddingDownloadProgress: createListener('on-device-embedding:download-progress'),
+  onTokenUsageRecorded: createListener('token-usage:recorded'),
 
   // Auto-updater events
   onUpdaterChecking: createListener('updater:checking'),

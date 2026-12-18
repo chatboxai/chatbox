@@ -2,6 +2,27 @@ import { SegmentedControl, Select, Text, UnstyledButton } from '@mantine/core'
 import { useElementSize } from '@mantine/hooks'
 import { getProviderDisplayName } from '@shared/providers'
 import type { TokenUsageCounts, TokenUsageLedger } from '@shared/token-usage/ledger'
+import {
+  ALL_TOKEN_USAGE_DEVICES,
+  cacheHitRate,
+  listTokenUsageDevices,
+  listTokenUsageModels,
+  OTHER_PROVIDERS_KEY,
+  reportedRequests,
+  summarizeTokenUsage,
+  summarizeTokenUsageActivity,
+  TOKEN_USAGE_ACTIVITY_LEVELS,
+  TOKEN_USAGE_DAY_BUCKETS,
+  TOKEN_USAGE_WEEK_BUCKETS,
+  type TokenUsageActivity,
+  type TokenUsageDeviceOption,
+  type TokenUsageFilter,
+  type TokenUsageGranularity,
+  type TokenUsageModelOption,
+  type TokenUsageProviderSummary,
+  type TokenUsageSummary,
+  totalTokens,
+} from '@shared/token-usage/summary'
 import { IconChevronRight } from '@tabler/icons-react'
 import clsx from 'clsx'
 import type { TFunction } from 'i18next'
@@ -10,22 +31,6 @@ import { useTranslation } from 'react-i18next'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
 import { SettingsSection, useSettingsDensity } from '@/components/settings/SettingsLayout'
 import { getCurrentTokenUsageDeviceId, tokenUsageStore } from '@/packages/token-usage'
-import {
-  ALL_TOKEN_USAGE_DEVICES,
-  listTokenUsageDevices,
-  OTHER_PROVIDERS_KEY,
-  summarizeTokenUsage,
-  summarizeTokenUsageActivity,
-  TOKEN_USAGE_ACTIVITY_LEVELS,
-  TOKEN_USAGE_DAY_BUCKETS,
-  TOKEN_USAGE_WEEK_BUCKETS,
-  type TokenUsageActivity,
-  type TokenUsageDeviceOption,
-  type TokenUsageGranularity,
-  type TokenUsageProviderSummary,
-  type TokenUsageSummary,
-  totalTokens,
-} from '@/packages/token-usage/summary'
 import { useSettingsStore } from '@/stores/settingsStore'
 
 const CHART_COLORS = [1, 2, 3, 4, 5].map((index) => `var(--chatbox-chart-${index})`)
@@ -90,7 +95,9 @@ function useFormatters() {
     const integer = new Intl.NumberFormat(i18n.language)
     const percent = new Intl.NumberFormat(i18n.language, { style: 'percent', maximumFractionDigits: 1 })
     const date = new Intl.DateTimeFormat(i18n.language, { month: 'numeric', day: 'numeric' })
+    const hour = new Intl.DateTimeFormat(i18n.language, { hour: '2-digit', minute: '2-digit' })
     return {
+      hour: (value: Date) => hour.format(value),
       tokens: (value: number) => compact.format(value),
       integer: (value: number) => integer.format(value),
       percent: (value: number) => percent.format(value),
@@ -110,17 +117,20 @@ export function TokenUsageDashboard() {
   const data = useTokenUsageData()
   const [granularity, setGranularity] = useState<TokenUsageGranularity>('day')
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null)
+  const [filter, setFilter] = useState<TokenUsageFilter>({})
 
   const devices = useMemo(() => (data ? listTokenUsageDevices(data.ledger, data.currentDeviceId) : []), [data])
   const multipleDevices = devices.length > 1
   const deviceId = (multipleDevices ? selectedDeviceId : null) ?? data?.currentDeviceId ?? ''
+  const models = useMemo(() => (data ? listTokenUsageModels(data.ledger, deviceId) : []), [data, deviceId])
   const summary = useMemo(
-    () => (data ? summarizeTokenUsage(data.ledger, { deviceId, devices, granularity, now: new Date() }) : undefined),
-    [data, deviceId, devices, granularity]
+    () =>
+      data ? summarizeTokenUsage(data.ledger, { deviceId, devices, granularity, now: new Date(), filter }) : undefined,
+    [data, deviceId, devices, granularity, filter]
   )
   const activity = useMemo(
-    () => (data ? summarizeTokenUsageActivity(data.ledger, { deviceId, now: new Date() }) : undefined),
-    [data, deviceId]
+    () => (data ? summarizeTokenUsageActivity(data.ledger, { deviceId, now: new Date(), filter }) : undefined),
+    [data, deviceId, filter]
   )
 
   if (!data || !summary || !activity) return null
@@ -128,18 +138,32 @@ export function TokenUsageDashboard() {
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center gap-3">
-        {multipleDevices && <DeviceSelect devices={devices} value={deviceId} onChange={setSelectedDeviceId} />}
+        {multipleDevices && (
+          <DeviceSelect
+            devices={devices}
+            value={deviceId}
+            onChange={(id) => {
+              setSelectedDeviceId(id)
+              setFilter({})
+            }}
+          />
+        )}
+        <UsageFilterSelects ledger={data.ledger} models={models} filter={filter} onChange={setFilter} />
         <div className="flex items-center gap-3 ml-auto">
-          <Text fz={13} c="chatbox-tertiary">
-            {granularity === 'day'
-              ? t('Last {{count}} days', { count: TOKEN_USAGE_DAY_BUCKETS })
-              : t('Last {{count}} weeks', { count: TOKEN_USAGE_WEEK_BUCKETS })}
-          </Text>
+          {(granularity === 'day' || granularity === 'week') && (
+            <Text fz={13} c="chatbox-tertiary">
+              {granularity === 'day'
+                ? t('Last {{count}} days', { count: TOKEN_USAGE_DAY_BUCKETS })
+                : t('Last {{count}} weeks', { count: TOKEN_USAGE_WEEK_BUCKETS })}
+            </Text>
+          )}
           <SegmentedControl
             size="xs"
             value={granularity}
             onChange={(value) => setGranularity(value as TokenUsageGranularity)}
             data={[
+              { value: 'today', label: t('Today') },
+              { value: 'hours', label: t('Last 24 hours') },
               { value: 'day', label: t('Daily') },
               { value: 'week', label: t('Weekly') },
             ]}
@@ -195,6 +219,61 @@ function DeviceSelect({
   )
 }
 
+const ALL_FILTER_VALUE = '__all__'
+
+function UsageFilterSelects({
+  ledger,
+  models,
+  filter,
+  onChange,
+}: {
+  ledger: TokenUsageLedger
+  models: TokenUsageModelOption[]
+  filter: TokenUsageFilter
+  onChange: (filter: TokenUsageFilter) => void
+}) {
+  const { t } = useTranslation()
+  const providerName = useProviderName()
+  if (models.length === 0) return null
+  const providerModels = models.find((option) => option.providerId === filter.providerId)?.modelIds ?? []
+  return (
+    <>
+      <Select
+        aria-label={t('Provider') ?? undefined}
+        size="xs"
+        w={180}
+        allowDeselect={false}
+        value={filter.providerId ?? ALL_FILTER_VALUE}
+        onChange={(next) => onChange(next && next !== ALL_FILTER_VALUE ? { providerId: next } : {})}
+        data={[
+          { value: ALL_FILTER_VALUE, label: t('All providers') },
+          ...models.map((option) => ({ value: option.providerId, label: providerName(ledger, option.providerId) })),
+        ]}
+      />
+      {filter.providerId !== undefined && (
+        <Select
+          aria-label={t('Model') ?? undefined}
+          size="xs"
+          w={220}
+          allowDeselect={false}
+          searchable
+          value={filter.modelId ?? ALL_FILTER_VALUE}
+          onChange={(next) =>
+            onChange({
+              providerId: filter.providerId,
+              modelId: next && next !== ALL_FILTER_VALUE ? next : undefined,
+            })
+          }
+          data={[
+            { value: ALL_FILTER_VALUE, label: t('All models') },
+            ...providerModels.map((modelId) => ({ value: modelId, label: modelId || '—' })),
+          ]}
+        />
+      )}
+    </>
+  )
+}
+
 function StatCard({ label, value, detail }: { label: string; value: string; detail?: ReactNode }) {
   return (
     <div className="flex flex-col gap-1 rounded-xl border border-solid border-chatbox-border-primary bg-chatbox-background-raised px-4 py-3 min-w-0">
@@ -211,17 +290,28 @@ function StatCard({ label, value, detail }: { label: string; value: string; deta
   )
 }
 
+function cacheDetail(t: TFunction, format: ReturnType<typeof useFormatters>, counts: TokenUsageCounts): string {
+  const rate = cacheHitRate(counts)
+  const parts = [
+    rate === undefined
+      ? t('Cached {{value}}', { value: format.tokens(counts.cachedInputTokens) })
+      : t('Cached {{value}} ({{rate}})', {
+          value: format.tokens(counts.cachedInputTokens),
+          rate: format.percent(rate),
+        }),
+  ]
+  if (counts.cacheWriteTokens > 0)
+    parts.push(t('Cache writes {{value}}', { value: format.tokens(counts.cacheWriteTokens) }))
+  return parts.join(' · ')
+}
+
 function SummaryCards({ counts }: { counts: TokenUsageCounts }) {
   const { t } = useTranslation()
   const format = useFormatters()
   return (
     <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
       <StatCard label={t('Total tokens')} value={format.tokens(totalTokens(counts))} />
-      <StatCard
-        label={t('Input')}
-        value={format.tokens(counts.inputTokens)}
-        detail={t('Cached {{value}}', { value: format.tokens(counts.cachedInputTokens) })}
-      />
+      <StatCard label={t('Input')} value={format.tokens(counts.inputTokens)} detail={cacheDetail(t, format, counts)} />
       <StatCard
         label={t('Output')}
         value={format.tokens(counts.outputTokens)}
@@ -232,7 +322,10 @@ function SummaryCards({ counts }: { counts: TokenUsageCounts }) {
         value={format.integer(counts.requests)}
         detail={
           counts.unreportedRequests > 0
-            ? t('{{count}} without usage data', { count: counts.unreportedRequests })
+            ? t('{{reported}} / {{total}} requests have token data', {
+                reported: format.integer(reportedRequests(counts)),
+                total: format.integer(counts.requests),
+              })
             : undefined
         }
       />
@@ -272,11 +365,16 @@ function UsageChart({
   const format = useFormatters()
   const providerName = useProviderName()
   const max = Math.max(...summary.buckets.map((bucket) => bucket.totalTokens), 1)
-  const label = (key: string) => (key === OTHER_PROVIDERS_KEY ? t('Other') : providerName(ledger, key))
+  const label = (key: string) =>
+    key === OTHER_PROVIDERS_KEY ? t('Other') : summary.chartSegment === 'model' ? key || '—' : providerName(ledger, key)
   const density = useSettingsDensity()
-  const labelEvery = density === 'touch' ? Math.ceil(summary.buckets.length / 4) : summary.buckets.length > 7 ? 2 : 1
+  const hourly = granularity === 'today' || granularity === 'hours'
+  const bucketLabel = (date: Date) => (hourly ? format.hour(date) : format.date(date))
+  const labelEvery =
+    density === 'touch' ? Math.ceil(summary.buckets.length / 4) : hourly ? 4 : summary.buckets.length > 7 ? 2 : 1
+  const title = hourly ? t('Hourly tokens') : granularity === 'day' ? t('Daily tokens') : t('Weekly tokens')
   return (
-    <SettingsSection title={granularity === 'day' ? t('Daily tokens') : t('Weekly tokens')}>
+    <SettingsSection title={title}>
       <div className="flex gap-2 px-4 pt-4">
         <div className="flex flex-col justify-between h-44 w-10 text-right text-[11px] text-chatbox-tint-tertiary tabular-nums">
           <span>{format.tokens(max)}</span>
@@ -288,7 +386,7 @@ function UsageChart({
             {summary.buckets.map((bucket) => (
               <div
                 key={bucket.start.getTime()}
-                title={`${format.date(bucket.start)} · ${format.tokens(bucket.totalTokens)}`}
+                title={`${bucketLabel(bucket.start)} · ${format.tokens(bucket.totalTokens)}`}
                 className="flex-1 min-w-0 flex flex-col-reverse rounded-t overflow-hidden"
                 style={{ height: `${(bucket.totalTokens / max) * 100}%` }}
               >
@@ -310,7 +408,7 @@ function UsageChart({
                 key={bucket.start.getTime()}
                 className="flex-1 min-w-0 flex justify-center text-[11px] text-chatbox-tint-tertiary whitespace-nowrap"
               >
-                {(summary.buckets.length - 1 - index) % labelEvery === 0 ? format.date(bucket.start) : ''}
+                {(summary.buckets.length - 1 - index) % labelEvery === 0 ? bucketLabel(bucket.start) : ''}
               </span>
             ))}
           </div>
@@ -483,7 +581,7 @@ function Breakdown({ summary, ledger }: { summary: TokenUsageSummary; ledger: To
       footer={
         summary.counts.unreportedRequests > 0 ? (
           <Text fz={12} c="chatbox-tertiary" px={4}>
-            {t('Some providers did not return usage. Those requests are counted without tokens.')}
+            {t('Requests that failed, were cancelled or returned no usage are counted without tokens.')}
           </Text>
         ) : undefined
       }

@@ -4,6 +4,7 @@ import {
   createEmptyTokenUsageLedger,
   mergeTokenUsageLedgers,
   parseTokenUsageHourKey,
+  TokenUsageLedgerSchema,
   type TokenUsageRecord,
   tokenUsageMonthOfHour,
   toTokenUsageHourKey,
@@ -43,6 +44,8 @@ describe('token usage ledger', () => {
             outputTokens: 40,
             reasoningTokens: 10,
             cachedInputTokens: 80,
+            cacheWriteTokens: 0,
+            cacheReportedInputTokens: 200,
           },
           {
             providerId: 'openai',
@@ -54,9 +57,63 @@ describe('token usage ledger', () => {
             outputTokens: 2,
             reasoningTokens: 0,
             cachedInputTokens: 0,
+            cacheWriteTokens: 0,
+            cacheReportedInputTokens: 0,
           },
         ],
       },
+    })
+  })
+
+  it('counts cache writes and the input of requests that reported cache reads, including zero', () => {
+    const ledger = applyTokenUsageRecords(createEmptyTokenUsageLedger(), [
+      { ...base, usage: { inputTokens: 1000, outputTokens: 10, cachedInputTokens: 0, cacheWriteTokens: 800 } },
+      { ...base, usage: { inputTokens: 1000, outputTokens: 10, cachedInputTokens: 800 } },
+      { ...base, usage: { inputTokens: 500, outputTokens: 10 } },
+    ])
+    expect(ledger.devices['device-a'].hours['2026-12-02T09'][0]).toMatchObject({
+      inputTokens: 2500,
+      cachedInputTokens: 800,
+      cacheWriteTokens: 800,
+      cacheReportedInputTokens: 2000,
+    })
+  })
+
+  it('reads ledgers written before the cache fields existed', () => {
+    const legacy = {
+      version: 1,
+      providerNames: {},
+      devices: {
+        'device-a': {
+          label: 'macOS',
+          hours: {
+            '2026-12-02T09': [
+              {
+                providerId: 'openai',
+                modelId: 'gpt-5.1',
+                callType: 'chat',
+                requests: 1,
+                unreportedRequests: 0,
+                inputTokens: 100,
+                outputTokens: 10,
+                reasoningTokens: 0,
+                cachedInputTokens: 40,
+              },
+            ],
+          },
+        },
+      },
+    }
+    const parsed = TokenUsageLedgerSchema.parse(legacy)
+    expect(parsed.devices['device-a'].hours['2026-12-02T09'][0]).toMatchObject({
+      cachedInputTokens: 40,
+      cacheWriteTokens: 0,
+      cacheReportedInputTokens: 0,
+    })
+    const next = applyTokenUsageRecords(parsed, [base])
+    expect(next.devices['device-a'].hours['2026-12-02T09'][0]).toMatchObject({
+      requests: 2,
+      cacheReportedInputTokens: 100,
     })
   })
 

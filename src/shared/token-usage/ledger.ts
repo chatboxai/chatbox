@@ -11,6 +11,8 @@ export const TOKEN_USAGE_COUNT_FIELDS = [
   'outputTokens',
   'reasoningTokens',
   'cachedInputTokens',
+  'cacheWriteTokens',
+  'cacheReportedInputTokens',
 ] as const
 export type TokenUsageCountField = (typeof TOKEN_USAGE_COUNT_FIELDS)[number]
 export type TokenUsageCounts = Record<TokenUsageCountField, number>
@@ -25,6 +27,8 @@ export const TokenUsageEntrySchema = z.object({
   outputTokens: count,
   reasoningTokens: count,
   cachedInputTokens: count,
+  cacheWriteTokens: count.default(0),
+  cacheReportedInputTokens: count.default(0),
 })
 export type TokenUsageEntry = z.infer<typeof TokenUsageEntrySchema>
 
@@ -58,6 +62,7 @@ export interface ReportedTokenUsage {
   outputTokens?: number
   reasoningTokens?: number
   cachedInputTokens?: number
+  cacheWriteTokens?: number
 }
 
 export interface TokenUsageRecord {
@@ -128,6 +133,8 @@ export function applyTokenUsageRecords(
         outputTokens: 0,
         reasoningTokens: 0,
         cachedInputTokens: 0,
+        cacheWriteTokens: 0,
+        cacheReportedInputTokens: 0,
       }
       entries.push(entry)
     }
@@ -140,6 +147,8 @@ export function applyTokenUsageRecords(
       entry.outputTokens += tokens(usage.outputTokens)
       entry.reasoningTokens += tokens(usage.reasoningTokens)
       entry.cachedInputTokens += tokens(usage.cachedInputTokens)
+      entry.cacheWriteTokens += tokens(usage.cacheWriteTokens)
+      if (usage.cachedInputTokens !== undefined) entry.cacheReportedInputTokens += tokens(usage.inputTokens)
     }
     if (record.providerName) next.providerNames[record.providerId] = toTokenUsageName(record.providerName)
   }

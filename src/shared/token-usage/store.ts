@@ -1,4 +1,4 @@
-import type { TokenUsageEvent, TokenUsageRecorder } from '@shared/models/token-usage-recording'
+import type { TokenUsageEvent, TokenUsageRecorder } from '../models/token-usage-recording'
 import {
   applyTokenUsageRecords,
   type TokenUsageLedger,
@@ -6,13 +6,13 @@ import {
   tokenUsageMonthOfHour,
   toTokenUsageHourKey,
   toTokenUsageName,
-} from '@shared/token-usage/ledger'
+} from './ledger'
 import {
   readTokenUsageLedger,
   TOKEN_USAGE_STORAGE_KEY,
   tokenUsageMonthStorageKey,
   tokenUsageStorageValues,
-} from '@shared/token-usage/storage'
+} from './storage'
 
 export interface TokenUsageDevice {
   id: string
@@ -29,7 +29,23 @@ export interface TokenUsageStoreOptions {
   flushDelayMs?: number
 }
 
-type PendingRecord = Omit<TokenUsageRecord, 'deviceId' | 'deviceLabel'>
+export const TOKEN_USAGE_EVENT_ID_LIMIT = 5000
+
+type PendingRecord = Omit<TokenUsageRecord, 'deviceId' | 'deviceLabel'> & { eventId?: string }
+
+export interface TokenUsageEventSource {
+  drain(): Promise<TokenUsageEvent[]>
+  acknowledge(ids: string[]): Promise<void>
+}
+
+export async function receiveTokenUsage(store: TokenUsageStore, source: TokenUsageEventSource): Promise<void> {
+  const events = await source.drain()
+  if (events.length === 0) return
+  for (const event of events) store.record(event)
+  await store.flush()
+  const ids = events.flatMap((event) => (event.id ? [event.id] : []))
+  if (ids.length > 0) await source.acknowledge(ids)
+}
 
 export class TokenUsageStore implements TokenUsageRecorder {
   private pending: PendingRecord[] = []
@@ -41,7 +57,7 @@ export class TokenUsageStore implements TokenUsageRecorder {
   constructor(private readonly options: TokenUsageStoreOptions) {}
 
   record(event: TokenUsageEvent): void {
-    const now = this.options.now?.() ?? new Date()
+    const now = event.time !== undefined ? new Date(event.time) : (this.options.now?.() ?? new Date())
     this.pending.push({
       hour: toTokenUsageHourKey(now),
       providerId: event.providerId,
@@ -49,6 +65,7 @@ export class TokenUsageStore implements TokenUsageRecorder {
       modelId: event.modelId,
       callType: event.callType,
       usage: event.usage,
+      eventId: event.id,
     })
     if (this.timer !== undefined) return
     this.timer = setTimeout(() => {
@@ -67,6 +84,10 @@ export class TokenUsageStore implements TokenUsageRecorder {
     await this.flush().catch((error) => console.warn('Failed to save token usage', error))
     const stored = await readTokenUsageLedger((key) => this.options.get(key))
     return stored.ledger
+  }
+
+  currentDevice(): Promise<TokenUsageDevice> {
+    return this.options.getDevice()
   }
 
   subscribe(listener: () => void): () => void {
@@ -103,9 +124,25 @@ export class TokenUsageStore implements TokenUsageRecorder {
 
   private async writeMonth(month: string, batch: PendingRecord[], device: TokenUsageDevice): Promise<void> {
     const stored = await readTokenUsageLedger((key) => this.options.get(key), [month])
-    const records = batch.map((record) => ({ ...record, deviceId: device.id, deviceLabel: device.label }))
+    const eventIds = stored.eventIds.get(month) ?? []
+    const applied = new Set(eventIds)
+    const records: TokenUsageRecord[] = []
+    for (const { eventId, ...record } of batch) {
+      if (eventId !== undefined) {
+        if (applied.has(eventId)) continue
+        applied.add(eventId)
+        eventIds.push(eventId)
+      }
+      records.push({ ...record, deviceId: device.id, deviceLabel: device.label })
+    }
+    if (records.length === 0) return
     const key = tokenUsageMonthStorageKey(month)
-    await this.options.set(key, tokenUsageStorageValues(applyTokenUsageRecords(stored.ledger, records), []).get(key))
+    const values = tokenUsageStorageValues(
+      applyTokenUsageRecords(stored.ledger, records),
+      [],
+      new Map([[month, eventIds.slice(-TOKEN_USAGE_EVENT_ID_LIMIT)]])
+    )
+    await this.options.set(key, values.get(key))
   }
 
   private async writeIndex(written: PendingRecord[], device: TokenUsageDevice): Promise<void> {

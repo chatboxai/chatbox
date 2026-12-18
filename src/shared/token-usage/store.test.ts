@@ -1,8 +1,8 @@
-import type { TokenUsageEvent } from '@shared/models/token-usage-recording'
-import { applyTokenUsageRecords, createEmptyTokenUsageLedger, toTokenUsageHourKey } from '@shared/token-usage/ledger'
-import { readTokenUsageLedger, TOKEN_USAGE_STORAGE_KEY, tokenUsageStorageValues } from '@shared/token-usage/storage'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { TokenUsageStore, type TokenUsageStoreOptions } from './token-usage-store'
+import type { TokenUsageEvent } from '../models/token-usage-recording'
+import { applyTokenUsageRecords, createEmptyTokenUsageLedger, toTokenUsageHourKey } from './ledger'
+import { readTokenUsageLedger, TOKEN_USAGE_STORAGE_KEY, tokenUsageStorageValues } from './storage'
+import { receiveTokenUsage, TokenUsageStore, type TokenUsageStoreOptions } from './store'
 
 const event: TokenUsageEvent = {
   providerId: 'openai',
@@ -54,6 +54,14 @@ describe('TokenUsageStore', () => {
     expect(ledger.devices['device-a'].hours[hour]).toEqual([
       expect.objectContaining({ requests: 2, inputTokens: 200, outputTokens: 40 }),
     ])
+  })
+
+  it('files an event under the hour it happened when it carries its own time', async () => {
+    const { store } = createStore()
+    const earlier = new Date(2026, 11, 2, 7)
+    store.record({ ...event, time: earlier.getTime() })
+    const ledger = await store.read()
+    expect(Object.keys(ledger.devices['device-a'].hours)).toEqual([toTokenUsageHourKey(earlier)])
   })
 
   it('reads and rewrites only the month it records into', async () => {
@@ -171,5 +179,68 @@ describe('TokenUsageStore', () => {
     const ledger = await store.read()
     expect(ledger.providerNames).toEqual({ openai: 'OpenAI' })
     expect(ledger.devices['device-a'].hours[hour][0].requests).toBe(1)
+  })
+
+  it('counts a request delivered again after a reload once', async () => {
+    const values = new Map<string, unknown>()
+    const beforeReload = createStore(values).store
+    beforeReload.record({ ...event, id: 'main-1' })
+    await beforeReload.flush()
+    const afterReload = createStore(values).store
+    afterReload.record({ ...event, id: 'main-1' })
+    afterReload.record({ ...event, id: 'main-2' })
+    await afterReload.flush()
+    const ledger = await afterReload.read()
+    expect(ledger.devices['device-a'].hours[hour][0].requests).toBe(2)
+  })
+
+  it('counts a request that two windows receive at the same time once', async () => {
+    const values = new Map<string, unknown>()
+    let lock = Promise.resolve()
+    const exclusive = <T>(task: () => Promise<T>): Promise<T> => {
+      const run = lock.then(task)
+      lock = run.then(
+        () => undefined,
+        () => undefined
+      )
+      return run
+    }
+    const first = createStore(values, { exclusive }).store
+    const second = createStore(values, { exclusive }).store
+    first.record({ ...event, id: 'main-1' })
+    second.record({ ...event, id: 'main-1' })
+    await Promise.all([first.flush(), second.flush()])
+    const ledger = await first.read()
+    expect(ledger.devices['device-a'].hours[hour][0].requests).toBe(1)
+  })
+})
+
+describe('receiveTokenUsage', () => {
+  it('acknowledges delivered requests only after they are saved, and counts a retry once', async () => {
+    const { store, set } = createStore()
+    let queued = [{ ...event, id: 'main-1' }]
+    const acknowledge = vi.fn((ids: string[]) => {
+      queued = queued.filter((queuedEvent) => !ids.includes(queuedEvent.id))
+      return Promise.resolve()
+    })
+    const source = { drain: () => Promise.resolve(structuredClone(queued)), acknowledge }
+
+    set.mockRejectedValueOnce(new Error('disk full'))
+    await expect(receiveTokenUsage(store, source)).rejects.toThrow('disk full')
+    expect(acknowledge).not.toHaveBeenCalled()
+
+    await receiveTokenUsage(store, source)
+    expect(acknowledge).toHaveBeenCalledWith(['main-1'])
+    expect(queued).toEqual([])
+    const ledger = await store.read()
+    expect(ledger.devices['device-a'].hours[hour][0].requests).toBe(1)
+  })
+
+  it('does not acknowledge anything when there is nothing to deliver', async () => {
+    const { store, set } = createStore()
+    const acknowledge = vi.fn(() => Promise.resolve())
+    await receiveTokenUsage(store, { drain: () => Promise.resolve([]), acknowledge })
+    expect(acknowledge).not.toHaveBeenCalled()
+    expect(set).not.toHaveBeenCalled()
   })
 })

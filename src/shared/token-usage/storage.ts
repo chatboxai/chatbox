@@ -38,12 +38,14 @@ type TokenUsageIndex = z.output<typeof TokenUsageIndexSchema>
 const TokenUsageMonthSchema = z.object({
   version: z.literal(1),
   devices: z.record(TokenUsageIdentitySchema, TokenUsageHoursSchema),
+  eventIds: z.array(z.string()).optional(),
 })
 type TokenUsageMonth = z.infer<typeof TokenUsageMonthSchema>
 
 export interface TokenUsageStoredLedger {
   ledger: TokenUsageLedger
   months: string[]
+  eventIds: Map<string, string[]>
 }
 
 function parseIndex(value: unknown): TokenUsageIndex {
@@ -66,20 +68,23 @@ export async function readTokenUsageLedger(
   for (const [deviceId, device] of Object.entries(index.devices)) {
     ledger.devices[deviceId] = { label: device.label, hours: {} }
   }
+  const eventIds = new Map<string, string[]>()
   for (const month of onlyMonths ?? index.months) {
     const stored = parseMonth(await get(tokenUsageMonthStorageKey(month)))
+    if (stored.eventIds) eventIds.set(month, stored.eventIds)
     for (const [deviceId, hours] of Object.entries(stored.devices)) {
       const device = ledger.devices[deviceId] ?? { label: '', hours: {} }
       Object.assign(device.hours, hours)
       ledger.devices[deviceId] = device
     }
   }
-  return { ledger, months: index.months }
+  return { ledger, months: index.months, eventIds }
 }
 
 export function tokenUsageStorageValues(
   ledger: TokenUsageLedger,
-  storedMonths: readonly string[]
+  storedMonths: readonly string[],
+  eventIds: ReadonlyMap<string, readonly string[]> = new Map()
 ): Map<string, unknown> {
   const months = new Map<string, Record<string, TokenUsageHours>>()
   for (const [deviceId, device] of Object.entries(ledger.devices)) {
@@ -100,7 +105,12 @@ export function tokenUsageStorageValues(
   }
   const values = new Map<string, unknown>([[TOKEN_USAGE_STORAGE_KEY, index]])
   for (const [month, devices] of [...months].sort(([left], [right]) => left.localeCompare(right))) {
-    values.set(tokenUsageMonthStorageKey(month), { version: 1, devices } satisfies TokenUsageMonth)
+    const monthEventIds = eventIds.get(month)
+    values.set(tokenUsageMonthStorageKey(month), {
+      version: 1,
+      devices,
+      ...(monthEventIds ? { eventIds: [...monthEventIds] } : {}),
+    } satisfies TokenUsageMonth)
   }
   return values
 }

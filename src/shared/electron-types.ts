@@ -25,6 +25,7 @@ export interface ElectronIPC {
   onBuiltInBrowserFloatingChatAction?: (callback: (event: BuiltInBrowserFloatingChatActionEvent) => void) => () => void
   onSpeechPrepareProgress: (callback: (fraction: number) => void) => () => void
   onOnDeviceEmbeddingDownloadProgress: (callback: (fraction: number) => void) => () => void
+  onTokenUsageRecorded: (callback: () => void) => () => void
 
   // Auto-updater events
   onUpdaterChecking: (callback: () => void) => () => void

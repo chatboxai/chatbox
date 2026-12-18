@@ -36,7 +36,11 @@ describe('token usage storage', () => {
       months: ['2026-11', '2026-12'],
     })
     const stored = memory(values)
-    expect(await readTokenUsageLedger(stored.get)).toEqual({ ledger, months: ['2026-11', '2026-12'] })
+    expect(await readTokenUsageLedger(stored.get)).toEqual({
+      ledger,
+      months: ['2026-11', '2026-12'],
+      eventIds: new Map(),
+    })
   })
 
   it('reads only the requested months and keeps the other months listed when writing them back', async () => {
@@ -50,7 +54,11 @@ describe('token usage storage', () => {
   })
 
   it('reads missing or invalid values as empty', async () => {
-    expect(await readTokenUsageLedger(memory().get)).toEqual({ ledger: createEmptyTokenUsageLedger(), months: [] })
+    expect(await readTokenUsageLedger(memory().get)).toEqual({
+      ledger: createEmptyTokenUsageLedger(),
+      months: [],
+      eventIds: new Map(),
+    })
     const invalid = memory(
       new Map<string, unknown>([
         [TOKEN_USAGE_STORAGE_KEY, { version: 1, devices: {}, providerNames: {}, months: ['2026-12'] }],
@@ -60,6 +68,7 @@ describe('token usage storage', () => {
     expect(await readTokenUsageLedger(invalid.get)).toEqual({
       ledger: createEmptyTokenUsageLedger(),
       months: ['2026-12'],
+      eventIds: new Map(),
     })
   })
 

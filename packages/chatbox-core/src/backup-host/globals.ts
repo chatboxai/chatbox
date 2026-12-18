@@ -436,7 +436,8 @@ export class ImportedGlobals {
     if (tokenUsage && this.includes(GLOBAL_KEYS.tokenUsage)) {
       const previous = await readTokenUsageLedger(getPrevious)
       const merged = mergeTokenUsageLedgers(previous.ledger, tokenUsage)
-      for (const [key, value] of tokenUsageStorageValues(merged, previous.months)) values.set(key, value)
+      for (const [key, value] of tokenUsageStorageValues(merged, previous.months, previous.eventIds))
+        values.set(key, value)
     }
     if (this.manifest.selection.sessions && folders.length) {
       const existing = list(await getPrevious(GLOBAL_KEYS.folders))

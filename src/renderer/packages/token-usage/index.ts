@@ -1,8 +1,9 @@
+import type { TokenUsageEvent } from '@shared/models/token-usage-recording'
 import { getProviderDisplayName } from '@shared/providers'
+import { receiveTokenUsage, type TokenUsageDevice, TokenUsageStore } from '@shared/token-usage/store'
 import { getBrowser, getOS } from '@/packages/navigator'
 import platform from '@/platform'
 import { settingsStore } from '@/stores/settingsStore'
-import { type TokenUsageDevice, TokenUsageStore } from './token-usage-store'
 
 function getDeviceLabel(): string {
   const os = getOS()
@@ -46,3 +47,23 @@ export const tokenUsageStore = new TokenUsageStore({
   getProviderName: (providerId) =>
     getProviderDisplayName(providerId, settingsStore.getState().customProviders) || undefined,
 })
+
+const MAIN_PROCESS_TOKEN_USAGE_DRAIN = 'token-usage:drain'
+const MAIN_PROCESS_TOKEN_USAGE_ACKNOWLEDGE = 'token-usage:acknowledge'
+
+export function initMainProcessTokenUsage(): void {
+  const ipc = typeof window === 'undefined' ? undefined : window.electronAPI
+  if (platform.type !== 'desktop' || !ipc?.onTokenUsageRecorded) return
+  const source = {
+    drain: (): Promise<TokenUsageEvent[]> => ipc.invoke(MAIN_PROCESS_TOKEN_USAGE_DRAIN),
+    acknowledge: async (ids: string[]) => {
+      await ipc.invoke(MAIN_PROCESS_TOKEN_USAGE_ACKNOWLEDGE, ids)
+    },
+  }
+  const receive = () =>
+    receiveTokenUsage(tokenUsageStore, source).catch((error) =>
+      console.warn('Failed to receive main-process token usage', error)
+    )
+  ipc.onTokenUsageRecorded(() => void receive())
+  void receive()
+}

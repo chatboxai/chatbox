@@ -8,6 +8,7 @@ export {
   type ModelRegistryLoader,
 } from '@shared/model-registry/live'
 export { supportsModelToolUse, supportsModelVision } from '@shared/models/capabilities'
+export type { TokenUsageRecorder } from '@shared/models/token-usage-recording'
 export type { ModelInterface } from '@shared/models/types'
 export {
   FEATURED_PROVIDER_IDS,

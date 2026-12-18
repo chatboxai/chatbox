@@ -46,7 +46,11 @@ const IMAGE_MODEL_CAPABILITIES: Record<ImageModelFamily | 'default', ImageModelF
 
 export function getImageModelFamily(modelId: string): ImageModelFamily | 'default' {
   const normalizedModelId = modelId.toLowerCase()
-  if (normalizedModelId.includes('gemini') && normalizedModelId.includes('image')) return 'gemini'
+  if (
+    normalizedModelId.includes('gemini') &&
+    (normalizedModelId.includes('image') || normalizedModelId.includes('nano-banana'))
+  )
+    return 'gemini'
   if (normalizedModelId.includes('dall-e-2')) return 'dall-e-2'
   if (normalizedModelId.includes('dall-e-3')) return 'dall-e-3'
   if (normalizedModelId.startsWith('gpt-image')) return 'openai'

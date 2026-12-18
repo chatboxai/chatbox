@@ -113,6 +113,13 @@ describe('ProviderDirectoryList', () => {
     expect(screen.queryByRole('button', { name: 'Example Relay' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Small Gateway' })).toBeTruthy()
   })
+
+  it('filters by API host', () => {
+    renderWithData(<ProviderDirectoryList />)
+    fireEvent.change(screen.getByPlaceholderText('Search providers'), { target: { value: 'g.small.example' } })
+    expect(screen.queryByRole('button', { name: 'Example Relay' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Small Gateway' })).toBeTruthy()
+  })
 })
 
 describe('ProviderDirectoryDetail', () => {

@@ -12,7 +12,6 @@ import {
   formatDirectoryModelMetrics,
 } from '@shared/provider-directory/format'
 import { buildDirectoryImportUpdate, findDirectoryProvider } from '@shared/provider-directory/import'
-import type { DirectorySite } from '@shared/provider-directory/schema'
 import { IconArrowLeft, IconExternalLink, IconFlag } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
@@ -27,7 +26,7 @@ import {
   SettingsSection,
   useSettingsDensity,
 } from '@/components/settings/SettingsLayout'
-import { providerDirectoryQuery, providerDirectorySiteQuery } from '@/packages/provider-directory/queries'
+import { providerDirectorySiteQuery } from '@/packages/provider-directory/queries'
 import platform from '@/platform'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { add as addToast } from '@/stores/toastActions'
@@ -125,12 +124,11 @@ export function ProviderDirectoryDetail({ siteId }: { siteId: string }) {
   const touch = useSettingsDensity() === 'touch'
   const { ref: metricsRef, width: metricsWidth } = useElementSize()
   const detail = useQuery(providerDirectorySiteQuery(siteId))
-  const list = useQuery({ ...providerDirectoryQuery(), enabled: detail.isError })
   const setSettings = useSettingsStore((s) => s.setSettings)
   const providers = useSettingsStore((s) => s.providers)
   const customProviders = useSettingsStore((s) => s.customProviders)
 
-  const site: DirectorySite | undefined = detail.data ?? list.data?.sites.find((item) => item.id === siteId)
+  const site = detail.data
   const existing = findDirectoryProvider(customProviders, siteId)
 
   const back = (
@@ -151,7 +149,7 @@ export function ProviderDirectoryDetail({ siteId }: { siteId: string }) {
     return (
       <SettingsPage title={t('Provider Directory')} titleOnTouch>
         {back}
-        {detail.isPending || list.isFetching ? (
+        {detail.isPending ? (
           <Flex justify="center" py="xl">
             <Loader size="sm" />
           </Flex>
@@ -204,7 +202,7 @@ export function ProviderDirectoryDetail({ siteId }: { siteId: string }) {
   )
 
   const notice = directoryMetricsNotice(site.metrics)
-  const rows = directoryModelMetricRows(site, detail.data?.models ?? [])
+  const rows = directoryModelMetricRows(site, site.models)
 
   return (
     <SettingsPage

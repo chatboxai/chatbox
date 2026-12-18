@@ -1,4 +1,10 @@
-import type { DirectoryApiStyle, DirectoryMetrics, DirectoryModelMetrics, DirectorySite } from './schema'
+import type {
+  DirectoryApiStyle,
+  DirectoryMetrics,
+  DirectoryModelMetrics,
+  DirectorySite,
+  DirectorySiteDetail,
+} from './schema'
 
 export const DIRECTORY_MIN_USERS = 20
 
@@ -46,7 +52,7 @@ export function directoryReportContentId(siteId: string): string {
 export type DirectoryModelMetricRow = { modelId: string; nickname?: string; metrics?: DirectoryModelMetrics }
 
 export function directoryModelMetricRows(
-  site: DirectorySite,
+  site: DirectorySiteDetail,
   metrics: DirectoryModelMetrics[]
 ): DirectoryModelMetricRow[] {
   const byId = new Map(metrics.map((item) => [item.model_id, item]))

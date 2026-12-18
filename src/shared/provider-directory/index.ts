@@ -33,3 +33,4 @@ export type {
   DirectorySite,
   DirectorySiteDetail,
 } from './schema'
+export { filterDirectorySites } from './search'

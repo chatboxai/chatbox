@@ -1,6 +1,7 @@
 import { Button, Flex, Loader, Text, TextInput, UnstyledButton } from '@mantine/core'
 import { directoryMetricsNotice, directoryRequests, directoryUsers } from '@shared/provider-directory/format'
 import type { DirectorySite } from '@shared/provider-directory/schema'
+import { filterDirectorySites } from '@shared/provider-directory/search'
 import { IconChevronRight, IconSearch } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
@@ -98,13 +99,7 @@ export function ProviderDirectoryList() {
   const navigate = useNavigate()
   const query = useQuery(providerDirectoryQuery())
   const [search, setSearch] = useState('')
-  const sites = useMemo(() => {
-    const keyword = search.trim().toLowerCase()
-    const all = query.data?.sites ?? []
-    return keyword
-      ? all.filter((site) => `${site.name} ${site.description ?? ''}`.toLowerCase().includes(keyword))
-      : all
-  }, [query.data, search])
+  const sites = useMemo(() => filterDirectorySites(query.data?.sites ?? [], search), [query.data, search])
 
   return (
     <SettingsPage

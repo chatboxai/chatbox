@@ -9,7 +9,7 @@ import {
   type ProviderSettings,
   type Settings,
 } from '@shared/types'
-import type { DirectoryApiStyle, DirectoryModel, DirectorySite } from './schema'
+import type { DirectoryApiStyle, DirectoryModel, DirectorySiteDetail } from './schema'
 
 const PROVIDER_TYPE_BY_DIRECTORY_STYLE: Record<DirectoryApiStyle, CustomProviderApiType> = {
   openai: ModelProviderType.OpenAI,
@@ -45,7 +45,7 @@ export function findDirectoryProvider(
   return customProviders?.find((provider) => provider.directoryListingId === siteId)
 }
 
-export function buildDirectoryProviderConfig(site: DirectorySite, target: DirectoryImportTarget): ProviderInfo {
+export function buildDirectoryProviderConfig(site: DirectorySiteDetail, target: DirectoryImportTarget): ProviderInfo {
   const primary = providerTypeOfDirectoryStyle(site.primary_api_style)
   const primaryEndpoint = site.endpoints.find((endpoint) => endpoint.api_style === site.primary_api_style)
   const ordered = [
@@ -89,7 +89,7 @@ export function buildDirectoryProviderConfig(site: DirectorySite, target: Direct
 export type DirectoryImportResult = { providerId: string; isUpdate: boolean; update: Partial<Settings> }
 
 export function buildDirectoryImportUpdate(params: {
-  site: DirectorySite
+  site: DirectorySiteDetail
   settings: Pick<Settings, 'providers' | 'customProviders'>
   newProviderId: string
 }): DirectoryImportResult {

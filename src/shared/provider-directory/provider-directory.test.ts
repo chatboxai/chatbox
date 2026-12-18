@@ -11,6 +11,7 @@ import {
 } from './format'
 import { buildDirectoryImportUpdate, buildDirectoryProviderConfig, findDirectoryProvider } from './import'
 import { DirectoryListSchema, DirectorySiteDetailSchema } from './schema'
+import { filterDirectorySites } from './search'
 
 describe('provider directory schema', () => {
   it('parses the list and drops entries the client cannot use', () => {
@@ -45,9 +46,20 @@ describe('provider directory schema', () => {
     })
     expect(parsed.sites.map((site) => site.id)).toEqual(['1', '2', '3', '4', '42'])
     const numeric = parsed.sites[4]
-    expect(numeric.endpoints).toHaveLength(1)
-    expect(numeric.endpoints[0].models.map((model) => model.model_id)).toEqual(['m'])
+    expect(numeric.endpoints).toEqual([{ api_style: 'openai', api_host: 'https://n.example', api_path: undefined }])
     expect(numeric.metrics).toEqual({ status: 'insufficient', users_7d: null, requests_7d: 3 })
+  })
+
+  it('keeps valid endpoint models in the site detail', () => {
+    const parsed = DirectorySiteDetailSchema.parse({
+      ...directorySiteFixture,
+      endpoints: [
+        { api_style: 'openai', api_host: 'https://n.example', models: [{ model_id: 'm' }, { model_id: '' }] },
+        { api_style: 'bedrock', api_host: 'https://n.example', models: [] },
+      ],
+    })
+    expect(parsed.endpoints).toHaveLength(1)
+    expect(parsed.endpoints[0].models.map((model) => model.model_id)).toEqual(['m'])
   })
 
   it('keeps only http(s) links for the website, API key and docs buttons', () => {
@@ -126,7 +138,7 @@ describe('directory model metrics', () => {
 })
 
 describe('directory import', () => {
-  const site = DirectoryListSchema.parse(directoryListFixture).sites[0]
+  const site = DirectorySiteDetailSchema.parse(directorySiteFixture)
 
   it('fills type, endpoints, models in listed order, urls, icon and listing id', () => {
     const config = buildDirectoryProviderConfig(site, { id: 'custom-provider-1' })
@@ -256,5 +268,21 @@ describe('directory import', () => {
       apiKey: 'sk-mine',
       apiHost: 'https://api.relay.example.com',
     })
+  })
+})
+
+describe('directory site search', () => {
+  const { sites } = DirectoryListSchema.parse(directoryListFixture)
+  const names = (search: string) => filterDirectorySites(sites, search).map((site) => site.name)
+
+  it('matches name and description case-insensitively', () => {
+    expect(names(' GATEWAY ')).toEqual(['Small Gateway'])
+    expect(names('')).toHaveLength(sites.length)
+  })
+
+  it('matches any endpoint API host', () => {
+    expect(names('claude.relay.example.com')).toEqual(['Example Relay'])
+    expect(names('https://g.small.example')).toEqual(['Small Gateway'])
+    expect(names('no-such-host.example')).toEqual([])
   })
 })

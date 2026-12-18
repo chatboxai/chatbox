@@ -39,10 +39,13 @@ export const DirectoryModelSchema = z.object({
   max_output: optionalNumber,
 })
 
-export const DirectoryEndpointSchema = z.object({
+export const DirectoryListEndpointSchema = z.object({
   api_style: z.enum(DIRECTORY_API_STYLES),
   api_host: z.string().trim().min(1),
   api_path: optionalText,
+})
+
+export const DirectoryEndpointSchema = DirectoryListEndpointSchema.extend({
   models: lenientArray(DirectoryModelSchema),
 })
 
@@ -61,16 +64,20 @@ const DirectorySiteBaseSchema = z.object({
   api_key_url: optionalWebUrl,
   docs_url: optionalWebUrl,
   primary_api_style: z.enum(DIRECTORY_API_STYLES),
-  endpoints: lenientArray(DirectoryEndpointSchema),
   metrics: DirectoryMetricsSchema.nullish().catch(null),
   updated_at: optionalText.catch(undefined),
 })
 
-function hasPrimaryEndpoint(site: z.output<typeof DirectorySiteBaseSchema>) {
+function hasPrimaryEndpoint(site: {
+  primary_api_style: DirectoryApiStyle
+  endpoints: { api_style: DirectoryApiStyle }[]
+}) {
   return site.endpoints.some((endpoint) => endpoint.api_style === site.primary_api_style)
 }
 
-export const DirectorySiteSchema = DirectorySiteBaseSchema.refine(hasPrimaryEndpoint)
+export const DirectorySiteSchema = DirectorySiteBaseSchema.extend({
+  endpoints: lenientArray(DirectoryListEndpointSchema),
+}).refine(hasPrimaryEndpoint)
 
 export const DirectoryModelMetricsSchema = z.object({
   model_id: z.string().min(1),
@@ -85,6 +92,7 @@ export const DirectoryModelMetricsSchema = z.object({
 })
 
 export const DirectorySiteDetailSchema = DirectorySiteBaseSchema.extend({
+  endpoints: lenientArray(DirectoryEndpointSchema),
   models: lenientArray(DirectoryModelMetricsSchema),
 }).refine(hasPrimaryEndpoint)
 

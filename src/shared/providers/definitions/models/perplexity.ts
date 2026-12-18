@@ -27,6 +27,9 @@ export default class Perplexity extends AbstractAISDKModel {
   protected getProvider() {
     return createPerplexity({
       apiKey: this.options.perplexityApiKey,
+      headers: {
+        'X-Pplx-Integration': 'chatbox',
+      },
       fetch: createOpenAIChatCompletionSseFetch(),
     })
   }

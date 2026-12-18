@@ -35,4 +35,19 @@ describe.skipIf(process.env.RUN_OLLAMA_LIVE_TESTS !== '1')('local Ollama metadat
       .join('')
     expect(text).toContain('OLLAMA_OK')
   }, 90_000)
+
+  it('loads the model with the context window Chatbox resolves for it', async () => {
+    const dependencies = await createMockModelDependencies(new TestPlatform(), new MockSentryAdapter())
+    const contextWindow = 16_384
+    const model = new Ollama(
+      {
+        ollamaHost: 'http://127.0.0.1:11434',
+        model: { modelId: 'qwen3:0.6b', contextWindow },
+        maxOutputTokens: 16,
+      },
+      dependencies
+    )
+    await model.chat([{ role: 'user', content: 'Reply with exactly OLLAMA_OK. /no_think' }], {})
+    await expect(model.getRuntimeContextWindow(AbortSignal.timeout(10_000))).resolves.toBe(contextWindow)
+  }, 180_000)
 })

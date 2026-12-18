@@ -1,6 +1,7 @@
 import { createJsonTransport, fetchOllamaModels, fetchOllamaRuntimeContextWindow } from '../../../models/ollama-models'
 import OpenAICompatible, { type OpenAICompatibleSettings } from '../../../models/openai-compatible'
 import { createFetchWithProxy } from '../../../models/utils/fetch-proxy'
+import { createOllamaNativeChatFetch } from '../../../models/utils/ollama-native-chat-fetch'
 import { createOllamaReasoningFetch } from '../../../models/utils/ollama-reasoning-fetch'
 import type { ModelDependencies } from '../../../types/adapters'
 import { normalizeOpenAIApiHostAndPath } from '../../../utils/llm_utils'
@@ -33,7 +34,9 @@ export default class Ollama extends OpenAICompatible {
       apiKey: 'ollama',
       apiHost,
       customFetch: createOllamaReasoningFetch(
-        options.customFetch ?? createFetchWithProxy(options.useProxy, dependencies)
+        createOllamaNativeChatFetch(options.customFetch ?? createFetchWithProxy(options.useProxy, dependencies), {
+          contextWindow: options.model.contextWindow,
+        })
       ),
     }
   }
@@ -53,7 +56,6 @@ export default class Ollama extends OpenAICompatible {
     )
   }
 
-  /** OpenAI-compatible requests cannot set `num_ctx`, so a model loaded with a smaller context truncates input. */
   public getRuntimeContextWindow(signal: AbortSignal) {
     return fetchOllamaRuntimeContextWindow(
       this.serviceBaseUrl,

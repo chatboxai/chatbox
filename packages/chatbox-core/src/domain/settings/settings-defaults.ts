@@ -86,6 +86,7 @@ export function createDefaultSettings(): Settings {
         queritMaxResults: 5,
         queritTimeRange: 'none',
         searxngBaseUrl: '',
+        firecrawlApiKey: '',
       },
       knowledgeBase: {
         models: {

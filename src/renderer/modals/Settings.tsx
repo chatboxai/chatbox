@@ -41,6 +41,7 @@ import { RouteComponent as SettingsProviderIndexRouteComponent } from '@/routes/
 import { RouteComponent as SettingsProviderRouteRouteComponent } from '@/routes/settings/provider/route'
 import { SettingsRoot } from '@/routes/settings/route'
 import { RouteComponent as SettingsSkillsRouteComponent } from '@/routes/settings/skills'
+import { RouteComponent as SettingsTokenUsageRouteComponent } from '@/routes/settings/token-usage'
 import { RouteComponent as SettingsWebSearchRouteComponent } from '@/routes/settings/web-search'
 
 export type SettingsModalProps = {}
@@ -169,6 +170,12 @@ const SettingsLocalModelsRoute = createRoute({
   getParentRoute: () => RootRoute,
 })
 
+const SettingsTokenUsageRoute = createRoute({
+  component: SettingsTokenUsageRouteComponent,
+  path: '/settings/token-usage',
+  getParentRoute: () => RootRoute,
+})
+
 const SettingsProviderRouteRoute = createRoute({
   component: SettingsProviderRouteRouteComponent,
   path: '/settings/provider',
@@ -220,6 +227,7 @@ const routeTree = RootRoute.addChildren([
   SettingsHotkeysRoute,
   SettingsDefaultModelsRoute,
   SettingsLocalModelsRoute,
+  SettingsTokenUsageRoute,
   SettingsProviderRouteRoute,
 ])
 

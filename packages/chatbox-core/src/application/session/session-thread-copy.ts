@@ -78,6 +78,7 @@ export async function stageSessionCopy(options: {
   mapThreadId: (threadId: string) => string
   transformActiveMessage?: (row: MessageRow) => MessageRow | null
   appendMessages?: MessageRow[]
+  onCopiedMessage?: (row: MessageRow) => void
   verifySource: () => Promise<void>
 }) {
   const { store, record } = options
@@ -95,6 +96,7 @@ export async function stageSessionCopy(options: {
       const { message: _body, ...metadata } = copied
       transformed.messages.push(metadata)
     }
+    options.onCopiedMessage?.(copied)
     await candidate.appendMessage(copied)
   }
   try {

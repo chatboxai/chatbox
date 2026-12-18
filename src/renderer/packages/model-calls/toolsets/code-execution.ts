@@ -1,3 +1,9 @@
+import {
+  fitLines,
+  fitOutputStreams,
+  getToolOutputBudget,
+  type ToolOutputBudget,
+} from '@chatbox/core/generation/tool-output-budget'
 import { WHOLE_DOCUMENT_READ_GUIDANCE } from '@shared/context/attachment-guidance'
 import { isTextFilePath } from '@shared/file-extensions'
 import {
@@ -13,8 +19,13 @@ import {
   type SandboxReadResult,
 } from '@shared/sandbox-provider'
 import { isReadFileImagePath } from '@shared/tools/view-image'
-import { isUploadedFilePath, READ_FILE_DEFAULT_LINES, readFileSchema } from '@shared/uploaded-file-tools'
-import { validatedToolSchema } from '@shared/validated-tool-schema'
+import {
+  isUploadedFilePath,
+  READ_FILE_DEFAULT_LINES,
+  READ_FILE_MAX_LINE_LENGTH,
+  readFileSchema,
+} from '@shared/uploaded-file-tools'
+import { validatedToolSchema } from '@chatbox/core/mcp/schema'
 import type { ToolSet } from 'ai'
 import { getLogger } from '@/lib/utils'
 import platform from '@/platform'
@@ -23,8 +34,6 @@ import { remapPhantomHomePath, remapPhantomHomePathForProvider } from './sandbox
 import { isSoulVirtualPath, readSoulVirtualFile } from './soul-file'
 
 const log = getLogger('toolset:code-execution')
-
-const MAX_STDOUT_LENGTH = 50_000
 
 interface CodeExecutionContext {
   sessionId: string
@@ -87,10 +96,11 @@ async function seedAttachmentsWithLimitedConcurrency(
   return copyResults
 }
 
-function truncateOutput(output: string, maxLength = MAX_STDOUT_LENGTH): string {
+function truncateOutput(output: string, maxLength: number): string {
   if (output.length <= maxLength) return output
-  const half = Math.floor(maxLength / 2)
-  return `${output.slice(0, half)}\n\n... [truncated ${output.length - maxLength} characters] ...\n\n${output.slice(-half)}`
+  const head = Math.ceil(maxLength / 2)
+  const tail = maxLength - head
+  return `${output.slice(0, head)}\n\n... [truncated ${output.length - maxLength} characters] ...\n\n${tail > 0 ? output.slice(-tail) : ''}`
 }
 
 function isAbsolutePath(filePath: string): boolean {
@@ -137,11 +147,25 @@ function formatReadFileOutput(output: unknown): string {
   return [displayContent, range, hint].filter(Boolean).join('\n\n')
 }
 
-function buildReadFileOutput(filePath: string, result: SandboxReadResult, chunkReader: string) {
+function buildReadFileOutput(
+  filePath: string,
+  result: SandboxReadResult,
+  chunkReader: string,
+  budget: ToolOutputBudget
+) {
   if (result.totalLines === 0) return { file_path: filePath, content: '', totalLines: 0 }
-  const content = result.content ?? ''
-  const truncatedLineCount = result.truncatedLineCount ?? 0
-  const contentTruncated = content.length > MAX_STDOUT_LENGTH
+  // Keep the leading lines that fit this call's budget; the continuation hint then points at the next line.
+  const lines = (result.content ?? '').split('\n')
+  const kept = fitLines(lines, budget)
+  const firstLineShortened = kept[0] !== lines[0]
+  const cut = kept.length < lines.length || firstLineShortened
+  const content = kept.join('\n')
+  const endLine = cut ? (result.startLine ?? 1) + kept.length - 1 : result.endLine
+  const truncatedLineCount = !cut
+    ? (result.truncatedLineCount ?? 0)
+    : firstLineShortened
+      ? 1
+      : kept.filter((line) => line.length === READ_FILE_MAX_LINE_LENGTH && line.endsWith('...')).length
   const hints: string[] = []
   if (truncatedLineCount > 0) {
     hints.push(
@@ -150,30 +174,16 @@ function buildReadFileOutput(filePath: string, result: SandboxReadResult, chunkR
         '(for example, with Node.js fs and Array.from(text).slice(offset, offset + size).join("")), recording and advancing the character offset until each chunk is complete. ' +
         'Keep each printed chunk small enough to avoid output truncation. Do not re-OCR the source document.'
     )
-  }
-  if (contentTruncated) {
-    hints.push(
-      `Output was shortened. Reread offset=${result.startLine ?? 1} with a smaller limit before advancing. ` +
-        `If a single line still exceeds the output budget, use ${chunkReader} to read bounded character chunks of the same text file.`
-    )
-  }
-  if (
-    !truncatedLineCount &&
-    !contentTruncated &&
-    result.endLine &&
-    result.totalLines &&
-    result.endLine < result.totalLines
-  ) {
-    hints.push(`Use offset=${result.endLine + 1} to continue.`)
+  } else if (endLine && result.totalLines && endLine < result.totalLines) {
+    hints.push(`Use offset=${endLine + 1} to continue.`)
   }
   return {
     file_path: filePath,
-    content: truncateOutput(content, MAX_STDOUT_LENGTH),
+    content,
     startLine: result.startLine,
-    endLine: result.endLine,
+    endLine,
     totalLines: result.totalLines,
     ...(truncatedLineCount > 0 ? { truncatedLineCount } : {}),
-    ...(contentTruncated ? { contentTruncated: true } : {}),
     ...(hints.length ? { hint: hints.join(' ') } : {}),
   }
 }
@@ -295,7 +305,9 @@ export function buildCodeExecutionTools(context: CodeExecutionContext): {
       required: ['code'],
       additionalProperties: false,
     }),
-    execute: async (input, { abortSignal, toolCallId }) => {
+    execute: async (input, executionOptions) => {
+      const { abortSignal, toolCallId } = executionOptions
+      const budget = getToolOutputBudget(executionOptions)
       const codeInput = input as { code: string; language?: SandboxExecLanguage; timeout?: number }
       const setupResult = await ensureSandbox()
       if (!setupResult.success) {
@@ -328,8 +340,7 @@ export function buildCodeExecutionTools(context: CodeExecutionContext): {
       }
 
       return {
-        stdout: truncateOutput(result.stdout),
-        stderr: truncateOutput(result.stderr),
+        ...fitOutputStreams(result, budget, truncateOutput),
         exitCode: cancelled ? 130 : result.exitCode,
         errorCode: result.errorCode,
         ...(cancelled ? { cancelled: true } : {}),
@@ -345,7 +356,8 @@ export function buildCodeExecutionTools(context: CodeExecutionContext): {
       'For whole-document tasks, read sequentially with offset and limit; retrieval hits do not establish full coverage. ' +
       `Lowering limit cannot recover shortened lines; read them in character chunks with ${chunkReader}.`,
     inputSchema: validatedToolSchema(readFileSchema),
-    execute: async (input) => {
+    execute: async (input, executionOptions) => {
+      const budget = getToolOutputBudget(executionOptions)
       const readInput = input as { file_path: string; offset?: number; limit?: number }
       if (isUploadedFilePath(readInput.file_path))
         return {
@@ -372,7 +384,7 @@ export function buildCodeExecutionTools(context: CodeExecutionContext): {
             limit: readInput.limit,
           })
           if (!result.success) return { error: result.error || `File not found: ${readInput.file_path}` }
-          return buildReadFileOutput(readInput.file_path, result, chunkReader)
+          return buildReadFileOutput(readInput.file_path, result, chunkReader, budget)
         }
       }
 
@@ -398,7 +410,8 @@ export function buildCodeExecutionTools(context: CodeExecutionContext): {
       return buildReadFileOutput(
         readInput.file_path,
         { ...result, startLine: result.startLine ?? safeStart },
-        chunkReader
+        chunkReader,
+        budget
       )
     },
     toModelOutput: toTextModelOutput(formatReadFileOutput, { emptyFallback: 'File is empty.' }),

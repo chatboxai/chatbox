@@ -1,14 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type NodeSessionRowSqlDatabase, openNodeSessionRowDatabase } from '../../persistence/node-sqlite.test-support'
-import { type SessionRowSqlBindValue, SqlSessionRowStore } from '../../persistence/session-row-sql'
+import { SqlSessionRowStore } from '../../persistence/session-row-sql'
+import type { SessionRowSqlBindValue } from '../../persistence/session-row-sql-encoding'
 import { SessionRowConflictError } from '../../ports/session-row-store'
-import { InMemorySessionRecordStore } from '../../testing/InMemorySessionRecordStore'
-import type { Message, Session } from '../../types/session'
-import { RowBackedSessionRepository } from './RowBackedSessionRepository'
-import { SessionSearchService } from './SessionSearchService'
-import { SessionRowWriteQueue } from './SessionRowWriteQueue'
 import { encodeSessionTree } from '../../session/session-tree/encode'
+import { InMemorySessionRecordStore } from '../../persistence/memory-session-record-store'
+import type { Message, Session } from '../../types/session'
 import { convertLegacyTreeToRowFormat } from './compatibility/row-format'
+import { RowBackedSessionRepository } from './RowBackedSessionRepository'
+import { SessionRowWriteQueue } from './SessionRowWriteQueue'
+import { SessionSearchService } from './SessionSearchService'
 
 const databases: NodeSessionRowSqlDatabase[] = []
 afterEach(() => {

@@ -8,6 +8,7 @@ import {
   type NodeSessionRowSqlDatabase,
   openNodeSessionRowDatabase,
 } from '../../../../packages/chatbox-core/src/persistence/node-sqlite.test-support'
+import { SESSION_RESOURCE_LIBRARY_SCHEMA_SQL } from '../../../../packages/chatbox-core/src/persistence/session-resource-library-sql'
 import { SESSION_ROW_PROJECTION_SCHEMA_SQL } from '../../../../packages/chatbox-core/src/persistence/session-row-projection-sql'
 import { SESSION_TEXT_TOKEN_SCHEMA_SQL } from '../../../../packages/chatbox-core/src/persistence/session-text-token-sql'
 import { SESSION_TOKEN_CACHE_SQL } from '../../../../packages/chatbox-core/src/persistence/session-token-cache-sql'
@@ -32,6 +33,18 @@ const mockDatabase = vi.hoisted(() => ({
 const mockConnection = vi.hoisted(() => ({
   closeConnection: vi.fn(),
   createConnection: vi.fn(),
+}))
+
+const mockLogger = vi.hoisted(() => ({
+  info: vi.fn(),
+  warn: vi.fn(),
+  error: vi.fn(),
+  debug: vi.fn(),
+  log: vi.fn(),
+}))
+
+vi.mock('@/lib/utils', () => ({
+  getLogger: () => mockLogger,
 }))
 
 vi.mock('@capacitor-community/sqlite', () => ({
@@ -172,7 +185,8 @@ describe('SQLiteSessionRowStore', () => {
         SESSION_TEXT_TOKEN_SCHEMA_SQL +
         SESSION_TRANSCRIPT_SCHEMA_SQL +
         SESSION_TOKEN_CACHE_SQL +
-        SESSION_ROW_PROJECTION_SCHEMA_SQL
+        SESSION_ROW_PROJECTION_SCHEMA_SQL +
+        SESSION_RESOURCE_LIBRARY_SCHEMA_SQL
       )
         .replace(/\s+/g, ' ')
         .trim()
@@ -528,6 +542,9 @@ describe('SQLiteSessionRowStore', () => {
       'DELETE FROM session_threads WHERE session_id = ?',
       'DELETE FROM session_messages WHERE session_id = ?',
       expect.stringContaining('DELETE FROM session_text_tokens'),
+      // The session resource library is removed in the same transaction.
+      'DELETE FROM session_resources WHERE session_id=?',
+      'DELETE FROM session_resource_library_state WHERE session_id=?',
       expect.stringContaining('INSERT OR REPLACE INTO session_row_delete_receipts'),
     ])
   })
@@ -612,6 +629,166 @@ describe('SQLiteSessionRowStore', () => {
 
     await expect(store.readSnapshot('missing')).resolves.toBeNull()
     await expect(store.hasRows('missing')).resolves.toBe(false)
+  })
+
+  it('runs REINDEX once and retries publish using staged rows when publish hits SQLITE_CORRUPT', async () => {
+    const store = new SQLiteSessionRowStore()
+    await store.initialize()
+    mockDatabase.execute.mockClear()
+    mockDatabase.executeSet.mockClear()
+    mockDatabase.query.mockClear()
+    mockLogger.warn.mockClear()
+    mockLogger.info.mockClear()
+    mockLogger.error.mockClear()
+
+    const corruptError = new Error(
+      'ExecuteSet: Failed in execSet : Error: prepareSQL step failed rc: 11 message: database disk image is malformed'
+    )
+    mockDatabase.executeSet
+      .mockResolvedValueOnce({ changes: { changes: 1 } })
+      .mockResolvedValueOnce({ changes: { changes: 1 } })
+      .mockRejectedValueOnce(corruptError)
+      .mockResolvedValueOnce({ changes: { changes: 1 } })
+    mockDatabase.query.mockResolvedValueOnce({ values: [] })
+
+    await expect(
+      store.writeRows(
+        snapshot({
+          sessionId: 'session-1',
+          threads: [threadRow('thread-active')],
+          messages: [messageRow('m1')],
+        }),
+        null
+      )
+    ).resolves.toBeUndefined()
+
+    expect(mockDatabase.execute).toHaveBeenCalledTimes(1)
+    expect(mockDatabase.execute).toHaveBeenCalledWith('REINDEX;', false)
+    expect(mockDatabase.executeSet).toHaveBeenCalledTimes(4)
+    expect(statementsOf(3)).toEqual(statementsOf(2))
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      'SQLite session row store corruption detected; attempting REINDEX',
+      expect.objectContaining({
+        stage: 'publish',
+        mode: 'replace',
+        sessionId: 'session-1',
+        sqliteCode: 11,
+      })
+    )
+    expect(mockLogger.info).toHaveBeenCalledWith(
+      'SQLite session row store REINDEX completed',
+      expect.objectContaining({ stage: 'publish', mode: 'replace', sessionId: 'session-1' })
+    )
+  })
+
+  it('runs REINDEX once and retries a read query when SQLITE_CORRUPT occurs', async () => {
+    const store = new SQLiteSessionRowStore()
+    await store.initialize()
+    mockDatabase.execute.mockClear()
+    mockDatabase.query.mockClear()
+
+    mockDatabase.query
+      .mockRejectedValueOnce(
+        new Error(
+          'Query: Failed in selectSQL : Error: querySQL prepare failed rc: 11 message: database disk image is malformed'
+        )
+      )
+      .mockResolvedValueOnce({ values: [] })
+
+    await expect(store.getRevision('session-1')).resolves.toBeNull()
+    expect(mockDatabase.execute).toHaveBeenCalledTimes(1)
+    expect(mockDatabase.execute).toHaveBeenCalledWith('REINDEX;', false)
+    expect(mockDatabase.query).toHaveBeenCalledTimes(2)
+  })
+
+  it('attempts REINDEX at most once per store instance and logs structured failure details without user content', async () => {
+    const store = new SQLiteSessionRowStore()
+    await store.initialize()
+    mockDatabase.execute.mockClear()
+    mockDatabase.executeSet.mockClear()
+    mockDatabase.query.mockClear()
+    mockLogger.warn.mockClear()
+    mockLogger.error.mockClear()
+
+    const corruptError = new Error(
+      'ExecuteSet: Failed in execSet : Error: prepareSQL step failed rc: 11 message: database disk image is malformed'
+    )
+    mockDatabase.executeSet
+      .mockResolvedValueOnce({ changes: { changes: 1 } })
+      .mockResolvedValueOnce({ changes: { changes: 1 } })
+      .mockRejectedValueOnce(corruptError)
+      .mockRejectedValueOnce(corruptError)
+      .mockResolvedValueOnce({ changes: { changes: 1 } })
+    mockDatabase.query.mockResolvedValue({ values: [] })
+
+    await expect(
+      store.writeRows(
+        snapshot({
+          sessionId: 'session-1',
+          threads: [threadRow('thread-active')],
+          messages: [
+            messageRow('m1', {
+              message: { id: 'm1', role: 'user', contentParts: [{ type: 'text', text: 'super-secret-user-message' }] },
+            }),
+          ],
+        }),
+        null
+      )
+    ).rejects.toMatchObject({ name: 'SessionRowStoreError', operation: 'write-rows', sessionId: 'session-1' })
+
+    expect(mockDatabase.execute).toHaveBeenCalledTimes(1)
+    expect(mockDatabase.execute).toHaveBeenCalledWith('REINDEX;', false)
+    expect(mockLogger.error).toHaveBeenCalledWith(
+      'SQLite session row store operation failed',
+      expect.objectContaining({
+        stage: 'publish:after-reindex',
+        mode: 'replace',
+        sessionId: 'session-1',
+        sqliteCode: 11,
+      })
+    )
+    expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain('super-secret-user-message')
+
+    mockDatabase.query.mockRejectedValueOnce(corruptError)
+    await expect(store.getRevision('session-1')).rejects.toMatchObject({
+      name: 'SessionRowStoreError',
+      operation: 'get-revision',
+    })
+    expect(mockDatabase.execute).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not run REINDEX for non-corruption errors and does not log expected revision conflicts', async () => {
+    const store = new SQLiteSessionRowStore()
+    await store.initialize()
+    mockDatabase.execute.mockClear()
+    mockDatabase.executeSet.mockClear()
+    mockDatabase.query.mockClear()
+    mockLogger.warn.mockClear()
+    mockLogger.error.mockClear()
+
+    mockDatabase.query.mockRejectedValueOnce(
+      new Error('Query: Failed in selectSQL : Error: rc: 13 message: database or disk is full')
+    )
+    await expect(store.getRevision('session-1')).rejects.toMatchObject({
+      name: 'SessionRowStoreError',
+      operation: 'get-revision',
+    })
+    expect(mockDatabase.execute).not.toHaveBeenCalled()
+    expect(mockLogger.error).toHaveBeenCalledWith(
+      'SQLite session row store operation failed',
+      expect.objectContaining({ stage: 'query', sqliteCode: 13 })
+    )
+
+    mockLogger.error.mockClear()
+    mockDatabase.executeSet.mockRejectedValueOnce(new Error('revision guard rejected the delete'))
+    mockDatabase.query.mockResolvedValueOnce({ values: [] }).mockResolvedValueOnce({ values: [{ commit_revision: 4 }] })
+    await expect(store.deleteRows('session-1', 3)).rejects.toMatchObject({
+      name: 'SessionRowConflictError',
+      expectedRevision: 3,
+      actualRevision: 4,
+    })
+    expect(mockDatabase.execute).not.toHaveBeenCalled()
+    expect(mockLogger.error).not.toHaveBeenCalled()
   })
 })
 

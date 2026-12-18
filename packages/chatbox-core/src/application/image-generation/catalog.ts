@@ -1,5 +1,6 @@
 import { isUsingOAuth, mergeSharedOAuthProviderSettings } from '@shared/oauth'
 import type { PlatformType } from '@shared/platform'
+import { resolveCustomProviderRoute } from '@shared/providers/api-style'
 import { getImageModelFamily, getRatioOptionsForModel } from '@shared/providers/definitions/image-models'
 import {
   type ImageGenerationModel,
@@ -149,10 +150,22 @@ export function buildImageModelGroups(options: {
   const builtin = (id: ModelProviderEnum) => providers.find((provider) => provider.id === id && !provider.isCustom)
   const add = (provider: ImageModelProvider | undefined, remote: readonly ImageModelOption[] = [], manual = true) => {
     if (!provider) return
-    const configuredModels = settings.providers?.[provider.id]?.models ?? []
+    const providerSettings = settings.providers?.[provider.id]
+    const configuredModels = providerSettings?.models ?? []
     const manualModels = manual
-      ? (settings.providers?.[provider.id]?.models ?? [])
+      ? configuredModels
           .filter((model) => model.type === 'image')
+          .filter(
+            (model) =>
+              !provider.isCustom ||
+              resolveCustomProviderRoute({
+                primaryType: provider.type,
+                providerSetting: providerSettings,
+                apiHost: '',
+                apiPath: '',
+                model,
+              }).type !== ModelProviderType.Claude
+          )
           .map(manualImageModelToOption)
       : []
     const remoteWithOverrides = remote.map((model) => {
@@ -194,6 +207,7 @@ export function buildImageModelGroups(options: {
       provider.isCustom &&
       (provider.type === ModelProviderType.OpenAI ||
         provider.type === ModelProviderType.OpenAIResponses ||
+        provider.type === ModelProviderType.Claude ||
         provider.type === undefined)
   )) {
     add(provider)

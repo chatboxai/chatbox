@@ -3,6 +3,7 @@ import { getMessageText } from './message'
 import type { ExportableThread } from './row-chat-export'
 export {
   type ExportableThread,
+  type ExportThreadSelection,
   type SessionChatExport,
   openSessionChatExport,
   formatSessionAsJson,

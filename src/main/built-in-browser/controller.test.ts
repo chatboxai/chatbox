@@ -103,6 +103,7 @@ const profile = vi.hoisted(() => ({
 }))
 type RequestDetails = { webContentsId?: number; method: string; url: string; statusCode?: number; error?: string }
 const webRequest = vi.hoisted(() => ({
+  beforeSendHeaders: vi.fn(),
   responseStarted: [] as Array<(details: RequestDetails) => void>,
   failed: [] as Array<(details: RequestDetails) => void>,
 }))
@@ -151,6 +152,7 @@ vi.mock('electron', () => {
     setPermissionCheckHandler: vi.fn(),
     on: vi.fn(),
     webRequest: {
+      onBeforeSendHeaders: webRequest.beforeSendHeaders,
       onResponseStarted: (listener: (details: RequestDetails) => void) => webRequest.responseStarted.push(listener),
       onErrorOccurred: (listener: (details: RequestDetails) => void) => webRequest.failed.push(listener),
     },
@@ -199,6 +201,20 @@ describe('BuiltInBrowserController reads', () => {
   afterEach(() => {
     vi.useRealTimers()
     uploadHooks.duringFileCheck = null
+  })
+
+  it('sends the native user agent only to the Google sign-in host', () => {
+    controller.getSession()
+    expect(webRequest.beforeSendHeaders).toHaveBeenCalledWith(
+      { urls: ['https://accounts.google.com/*'] },
+      expect.any(Function)
+    )
+    const [, listener] = webRequest.beforeSendHeaders.mock.calls[0]
+    const callback = vi.fn()
+    listener({ requestHeaders: { 'User-Agent': 'Mozilla/5.0 Chrome/140', Accept: 'text/html' } }, callback)
+    expect(callback).toHaveBeenCalledWith({
+      requestHeaders: { 'User-Agent': 'Mozilla/5.0 Chrome/140 Electron/38.0.0', Accept: 'text/html' },
+    })
   })
 
   it('clears website storage, HTTP authentication and pooled connections globally', async () => {
@@ -1840,5 +1856,49 @@ describe('BuiltInBrowserController view', () => {
 
     await expect(hide).resolves.toBeNull()
     expect(views[0].visible).toBe(false)
+  })
+
+  it('forwards Cmd/Ctrl+Shift+Backslash from the native page without hijacking page editor keys', async () => {
+    const onShortcut = vi.fn()
+    const shortcutController = new BuiltInBrowserController('session-1', false, undefined, undefined, onShortcut)
+    await shortcutController.setView(host as unknown as Host, { visible: true, bounds })
+    const contents = views.at(-1)?.webContents
+    if (!contents) throw new Error('Expected created browser view')
+    const mod = process.platform === 'darwin' ? { meta: true, control: false } : { meta: false, control: true }
+
+    const toggleEvent = { preventDefault: vi.fn() }
+    contents.emit('before-input-event', toggleEvent, {
+      type: 'keyDown',
+      ...mod,
+      shift: true,
+      alt: false,
+      isAutoRepeat: false,
+      code: 'Backslash',
+      key: '|',
+    })
+    expect(toggleEvent.preventDefault).toHaveBeenCalledOnce()
+    expect(onShortcut).toHaveBeenCalledWith('toggle-fullscreen')
+
+    for (const ignored of [
+      {
+        type: 'keyDown',
+        meta: false,
+        control: false,
+        shift: false,
+        alt: false,
+        isAutoRepeat: false,
+        code: 'Escape',
+        key: 'Escape',
+      },
+      { type: 'keyDown', ...mod, shift: true, alt: false, isAutoRepeat: false, code: 'KeyF', key: 'F' },
+      { type: 'keyDown', ...mod, shift: false, alt: false, isAutoRepeat: false, code: 'KeyI', key: 'i' },
+      { type: 'keyDown', ...mod, shift: true, alt: false, isAutoRepeat: true, code: 'Backslash', key: '|' },
+    ]) {
+      const event = { preventDefault: vi.fn() }
+      contents.emit('before-input-event', event, ignored)
+      expect(event.preventDefault).not.toHaveBeenCalled()
+    }
+    expect(onShortcut).toHaveBeenCalledTimes(1)
+    shortcutController.dispose()
   })
 })

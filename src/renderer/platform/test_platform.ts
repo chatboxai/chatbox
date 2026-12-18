@@ -22,17 +22,17 @@ import type { SessionAttachmentRagController } from './session-attachment-rag/in
  * 内存存储类，用于测试环境
  */
 export class InMemoryStorage implements Storage {
-  private store = new Map<string, any>()
+  private store = new Map<string, unknown>()
 
   public getStorageType(): string {
     return 'IN_MEMORY'
   }
 
-  public async setStoreValue(key: string, value: any): Promise<void> {
+  public async setStoreValue(key: string, value: unknown): Promise<void> {
     this.store.set(key, JSON.parse(JSON.stringify(value)))
   }
 
-  public async getStoreValue(key: string): Promise<any> {
+  public async getStoreValue(key: string): Promise<unknown> {
     const value = this.store.get(key)
     return value !== undefined ? value : null
   }
@@ -41,8 +41,8 @@ export class InMemoryStorage implements Storage {
     this.store.delete(key)
   }
 
-  public async getAllStoreValues(): Promise<{ [key: string]: any }> {
-    const result: { [key: string]: any } = {}
+  public async getAllStoreValues(): Promise<{ [key: string]: unknown }> {
+    const result: { [key: string]: unknown } = {}
     this.store.forEach((value, key) => {
       result[key] = value
     })
@@ -53,7 +53,7 @@ export class InMemoryStorage implements Storage {
     return Array.from(this.store.keys())
   }
 
-  public async setAllStoreValues(data: { [key: string]: any }): Promise<void> {
+  public async setAllStoreValues(data: { [key: string]: unknown }): Promise<void> {
     for (const [key, value] of Object.entries(data)) {
       await this.setStoreValue(key, value)
     }
@@ -68,12 +68,7 @@ export class InMemoryStorage implements Storage {
  * 测试用导出器
  */
 class TestExporter implements Exporter {
-  private exports: Map<string, any> = new Map()
-
-  async exportBlob(filename: string, blob: Blob, encoding?: 'utf8' | 'ascii' | 'utf16'): Promise<void> {
-    const text = await blob.text()
-    this.exports.set(filename, text)
-  }
+  private exports: Map<string, unknown> = new Map()
 
   async exportTextFile(filename: string, content: string): Promise<void> {
     this.exports.set(filename, content)
@@ -109,11 +104,11 @@ class TestExporter implements Exporter {
     return { boundedMemory: false }
   }
 
-  getExport(filename: string): any {
+  getExport(filename: string): unknown {
     return this.exports.get(filename)
   }
 
-  getAllExports(): Map<string, any> {
+  getAllExports(): Map<string, unknown> {
     return new Map(this.exports)
   }
 
@@ -150,11 +145,11 @@ export default class TestPlatform implements Platform {
     return 'IN_MEMORY_TEST'
   }
 
-  public async setStoreValue(key: string, value: any): Promise<void> {
+  public async setStoreValue(key: string, value: unknown): Promise<void> {
     return this.storage.setStoreValue(key, value)
   }
 
-  public async getStoreValue(key: string): Promise<any> {
+  public async getStoreValue(key: string): Promise<unknown> {
     return this.storage.getStoreValue(key)
   }
 
@@ -162,7 +157,7 @@ export default class TestPlatform implements Platform {
     return this.storage.delStoreValue(key)
   }
 
-  public async getAllStoreValues(): Promise<{ [key: string]: any }> {
+  public async getAllStoreValues(): Promise<{ [key: string]: unknown }> {
     return this.storage.getAllStoreValues()
   }
 
@@ -170,7 +165,7 @@ export default class TestPlatform implements Platform {
     return this.storage.getAllStoreKeys()
   }
 
-  public async setAllStoreValues(data: { [key: string]: any }): Promise<void> {
+  public async setAllStoreValues(data: { [key: string]: unknown }): Promise<void> {
     return this.storage.setAllStoreValues(data)
   }
 
@@ -224,10 +219,6 @@ export default class TestPlatform implements Platform {
 
   public async isWindowFocused(): Promise<boolean> {
     return true
-  }
-
-  public onUpdateDownloaded(callback: () => void): () => void {
-    return () => {}
   }
 
   public async openLink(url: string): Promise<void> {

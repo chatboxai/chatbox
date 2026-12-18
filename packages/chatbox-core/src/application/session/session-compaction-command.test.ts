@@ -15,8 +15,9 @@ async function commitSummaryFixture(current: Session, summary: Message, point: C
     sessionId: current.id,
     targetMessageId: point.boundaryMessageId,
     includeTarget: true,
+    includePathMessageIds: true,
   })
-  if (!source) return null
+  if (!source?.pathMessageIds) return null
   const { delta } = await repository.executeSessionCommand(current.id, {
     type: 'structure',
     operation: {

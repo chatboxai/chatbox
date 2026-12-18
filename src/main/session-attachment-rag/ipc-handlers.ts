@@ -2,6 +2,7 @@ import type { SessionAttachmentQueryPlan, SessionAttachmentRagMaintenanceScope }
 import { embedMany } from 'ai'
 import { ipcMain } from 'electron'
 import { rerank } from '../../shared/models/rerank'
+import { EMBEDDING_QUERY_PROVIDER_OPTIONS } from '../../shared/on-device-embedding'
 import { SESSION_ATTACHMENT_RAG_LOG_PREFIX } from '../../shared/session-attachment-rag/logging'
 import { sentry } from '../adapters/sentry'
 import { getLogger } from '../util'
@@ -218,6 +219,7 @@ export function registerSessionAttachmentRagHandlers() {
       const embedding = await embedMany({
         model: embeddingModel,
         values: [params.query],
+        providerOptions: EMBEDDING_QUERY_PROVIDER_OPTIONS,
         maxRetries: 0,
       })
 

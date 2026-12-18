@@ -1,15 +1,18 @@
-import type { FileEditRequest, FileEditResult } from '@shared/file-edits'
-/** biome-ignore-all lint/suspicious/noExplicitAny: <any> */
-
+import type { SystemSpeechStatus } from '@chatbox/core/domain/settings'
 import type { SessionRowStorePort } from '@chatbox/core/ports'
 import type { LocalMemoryScanResult } from '@shared/agent-persona/memory-import'
 import type { AnalyticsEventParams } from '@shared/analytics'
 import type {
+  BuiltInBrowserFloatingChatAction,
+  BuiltInBrowserFloatingChatRequest,
   BuiltInBrowserRequest,
   BuiltInBrowserResults,
+  BuiltInBrowserShortcutAction,
   BuiltInBrowserTabs,
   BuiltInBrowserViewRequest,
 } from '@shared/built-in-browser'
+import type { FileEditRequest, FileEditResult } from '@shared/file-edits'
+import type { OnDeviceEmbeddingDeleteResult, OnDeviceEmbeddingStatus } from '@shared/on-device-embedding'
 import type { PlatformType as SharedPlatformType } from '@shared/platform'
 import type {
   SandboxExecLanguage,
@@ -34,12 +37,12 @@ export interface Storage {
   /** Removes several keys at once; the batch is atomic where the backend supports transactions. */
   delStoreValues?(keys: string[]): Promise<void>
   getStorageType(): string
-  setStoreValue(key: string, value: any): Promise<void>
-  getStoreValue(key: string): Promise<any>
+  setStoreValue(key: string, value: unknown): Promise<void>
+  getStoreValue(key: string): Promise<unknown>
   delStoreValue(key: string): Promise<void>
-  getAllStoreValues(): Promise<{ [key: string]: any }>
+  getAllStoreValues(): Promise<{ [key: string]: unknown }>
   getAllStoreKeys(): Promise<string[]>
-  setAllStoreValues(data: { [key: string]: any }): Promise<void>
+  setAllStoreValues(data: { [key: string]: unknown }): Promise<void>
 }
 
 /** One tab of a conversation's built-in browser, as the side panel drives it. */
@@ -62,6 +65,9 @@ export interface BuiltInBrowser {
   ): Promise<BuiltInBrowserResults[Request['kind']]>
   getTabs(): Promise<BuiltInBrowserTabs>
   onTabsChange(callback: (tabs: BuiltInBrowserTabs) => void): () => void
+  onShortcut?(callback: (action: BuiltInBrowserShortcutAction) => void): () => void
+  setFloatingChat?(request: BuiltInBrowserFloatingChatRequest): Promise<void>
+  onFloatingChatAction?(callback: (action: BuiltInBrowserFloatingChatAction) => void): () => void
   /** Opens an empty tab and resolves to its id. */
   openTab(): Promise<string>
   closeTab(tabId: string): Promise<void>
@@ -72,9 +78,71 @@ export interface BuiltInBrowser {
   dispose(): Promise<void>
 }
 
+/** On-device speech recognition that transcribes a finished recording (the macOS helper). */
+export interface FileSystemSpeech {
+  kind: 'file'
+  getStatus(locale: string): Promise<SystemSpeechStatus>
+  /** Downloads the language's recognition assets through the system, reporting progress from 0 to 1. */
+  prepare(locale: string, onProgress: (fraction: number) => void): Promise<void>
+  /** Transcribes a 16 kHz mono WAV recording. Rejects with SystemSpeechError. */
+  transcribe(wav: Uint8Array, options: { locale?: string; signal?: AbortSignal }): Promise<string>
+}
+
+/** One dictation captured and recognized by the system while the user speaks. */
+export interface LiveSpeechSession {
+  /**
+   * The recognized text, once recognition finishes after `stop()` or ends by itself (an interruption or leaving the
+   * app). Rejects with SystemSpeechError; never settles after `cancel()`.
+   */
+  result: Promise<string>
+  stop(): void
+  cancel(): void
+}
+
+/** On-device speech recognition that listens on the microphone itself (iOS, Android). */
+export interface LiveSystemSpeech {
+  kind: 'live'
+  keepsUnconfirmedTranscriptInDraft?: boolean
+  getStatus(locale: string): Promise<SystemSpeechStatus>
+  /**
+   * Asks the system to download the language's recognition assets. Absent where the system installs them from its
+   * own settings (iOS). Resolving does not mean the language is installed; check the status again.
+   */
+  prepare?(locale: string, onProgress: (fraction: number) => void): Promise<void>
+  /**
+   * Asks for access when needed and starts listening. Rejects with SystemSpeechError. Once `signal` is aborted it
+   * does not start, and the returned session is already canceled.
+   */
+  listen(options: {
+    locale: string
+    onPartial: (text: string) => void
+    /** The input level from 0 to 1 while listening. */
+    onLevel: (level: number) => void
+    signal: AbortSignal
+  }): Promise<LiveSpeechSession>
+  /** Opens the app's page in the system settings, where microphone and speech recognition access are granted. */
+  openSettings(): Promise<void>
+}
+
+/** On-device speech recognition provided by the operating system. */
+export type SystemSpeech = FileSystemSpeech | LiveSystemSpeech
+
+/** The embedding model Chatbox downloads and runs for knowledge bases. */
+export interface OnDeviceEmbedding {
+  getStatus(): Promise<OnDeviceEmbeddingStatus>
+  /** Downloads the model, or joins the download that is running. Rejects with the reason it failed. */
+  download(onProgress: (fraction: number) => void): Promise<void>
+  /** Keeps the model when knowledge bases use it or it is downloading. */
+  delete(): Promise<OnDeviceEmbeddingDeleteResult>
+}
+
 export interface Platform extends Storage {
   type: PlatformType
   builtInBrowser?: BuiltInBrowser & { forSession(sessionId: string): BuiltInBrowser }
+  systemSpeech?: SystemSpeech
+  onDeviceEmbedding?: OnDeviceEmbedding
+  /** Asks the operating system for microphone access where it requires an app-level prompt. */
+  requestMicrophoneAccess?(): Promise<boolean>
   /** Whether this platform is backed by the Electron main/preload bridge. */
   isDesktopLike: boolean
 
@@ -100,7 +168,6 @@ export interface Platform extends Storage {
    * This is a product-level visibility/focus signal, not a strict DOM document focus guarantee.
    */
   isWindowFocused(): Promise<boolean>
-  onUpdateDownloaded(callback: () => void): () => void
   onUpdaterChecking?(callback: () => void): () => void
   onUpdaterAvailable?(callback: (data: { version: string }) => void): () => void
   onUpdaterNotAvailable?(callback: () => void): () => void
@@ -184,8 +251,6 @@ export interface Platform extends Storage {
   // Cancel MinerU parsing task (Desktop only)
   cancelMineruParse?(filePath: string): Promise<{ success: boolean; error?: string }>
 
-  // parseUrl(url: string): Promise<{ key: string, title: string }>
-
   isFullscreen(): Promise<boolean>
   setFullscreen(enabled: boolean): Promise<void>
   installUpdate(): Promise<void>
@@ -237,7 +302,6 @@ export interface Platform extends Storage {
     include?: string
     sessionId?: string
   }): Promise<SandboxOperationResult>
-  sandboxFind?(params: { dirPath: string; pattern?: string; sessionId?: string }): Promise<SandboxOperationResult>
   sandboxKill?(params?: { sessionId?: string; toolCallId?: string }): Promise<{ killed: boolean }>
   sandboxReset?(params?: { sessionId?: string }): Promise<{ success: boolean; error?: string }>
   sandboxStatus?(params?: {
@@ -330,7 +394,6 @@ export interface StreamingExportResult {
 }
 
 export interface Exporter {
-  exportBlob: (filename: string, blob: Blob, encoding?: 'utf8' | 'ascii' | 'utf16') => Promise<void>
   exportTextFile: (filename: string, content: string) => Promise<void>
   exportImageFile: (basename: string, base64: string) => Promise<void>
   exportByUrl: (filename: string, url: string) => Promise<void>

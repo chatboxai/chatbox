@@ -619,6 +619,26 @@ describe('SessionList folders', () => {
     expect(sessionListState.fetchNextPage).toHaveBeenCalledTimes(1)
   })
 
+  test('keeps loading when the next page also ends inside the collapsed folder', () => {
+    sessionListState.sessions = [filed[0]]
+    sessionListState.hasNextPage = true
+    uiStore.setState({ collapsedSessionFolderIds: ['work'] })
+    const { rerender } = renderList()
+    expect(sessionListState.fetchNextPage).toHaveBeenCalledTimes(1)
+
+    // A fast page read can settle before the list ever renders it as in flight.
+    sessionListState.sessions = [
+      filed[0],
+      { id: 'w2', name: 'Older work chat', folderId: 'work', sortOrder: 2.5, createdAt: 2.5 },
+    ]
+    rerender(
+      <MantineProvider>
+        <SessionList sessionListViewportRef={{ current: null }} />
+      </MantineProvider>
+    )
+    expect(sessionListState.fetchNextPage).toHaveBeenCalledTimes(2)
+  })
+
   test('does not retry a failed page read on its own', () => {
     sessionListState.sessions = [filed[0]]
     sessionListState.hasNextPage = true

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { IMAGE_TOKEN_ESTIMATE } from '@shared/token-estimation/attachments'
 import {
   buildViewImageToolResultContent,
   buildViewImageUserMessage,
@@ -87,7 +88,30 @@ describe('mid-run protocol media estimates', () => {
 
   it('does not count base64 bytes inside a native tool result', () => {
     assert.equal(estimateModelMessageTokens(toolImage(100)), estimateModelMessageTokens(toolImage(1_000_000)))
-    assert.ok(estimateModelMessageTokens(toolImage(1_000_000)) < 200)
+    assert.ok(estimateModelMessageTokens(toolImage(1_000_000)) < IMAGE_TOKEN_ESTIMATE + 200)
+  })
+
+  it('counts top-level and native tool-result images at the pre-send image estimate', () => {
+    const userImages: ModelMessage = {
+      role: 'user',
+      content: [
+        { type: 'image', image: 'data:image/png;base64,AAAA', mediaType: 'image/png' },
+        { type: 'file', data: 'AAAA', mediaType: 'image/jpeg' },
+      ],
+    }
+    assert.ok(estimateModelMessageTokens(userImages) >= 2 * IMAGE_TOKEN_ESTIMATE)
+    assert.ok(estimateModelMessageTokens(toolImage(100)) >= IMAGE_TOKEN_ESTIMATE)
+  })
+
+  it('keeps a small constant for media other than images', () => {
+    const media: ModelMessage = {
+      role: 'user',
+      content: [
+        { type: 'file', data: 'AAAA', mediaType: 'application/pdf' },
+        { type: 'file', data: 'AAAA', mediaType: 'audio/wav' },
+      ],
+    }
+    assert.ok(estimateModelMessageTokens(media) < 200)
   })
 
   it('treats native tool media and synthetic user media consistently', () => {

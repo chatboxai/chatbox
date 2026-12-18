@@ -6,6 +6,7 @@ export interface UseContextTokensOptions {
   sessionId: string | null
   revision?: number
   enabled?: boolean
+  historyPaused?: boolean
   settings: Partial<Settings>
   model?: { provider: string; modelId: string }
   modelSupportToolUseForFile: boolean

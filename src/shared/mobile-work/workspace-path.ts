@@ -11,6 +11,11 @@ export function workspacePath(path: string): string {
   return parts.join('/')
 }
 
+/** Replace characters a workspace path segment cannot contain. */
+export function workspaceSegment(name: string): string {
+  return name.replace(/[\\/:%\u0000-\u001f]/g, '_')
+}
+
 export function sessionDirectoryName(sessionId: string): string {
   if (!sessionId || sessionId.length > 128) throw new Error('Invalid session identity')
   return Array.from(new TextEncoder().encode(sessionId), (byte) => byte.toString(16).padStart(2, '0')).join('')
@@ -42,15 +47,4 @@ export function validateWorkspaceFiles(files: WorkspaceFiles): void {
     if (fileBytes > MAX_WORKSPACE_FILE_BYTES) throw new Error('File exceeds the 10 MB execution limit')
     if (bytes > MAX_WORKSPACE_BYTES) throw new Error('Workspace exceeds the 20 MB execution limit')
   }
-}
-
-export function textToBase64(text: string): string {
-  const bytes = new TextEncoder().encode(text)
-  let binary = ''
-  for (const byte of bytes) binary += String.fromCharCode(byte)
-  return btoa(binary)
-}
-
-export function base64ToText(base64: string): string {
-  return new TextDecoder().decode(Uint8Array.from(atob(base64), (character) => character.charCodeAt(0)))
 }

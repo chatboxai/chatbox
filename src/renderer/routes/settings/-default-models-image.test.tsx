@@ -98,6 +98,7 @@ vi.mock('@/packages/model-registry', () => ({
   useModelRegistryVersion: vi.fn(),
   enrichModelsFromRegistry: (models: unknown[]) => models,
 }))
+vi.mock('@/packages/voice-input/useSystemSpeechStatus', () => ({ useSystemSpeechStatus: () => ({}) }))
 vi.mock('@/packages/web-search', () => ({ testWebSearchConnection: vi.fn() }))
 vi.mock('@/adapters', () => ({ createModelDependencies: vi.fn() }))
 vi.mock('@/utils/model-tester', () => ({ pingModel: vi.fn() }))

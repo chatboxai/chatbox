@@ -1,7 +1,7 @@
-import StoreStorage, { StorageKey } from './StoreStorage'
+import StoreStorage from './StoreStorage'
 
 const storage = new StoreStorage()
 
 export default storage
-export { StorageKey }
 export { nonSessionStorageKey } from './non-session-key'
+export { StorageKey } from './storage-key'

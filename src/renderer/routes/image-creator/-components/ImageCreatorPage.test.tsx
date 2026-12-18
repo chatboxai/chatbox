@@ -8,6 +8,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StoreApi } from 'zustand'
+import { TooltipProvider } from '@/components/ui/tooltip'
 
 interface State {
   currentRecordId: string | null
@@ -34,25 +35,28 @@ vi.mock('@/stores/imageGenerationStore', async () => {
   mocks.store = store
   return {
     imageGenerationStore: store,
-    useCurrentGeneratingId: () => null,
     useCurrentRecordId: () => useStore(store, (state) => state.currentRecordId),
+  }
+})
+vi.mock('@/stores/imageGenerationActions', async () => {
+  const { useStore } = await import('zustand')
+  return {
+    useCurrentGeneratingId: () => null,
     useImageGenerationRecord: (id: string | null) => ({
-      data: useStore(store, (state) => state.records.find((record) => record.id === id)),
+      data: useStore(mocks.store, (state) => state.records.find((record) => record.id === id)),
     }),
     useImageGenerationConversationRecords: () => ({
-      data: useStore(store, (state) => state.records),
+      data: useStore(mocks.store, (state) => state.records),
       isLoading: false,
       error: null,
       refetch: vi.fn(),
     }),
     deleteRecord: mocks.remove,
+    createAndGenerate: mocks.generate,
+    cancelGeneration: vi.fn(),
+    retryGeneration: vi.fn(),
   }
 })
-vi.mock('@/stores/imageGenerationActions', () => ({
-  createAndGenerate: mocks.generate,
-  cancelGeneration: vi.fn(),
-  retryGeneration: vi.fn(),
-}))
 vi.mock('@/stores/lastUsedModelStore', async () => {
   const { createLastUsedModelStore, useLastUsedModelStore } = await import('@chatbox/react/stores')
   const store = createLastUsedModelStore({
@@ -85,18 +89,24 @@ vi.mock('@/hooks/useImageModelGroups', () => ({
   ],
 }))
 vi.mock('@/hooks/useScreenChange', () => ({ useIsSmallScreen: () => false }))
-vi.mock('@/hooks/useVersion', () => ({ default: () => ({ isExceeded: false, isExceededResolved: true }) }))
+vi.mock('@/hooks/useHomeWelcomeCardMode', () => ({ useHomeWelcomeCardMode: () => 'none' }))
 vi.mock('@/stores/settingsStore', () => ({ useSettingsStore: () => false, settingsStore: { getState: () => ({}) } }))
-vi.mock('@/stores/authInfoStore', () => ({ useAuthInfoStore: () => false }))
-vi.mock('@/utils/homeWelcomeCard', () => ({ getHomeWelcomeCardMode: () => 'none' }))
 vi.mock('@/components/common/ChatboxWelcomeCard', () => ({ ChatboxWelcomeCard: () => null }))
 vi.mock('@/components/layout/Page', () => ({
-  default: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+  default: ({ children, right }: { children: ReactNode; right: ReactNode }) => (
+    <div>
+      {right}
+      {children}
+    </div>
+  ),
 }))
 vi.mock('@/components/ImageModelSelect', () => ({
   ImageModelSelect: ({ children }: { children: ReactNode }) => <>{children}</>,
 }))
-vi.mock('@/lib/utils', () => ({ getLogger: () => ({ error: vi.fn() }) }))
+vi.mock('@/lib/utils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/utils')>()),
+  getLogger: () => ({ error: vi.fn() }),
+}))
 vi.mock('@/stores/toastActions', () => ({ add: vi.fn() }))
 vi.mock('@/packages/chatbox-cli/image-task-follow-up', () => ({ resumeImageGenerationWithFollowUp: vi.fn() }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
@@ -156,6 +166,16 @@ vi.mock('./Shimmer', () => ({ LoadingShimmer: () => <div>Generating</div> }))
 
 import { ImageCreatorPage } from '../index'
 
+function renderPage() {
+  render(
+    <MantineProvider>
+      <TooltipProvider>
+        <ImageCreatorPage />
+      </TooltipProvider>
+    </MantineProvider>
+  )
+}
+
 async function send(prompt: string) {
   fireEvent.change(screen.getByRole('textbox'), { target: { value: prompt } })
   fireEvent.click(screen.getByRole('button', { name: /^(Create|Edit) Image$/ }))
@@ -210,11 +230,7 @@ describe('Image Creator conversation workflow', () => {
   afterEach(() => vi.unstubAllGlobals())
 
   it('retains iterations, opens a separate New Creation, and reopens a chat using its latest image', async () => {
-    render(
-      <MantineProvider>
-        <ImageCreatorPage />
-      </MantineProvider>
-    )
+    renderPage()
     await send('Original image')
     const conversationId = mocks.generate.mock.calls[0][0].conversationId
     await send('Make it blue')
@@ -249,11 +265,7 @@ describe('Image Creator conversation workflow', () => {
 
   it('automatically uses the editing model for follow-ups and switches back for New Creation', async () => {
     mocks.models.getState().setPictureEditingModel('custom', 'edit-model')
-    render(
-      <MantineProvider>
-        <ImageCreatorPage />
-      </MantineProvider>
-    )
+    renderPage()
     await send('Original image')
     await send('Make it blue')
     expect(mocks.generate.mock.calls[0][0].model).toEqual({ provider: 'custom', modelId: 'gpt-image-1' })
@@ -263,14 +275,27 @@ describe('Image Creator conversation workflow', () => {
     expect(mocks.generate.mock.calls[2][0].model).toEqual({ provider: 'custom', modelId: 'gpt-image-1' })
   })
 
+  it('regenerates the original request inside the same image conversation', async () => {
+    renderPage()
+    await send('Original image')
+    await send('Make it blue')
+
+    const timeline = screen.getByRole('log')
+    fireEvent.click(within(timeline).getAllByRole('button', { name: 'Regenerate' })[0])
+    await waitFor(() => expect(mocks.generate).toHaveBeenCalledTimes(3))
+    expect(mocks.generate.mock.calls[2][0]).toMatchObject({
+      prompt: 'Original image',
+      conversationId: mocks.generate.mock.calls[0][0].conversationId,
+      referenceImages: [],
+      model: { provider: 'custom', modelId: 'gpt-image-1' },
+    })
+    expect(timeline.textContent).toContain('AI image 3')
+  })
+
   it('uses the editing model immediately when a new chat has an attached image', async () => {
     mocks.models.getState().setPictureEditingModel('custom', 'edit-model')
     mocks.references = ['uploaded-image']
-    render(
-      <MantineProvider>
-        <ImageCreatorPage />
-      </MantineProvider>
-    )
+    renderPage()
     await send('Remove the background')
     expect(mocks.generate.mock.calls[0][0]).toMatchObject({
       model: { provider: 'custom', modelId: 'edit-model' },
@@ -280,11 +305,7 @@ describe('Image Creator conversation workflow', () => {
 
   it('does not use a generation-only model for follow-up edits', async () => {
     mocks.editingEnabled = false
-    render(
-      <MantineProvider>
-        <ImageCreatorPage />
-      </MantineProvider>
-    )
+    renderPage()
     await send('Original image')
     expect(screen.getByText('Enable Image Editing for an Image model in Model Provider settings.')).not.toBeNull()
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Make it blue' } })
@@ -294,11 +315,7 @@ describe('Image Creator conversation workflow', () => {
   })
 
   it('deletes an entire chat while retaining other chats', async () => {
-    render(
-      <MantineProvider>
-        <ImageCreatorPage />
-      </MantineProvider>
-    )
+    renderPage()
     await send('Original image')
     await send('Make it blue')
     fireEvent.click(screen.getByRole('button', { name: 'New Creation' }))

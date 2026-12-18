@@ -1,3 +1,4 @@
+import type { CallChatCompletionOptions } from '@shared/models/types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ModelDependencies } from '../../../types/adapters'
 import CustomGemini from './custom-gemini'
@@ -88,4 +89,30 @@ describe('Gemini model listing', () => {
       expect(log).toHaveBeenCalledOnce()
     }
   )
+})
+
+class ExposedGemini extends Gemini {
+  public exposeCallSettings(options: CallChatCompletionOptions = {}) {
+    return this.getCallSettings(options)
+  }
+}
+
+function imageSettings(modelId: string) {
+  return new ExposedGemini(
+    { geminiAPIKey: 'test-key', geminiAPIHost: 'https://example.com', model: { modelId } },
+    dependencies(vi.fn())
+  ).exposeCallSettings().providerOptions?.google
+}
+
+describe('Gemini image output requests', () => {
+  it.each(['gemini-nano-banana-3', 'gemini-nano-banana-2.1', 'gemini-3-pro-image'])(
+    'asks %s for image output',
+    (modelId) => {
+      expect(imageSettings(modelId)?.responseModalities).toEqual(['TEXT', 'IMAGE'])
+    }
+  )
+
+  it('keeps text models on text output', () => {
+    expect(imageSettings('gemini-3.5-flash')?.responseModalities).toBeUndefined()
+  })
 })

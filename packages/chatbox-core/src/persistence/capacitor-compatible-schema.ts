@@ -193,6 +193,7 @@ CREATE TABLE IF NOT EXISTS image_generation (
   task_id TEXT,
   aspect_ratio TEXT,
   source TEXT,
+  task_finished INTEGER,
   conversation_id TEXT
 );
 

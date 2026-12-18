@@ -27,6 +27,28 @@ export function isReadFileImagePath(filePath: string): boolean {
   return READ_FILE_IMAGE_EXTENSIONS.some((extension) => lower.endsWith(extension))
 }
 
+/** Identifies PNG, JPEG, GIF, WebP and BMP data from its leading signature bytes. */
+export function detectImageMediaType(bytes: Uint8Array): string | null {
+  if (bytes.length < 12) return null
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png'
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg'
+  if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) return 'image/gif'
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'image/webp'
+  }
+  if (bytes[0] === 0x42 && bytes[1] === 0x4d) return 'image/bmp'
+  return null
+}
+
 /**
  * Tools whose result is an image the model asked to look at. Their pending results are always
  * delivered, while other tool images count against the historical inline limit.

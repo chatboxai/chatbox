@@ -1,5 +1,6 @@
 import { Box, Flex } from '@mantine/core'
 import { SystemProviders } from '@shared/defaults'
+import { isProviderAvailableOnPlatform } from '@shared/providers'
 import type { ModelProviderEnum, ProviderInfo, ProviderSettings } from '@shared/types'
 import { createFileRoute, Outlet, useNavigate, useRouterState } from '@tanstack/react-router'
 import { zodValidator } from '@tanstack/zod-adapter'
@@ -13,6 +14,7 @@ import ProviderSpotlight, { providerSpotlight } from '@/components/settings/prov
 import { useProviderImport } from '@/hooks/useProviderImport'
 import { useIsSmallScreen } from '@/hooks/useScreenChange'
 import useVersion from '@/hooks/useVersion'
+import platform from '@/platform'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { add as addToast } from '@/stores/toastActions'
 import { decodeBase64 } from '@/utils/base64'
@@ -39,7 +41,9 @@ export function RouteComponent() {
 
   const providers = useMemo<ProviderInfo[]>(() => {
     const systemProviders = SystemProviders().filter(
-      (p) => !(isExceeded && p.name.toLocaleLowerCase().match(/openai|claude|gemini/i))
+      (p) =>
+        isProviderAvailableOnPlatform(p.id, platform.type) &&
+        !(isExceeded && p.name.toLocaleLowerCase().match(/openai|claude|gemini/i))
     )
     // Put ChatboxAI first
     const chatboxAI = systemProviders.find((p) => p.id === 'chatbox-ai')

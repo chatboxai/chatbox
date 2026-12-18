@@ -1,6 +1,7 @@
 import {
   collectToolCallSummaries,
   type ExportableThread,
+  type ExportThreadSelection,
   type SessionChatExport,
   getAttachmentNames,
   stringifyDataForExport,
@@ -301,12 +302,12 @@ const interactiveHtmlController = `
 /** Each body is rendered once into the exported document, then released. */
 export async function formatChatAsInteractiveHtml(
   source: SessionChatExport,
-  includeArchived: boolean
+  selection: ExportThreadSelection
 ): Promise<string> {
   let messages = ''
   let forks = ''
   let threads = ''
-  for await (const thread of source.threads(includeArchived)) {
+  for await (const thread of source.threads(selection)) {
     let selectedIds = ''
     for await (const row of source.path(thread))
       selectedIds += (selectedIds ? ',' : '') + serializeHtmlJson(row.messageId)

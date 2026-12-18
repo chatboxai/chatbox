@@ -2,7 +2,7 @@ import type { CompactionPoint, Message } from '../types'
 import { orderSteeredMessagesForModel } from '../utils/message'
 import { injectAttachments } from './attachments'
 import { findLatestApplicableCompactionPoint } from './compaction-points'
-import { isContextEligibleMessage } from './message-eligibility'
+import { hasContentFromQuotaInterruptedReply, isContextEligibleMessage } from './message-eligibility'
 import { projectContextMessagesForModel } from './model-projection'
 import type { ContextBuilderOptions, ContextSelectionOptions } from './types'
 
@@ -35,7 +35,8 @@ export async function buildContext(messages: Message[], options: ContextBuilderO
 export type ContextSelectionEntry = Pick<
   Message,
   'id' | 'role' | 'generating' | 'isForkMarker' | 'isSummary' | 'steered' | 'finishReason' | 'error' | 'errorCode'
->
+> &
+  Partial<Pick<Message, 'contentParts'>>
 
 export function selectContextMessages(messages: Message[], options: ContextSelectionOptions = {}): Message[] {
   return selectContextEntries(messages, options)
@@ -60,7 +61,9 @@ export function selectContextEntries<T extends ContextSelectionEntry>(
 
   let contextMessages = applyCompaction(completedMessages, compactionPoints)
 
-  contextMessages = contextMessages.filter((m) => !m.error && !m.errorCode)
+  contextMessages = contextMessages.filter(
+    (message) => !(message.error || message.errorCode) || hasContentFromQuotaInterruptedReply(message)
+  )
 
   if (maxContextMessageCount !== undefined && maxContextMessageCount < Number.MAX_SAFE_INTEGER) {
     contextMessages = applyMessageLimit(contextMessages, maxContextMessageCount)

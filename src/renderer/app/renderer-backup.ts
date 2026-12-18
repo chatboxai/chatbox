@@ -9,12 +9,20 @@ import {
 } from '@chatbox/core/backup-host'
 import { importBackup } from '@chatbox/core/backup-import'
 import {
+  type BackupExportErrorPolicy,
   type BackupProgress,
   type BackupResult,
   type BackupSelection,
   getBackupImportPartialResult,
 } from '@chatbox/core/backup-v3'
 import {
+  importChatboxHtmlFile,
+  importChatboxSessionFile,
+  type SingleSessionImportHost,
+  type SingleSessionImportResult,
+} from '@chatbox/core/importers/chat-attachment'
+import {
+  type DeepSeekImportFolder,
   type DeepSeekImportProgress,
   type DeepSeekImportResult,
   importDeepSeekArchive,
@@ -24,7 +32,17 @@ import type { KeyValueStoragePort } from '@chatbox/core/ports'
 import { v4 as uuid } from 'uuid'
 import { createRendererBackupResources } from '@/adapters/backup-resources'
 import { CurrentSessionRecordStore } from '@/adapters/CurrentSessionRecordStore'
-import { type ArchiveSource, type DownloadProgress, downloadDeepSeekArchive } from '@/adapters/deepseek-download'
+import {
+  type ArchiveSource,
+  type DownloadProgress,
+  downloadDeepSeekArchive,
+  validateDeepSeekDownloadUrl,
+} from '@/adapters/deepseek-download'
+import {
+  type DeepSeekImportSource,
+  trackDeepSeekImportClick,
+  trackDeepSeekImportResult,
+} from '@/analytics/deepseek-import'
 import platform from '@/platform'
 import { IndexedDBBackupWorkspace } from '@/storage/BackupWorkspace'
 import { reloadCopilotDefinitions, rendererMemoryService } from '@/stores/memoryRuntime'
@@ -35,9 +53,13 @@ export interface RendererBackupSnapshot {
   progress: BackupProgress
   cancelling: boolean
   deepSeek?: DeepSeekImportProgress
+  deepSeekSource?: DeepSeekImportSource
   download?: DownloadProgress
 }
-type RendererBackupSelection = BackupSelection & { excludedSessionIds?: readonly string[] }
+type RendererBackupSelection = BackupSelection & {
+  excludedSessionIds?: readonly string[]
+  onConversationError?: BackupExportErrorPolicy
+}
 const rawKV: KeyValueStoragePort = {
   get: async <T>(key: string) => ((await platform.getStoreValue(key)) ?? null) as T | null,
   set: (key, value) => platform.setStoreValue(key, value),
@@ -87,6 +109,8 @@ function host(jobId: string, workspace: IndexedDBBackupWorkspace): BackupHostOpt
 
 class RendererBackupService {
   private snapshot: RendererBackupSnapshot | null = null
+  private singleImportController: AbortController | null = null
+  private singleImportPromise: Promise<unknown> | null = null
   private controller: AbortController | null = null
   private listeners = new Set<() => void>()
   private lastProgressAt = 0
@@ -101,9 +125,13 @@ class RendererBackupService {
     this.snapshot = value
     for (const listener of this.listeners) listener()
   }
-  isActive = () => this.snapshot !== null
+  isActive = () => this.snapshot !== null || this.singleImportPromise !== null
   cancelAndWait = async () => {
     this.cancel()
+    const singleImport = this.singleImportPromise
+    if (singleImport) {
+      await singleImport.catch(() => undefined)
+    }
     if (!this.snapshot) return
     await new Promise<void>((resolve) => {
       const unsubscribe = this.subscribe(() => {
@@ -116,6 +144,7 @@ class RendererBackupService {
   }
   cancel = () => {
     this.controller?.abort()
+    this.singleImportController?.abort()
     if (this.snapshot) this.update({ ...this.snapshot, cancelling: true })
   }
   async listSessions(
@@ -174,7 +203,7 @@ class RendererBackupService {
     }
   }
   async export(selection: RendererBackupSelection, format: BackupExportFormat = 'v3'): Promise<BackupExportResult> {
-    const { excludedSessionIds, ...included } = selection
+    const { excludedSessionIds, onConversationError, ...included } = selection
     const excluded = new Set(excludedSessionIds)
     const sessionIds = included.sessionIds?.filter((id) => !excluded.has(id))
     const exportSelection: BackupSelection =
@@ -202,10 +231,14 @@ class RendererBackupService {
             archiveId: options.jobId,
             producer: 'Chatbox',
             selection: exportSelection,
-            source: createBackupExportSource(sourceOptions, { includeGlobals: format !== 'v1' }),
+            source: createBackupExportSource(sourceOptions, {
+              includeGlobals: format !== 'v1',
+              onConversationError,
+            }),
             workspace: options.workspace,
             signal,
             onProgress: rendererBackupService.onProgress,
+            onConversationError,
           })
           try {
             while (true) {
@@ -261,8 +294,19 @@ class RendererBackupService {
       })
     )
   }
-  importDeepSeek(input: ByteSource | string, failureLabel: string): Promise<DeepSeekImportResult> {
-    return this.run('deepseek', async (options, signal) => {
+  async importDeepSeek(
+    input: ByteSource | string,
+    failureLabel: string,
+    folder?: DeepSeekImportFolder,
+    total?: number
+  ): Promise<DeepSeekImportResult> {
+    if (typeof input === 'string') validateDeepSeekDownloadUrl(input)
+    const source: DeepSeekImportSource = typeof input === 'string' ? 'link' : 'zip'
+    let importSignal: AbortSignal | undefined
+    const result = await this.run('deepseek', async (options, signal) => {
+      importSignal = signal
+      if (this.snapshot) this.update({ ...this.snapshot, deepSeekSource: source })
+      trackDeepSeekImportClick({ content: 'deepseek_import_start', type: source })
       let downloaded: ArchiveSource | undefined
       let result: DeepSeekImportResult | undefined
       try {
@@ -273,10 +317,12 @@ class RendererBackupService {
         if (this.snapshot) this.update({ ...this.snapshot, download: undefined })
         result = await importDeepSeekArchive({
           source: downloaded?.source ?? (input as ByteSource),
-          host: options,
+          host: { ...options, folders: rendererApplication.sessions },
           createId: uuid,
           signal,
           failureLabel,
+          folder,
+          total,
           onProgress: (deepSeek) => {
             if (this.snapshot) this.update({ ...this.snapshot, deepSeek })
           },
@@ -287,12 +333,73 @@ class RendererBackupService {
         if (result && cleanup.some((entry) => entry.status === 'rejected')) result.cleanupPending = true
       }
     })
+    if (importSignal && !importSignal.aborted) trackDeepSeekImportResult(source, result)
+    return result
+  }
+  importSessionFile(
+    file: File,
+    kind: 'chatbox-session-jsonl' | 'chatbox-session-json'
+  ): Promise<SingleSessionImportResult> {
+    return this.runSingleSessionImport((options, signal) =>
+      importChatboxSessionFile({
+        source: file,
+        kind,
+        host: options,
+        createId: uuid,
+        signal,
+      })
+    )
+  }
+  importHtmlFile(file: File): Promise<SingleSessionImportResult> {
+    return this.runSingleSessionImport((options, signal) =>
+      importChatboxHtmlFile({
+        source: file,
+        fileName: file.name,
+        parseHtml: (html) => new DOMParser().parseFromString(html, 'text/html'),
+        host: options,
+        createId: uuid,
+        signal,
+      })
+    )
+  }
+  private runSingleSessionImport(
+    action: (options: SingleSessionImportHost, signal: AbortSignal) => Promise<SingleSessionImportResult>
+  ): Promise<SingleSessionImportResult> {
+    if (this.snapshot || this.singleImportPromise) throw new Error('A backup operation is already in progress')
+    const controller = new AbortController()
+    this.singleImportController = controller
+    const jobId = uuid()
+    const workspace = new IndexedDBBackupWorkspace(jobId)
+    const task = (async () => {
+      try {
+        const result = await action(
+          {
+            jobId,
+            rows: platform.getSessionRowStore(),
+            metadata: platform.getSessionMetaStorage(),
+            resources: createRendererBackupResources(workspace),
+            getSettings: () => rendererApplication.settings.getSettings(),
+          },
+          controller.signal
+        )
+        await Promise.allSettled([rendererApplication.sessions.reloadFromStorage()])
+        return result
+      } finally {
+        await workspace.dispose().catch(() => undefined)
+        if (this.singleImportController === controller) {
+          this.singleImportController = null
+          this.singleImportPromise = null
+        }
+      }
+    })()
+    this.singleImportPromise = task
+    return task
   }
   private async run<T extends Partial<Pick<BackupResult, 'cleanupPending' | 'refreshPending'>>>(
     operation: RendererBackupSnapshot['operation'],
     action: (options: BackupHostOptions, signal: AbortSignal) => Promise<T>
   ): Promise<T> {
-    if (this.snapshot) throw new Error('A backup operation is already in progress')
+    if (this.snapshot || this.singleImportPromise) throw new Error('A backup operation is already in progress')
     const controller = new AbortController()
     this.controller = controller
     this.update({
@@ -314,9 +421,13 @@ class RendererBackupService {
       }
       if (operation !== 'export') {
         const refreshes = await Promise.allSettled([
-          rendererApplication.settings.reloadFromStorage(),
-          reloadCopilotDefinitions(),
-          rendererMemoryService.reload(),
+          ...(operation === 'import'
+            ? [
+                rendererApplication.settings.reloadFromStorage(),
+                reloadCopilotDefinitions(),
+                rendererMemoryService.reload(),
+              ]
+            : []),
           rendererApplication.sessions.reloadFromStorage(),
         ])
         const imported = result ?? partial

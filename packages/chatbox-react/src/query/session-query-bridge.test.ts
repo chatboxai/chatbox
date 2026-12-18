@@ -1,8 +1,13 @@
 import type { SessionMetaPage } from '@chatbox/core'
 import { SessionEventBus } from '@chatbox/core/application/session'
-import { type SessionCommandDelta, type SessionHeaderRead, SessionRowConflictError } from '@chatbox/core/ports'
+import {
+  type SessionCommandDelta,
+  type SessionHeaderRead,
+  SessionRowConflictError,
+  type SessionThreadSummariesPage,
+} from '@chatbox/core/ports'
 import { InMemorySessionRepository, InMemorySessionRowStore } from '@chatbox/core/testing'
-import { QueryClient } from '@tanstack/react-query'
+import { type InfiniteData, QueryClient } from '@tanstack/react-query'
 import { describe, expect, it, vi } from 'vitest'
 import { QueryKeys } from './query-keys'
 import { applySessionListUpdate, type InfiniteSessionData, SessionQueryBridge } from './session-query-bridge'
@@ -282,8 +287,8 @@ describe('row query event bridge', () => {
         const readCount = read.mock.calls.length
         const snapshots: ReturnType<typeof controller.getSnapshot>[] = []
         controller.subscribe(() => snapshots.push(controller.getSnapshot()))
-        const source = await repository.getSessionContextSource({ sessionId: 's' })
-        if (!source) throw new Error('Missing compaction context')
+        const source = await repository.getSessionContextSource({ sessionId: 's', includePathMessageIds: true })
+        if (!source?.pathMessageIds) throw new Error('Missing compaction context')
         const result = await repository.executeSessionCommand('s', {
           type: 'structure',
           operation: {
@@ -745,6 +750,50 @@ describe('row query event bridge', () => {
       expect(controller.getSnapshot().revision).toBe(2)
       expect(controller.getSnapshot().rows[0].message.contentParts).toEqual([{ type: 'text', text: 'live' }])
       expect(h.source.readSessionMessages).not.toHaveBeenCalled()
+    } finally {
+      h.dispose()
+    }
+  })
+
+  it('projects the header and thread list from the committed active thread without re-reading them', async () => {
+    const h = harness()
+    const thread = (messageCount: number) => ({
+      sessionId: 's',
+      threadId: 't',
+      name: null,
+      threadOrder: -1,
+      createdAt: 0,
+      rootMessageId: 'm',
+      activeLeafMessageId: 'm',
+      summary: { ...header().summary, messageCount },
+      control: { generatingAssistantCount: 0 },
+    })
+    try {
+      h.client.setQueryData(QueryKeys.ChatSessionHeader('s'), header())
+      h.client.setQueryData<InfiniteData<SessionThreadSummariesPage | null>>(QueryKeys.ChatSessionThreads('s'), {
+        pages: [{ sessionId: 's', revision: 1, activeThreadId: 't', threads: [thread(1)], nextCursor: null }],
+        pageParams: [null],
+      })
+      const change = delta(2)
+      change.diff.threads.upsert = [{ ...thread(2), compactionPoints: [] }]
+      await h.events.publish({
+        type: 'session-command-committed',
+        delta: change,
+        meta: null,
+        metaRevision: null,
+        preserveCachedGeneratingMessages: false,
+      })
+      expect(h.source.getSessionHeader).not.toHaveBeenCalled()
+      expect(h.client.getQueryData<SessionHeaderRead>(QueryKeys.ChatSessionHeader('s'))).toEqual({
+        ...header(2),
+        summary: { ...header().summary, messageCount: 2 },
+        control: { generatingAssistantCount: 0 },
+      })
+      expect(h.client.getQueryState(QueryKeys.ChatSessionThreads('s'))?.isInvalidated).toBe(false)
+      expect(
+        h.client.getQueryData<InfiniteData<SessionThreadSummariesPage | null>>(QueryKeys.ChatSessionThreads('s'))
+          ?.pages[0]
+      ).toEqual({ sessionId: 's', revision: 2, activeThreadId: 't', threads: [thread(2)], nextCursor: null })
     } finally {
       h.dispose()
     }

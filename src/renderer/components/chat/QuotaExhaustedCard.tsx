@@ -10,6 +10,7 @@ interface QuotaExhaustedCardProps {
   onAction: () => void
   onConfigureOcr?: () => void
   title?: string
+  actionError?: string
   description?: string
   secondaryActions?: { label: string; onClick: () => void; loading?: boolean }[]
 }
@@ -21,6 +22,7 @@ export function QuotaExhaustedCard({
   onConfigureOcr,
   title,
   description: customDescription,
+  actionError,
   secondaryActions,
 }: QuotaExhaustedCardProps) {
   const { t } = useTranslation()
@@ -119,6 +121,11 @@ export function QuotaExhaustedCard({
               </Button>
             ))}
           </Group>
+          {actionError && (
+            <Text role="alert" mt={6} size="xs" c="var(--chatbox-tint-error)">
+              {actionError}
+            </Text>
+          )}
         </Box>
       </Group>
     </Paper>

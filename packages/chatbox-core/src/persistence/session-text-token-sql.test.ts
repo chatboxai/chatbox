@@ -57,6 +57,16 @@ describe('SQL source-bound numerical text results', () => {
     expect(h.database.executed.some((sql) => sql.includes('session_message_payload_chunks'))).toBe(false)
   })
 
+  it('checks once that a session has stored numbers before reading them again', async () => {
+    const h = await setup(3)
+    await h.rows.acceptTextTokenResults(h.results)
+    const sources = h.results.map((result) => result.source)
+    expect(await h.rows.readTextTokenResults(sources)).toHaveLength(3)
+    h.database.reset()
+    expect(await h.rows.readTextTokenResults(sources)).toHaveLength(3)
+    expect(h.database.executed.filter((sql) => sql.includes('AS present FROM session_text_tokens'))).toEqual([])
+  })
+
   it('keeps metadata edits source-stable and rejects stale content, staged payloads, and deleted sources', async () => {
     const h = await setup()
     await h.rows.acceptTextTokenResults(h.results)

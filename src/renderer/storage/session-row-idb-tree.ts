@@ -1,4 +1,10 @@
-import type { MessageRowMetadata, SessionMessageFacts } from '@chatbox/core/session/session-tree'
+import {
+  deriveMessageFacts,
+  type MessageRow,
+  type MessageRowMetadata,
+  type SessionMessageFacts,
+} from '@chatbox/core/session/session-tree'
+import { v4 as uuid } from 'uuid'
 
 export const MESSAGE_TREE = 'messageTree'
 export const TREE_MESSAGE_ID = 'byMessage'
@@ -23,6 +29,7 @@ export type TreeMetadata = Omit<MessageRowMetadata, 'selected'> & {
 export type StoredTreeMetadata = Omit<TreeMetadata, 'facts'> &
   Pick<SessionMessageFacts, 'role' | 'promptCacheChars'> &
   Partial<Pick<SessionMessageFacts, 'finishReason' | 'timestamp' | (typeof ARRAYS)[number]>> & {
+    errorContent?: { payloadId?: string; retained: boolean; version: number }
     flags: number
     presence: number
   }
@@ -37,6 +44,12 @@ export function encodeTreeMetadata(row: TreeMetadata): StoredTreeMetadata {
     flags: FLAGS.reduce((mask, name, bit) => mask | (Number(Boolean(facts[name])) << bit), 0),
     presence: Number(facts.isForkMarker !== undefined) | (Number(facts.hasError !== undefined) << 1),
   }
+  if (facts.retainsContentAfterError !== undefined && facts.errorContentVersion !== undefined)
+    packed.errorContent = {
+      payloadId: row.tokenPayloadId,
+      retained: facts.retainsContentAfterError,
+      version: facts.errorContentVersion,
+    }
   if (facts.finishReason !== undefined) packed.finishReason = facts.finishReason
   if (facts.timestamp !== undefined) packed.timestamp = facts.timestamp
   for (const [bit, name] of ARRAYS.entries()) {
@@ -50,6 +63,7 @@ export function decodeTreeMetadata(row: StoredTreeMetadata): TreeMetadata {
   const {
     role,
     promptCacheChars,
+    errorContent,
     finishReason,
     timestamp,
     flags,
@@ -87,6 +101,9 @@ export function decodeTreeMetadata(row: StoredTreeMetadata): TreeMetadata {
     attachmentOwnershipIds: attachmentOwnershipIds ?? [],
     ...(presence & 1 ? { isForkMarker: Boolean(flags & 8) } : {}),
     ...(presence & 2 ? { hasError: Boolean(flags & 512) } : {}),
+    ...(errorContent && errorContent.payloadId === metadata.tokenPayloadId
+      ? { retainsContentAfterError: errorContent.retained, errorContentVersion: errorContent.version }
+      : {}),
     ...(finishReason !== undefined ? { finishReason } : {}),
     ...(timestamp !== undefined ? { timestamp } : {}),
     ...(presence & 4 ? { seedAttachments: seedAttachments ?? [] } : {}),
@@ -112,4 +129,16 @@ export function readTreeMessage(
     request.onsuccess = () => resolve(request.result ? decodeTreeMetadata(request.result) : null)
     request.onerror = () => reject(request.error)
   })
+}
+
+export function putTranscriptMessage(tx: IDBTransaction, row: MessageRow, payloadBytes?: number): void {
+  const { message, ...metadata } = row
+  tx.objectStore(MESSAGE_TREE).put(
+    encodeTreeMetadata({
+      ...metadata,
+      facts: metadata.facts ?? deriveMessageFacts(message),
+      tokenPayloadId: uuid(),
+      payloadBytes: payloadBytes ?? new TextEncoder().encode(JSON.stringify(message)).length,
+    })
+  )
 }

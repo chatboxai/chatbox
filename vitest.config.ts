@@ -12,6 +12,7 @@ export default defineConfig(({ mode }) => {
     'src/**/*.{test,spec}.{ts,tsx}',
     'packages/**/*.{test,spec}.{ts,tsx}',
     'test/integration/**/*.{test,spec}.{ts,tsx}',
+    '.claude/skills/verify-chatbox/scripts/**/*.test.ts',
   ]
 
   return {

@@ -444,7 +444,7 @@ describe('processStreamChunk', () => {
     expect(result.skipUpdate).toBe(true)
     expect(result.statusChunk).toEqual({
       type: 'status',
-      status: { type: 'preparing_tool_call' },
+      status: { type: 'preparing_tool_call', startedAt: expect.any(Number) },
     })
   })
 
@@ -459,7 +459,7 @@ describe('processStreamChunk', () => {
     expect(result.skipUpdate).toBe(true)
     expect(result.statusChunk).toEqual({
       type: 'status',
-      status: { type: 'preparing_tool_call', toolName: 'code_execution' },
+      status: { type: 'preparing_tool_call', toolName: 'code_execution', startedAt: expect.any(Number) },
     })
   })
 
@@ -539,7 +539,12 @@ describe('processStreamChunk', () => {
     expect(result.skipUpdate).toBe(true)
     expect(result.statusChunk).toEqual({
       type: 'status',
-      status: { type: 'preparing_tool_call', toolName: 'code_execution', progress: { kind: 'lines', value: 12 } },
+      status: {
+        type: 'preparing_tool_call',
+        toolName: 'code_execution',
+        startedAt: 0,
+        progress: { kind: 'lines', value: 12 },
+      },
     })
   })
 
@@ -563,7 +568,12 @@ describe('processStreamChunk', () => {
 
     expect(writeResult.statusChunk).toEqual({
       type: 'status',
-      status: { type: 'preparing_tool_call', toolName: 'sandbox_write', progress: { kind: 'lines', value: 11 } },
+      status: {
+        type: 'preparing_tool_call',
+        toolName: 'sandbox_write',
+        startedAt: 0,
+        progress: { kind: 'lines', value: 11 },
+      },
     })
 
     vi.setSystemTime(2000)
@@ -585,8 +595,73 @@ describe('processStreamChunk', () => {
 
     expect(editResult.statusChunk).toEqual({
       type: 'status',
-      status: { type: 'preparing_tool_call', toolName: 'edit_file', progress: { kind: 'lines', value: 10 } },
+      status: {
+        type: 'preparing_tool_call',
+        toolName: 'edit_file',
+        startedAt: 2000,
+        progress: { kind: 'lines', value: 10 },
+      },
     })
+  })
+
+  it('reports line progress for command input and falls back to size for long one-liners', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(0)
+      const scriptStart = await processStreamChunk(
+        chunk('tool-input-start', { toolCallId: 'tc1', toolName: 'run_command' }),
+        createInitialState(),
+        callbacks
+      )
+      expect(scriptStart.statusChunk).toEqual({
+        type: 'status',
+        status: { type: 'preparing_tool_call', toolName: 'run_command', startedAt: 0 },
+      })
+      vi.setSystemTime(1000)
+      const scriptResult = await processStreamChunk(
+        chunk('tool-input-delta', {
+          toolCallId: 'tc1',
+          inputTextDelta: `{"command":"python3 - <<'EOF'\\nimport json\\nprint(1)\\nEOF"`,
+        }),
+        scriptStart.state,
+        callbacks
+      )
+
+      expect(scriptResult.statusChunk).toEqual({
+        type: 'status',
+        status: {
+          type: 'preparing_tool_call',
+          toolName: 'run_command',
+          startedAt: 0,
+          progress: { kind: 'lines', value: 4 },
+        },
+      })
+
+      vi.setSystemTime(2000)
+      const oneLinerStart = await processStreamChunk(
+        chunk('tool-input-start', { toolCallId: 'tc2', toolName: 'run_command' }),
+        createInitialState(),
+        callbacks
+      )
+      vi.setSystemTime(3000)
+      const oneLinerResult = await processStreamChunk(
+        chunk('tool-input-delta', { toolCallId: 'tc2', inputTextDelta: `{"command":"echo ${'x'.repeat(600)}"` }),
+        oneLinerStart.state,
+        callbacks
+      )
+
+      expect(oneLinerResult.statusChunk).toEqual({
+        type: 'status',
+        status: {
+          type: 'preparing_tool_call',
+          toolName: 'run_command',
+          startedAt: 2000,
+          progress: { kind: 'size_kb', value: 0.6 },
+        },
+      })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('keeps tool input end as a status-only update', async () => {
@@ -813,6 +888,28 @@ describe('processStreamChunk', () => {
     const [firstPart, secondPart] = secondCall.state.contentParts as Array<{ stepIndex?: number }>
     expect(firstPart.stepIndex).toBe(0)
     expect(secondPart.stepIndex).toBe(0)
+  })
+
+  it('accumulates finished-step usage separately from the final total', async () => {
+    const first = await processStreamChunk(
+      chunk('finish-step', { usage: { inputTokens: 10, outputTokens: 2, totalTokens: 12 } }),
+      createInitialState(),
+      callbacks
+    )
+    const second = await processStreamChunk(
+      chunk('finish-step', { usage: { inputTokens: 15, outputTokens: 3, totalTokens: 18 } }),
+      first.state,
+      callbacks
+    )
+    expect(second.state.completedStepsUsage).toEqual({ inputTokens: 25, outputTokens: 5, totalTokens: 30 })
+    expect(second.state.usage).toBeUndefined()
+
+    const finished = await processStreamChunk(
+      chunk('finish', { finishReason: 'stop', totalUsage: { inputTokens: 25, outputTokens: 5, totalTokens: 30 } }),
+      second.state,
+      callbacks
+    )
+    expect(finished.state.usage).toEqual({ inputTokens: 25, outputTokens: 5, totalTokens: 30 })
   })
 
   it('increments step index after finish-step and resumes after persisted step indices', async () => {

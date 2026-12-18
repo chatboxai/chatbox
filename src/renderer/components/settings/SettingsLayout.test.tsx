@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 
 import { MantineProvider } from '@mantine/core'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { SettingRow, SettingSwitchRow, SettingsSection } from './SettingsLayout'
+import { SettingRow, SettingSwitchRow, SettingsSection, settingsHighlightStore } from './SettingsLayout'
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
 
@@ -22,6 +22,25 @@ Object.defineProperty(window, 'matchMedia', {
 })
 
 describe('SettingSwitchRow', () => {
+  it('scrolls to and highlights a switch row using its settings search anchor', () => {
+    render(
+      <MantineProvider>
+        <SettingSwitchRow settingId="smart-switching" label="Smart Switching" checked={false} onChange={vi.fn()} />
+      </MantineProvider>
+    )
+    const toggle = screen.getByRole('switch', { name: 'Smart Switching' })
+    const row = toggle.closest('[data-setting-id="smart-switching"]')
+    if (!row) throw new Error('Missing settings search anchor')
+
+    const scrollIntoView = vi.fn()
+    row.scrollIntoView = scrollIntoView
+    act(() => settingsHighlightStore.getState().highlight('smart-switching'))
+
+    expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: 'center', behavior: 'smooth' })
+    expect(row.classList.contains('bg-chatbox-background-brand-secondary')).toBe(true)
+    act(() => settingsHighlightStore.setState({ id: null }))
+  })
+
   it('toggles the switch when its label is clicked', () => {
     const onChange = vi.fn()
     render(

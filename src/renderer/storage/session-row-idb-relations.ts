@@ -1,28 +1,31 @@
-import { messageMetadata } from './session-row-idb-messages'
-import { loadTreeLinks } from './session-row-idb-links'
-import { threadLinksRelationReader } from '@chatbox/core/persistence'
-import { MESSAGE_TREE, readTreeMessage, decodeTreeMetadata, type StoredTreeMetadata } from './session-row-idb-tree'
 import {
+  readBranchPreviewFromMetadata,
+  readContextPath,
+  readContextWindow,
   readMetadataSelection,
   readRelationsPage,
-  readBranchPreviewFromMetadata,
-  validateBranchPreviewRequest,
-  transcriptThread,
   type SessionRelationReader,
+  threadLinksRelationReader,
+  transcriptThread,
+  validateBranchPreviewRequest,
 } from '@chatbox/core/persistence'
 import type { SessionBranchPreviewRequest } from '@chatbox/core/ports'
 import {
-  SessionRowConflictError,
+  type SessionContextPathRequest,
+  type SessionContextWindowRequest,
   type SessionMessageMetadataRequest,
   type SessionMessageRelationsRequest,
-  type SessionThreadStateRequest,
-  type SessionThreadPageRequest,
   type SessionRowCommit,
+  SessionRowConflictError,
+  type SessionThreadPageRequest,
+  type SessionThreadStateRequest,
   type SessionTranscriptThread,
 } from '@chatbox/core/ports'
 import type { ThreadRow } from '@chatbox/core/session/session-tree'
-import { requestValue, readTranscriptTransaction, readTranscriptCommit } from './session-row-idb-transcript'
-import { SESSION_ROW_THREAD_STORE, THREAD_ORDER_INDEX } from './session-row-idb-records'
+import { loadTreeLinks } from './session-row-idb-links'
+import { messageMetadata, SESSION_ROW_THREAD_STORE, THREAD_ORDER_INDEX } from './session-row-idb-records'
+import { readTranscriptCommit, readTranscriptTransaction, requestValue } from './session-row-idb-transcript'
+import { decodeTreeMetadata, MESSAGE_TREE, readTreeMessage, type StoredTreeMetadata } from './session-row-idb-tree'
 
 export function idbRelationReader(tx: IDBTransaction, sessionId: string, revision: number): SessionRelationReader {
   return threadLinksRelationReader({
@@ -57,6 +60,19 @@ export function readIndexedDBMetadata(db: IDBDatabase, request: SessionMessageMe
 export function readIndexedDBRelations(db: IDBDatabase, request: SessionMessageRelationsRequest) {
   return withCommit(db, request, (tx, commit) =>
     readRelationsPage(request, commit, idbRelationReader(tx, request.sessionId, commit.revision))
+  )
+}
+export function readIndexedDBContextPath(db: IDBDatabase, request: SessionContextPathRequest) {
+  return withCommit(db, request, (tx, commit) =>
+    readContextPath(request, commit, idbRelationReader(tx, request.sessionId, commit.revision))
+  )
+}
+export function readIndexedDBContextWindow(db: IDBDatabase, request: SessionContextWindowRequest) {
+  return withCommit(db, request, (tx, commit) =>
+    readContextWindow(request, commit, {
+      pathIndex: async (threadId, root) =>
+        (await loadTreeLinks(tx, request.sessionId, threadId, commit.revision)).pathIndex(root),
+    })
   )
 }
 export function readIndexedDBThreadState(db: IDBDatabase, request: SessionThreadStateRequest) {

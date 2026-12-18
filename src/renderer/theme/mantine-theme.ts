@@ -14,6 +14,7 @@ import {
   NativeSelect,
   Paper,
   Popover,
+  Portal,
   rem,
   Select,
   Slider,
@@ -301,6 +302,11 @@ export const creteMantineTheme = (scale = 1) =>
           zIndex: 3000,
         },
         classNames: GLASS_DROPDOWN_CLASS_NAMES,
+      }),
+      Portal: Portal.extend({
+        defaultProps: {
+          reuseTargetNode: true,
+        },
       }),
       Slider: Slider.extend({
         classNames: {

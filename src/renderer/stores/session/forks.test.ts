@@ -1,8 +1,13 @@
-import type { Message } from '@shared/types'
 import type { SessionService } from '@chatbox/core/application/session'
+import type { Message } from '@shared/types'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => ({ guard: vi.fn(), execute: vi.fn<SessionService['executeStructureCommand']>() }))
+const mocks = vi.hoisted(() => ({
+  guard: vi.fn(),
+  notify: vi.fn(),
+  compacting: vi.fn(() => false),
+  execute: vi.fn<SessionService['executeStructureCommand']>(),
+}))
 vi.mock('@/app/renderer-application', async () => {
   const { GenerationRuntimeStore } = await import('@chatbox/core/generation')
   return {
@@ -13,14 +18,21 @@ vi.mock('@/app/renderer-application', async () => {
   }
 })
 vi.mock('./action-guard', () => ({ guardSessionAction: mocks.guard }))
+vi.mock('@/utils/session-lock-copy', () => ({ notifySessionLockBlocked: mocks.notify }))
+vi.mock('@/packages/context-management/compaction-progress', () => ({ isCompactionInProgress: mocks.compacting }))
 vi.mock('uuid', () => ({ v4: vi.fn(() => 'id') }))
-import { createSaveAndResendFork, deleteFork, switchForkTo } from './forks'
+
 import { rendererApplication } from '@/app/renderer-application'
+import { SessionActionBlockedError } from '@chatbox/core/session/action-gates'
+import { createSaveAndResendFork, deleteFork, switchFork, switchForkTo } from './forks'
+
 const runtime = rendererApplication.generationRuntime
 const replacement: Message = { id: 'edited', role: 'user', contentParts: [{ type: 'text', text: 'edited' }] }
 
 beforeEach(() => {
   mocks.guard.mockReset().mockResolvedValue(true)
+  mocks.notify.mockReset()
+  mocks.compacting.mockReset().mockReturnValue(false)
   mocks.execute.mockReset()
   runtime.abort('session')
 })
@@ -66,10 +78,45 @@ describe('fork row command effects', () => {
       undefined
     )
   })
-  it('honors the action gate before submitting a row command', async () => {
-    mocks.guard.mockResolvedValue(false)
+  it('submits a switch without a storage pre-check and gates it inside the row command', async () => {
+    runtime.start('session', 'streaming')
+    mocks.execute.mockResolvedValue({ applied: true, cancelMessageIds: [] })
+    await switchFork('session', 'pivot', 'next')
+    expect(mocks.guard).not.toHaveBeenCalled()
+    expect(mocks.execute).toHaveBeenCalledWith(
+      'session',
+      expect.objectContaining({
+        action: 'fork-switch',
+        target: 'next',
+        guard: {
+          action: 'switch-fork',
+          compactionRunning: expect.any(Function),
+          activeGenerationMessageIds: new Set(['streaming']),
+        },
+      }),
+      undefined
+    )
+  })
+  it('reads the compaction lock when the queued switch runs', async () => {
+    mocks.execute.mockResolvedValue({ applied: true, cancelMessageIds: [] })
+    await switchFork('session', 'pivot', 'next')
+    const operation = mocks.execute.mock.calls[0][1]
+    const compactionRunning = 'guard' in operation ? operation.guard?.compactionRunning : undefined
+    if (typeof compactionRunning !== 'function') throw new Error('Expected a deferred compaction lock')
+    expect(compactionRunning()).toBe(false)
+    mocks.compacting.mockReturnValue(true)
+    expect(compactionRunning()).toBe(true)
+    expect(mocks.compacting).toHaveBeenLastCalledWith('session')
+  })
+  it('shows the lock notice when the row command refuses a switch', async () => {
+    mocks.execute.mockRejectedValue(new SessionActionBlockedError('switch-fork', 'generating'))
     await switchForkTo('session', 'pivot', 'branch-id')
-    expect(mocks.execute).not.toHaveBeenCalled()
+    expect(mocks.notify).toHaveBeenCalledWith('generating', expect.any(Function))
+  })
+  it('rejects a switch when persistence fails', async () => {
+    mocks.execute.mockRejectedValue(new Error('storage failed'))
+    await expect(switchFork('session', 'pivot', 'prev')).rejects.toThrow('storage failed')
+    expect(mocks.notify).not.toHaveBeenCalled()
   })
   it('reports a committed Save & Resend after post-commit notification fails', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)

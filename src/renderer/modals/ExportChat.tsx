@@ -1,53 +1,56 @@
 import NiceModal, { useModal } from '@ebay/nice-modal-react'
 import { Button, Checkbox, Stack, Text } from '@mantine/core'
+import { TestId } from '@shared/automation/testids'
 import type { ExportChatFormat, ExportChatScope } from '@shared/types'
-import { useAtomValue } from 'jotai'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { AdaptiveSelect } from '@/components/AdaptiveSelect'
 import { AdaptiveModal } from '@/components/common/AdaptiveModal'
-import { currentSessionIdAtom } from '@/stores/atoms'
+import { useRouteSessionId } from '@/navigation'
 import { exportSessionChat } from '@/stores/session/export'
 
-const ExportChat = NiceModal.create(() => {
+const ExportChat = NiceModal.create(({ thread }: { thread?: { sessionId: string; threadId: string } }) => {
   const modal = useModal()
   const { t } = useTranslation()
   const [scope, setScope] = useState<ExportChatScope>('all_threads')
   const [format, setFormat] = useState<ExportChatFormat>('HTML')
   const [includeAllBranches, setIncludeAllBranches] = useState(false)
 
-  const currentSessionId = useAtomValue(currentSessionIdAtom)
+  const currentSessionId = useRouteSessionId()
   const closeModal = () => {
     setIncludeAllBranches(false)
     modal.resolve()
     modal.hide()
   }
   const onExport = () => {
-    if (!currentSessionId) {
+    const sessionId = thread?.sessionId ?? currentSessionId
+    if (!sessionId) {
       return
     }
-    void exportSessionChat(currentSessionId, scope, format, includeAllBranches)
+    void exportSessionChat(sessionId, thread ? { threadId: thread.threadId } : scope, format, includeAllBranches)
     closeModal()
   }
 
   return (
     <AdaptiveModal opened={modal.visible} onClose={closeModal} centered title={t('Export Chat')}>
-      <Stack gap="md" p="sm">
+      <Stack data-testid={TestId.session.exportDialog} gap="md" p="sm">
         <div className="rounded-lg border border-solid border-chatbox-border-warning bg-chatbox-background-warning-secondary px-sm py-xs">
           <Text size="sm" c="chatbox-warning" className="leading-snug">
             {t('Exported chats are for reading only.')}
           </Text>
         </div>
-        <AdaptiveSelect
-          label={t('Scope')}
-          classNames={{ dropdown: 'pointer-events-auto' }}
-          data={['all_threads', 'current_thread'].map((scope) => ({
-            label: t((scope.charAt(0).toUpperCase() + scope.slice(1).toLowerCase()).split('_').join(' ')),
-            value: scope,
-          }))}
-          value={scope}
-          onChange={(e) => e && setScope(e as ExportChatScope)}
-        />
+        {!thread && (
+          <AdaptiveSelect
+            label={t('Scope')}
+            classNames={{ dropdown: 'pointer-events-auto' }}
+            data={['all_threads', 'current_thread'].map((scope) => ({
+              label: t((scope.charAt(0).toUpperCase() + scope.slice(1).toLowerCase()).split('_').join(' ')),
+              value: scope,
+            }))}
+            value={scope}
+            onChange={(e) => e && setScope(e as ExportChatScope)}
+          />
+        )}
 
         <AdaptiveSelect
           label={t('Format')}

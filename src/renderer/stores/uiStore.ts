@@ -1,3 +1,7 @@
+import {
+  type BuiltInBrowserFloatingPlacement,
+  DEFAULT_BUILT_IN_BROWSER_FLOATING_PLACEMENT,
+} from '@shared/built-in-browser'
 import type { LocalWorkCapabilityId } from '@shared/mobile-work/capabilities'
 import type {
   AgentModeEntry,
@@ -31,6 +35,8 @@ export interface TranscriptNavigation {
 /** Tabs of the conversation side panel: pinned tools first, then the built-in browser's pages. */
 export type SessionPanelTab = 'settings' | 'threads' | 'web'
 
+export type FullscreenChatDockMode = 'input' | 'panel' | 'expanded'
+
 export interface SessionPanelState {
   open: boolean
   tab: SessionPanelTab
@@ -38,6 +44,8 @@ export interface SessionPanelState {
   webTab?: string
   /** Browser tabs the model read while another tab was showing. */
   unseenWebTabs: string[]
+  browserFullscreen?: boolean
+  fullscreenChatDock?: FullscreenChatDockMode
 }
 
 export const DEFAULT_SESSION_PANEL: SessionPanelState = {
@@ -64,6 +72,59 @@ function updateSessionWebBrowsingMap(
     delete next.new
   }
   return next
+}
+
+type FullscreenSidebarState = {
+  showSidebar: boolean
+  sidebarBeforeBrowserFullscreen: { sessionId: string; showSidebar: boolean } | null
+}
+
+function collapseSidebarState(state: FullscreenSidebarState, sessionId: string) {
+  const previous = state.sidebarBeforeBrowserFullscreen
+  if (!state.showSidebar && previous?.sessionId === sessionId) return {}
+  return {
+    showSidebar: false,
+    sidebarBeforeBrowserFullscreen: { sessionId, showSidebar: previous?.showSidebar ?? state.showSidebar },
+  }
+}
+
+function restoreSidebarState(state: FullscreenSidebarState, sessionId: string) {
+  const previous = state.sidebarBeforeBrowserFullscreen
+  if (previous?.sessionId !== sessionId) return {}
+  return { showSidebar: previous.showSidebar, sidebarBeforeBrowserFullscreen: null }
+}
+
+function transitionBrowserFullscreen(
+  state: FullscreenSidebarState & {
+    sessionPanels: Record<string, SessionPanelState | undefined>
+  },
+  sessionId: string,
+  fullscreen: boolean
+) {
+  const current = state.sessionPanels[sessionId]
+  if (!current?.open) return {}
+  if (fullscreen) {
+    if (current.tab !== 'web' || current.browserFullscreen) return {}
+    return {
+      ...collapseSidebarState(state, sessionId),
+      sessionPanels: {
+        ...state.sessionPanels,
+        [sessionId]: {
+          ...current,
+          browserFullscreen: true,
+          fullscreenChatDock: 'input' as const,
+        },
+      },
+    }
+  }
+  if (!current.browserFullscreen) return {}
+  return {
+    ...restoreSidebarState(state, sessionId),
+    sessionPanels: {
+      ...state.sessionPanels,
+      [sessionId]: { ...current, browserFullscreen: false, fullscreenChatDock: 'input' as const },
+    },
+  }
 }
 
 // UI store for managing UI-related state
@@ -108,6 +169,7 @@ export const uiStore = createStore(
         newSessionWorkingDirectoriesDefault: undefined as string[] | undefined,
         pictureShow: null as {
           picture: MessagePicture
+          notice?: string
           extraButtons?: {
             onClick: () => void
             icon: React.ReactNode
@@ -130,6 +192,8 @@ export const uiStore = createStore(
         sessionPanels: {} as Record<string, SessionPanelState | undefined>,
         // Width of the conversation side panel in px; null uses min(560px, 45%).
         sessionPanelWidth: null as number | null,
+        sidebarBeforeBrowserFullscreen: null as FullscreenSidebarState['sidebarBeforeBrowserFullscreen'],
+        floatingChatPlacement: DEFAULT_BUILT_IN_BROWSER_FLOATING_PLACEMENT as BuiltInBrowserFloatingPlacement,
         // Last auto-wrap choice on a code block; code blocks the user has not toggled follow it.
         codeBlockWrap: false,
       },
@@ -154,14 +218,17 @@ export const uiStore = createStore(
         },
 
         setShowSidebar: (showSidebar: boolean) => {
-          set({ showSidebar })
+          set({ showSidebar, sidebarBeforeBrowserFullscreen: null })
         },
 
         clearSessionPanel: (sessionId: string) => {
           set((state) => {
             const sessionPanels = { ...state.sessionPanels }
             delete sessionPanels[sessionId]
-            return { sessionPanels }
+            return {
+              sessionPanels,
+              ...restoreSidebarState(state, sessionId),
+            }
           })
         },
 
@@ -174,7 +241,9 @@ export const uiStore = createStore(
             const current = state.sessionPanels[sessionId] ?? DEFAULT_SESSION_PANEL
             const nextTab = tab ?? current.tab
             const nextWebTab = webTab ?? current.webTab
+            const leavingFullscreen = Boolean(current.browserFullscreen && nextTab !== 'web')
             return {
+              ...(leavingFullscreen && restoreSidebarState(state, sessionId)),
               sessionPanels: {
                 ...state.sessionPanels,
                 [sessionId]: {
@@ -182,6 +251,7 @@ export const uiStore = createStore(
                   open: true,
                   tab: nextTab,
                   webTab: nextWebTab,
+                  browserFullscreen: leavingFullscreen ? false : current.browserFullscreen,
                   unseenWebTabs:
                     nextTab === 'web' ? current.unseenWebTabs.filter((id) => id !== nextWebTab) : current.unseenWebTabs,
                 },
@@ -194,7 +264,13 @@ export const uiStore = createStore(
           set((state) => {
             const current = state.sessionPanels[sessionId]
             if (!current?.open) return {}
-            return { sessionPanels: { ...state.sessionPanels, [sessionId]: { ...current, open: false } } }
+            return {
+              ...restoreSidebarState(state, sessionId),
+              sessionPanels: {
+                ...state.sessionPanels,
+                [sessionId]: { ...current, open: false, browserFullscreen: false },
+              },
+            }
           })
         },
 
@@ -231,14 +307,53 @@ export const uiStore = createStore(
             const current = state.sessionPanels[sessionId]
             if (!current) return {}
             const showing = current.tab === 'web' && current.webTab === webTab
+            const leavingFullscreen = Boolean(current.browserFullscreen && showing && !neighbour)
             return {
+              ...(leavingFullscreen && restoreSidebarState(state, sessionId)),
               sessionPanels: {
                 ...state.sessionPanels,
                 [sessionId]: {
                   ...current,
                   // The neighbour that comes into view is seen.
                   unseenWebTabs: current.unseenWebTabs.filter((id) => id !== webTab && !(showing && id === neighbour)),
-                  ...(showing ? (neighbour ? { webTab: neighbour } : { tab: 'settings', webTab: undefined }) : {}),
+                  ...(showing
+                    ? neighbour
+                      ? { webTab: neighbour }
+                      : { tab: 'settings', webTab: undefined, browserFullscreen: false }
+                    : {}),
+                },
+              },
+            }
+          })
+        },
+
+        setBrowserFullscreen: (sessionId: string, fullscreen: boolean) => {
+          set((state) => transitionBrowserFullscreen(state, sessionId, fullscreen))
+        },
+
+        toggleBrowserFullscreen: (sessionId: string) => {
+          set((state) =>
+            transitionBrowserFullscreen(state, sessionId, !state.sessionPanels[sessionId]?.browserFullscreen)
+          )
+        },
+
+        collapseSidebarForBrowserFullscreen: (sessionId: string) => {
+          set((state) => collapseSidebarState(state, sessionId))
+        },
+
+        restoreSidebarAfterBrowserFullscreen: (sessionId: string) => {
+          set((state) => restoreSidebarState(state, sessionId))
+        },
+
+        setFullscreenChatDock: (sessionId: string, dock: FullscreenChatDockMode) => {
+          set((state) => {
+            const current = state.sessionPanels[sessionId] ?? DEFAULT_SESSION_PANEL
+            return {
+              sessionPanels: {
+                ...state.sessionPanels,
+                [sessionId]: {
+                  ...current,
+                  fullscreenChatDock: dock,
                 },
               },
             }
@@ -247,6 +362,20 @@ export const uiStore = createStore(
 
         setSessionPanelWidth: (sessionPanelWidth: number | null) => {
           set({ sessionPanelWidth })
+        },
+
+        setFloatingChatPlacement: (next: Partial<BuiltInBrowserFloatingPlacement>) => {
+          set((state) => {
+            const merged: BuiltInBrowserFloatingPlacement = {
+              verticalSnap: next.verticalSnap ?? state.floatingChatPlacement.verticalSnap,
+              horizontalRatio: Math.min(
+                1,
+                Math.max(0, next.horizontalRatio ?? state.floatingChatPlacement.horizontalRatio)
+              ),
+              customWidth: next.customWidth === undefined ? state.floatingChatPlacement.customWidth : next.customWidth,
+            }
+            return { floatingChatPlacement: merged }
+          })
         },
 
         setCodeBlockWrap: (codeBlockWrap: boolean) => {

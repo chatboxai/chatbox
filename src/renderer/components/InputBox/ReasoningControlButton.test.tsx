@@ -48,6 +48,31 @@ function renderButton(reasoningEffort: 'low' | 'medium' | 'high' = 'high') {
 }
 
 describe('ReasoningControlButton', () => {
+  test.each([
+    ['gemini-3.8-flash', 'low', false],
+    ['gemini-3.1-pro', 'medium', false],
+    ['gemini-4-argon', 'low', false],
+    ['gemini-2.5-flash', 'off', true],
+  ] as const)('lets Chatbox AI %s select %s over OpenAI', async (modelId, level, canDisable) => {
+    const onChange = vi.fn()
+    render(
+      <MantineProvider>
+        <ReasoningControlButton
+          provider={ModelProviderEnum.ChatboxAI}
+          model={{ modelId, apiStyle: 'openai' }}
+          iconSize={22}
+          onChange={onChange}
+        />
+      </MantineProvider>
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: 'Thinking: Default' }))
+    await waitFor(() => expect(screen.getByTestId(TestId.reasoning.level(level))).toBeTruthy())
+    expect(screen.queryByTestId(TestId.reasoning.level('off')) !== null).toBe(canDisable)
+    fireEvent.click(screen.getByTestId(TestId.reasoning.level(level)))
+    expect(onChange).toHaveBeenCalledWith(level)
+  })
+
   test('shows Astra thinking controls and lets the user choose high effort', async () => {
     const onChange = vi.fn()
     render(

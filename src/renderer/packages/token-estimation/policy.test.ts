@@ -6,7 +6,7 @@ vi.mock('@shared/providers', () => ({ getModel: vi.fn() }))
 vi.mock('@/adapters', () => ({ createModelDependencies: vi.fn() }))
 vi.mock('@/packages/model-registry', () => ({ getRegistry: vi.fn() }))
 vi.mock('@/platform', () => ({ default: { getConfig: vi.fn() } }))
-vi.mock('@/settings-runtime', () => ({ settingsService: { getSettings: vi.fn() } }))
+vi.mock('@/app/renderer-application', () => ({ rendererApplication: { settings: { getSettings: vi.fn() } } }))
 vi.mock('@/stores/settingActions', () => ({ isPro: () => state.pro }))
 vi.mock('@/sandbox', () => ({
   createSandboxProvider: () => ({

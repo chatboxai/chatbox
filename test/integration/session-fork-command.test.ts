@@ -2,6 +2,7 @@ import { ForkService } from '@chatbox/core/application/session'
 import { ChatMessageService, saveAndResendMessage } from '@chatbox/core/application/chat'
 import type { SessionForkOperation } from '../../packages/chatbox-core/src/ports/session-fork-command'
 import type { Message, Session } from '@chatbox/core'
+import { SessionRowConflictError } from '@chatbox/core/ports'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { drivers, type Driver, message, setupRows, source } from './session-rows-harness'
 
@@ -249,6 +250,244 @@ describe.each(drivers)('fork row commands on %s', (driver) => {
     expect(before?.contentParts).toEqual([{ type: 'text', text: 'Legacy system prompt' }])
     expect(await h.readMessage('system')).toEqual(before)
     expect(diff.mock.calls.flatMap(([write]) => write.messages.upsert)).toEqual([])
+  })
+
+  function branchSource(): Session {
+    return {
+      ...forkSource(),
+      threads: [],
+      messageForksHash: {
+        user: {
+          position: 0,
+          createdAt: 2,
+          lists: [
+            { id: 'current', messages: [] },
+            { id: 'alternate', messages: [message('other-answer', 'assistant'), message('other-tail')] },
+          ],
+        },
+      },
+    }
+  }
+  const ids = (window: { getSnapshot(): { rows: readonly { messageId: string }[] } }) =>
+    window.getSnapshot().rows.map((row) => row.messageId)
+
+  it('commits the selected branch page so the open window shows it without another read', async () => {
+    const h = await harness(driver, branchSource())
+    const window = await h.openWindow()
+    const windowReads = vi.spyOn(h.repository, 'readSessionTranscriptWindow')
+    const storeReads = vi.spyOn(h.rows, 'readTranscriptWindow')
+
+    await h.forks.switch('s', 'user', 'next')
+
+    expect(ids(window)).toEqual(['system', 'user', 'other-answer', 'other-tail'])
+    expect(windowReads).not.toHaveBeenCalled()
+    expect(storeReads).toHaveBeenCalledOnce()
+    expect(storeReads).toHaveBeenCalledWith(
+      expect.objectContaining({
+        origin: { messageId: 'other-answer' },
+        limit: 20,
+        expectedRevision: await h.rows.getRevision('s'),
+      })
+    )
+    expect(window.getSnapshot().revision).toBe(await h.rows.getRevision('s'))
+  })
+
+  it('restores the branch it just left without reading it again', async () => {
+    const h = await harness(driver, branchSource())
+    const window = await h.openWindow()
+    await h.forks.switch('s', 'user', 'next')
+    const windowReads = vi.spyOn(h.repository, 'readSessionTranscriptWindow')
+    const storeReads = vi.spyOn(h.rows, 'readTranscriptWindow')
+
+    await h.forks.switch('s', 'user', 'prev')
+
+    expect(ids(window)).toEqual(['system', 'user', 'answer'])
+    expect(windowReads).not.toHaveBeenCalled()
+    expect(storeReads).not.toHaveBeenCalled()
+    const revision = await h.rows.getRevision('s')
+    expect(window.getSnapshot().revision).toBe(revision)
+    const fresh = await h.repository.readSessionTranscriptWindow({
+      sessionId: 's',
+      limit: 20,
+      origin: { messageId: 'answer' },
+      expectedRevision: revision!,
+    })
+    expect(window.getSnapshot().rows.slice(2)).toEqual(fresh!.messages)
+    expect(window.getSnapshot().pages.at(-1)?.newer ?? null).toEqual(fresh!.newer)
+    windowReads.mockClear()
+    storeReads.mockClear()
+
+    await h.forks.switch('s', 'user', 'next')
+    expect(ids(window)).toEqual(['system', 'user', 'other-answer', 'other-tail'])
+    expect(windowReads).not.toHaveBeenCalled()
+    expect(storeReads).not.toHaveBeenCalled()
+  })
+
+  it('restores a nested branch and its follow-up without loading the next page', async () => {
+    const initial = branchSource()
+    initial.messages.push(message('inner-pivot'), message('inner-answer', 'assistant'))
+    initial.messageForksHash = {
+      ...initial.messageForksHash,
+      'inner-pivot': {
+        position: 0,
+        createdAt: 3,
+        lists: [
+          { id: 'inner-current', messages: [] },
+          {
+            id: 'inner-alternate',
+            messages: [
+              message('inner-alternate-answer', 'assistant'),
+              message('follow-up'),
+              message('tail', 'assistant'),
+            ],
+          },
+        ],
+      },
+    }
+    const h = await harness(driver, initial)
+    const window = await h.openWindow()
+    const expected = ['system', 'user', 'answer', 'inner-pivot', 'inner-alternate-answer', 'follow-up', 'tail']
+
+    await h.forks.switch('s', 'inner-pivot', 'next')
+    expect(ids(window)).toEqual(expected)
+    expect(window.getSnapshot().pages).toHaveLength(2)
+
+    await h.forks.switch('s', 'user', 'next')
+    expect(ids(window)).toEqual(['system', 'user', 'other-answer', 'other-tail'])
+
+    await h.forks.switch('s', 'user', 'prev')
+    expect(ids(window)).toEqual(expected)
+    expect(window.getSnapshot().hasNewer).toBe(false)
+    expect(window.getSnapshot().rows.find((row) => row.messageId === 'inner-pivot')?.fork?.position).toBe(1)
+  })
+
+  it('reads the left branch again after a commit changes it', async () => {
+    const h = await harness(driver, branchSource())
+    const window = await h.openWindow()
+    await h.forks.switch('s', 'user', 'next')
+    await h.service.updateMessage('s', 'answer', (current) => ({
+      ...current,
+      contentParts: [{ type: 'text', text: 'edited answer' }],
+    }))
+    const storeReads = vi.spyOn(h.rows, 'readTranscriptWindow')
+
+    await h.forks.switch('s', 'user', 'prev')
+
+    expect(storeReads).toHaveBeenCalled()
+    expect(window.getSnapshot().rows.at(-1)?.message.contentParts).toEqual([{ type: 'text', text: 'edited answer' }])
+  })
+
+  it('reads the left branch again after a write the window did not observe', async () => {
+    const h = await harness(driver, branchSource())
+    const window = await h.openWindow()
+    await h.forks.switch('s', 'user', 'next')
+    await h.createRepository().executeSessionCommand('s', {
+      type: 'update',
+      messageId: 'answer',
+      updater: (current) => ({ ...current, contentParts: [{ type: 'text', text: 'written elsewhere' }] }),
+    })
+
+    await h.forks.switch('s', 'user', 'prev')
+
+    await vi.waitFor(() =>
+      expect(window.getSnapshot().rows.at(-1)?.message.contentParts).toEqual([
+        { type: 'text', text: 'written elsewhere' },
+      ])
+    )
+    expect(window.getSnapshot().revision).toBe(await h.rows.getRevision('s'))
+  })
+
+  it('reads the selected branch again when another writer commits before the window applies the switch', async () => {
+    const h = await harness(driver, branchSource())
+    const window = await h.openWindow()
+    const elsewhere = h.createRepository()
+    const projectMeta = h.repository.meta.update.bind(h.repository.meta)
+    vi.spyOn(h.repository.meta, 'update').mockImplementationOnce(async (...args) => {
+      await elsewhere.executeSessionCommand('s', {
+        type: 'update',
+        messageId: 'other-answer',
+        updater: (current) => ({ ...current, contentParts: [{ type: 'text', text: 'written elsewhere' }] }),
+      })
+      return projectMeta(...args)
+    })
+
+    await h.forks.switch('s', 'user', 'next')
+
+    await vi.waitFor(() => expect(window.getSnapshot().operation?.error).toBeInstanceOf(SessionRowConflictError))
+    expect(ids(window)).toEqual(['system', 'user', 'answer'])
+    await window.retry()
+    expect(ids(window).slice(-3)).toEqual(['user', 'other-answer', 'other-tail'])
+    expect(window.getSnapshot().rows.at(-2)?.message.contentParts).toEqual([
+      { type: 'text', text: 'written elsewhere' },
+    ])
+    expect(window.getSnapshot().revision).toBe(await h.rows.getRevision('s'))
+  })
+
+  it('restores the left branch only while no other writer has committed', async () => {
+    const h = await harness(driver, branchSource())
+    const window = await h.openWindow()
+    await h.forks.switch('s', 'user', 'next')
+    const elsewhere = h.createRepository()
+    const projectMeta = h.repository.meta.update.bind(h.repository.meta)
+    vi.spyOn(h.repository.meta, 'update').mockImplementationOnce(async (...args) => {
+      await elsewhere.executeSessionCommand('s', {
+        type: 'update',
+        messageId: 'answer',
+        updater: (current) => ({ ...current, contentParts: [{ type: 'text', text: 'written elsewhere' }] }),
+      })
+      return projectMeta(...args)
+    })
+
+    await h.forks.switch('s', 'user', 'prev')
+
+    await vi.waitFor(() => expect(window.getSnapshot().operation?.error).toBeInstanceOf(SessionRowConflictError))
+    expect(ids(window)).toEqual(['system', 'user', 'other-answer', 'other-tail'])
+    await window.retry()
+    expect(ids(window).slice(-2)).toEqual(['user', 'answer'])
+    expect(window.getSnapshot().rows.at(-1)?.message.contentParts).toEqual([
+      { type: 'text', text: 'written elsewhere' },
+    ])
+    expect(window.getSnapshot().revision).toBe(await h.rows.getRevision('s'))
+  })
+
+  it('ignores a stale nested fork control after switching its parent branch', async () => {
+    const initial = { ...forkSource(), threads: [] }
+    initial.messages.push(message('inner-pivot'), message('inner-answer', 'assistant'))
+    initial.messageForksHash = {
+      user: {
+        position: 0,
+        createdAt: 2,
+        lists: [
+          { id: 'current', messages: [] },
+          { id: 'alternate', messages: [message('other-answer', 'assistant')] },
+        ],
+      },
+      'inner-pivot': {
+        position: 0,
+        createdAt: 3,
+        lists: [
+          { id: 'inner-current', messages: [] },
+          { id: 'inner-alternate', messages: [message('other-inner-answer', 'assistant')] },
+        ],
+      },
+    }
+    const h = await harness(driver, initial)
+    const window = await h.openWindow()
+    expect(window.getSnapshot().rows.map((row) => row.messageId)).toContain('inner-pivot')
+
+    await h.forks.switch('s', 'user', 'next')
+    const revision = await h.rows.getRevision('s')
+    const stale = await h.service.executeStructureCommand('s', {
+      action: 'fork-switch',
+      pivotId: 'inner-pivot',
+      target: 'next',
+    })
+
+    expect(stale.applied).toBe(false)
+    expect(await h.rows.getRevision('s')).toBe(revision)
+    await vi.waitFor(() => {
+      expect(window.getSnapshot().rows.map((row) => row.messageId)).toEqual(['system', 'user', 'other-answer'])
+    })
   })
 
   it('removes only the selected subtree including nested branch rows', async () => {

@@ -1,11 +1,13 @@
+import type { TokenUsageRecorder } from '@shared/models/token-usage-recording'
 import { isDesktopLikePlatform } from '@shared/platform'
 import { createAfetch } from '@shared/request/request'
 import type { ModelDependencies, OAuthAdapter, RequestAdapter, StorageAdapter } from '@shared/types/adapters'
 import type { SentryAdapter } from '@shared/utils/sentry_adapter'
+import { rendererApplication } from '@/app/renderer-application'
 import { getOS } from '@/packages/navigator'
 import platform from '@/platform'
 import type { PlatformType } from '@/platform/interfaces'
-import { settingsService } from '@/settings-runtime'
+import { tokenUsageStore } from '@/packages/token-usage'
 import { StorageKeyGenerator } from '@/storage/StoreStorage'
 import * as settingActions from '@/stores/settingActions'
 import { apiRequest } from '@/utils/request'
@@ -34,6 +36,7 @@ export interface CreateModelDependenciesOptions {
   getRemoteConfig?: ModelDependencies['getRemoteConfig']
   oauth?: OAuthAdapter
   oauthIpc?: OAuthIpcInvoker
+  tokenUsage?: TokenUsageRecorder
 }
 
 const defaultModelBlobStorage: ModelBlobStorage = {
@@ -87,8 +90,9 @@ export async function createModelDependencies(
     oauth:
       options.oauth ??
       (isDesktopLikePlatform(platformType)
-        ? new RendererOAuthAdapter(settingsService, () => options.oauthIpc ?? getDefaultOAuthIpc())
+        ? new RendererOAuthAdapter(rendererApplication.settings, () => options.oauthIpc ?? getDefaultOAuthIpc())
         : undefined),
     platformType,
+    tokenUsage: options.tokenUsage ?? tokenUsageStore,
   }
 }

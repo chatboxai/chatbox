@@ -12,7 +12,13 @@ import { ScalableIcon } from '@/components/common/ScalableIcon'
 import SliderWithInput from '@/components/common/SliderWithInput'
 import { handleImageInputAndSave, ImageInStorage } from '@/components/Image'
 import { InterfaceColorPresets } from '@/components/settings/InterfaceColorPresets'
-import { SettingRow, SettingsPage, SettingsSection, useSettingsDensity } from '@/components/settings/SettingsLayout'
+import {
+  SettingRow,
+  SettingSwitchRow,
+  SettingsPage,
+  SettingsSection,
+  useSettingsDensity,
+} from '@/components/settings/SettingsLayout'
 import { languageNameMap, languages } from '@/i18n/locales'
 import { canChangeAppIcon } from '@/platform/app-icon'
 import { StorageKeyGenerator } from '@/storage/StoreStorage'
@@ -95,7 +101,7 @@ export function RouteComponent() {
       <fieldset className="m-0 flex min-w-0 flex-col gap-6 border-0 p-0">
         <SettingsSection>
           <SettingRow
-            id="theme"
+            settingId="theme"
             label={t('Theme')}
             control={
               <SegmentedControl
@@ -113,7 +119,7 @@ export function RouteComponent() {
             }
           />
           <SettingRow
-            id="language"
+            settingId="language"
             label={t('Language')}
             control={(fieldId) => (
               <AdaptiveSelect
@@ -131,9 +137,14 @@ export function RouteComponent() {
             )}
           />
           <InterfaceColorPresets />
-          <SettingRow id="font-size" label={t('Font Size')} controlLayout="block" control={<FontSizeControl />} />
           <SettingRow
-            id="startup-page"
+            settingId="font-size"
+            label={t('Font Size')}
+            controlLayout="block"
+            control={<FontSizeControl />}
+          />
+          <SettingRow
+            settingId="startup-page"
             label={t('Startup Page')}
             control={
               <SegmentedControl
@@ -150,9 +161,15 @@ export function RouteComponent() {
               />
             }
           />
+          <SettingSwitchRow
+            settingId="image-generation-game"
+            label={t('Play a mini game while images generate')}
+            checked={settings.enableImageGenerationGame}
+            onChange={(checked) => setSettings({ enableImageGenerationGame: checked })}
+          />
           {canChangeAppIcon() && (
             <SettingRow
-              id="app-icon"
+              settingId="app-icon"
               label={t('App icon')}
               control={
                 <Button
@@ -172,7 +189,7 @@ export function RouteComponent() {
 
         <SettingsSection title={t('Avatars & background')}>
           <SettingRow
-            id="user-avatar"
+            settingId="user-avatar"
             label={t('User Avatar')}
             control={
               <Flex align="center" gap="xs">
@@ -203,7 +220,7 @@ export function RouteComponent() {
             }
           />
           <SettingRow
-            id="assistant-avatar"
+            settingId="assistant-avatar"
             label={t('Default Assistant Avatar')}
             control={
               <Flex align="center" gap="xs">
@@ -234,7 +251,7 @@ export function RouteComponent() {
             }
           />
           <SettingRow
-            id="background-image"
+            settingId="background-image"
             label={t('Background Image')}
             description={t('jpg or png, up to 5MB. Each chat can set its own.')}
             control={
@@ -271,7 +288,7 @@ export function RouteComponent() {
           />
           {!!settings.backgroundImageKey && (
             <SettingRow
-              id="background-image-opacity"
+              settingId="background-image-opacity"
               label={t('Background Image Opacity')}
               controlLayout="block"
               control={(fieldId) => (

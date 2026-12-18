@@ -2,6 +2,7 @@ import { isApprovalPauseReason } from '@chatbox/core/message-approval'
 import NiceModal from '@ebay/nice-modal-react'
 import { Alert, Box, Button, Code, Collapse, Group, Paper, Stack, Text, Tooltip, UnstyledButton } from '@mantine/core'
 import { BUILT_IN_BROWSER_TOOL_NAME, builtInBrowserCommandOf } from '@shared/built-in-browser'
+import { getAcceptedImageBackgroundTaskResult } from '@shared/image-background-task-result'
 import { workExecutionFeedback } from '@shared/mobile-work/execution-feedback'
 import { ChatboxAIAPIError } from '@shared/models/errors'
 import { SANDBOX_EXEC_ERROR_CODES } from '@shared/sandbox-provider'
@@ -9,6 +10,7 @@ import { getToolResultImageReference } from '@shared/tool-result-image'
 import { KNOWLEDGE_BASE_TOOL_NAME, knowledgeBaseCommandOf } from '@shared/tools/knowledge-base'
 import type { MessageToolCallPart } from '@shared/types'
 import { formatFileSize } from '@shared/utils'
+import { base64ToText } from '@shared/utils/base64'
 import { getWorkArtifacts } from '@shared/work-artifacts'
 import { stepNeedsUserAction } from '@shared/work-timeline'
 import {
@@ -48,7 +50,6 @@ import { ImageInStorage } from '@/components/Image'
 import { useBlob } from '@/hooks/useBlob'
 import { formatElapsedTime, MIN_STEP_DURATION_MS, useThinkingTimer } from '@/hooks/useThinkingTimer'
 import { getLogger } from '@/lib/utils'
-import { getAcceptedImageBackgroundTaskResult } from '@/packages/chatbox-cli/background-task-result'
 import { resumeImageGenerationWithFollowUp } from '@/packages/chatbox-cli/image-task-follow-up'
 import { getFileMutationDisplayStats } from '@/packages/model-calls/toolsets/file-mutation-stats'
 import { getToolName } from '@/packages/tools'
@@ -63,7 +64,7 @@ import {
   useCurrentGeneratingId,
   useImageGenerationRecord,
   useImageGenerationRecords,
-} from '@/stores/imageGenerationStore'
+} from '@/stores/imageGenerationActions'
 import * as toastActions from '@/stores/toastActions'
 import { useUIStore } from '@/stores/uiStore'
 import { inlineSandboxHtmlAssets } from './html-artifact-assets'
@@ -829,12 +830,6 @@ function isTextFile(filePath: string): boolean {
   return TEXT_EXTENSIONS.has(getFileExtension(filePath))
 }
 
-function decodeBase64Utf8(base64: string): string {
-  const binary = atob(base64)
-  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0))
-  return new TextDecoder().decode(bytes)
-}
-
 const DesktopCreateDownloadUI: FC<{ part: MessageToolCallPart } & ToolCallActionContext> = ({
   part,
   sessionId,
@@ -907,7 +902,7 @@ const DesktopCreateDownloadUI: FC<{ part: MessageToolCallPart } & ToolCallAction
         setPreviewError(res.error || t('Preview not available'))
         return
       }
-      const htmlCode = await inlineSandboxHtmlAssets(decodeBase64Utf8(res.base64), filePath, (assetPath) => {
+      const htmlCode = await inlineSandboxHtmlAssets(base64ToText(res.base64), filePath, (assetPath) => {
         if (!platform.sandboxReadFileBase64) {
           return Promise.resolve({ success: false })
         }
@@ -943,7 +938,7 @@ const DesktopCreateDownloadUI: FC<{ part: MessageToolCallPart } & ToolCallAction
       }
       await NiceModal.show('content-viewer', {
         title: fileName,
-        content: decodeBase64Utf8(res.base64),
+        content: base64ToText(res.base64),
       })
     } catch (err) {
       console.error('Failed to preview text file:', err)

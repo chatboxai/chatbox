@@ -7,7 +7,8 @@ import type {
 import type { MessageRow, MessageRowMetadata, SessionRecordV2 } from '../session/session-tree/types'
 import { queryRowMetadata } from './session-row-metadata-sql'
 import { parseRowExtra } from './session-row-projection-sql'
-import type { SessionRowSqlDatabase } from './session-row-sql'
+import type { SessionRowSqlDatabase } from './session-row-sql-encoding'
+import type { SqlCommitRecordCache } from './sql-commit-record-cache'
 import {
   assertTranscriptRevision,
   readTranscriptPage,
@@ -90,9 +91,12 @@ export async function readSqlTranscriptCommit(
   database: SessionRowSqlDatabase,
   sessionId: string,
   revision: number | null,
-  bounded = true
+  bounded = true,
+  records?: SqlCommitRecordCache
 ): Promise<SessionRowCommit | null> {
-  return readSqlCommitHeader(database, sessionId, revision, bounded)
+  const cached = revision === null ? null : records?.read(sessionId, revision)
+  if (cached && revision !== null) return { record: cached, revision }
+  return readSqlCommitHeader(database, sessionId, revision, bounded, records)
 }
 
 export async function readSqlExportCommit(
@@ -110,7 +114,8 @@ async function readSqlCommitHeader(
   database: SessionRowSqlDatabase,
   sessionId: string,
   expectedRevision: number | null | undefined,
-  bounded: boolean
+  bounded: boolean,
+  records?: SqlCommitRecordCache
 ): Promise<SessionRowCommit | null> {
   const rows = await database.query<{
     thread_id: string
@@ -139,6 +144,7 @@ async function readSqlCommitHeader(
   const record = JSON.parse(value) as SessionRecordV2
   if (record.id !== sessionId || record.activeThreadId !== row.thread_id)
     throw new Error('Transcript commit identity is invalid')
+  records?.remember(sessionId, revision, value)
   return { record, revision }
 }
 
@@ -304,15 +310,18 @@ export async function withSqlTranscriptCommit<T>(
   request: { sessionId: string; expectedRevision?: number; cursor?: SessionTranscriptRequest['cursor'] },
   revision: () => Promise<number | null>,
   read: (commit: SessionRowCommit) => Promise<T>,
-  bounded = true
+  bounded = true,
+  records?: SqlCommitRecordCache
 ): Promise<T | null> {
   for (let attempt = 0; attempt < 3; attempt++) {
     const before = await revision()
     assertTranscriptRevision(request, before)
+    const operations = records?.databaseOperations
     let result: T | null
     try {
-      const commit = await readSqlTranscriptCommit(database, request.sessionId, before, bounded)
+      const commit = await readSqlTranscriptCommit(database, request.sessionId, before, bounded, records)
       result = commit ? await read(commit) : null
+      if (operations !== undefined && records?.databaseOperations === operations) return result
     } catch (error) {
       const after = await revision()
       assertTranscriptRevision(request, after)

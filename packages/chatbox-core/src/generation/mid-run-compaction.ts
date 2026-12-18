@@ -1,4 +1,5 @@
 import { buildCompactionHandoff, getCompactionHandoffMode } from '@shared/context/compaction-handoff'
+import { IMAGE_TOKEN_ESTIMATE } from '@shared/token-estimation/attachments'
 import type { TokenizerType } from '@shared/token-estimation/tokenizer'
 import { VIEW_IMAGE_FOLLOW_UP_LABEL_PREFIX } from '@shared/tools/view-image'
 import type { MessageContentParts } from '@shared/types'
@@ -9,7 +10,10 @@ import { estimateTokensBySampling } from '../application/token-estimation/math'
 export type CountTextTokens = (text: string) => number
 
 const PER_MESSAGE_OVERHEAD_TOKENS = 4
-/** Media parts are not counted as JSON/base64; providers tokenize them separately. */
+/**
+ * Media parts are not counted as JSON/base64; providers tokenize them separately. Images use
+ * the pre-send image estimate, other media a small constant.
+ */
 const MEDIA_PART_TOKENS = 64
 
 /**
@@ -31,9 +35,19 @@ function serialize(value: unknown): string {
   }
 }
 
-function isMediaPart(part: unknown): boolean {
+function isMediaPart(part: unknown): part is { type: 'image' | 'file' } {
   if (!part || typeof part !== 'object' || !('type' in part)) return false
   return part.type === 'image' || part.type === 'file'
+}
+
+const IMAGE_TYPES = new Set(['image', 'image-data', 'image-url'])
+const FILE_TYPES = new Set(['file', 'file-data', 'file-url'])
+
+function mediaPartTokens(type: string, part: object): number {
+  if (IMAGE_TYPES.has(type)) return IMAGE_TOKEN_ESTIMATE
+  const mediaType = 'mediaType' in part ? part.mediaType : undefined
+  const isImageFile = FILE_TYPES.has(type) && typeof mediaType === 'string' && mediaType.startsWith('image/')
+  return isImageFile ? IMAGE_TOKEN_ESTIMATE : MEDIA_PART_TOKENS
 }
 
 const MEDIA_OUTPUT_TYPES = new Set([
@@ -48,11 +62,11 @@ const MEDIA_OUTPUT_TYPES = new Set([
 ])
 
 /**
- * Collect the chargeable text of one protocol part and return its media count.
+ * Collect the chargeable text of one protocol part and return its media tokens.
  * Only protocol media parts are exempt. JSON tool results remain chargeable text.
  */
 function collectProtocolPart(part: unknown, texts: string[]): number {
-  if (isMediaPart(part)) return 1
+  if (isMediaPart(part)) return mediaPartTokens(part.type, part)
   if (!part || typeof part !== 'object' || !('type' in part)) {
     texts.push(serialize(part))
     return 0
@@ -80,27 +94,27 @@ function collectProtocolPart(part: unknown, texts: string[]): number {
   // the top-level user image used by chat-completions protocols.
   const { output: _output, ...envelope } = part
   texts.push(serialize(envelope))
-  let media = 0
+  let mediaTokens = 0
   for (const item of output.value as unknown[]) {
     if (item && typeof item === 'object' && 'type' in item && typeof item.type === 'string') {
       if (MEDIA_OUTPUT_TYPES.has(item.type)) {
-        media += 1
+        mediaTokens += mediaPartTokens(item.type, item)
         continue
       }
     }
     texts.push(serialize(item))
   }
-  return media
+  return mediaTokens
 }
 
 function countModelMessageTokens(message: ModelMessage, countText: CountTextTokens): number {
   const texts: string[] = []
-  let media = 0
+  let mediaTokens = 0
   const { content } = message
   if (typeof content === 'string') texts.push(content)
   else if (!Array.isArray(content)) texts.push(serialize(content))
-  else for (const part of content) media += collectProtocolPart(part, texts)
-  return countText(texts.join('\n')) + media * MEDIA_PART_TOKENS + PER_MESSAGE_OVERHEAD_TOKENS
+  else for (const part of content) mediaTokens += collectProtocolPart(part, texts)
+  return countText(texts.join('\n')) + mediaTokens + PER_MESSAGE_OVERHEAD_TOKENS
 }
 
 /** Per-message counter that reuses counts for message objects already seen in earlier steps of a run. */

@@ -121,13 +121,3 @@ export const apiRequest = {
     return doRequest(url, { ...options, method: 'GET', headers })
   },
 }
-
-export async function fetchWithProxy(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  return doRequest(input.toString(), {
-    method: init?.method || 'GET',
-    headers: init?.headers,
-    body: init?.body,
-    signal: init?.signal || undefined,
-    useProxy: true,
-  })
-}

@@ -17,7 +17,7 @@ export function RouteComponent() {
     <SettingsPage title={t('Data & Backup')} description={t('Back up, restore and recover your conversations.')}>
       <SettingsSection title={t('Conversations')}>
         <SettingRow
-          id="archived-chats"
+          settingId="archived-chats"
           label={t('Archived Chats')}
           control={
             <Button

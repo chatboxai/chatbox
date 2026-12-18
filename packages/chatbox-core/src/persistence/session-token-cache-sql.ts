@@ -4,7 +4,7 @@ import type {
   SessionTokenCacheResult,
 } from '../ports/session-token-cache'
 import { SESSION_TOKEN_PAGE_MESSAGES, validTokenCachedValue, validTokenCacheResult } from '../ports/session-token-cache'
-import type { SessionRowSqlDatabase } from './session-row-sql'
+import type { SessionRowSqlDatabase } from './session-row-sql-encoding'
 
 export const SESSION_TOKEN_CACHE_SQL = `
 CREATE TABLE IF NOT EXISTS session_token_cache (

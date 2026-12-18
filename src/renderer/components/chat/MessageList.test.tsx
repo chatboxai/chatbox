@@ -2,10 +2,11 @@
 import type {
   SessionCommandDelta,
   SessionHeaderRead,
+  SessionOpenPreparationRequest,
   SessionTranscriptPage,
   SessionTranscriptRequest,
 } from '@chatbox/core/ports'
-import { useSessionTranscript } from '@chatbox/react/query'
+import { ForkSwitchProgress, useSessionTranscript } from '@chatbox/react/query'
 import { MantineProvider } from '@mantine/core'
 import type { Message as Body } from '@shared/types'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
@@ -54,11 +55,15 @@ const h = vi.hoisted(() => ({
   starts: [] as Array<() => void>,
   minimapProps: null as MessageMinimapRailProps | null,
   bodyModes: [] as Array<{ id: string; readOnly: boolean | undefined }>,
+  forkSwitches: null as ForkSwitchProgress | null,
 }))
 vi.mock('@/app/renderer-application', () => ({
   rendererApplication: {
     sessions: { readSessionTranscriptWindow: h.read, shouldConfirmPromptCacheDelete: vi.fn(async () => false) },
     sessionQueryBridge: { registerWindow: h.registerWindow },
+    get forkSwitches() {
+      return h.forkSwitches
+    },
     sessionHooks: {
       useSessionThreads: () => ({
         threads: [
@@ -152,10 +157,20 @@ vi.mock('../ActionMenu', () => ({
 }))
 vi.mock('../common/ErrorBoundary', () => ({ ErrorBoundary: ({ children }: { children: ReactNode }) => children }))
 vi.mock('./Message', () => ({
-  default: ({ msg, readOnly, forkSwitcher }: { msg: Body; readOnly?: boolean; forkSwitcher?: ReactNode }) => {
+  default: ({
+    msg,
+    readOnly,
+    forkSwitcher,
+    atForkPoint,
+  }: {
+    msg: Body
+    readOnly?: boolean
+    forkSwitcher?: ReactNode
+    atForkPoint?: boolean
+  }) => {
     h.bodyModes.push({ id: msg.id, readOnly })
     return (
-      <div data-testid={`message-${msg.id}`}>
+      <div data-testid={`message-${msg.id}`} data-at-fork-point={String(Boolean(atForkPoint))}>
         {forkSwitcher}
         {msg.role}
       </div>
@@ -387,7 +402,10 @@ function page(request: SessionTranscriptRequest): SessionTranscriptPage {
     newer: end < 220 ? cursor(`m${end - 1}`, 'after') : null,
   }
 }
-const source = {
+const source: {
+  readSessionTranscriptWindow(request: SessionTranscriptRequest): Promise<SessionTranscriptPage>
+  prepareSessionForOpen?(request: SessionOpenPreparationRequest): Promise<void>
+} = {
   readSessionTranscriptWindow: (request: SessionTranscriptRequest) => h.read(request) as Promise<SessionTranscriptPage>,
 }
 const bridge = { registerWindow: h.registerWindow } as unknown as Parameters<typeof useSessionTranscript>[0]['bridge']
@@ -446,6 +464,7 @@ beforeEach(() => {
   h.starts.length = 0
   h.minimapProps = null
   h.bodyModes.length = 0
+  h.forkSwitches = new ForkSwitchProgress()
   h.scrollTo.mockReset().mockImplementation(({ top }: { top: number }) => {
     if (h.currentScroller) h.currentScroller.scrollTop = top
   })
@@ -769,6 +788,67 @@ describe('row transcript host', () => {
       return result
     }
   }
+  test('shows a reply switcher above the reply and a version switcher above the user message', async () => {
+    h.read.mockImplementation(withForks([{ pivot: 'm2' }, { pivot: 'm3' }]))
+    const view = render(<Host search="m0" />)
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    const replySwitcher = view.getByTestId('fork-m2')
+    const versionSwitcher = view.getByTestId('fork-m3')
+    expect(view.getByTestId('message-m3').firstElementChild).toBe(replySwitcher)
+    expect(replySwitcher.dataset.headRole).toBe('assistant')
+    expect(view.getByTestId('message-m4').firstElementChild).toBe(versionSwitcher)
+    expect(versionSwitcher.dataset.headRole).toBe('user')
+  })
+  test('offers the fork-point delete confirmation on both the pivot and the branch head', async () => {
+    h.read.mockImplementation(withForks([{ pivot: 'm2' }]))
+    const view = render(<Host search="m0" />)
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    expect(view.getByTestId('message-m2').dataset.atForkPoint).toBe('true')
+    expect(view.getByTestId('message-m3').dataset.atForkPoint).toBe('true')
+    expect(view.getByTestId('message-m1').dataset.atForkPoint).toBe('false')
+    expect(view.getByTestId('message-m4').dataset.atForkPoint).toBe('false')
+  })
+  test('finds the head through the branch point when it differs from the pivot', async () => {
+    h.read.mockImplementation(withForks([{ pivot: 'm2', branchPoint: 'm3' }]))
+    const view = render(<Host search="m0" />)
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    expect(view.getByTestId('message-m4').firstElementChild).toBe(view.getByTestId('fork-m2'))
+  })
+  test('marks the rows after the fork point while a switch is pending, keeping the prefix and the head counter', async () => {
+    h.read.mockImplementation(withForks([{ pivot: 'm2' }]))
+    const view = render(<Host search="m0" />)
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    const controller = h.controller!
+    const pivot = controller.getSnapshot().rows.find((row) => row.messageId === 'm2')!
+    const row = (id: string) => view.getByTestId(`message-${id}`).closest('[data-transcript-message]') as HTMLElement
+    let settle!: () => void
+    act(() => {
+      void h.forkSwitches!.run(
+        pivot.sessionId,
+        'm2',
+        pivot.fork!,
+        'next',
+        () =>
+          new Promise<void>((resolve) => {
+            settle = resolve
+          })
+      )
+    })
+    for (const id of ['m1', 'm2']) {
+      expect(row(id).dataset.branchSwitching).toBeUndefined()
+      expect(row(id).getAttribute('aria-busy')).toBeNull()
+    }
+    expect(row('m3').dataset.branchSwitching).toBe('head')
+    expect(row('m4').dataset.branchSwitching).toBe('row')
+    expect(row('m4').getAttribute('aria-busy')).toBe('true')
+
+    const { message: _message, ...metadata } = pivot
+    act(() => controller.updateMetadata([{ ...metadata, fork: { ...pivot.fork!, position: 0 } }], []))
+    expect(row('m3').dataset.branchSwitching).toBeUndefined()
+    expect(row('m4').dataset.branchSwitching).toBeUndefined()
+    expect(row('m4').getAttribute('aria-busy')).toBeNull()
+    await act(async () => settle())
+  })
   test.each([
     ['the selected branch is empty', null],
     ['the head is outside the loaded window', 'm999'],
@@ -780,6 +860,104 @@ describe('row transcript host', () => {
     expect(switcher.closest('[data-testid^="message-"]')).toBeNull()
     expect(switcher.closest('[data-transcript-message]')?.getAttribute('data-transcript-message')).toBe('m219')
   })
+  test.each([
+    ['the pivot', 'm2', 'm2', ['n1', 'n2']],
+    ['a distinct branch point', 'm2', 'm3', ['n1', 'n2']],
+    ['the pivot into an empty branch', 'm2', 'm2', []],
+  ] as const)(
+    'keeps the switcher above the shown head through a switch at %s',
+    async (_name, pivotId, branchPointId, branch) => {
+      h.read.mockImplementation(withForks([{ pivot: pivotId, branchPoint: branchPointId }]))
+      const view = render(<Host search="m0" />)
+      await waitFor(() => expect(h.firstReady).toBe(true))
+      const controller = h.controller!
+      const oldHeadId = `m${Number(branchPointId.slice(1)) + 1}`
+      const switcherId = `fork-${pivotId}`
+      expect(view.getByTestId(`message-${oldHeadId}`).firstElementChild).toBe(view.getByTestId(switcherId))
+
+      // A switch commit projects the new selection, then reads the selected branch after the branch point.
+      const rows = controller.getSnapshot().rows
+      const pivot = rows.find((row) => row.messageId === pivotId)!
+      const point = rows.find((row) => row.messageId === branchPointId)!
+      const newHeadId = branch[0] ?? null
+      const fork = { ...pivot.fork!, selectedBranchId: 'next', position: 0 }
+      const { message: _pivotMessage, ...pivotMetadata } = pivot
+      const { message: _pointMessage, ...pointMetadata } = point
+      act(() =>
+        controller.updateMetadata(
+          pivotId === branchPointId
+            ? [{ ...pivotMetadata, activeChildId: newHeadId, fork }]
+            : [
+                { ...pivotMetadata, fork },
+                { ...pointMetadata, activeChildId: newHeadId },
+              ],
+          []
+        )
+      )
+      let finish!: (value: SessionTranscriptPage) => void
+      h.read.mockImplementationOnce(
+        () =>
+          new Promise<SessionTranscriptPage>((resolve) => {
+            finish = resolve
+          })
+      )
+      const cursor = {
+        sessionId: 's',
+        threadId: 't',
+        threadOrder: -1,
+        revision: 2,
+        limit: 100,
+        maxBytes: 2 * 1024 * 1024,
+        scope: 'transcript' as const,
+        messageId: branchPointId,
+        direction: 'after' as const,
+      }
+      let pending!: Promise<boolean>
+      act(() => {
+        pending = controller.applyBranchCommit({
+          record: { id: 's', name: 'Chat', storageFormat: 'rows', activeThreadId: 't' },
+          previousRevision: 1,
+          revision: 2,
+          sharedPrefixEnd: { threadId: 't', messageId: branchPointId },
+          cursor,
+        })
+      })
+      expect(controller.getSnapshot().operation?.kind).toBe('branch')
+      expect(view.getAllByTestId(switcherId)).toHaveLength(1)
+      expect(view.getByTestId(`message-${oldHeadId}`).firstElementChild).toBe(view.getByTestId(switcherId))
+
+      const base = page({ sessionId: 's', limit: 100, maxBytes: 2 * 1024 * 1024, origin: 'head' })
+      const template = base.messages[Number(branchPointId.slice(1)) + 1]
+      const messages = branch.map((id, index) => ({
+        ...template,
+        messageId: id,
+        siblingOrder: index,
+        parentMessageId: index ? branch[index - 1] : branchPointId,
+        activeChildId: branch[index + 1] ?? null,
+        message: { ...template.message, id, role: index % 2 ? ('user' as const) : ('assistant' as const) },
+      }))
+      await act(async () => {
+        finish({
+          ...base,
+          revision: 2,
+          messages,
+          anchor: { threadId: 't', messageId: newHeadId },
+          older: null,
+          newer: null,
+        })
+        await pending
+      })
+      await waitFor(() => expect(controller.getSnapshot().operation).toBeNull())
+      expect(view.queryByTestId(`message-${oldHeadId}`)).toBeNull()
+      expect(view.getAllByTestId(switcherId)).toHaveLength(1)
+      const switcher = view.getByTestId(switcherId)
+      if (newHeadId) expect(view.getByTestId(`message-${newHeadId}`).firstElementChild).toBe(switcher)
+      else {
+        expect(switcher.closest('[data-testid^="message-"]')).toBeNull()
+        expect(switcher.closest('[data-transcript-message]')?.getAttribute('data-transcript-message')).toBe(pivotId)
+      }
+    }
+  )
   test.each([false, true])('shows historical thread dates with an empty thread=%s', async (empty) => {
     h.threadCount = 2
     h.read.mockImplementation(async (request: SessionTranscriptRequest) => {
@@ -839,6 +1017,67 @@ describe('row transcript host', () => {
     expect(view.queryByTestId('message-m0') !== null).toBe(!hideSystem)
     expect(view.getByTestId('message-m1')).toBeTruthy()
     expect(h.read).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('session open preparation', () => {
+  function preparingSource() {
+    const calls: Array<{ request: SessionOpenPreparationRequest; resolve(): void; reject(error: Error): void }> = []
+    const readSource: typeof source = {
+      ...source,
+      prepareSessionForOpen: (request) =>
+        new Promise<void>((resolve, reject) => {
+          calls.push({ request, resolve, reject })
+        }),
+    }
+    return { calls, readSource }
+  }
+
+  test('shows a preparing status while an unprepared conversation is prepared, then its messages', async () => {
+    const { calls, readSource } = preparingSource()
+    const view = render(<Host readSource={readSource} />)
+    await waitFor(() => expect(calls).toHaveLength(1))
+    act(() => calls[0].request.onPreparing?.())
+    const status = view.getByRole('status', { name: 'Preparing this conversation…' })
+    expect(status.textContent).toContain('Preparing this conversation…')
+    expect(h.read).not.toHaveBeenCalled()
+    await act(async () => calls[0].resolve())
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    expect(view.queryByRole('status', { name: 'Preparing this conversation…' })).toBeNull()
+    expect(view.getByTestId('message-m219')).toBeTruthy()
+  })
+
+  test('opens a prepared conversation without a preparing status', async () => {
+    const prepare = vi.fn(async (_request: SessionOpenPreparationRequest) => {})
+    const observed: boolean[] = []
+    const view = render(<Host readSource={{ ...source, prepareSessionForOpen: prepare }} />)
+    const observer = new MutationObserver(() =>
+      observed.push(Boolean(view.queryByRole('status', { name: 'Preparing this conversation…' })))
+    )
+    observer.observe(view.container, { childList: true, subtree: true })
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    observer.disconnect()
+    expect(prepare).toHaveBeenCalledOnce()
+    expect(observed).not.toContain(true)
+  })
+
+  test('reports a failed preparation without hiding the conversation and retries it', async () => {
+    const { calls, readSource } = preparingSource()
+    const view = render(<Host readSource={readSource} />)
+    await waitFor(() => expect(calls).toHaveLength(1))
+    act(() => calls[0].request.onPreparing?.())
+    await act(async () => calls[0].reject(new Error('disk read failed')))
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    expect(view.queryByRole('status', { name: 'Preparing this conversation…' })).toBeNull()
+    expect(view.getByText("This conversation's files could not be prepared")).toBeTruthy()
+    expect(view.getByText('disk read failed')).toBeTruthy()
+    expect(view.getByTestId('message-m219')).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: 'Try Again' }))
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect(view.getByRole('status', { name: 'Preparing this conversation…' })).toBeTruthy()
+    await act(async () => calls[1].resolve())
+    await waitFor(() => expect(view.queryByText("This conversation's files could not be prepared")).toBeNull())
+    expect(view.queryByRole('status', { name: 'Preparing this conversation…' })).toBeNull()
   })
 })
 

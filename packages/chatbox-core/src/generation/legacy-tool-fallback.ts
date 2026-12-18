@@ -1,3 +1,4 @@
+import { IncompleteGenerationError } from '@shared/models/errors'
 import type { ModelInterface } from '@shared/models/types'
 import type { Message, MessageContentToolCallPart } from '@shared/types'
 
@@ -85,9 +86,24 @@ export interface LegacyToolFallbackResult {
 /**
  * Applies the legacy prompt-engineering fallback without owning any host
  * services. Search, knowledge-base access, prompt construction and identifier
- * generation are supplied by the runtime adapter.
+ * generation are supplied by the runtime adapter. A planning reply that stops
+ * early skips the search, and the answer is generated from the original prompt.
  */
 export async function applyLegacyToolFallback(
+  options: LegacyToolFallbackOptions,
+  dependencies: LegacyToolFallbackDependencies
+): Promise<LegacyToolFallbackResult> {
+  try {
+    return await planLegacyToolFallback(options, dependencies)
+  } catch (error) {
+    if (error instanceof IncompleteGenerationError) {
+      return { promptMsgs: options.promptMsgs, fallbackToolCallPart: undefined }
+    }
+    throw error
+  }
+}
+
+async function planLegacyToolFallback(
   options: LegacyToolFallbackOptions,
   dependencies: LegacyToolFallbackDependencies
 ): Promise<LegacyToolFallbackResult> {

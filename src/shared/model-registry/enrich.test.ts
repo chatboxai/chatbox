@@ -6,6 +6,10 @@ describe('getRegistryModelMeta', () => {
     setRuntimeRegistry(null)
   })
 
+  it('reports the Vercel Grok 4.3 output limit from the offline snapshot', () => {
+    expect(getRegistryModelMeta('vercel-ai-gateway', 'spacexai/grok-4.3')?.maxOutput).toBe(1_000_000)
+  })
+
   it('returns the legacy Haiku output cap when the live catalog omitted it', () => {
     setRuntimeRegistry({ claude: {} })
     expect(getRegistryModelMeta('claude', 'claude-3-haiku-20240307')?.maxOutput).toBe(4096)

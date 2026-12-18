@@ -1,7 +1,7 @@
 import type { ChatboxAILicenseDetail } from '@shared/types'
 import { useQuery } from '@tanstack/react-query'
 import { Trans, useTranslation } from 'react-i18next'
-import { getLicenseDetailRealtime } from '@/packages/remote'
+import { licenseDetailQueryOptions } from '@/packages/chatbox-account-queries'
 import { formatNumber } from '@/utils/format'
 
 function getPlanName(detail: ChatboxAILicenseDetail): string {
@@ -12,14 +12,10 @@ function getPlanName(detail: ChatboxAILicenseDetail): string {
 export function ChatboxAIQuotaHint({ licenseKey }: { licenseKey: string }) {
   const { i18n } = useTranslation()
   const { data: licenseDetail, isError } = useQuery({
-    queryKey: ['chatbox-ai-error-quota', licenseKey],
-    queryFn: async () => {
-      const response = await getLicenseDetailRealtime({ licenseKey })
-      return response.error ? null : response.data
-    },
+    ...licenseDetailQueryOptions(licenseKey),
+    select: (response) => (response.error ? null : response.data),
     staleTime: 60_000,
     gcTime: 5 * 60_000,
-    retry: false,
     placeholderData: () => undefined,
   })
   if (isError || !licenseDetail) return null

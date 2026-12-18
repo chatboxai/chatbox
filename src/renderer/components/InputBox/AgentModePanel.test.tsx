@@ -173,7 +173,7 @@ vi.mock('@/stores/session/session-settings', () => ({
 }))
 
 vi.mock('@/stores/premiumActions', () => ({
-  useAutoValidate: () => false,
+  useHasValidatedLicense: () => false,
 }))
 
 vi.mock('@/stores/session/agent-mode', () => ({

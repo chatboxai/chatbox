@@ -1,6 +1,6 @@
 import { emptyBackupCounts, parseBackupRecord, resolveBackupLimits } from '../backup-v3/schema'
 import { encodeJson, sourceChunks } from '../backup-v3/streams'
-import type { BackupProgress, BackupSession, BackupThread } from '../backup-v3/types'
+import type { BackupExportSkippedSession, BackupProgress, BackupSession, BackupThread } from '../backup-v3/types'
 import type { Message } from '../types/session'
 import { throwIfAborted } from '../utils/abort'
 import { createTaskYielder } from '../utils/task-yield'
@@ -48,9 +48,21 @@ export async function* exportBackupV1Stream(
   const limits = resolveBackupLimits(options.limits)
   const counts = emptyBackupCounts()
   const metadata = new Map<string, Omit<BackupSession, 'activeThreadId'> & { sortOrder: number; createdAt: number }>()
+  const skippedSessions: BackupExportSkippedSession[] = []
+  const skippedSessionIds = new Set<string>()
   let metadataBytes = 0
   let bytesWritten = 0
-  let active: { id: string; writer: LegacySessionWriter } | undefined
+  let sessionSequence = 0
+  let active:
+    | {
+        id: string
+        meta: Omit<BackupSession, 'activeThreadId'> & { sortOrder: number; createdAt: number }
+        metaBytes: number
+        threadCount: number
+        messageCount: number
+        writer: LegacySessionWriter
+      }
+    | undefined
   let result: BackupExportResult | undefined
   let failure: unknown
   let notifiedAt = 0
@@ -80,11 +92,13 @@ export async function* exportBackupV1Stream(
   }
   async function* finishSession(): AsyncGenerator<Uint8Array> {
     if (!active) return
-    const name = `v1-session-${counts.session}`
+    const current = active
+    active = undefined
+    const name = `v1-session-${counts.session + 1}`
     const output = await workspace.createFile(name)
     let size = 0
     try {
-      await active.writer.write({
+      await current.writer.write({
         write: async (bytes) => {
           size += bytes.length
           if (size + bytesWritten > limits.maxDataBytes) throw new Error('V1 backup exceeds its byte budget')
@@ -102,7 +116,7 @@ export async function* exportBackupV1Stream(
       }
       throw error
     }
-    yield emit(encodeJson(`session:${active.id}`))
+    yield emit(encodeJson(`session:${current.id}`))
     yield emit(new Uint8Array([58]))
     const file = await workspace.openFile(name)
     try {
@@ -111,7 +125,12 @@ export async function* exportBackupV1Stream(
       await file.close()
     }
     yield emit(new Uint8Array([44]))
-    active = undefined
+    metadataBytes += current.metaBytes
+    if (metadataBytes > limits.maxGlobalBytes) throw new Error('Conversation list exceeds its byte budget')
+    metadata.set(current.id, current.meta)
+    counts.session++
+    counts.thread += current.threadCount
+    counts.message += current.messageCount
   }
   notify('preparing')
   try {
@@ -126,6 +145,22 @@ export async function* exportBackupV1Stream(
     yield emit(new Uint8Array([44]))
     for await (const input of source.records(selection, signal)) {
       throwIfAborted(signal)
+      if (input.type === 'skipped-session') {
+        if (options.onConversationError !== 'skip')
+          throw new Error('The export source skipped a conversation unexpectedly')
+        if (active?.id === input.sessionId) {
+          const aborted = active
+          active = undefined
+          await aborted.writer.abort()
+        }
+        skippedSessionIds.add(input.sessionId)
+        skippedSessions.push({
+          id: input.sessionId,
+          ...(input.name ? { name: input.name } : {}),
+          message: input.message,
+        })
+        continue
+      }
       if (input.type === 'global') continue
       if (input.type === 'warning') {
         counts.warning++
@@ -145,16 +180,19 @@ export async function* exportBackupV1Stream(
           sortOrder: record.meta?.sortOrder ?? metadata.size,
           createdAt: record.meta?.createdAt ?? 0,
         }
-        metadataBytes += encodeJson(meta).length
-        if (metadataBytes > limits.maxGlobalBytes) throw new Error('Conversation list exceeds its byte budget')
-        metadata.set(session.id, meta)
-        counts.session++
+        const metaBytes = encodeJson(meta).length
+        if (metadataBytes + metaBytes > limits.maxGlobalBytes)
+          throw new Error('Conversation list exceeds its byte budget')
         active = {
           id: session.id,
+          meta,
+          metaBytes,
+          threadCount: 0,
+          messageCount: 0,
           writer: await createLegacySessionWriter({
             session,
             workspace,
-            fileName: `v1-messages-${counts.session}`,
+            fileName: `v1-messages-${++sessionSequence}`,
             signal,
             maxBytes: limits.maxDataBytes - bytesWritten,
           }),
@@ -166,13 +204,16 @@ export async function* exportBackupV1Stream(
             ? { type: 'thread', thread: conversationThread(record.thread) }
             : { type: 'message', message: { ...record.message, message: conversationMessage(record.message.message) } }
         )
-        counts[record.type]++
+        if (record.type === 'thread') active.threadCount++
+        else active.messageCount++
       }
       notify('records')
       await yieldTask()
     }
     yield* finishSession()
-    if (selected && selected.size !== metadata.size) throw new Error('A selected conversation is missing')
+    const skippedSelectedCount = selected ? [...skippedSessionIds].filter((id) => selected.has(id)).length : 0
+    if (selected && metadata.size + skippedSelectedCount !== selected.size)
+      throw new Error('A selected conversation is missing')
     yield emit(new TextEncoder().encode('"chat-sessions-list":['))
     let first = true
     for (const meta of metadata.values()) {
@@ -193,6 +234,7 @@ export async function* exportBackupV1Stream(
         uncompressedBytes: bytesWritten,
       },
       cleanupPending: false,
+      ...(skippedSessions.length ? { skippedSessions } : {}),
     }
     notify('complete')
     return result

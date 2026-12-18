@@ -12,12 +12,8 @@ import { createSessionRowStoreContract } from '../ports/testing/session-row-stor
 import type { MessageRow, SessionRecordV2, ThreadRow } from '../session/session-tree/types'
 import { type NodeSessionRowSqlDatabase, openNodeSessionRowDatabase } from './node-sqlite.test-support'
 import { contextSession, contextSnapshot } from './session-context-read.test-support'
-import {
-  type SessionRowSqlBindValue,
-  type SessionRowSqlDatabase,
-  type SessionRowSqlStatement,
-  SqlSessionRowStore,
-} from './session-row-sql'
+import { SqlSessionRowStore } from './session-row-sql'
+import type { SessionRowSqlBindValue, SessionRowSqlDatabase, SessionRowSqlStatement } from './session-row-sql-encoding'
 
 const openDatabases: NodeSessionRowSqlDatabase[] = []
 

@@ -3,6 +3,7 @@ import {
   getImageModelFamily,
   getOpenAIImageSizeForRatio,
   getRatioOptionsForModel,
+  isGeminiImageModel,
   validateImageGenerationRequest,
 } from './image-models'
 
@@ -23,6 +24,27 @@ describe('image model families', () => {
     expect(getOpenAIImageSizeForRatio('dall-e-3', '7:4')).toBe('1792x1024')
     expect(getOpenAIImageSizeForRatio('dall-e-2', '3:2')).toBeUndefined()
     expect(getOpenAIImageSizeForRatio('gemini-3-pro-image', '16:9')).toBeUndefined()
+  })
+
+  it('recognizes Gemini nano-banana model ids', () => {
+    expect(getImageModelFamily('gemini-nano-banana-3')).toBe('gemini')
+    expect(getImageModelFamily('google/gemini-nano-banana-3')).toBe('gemini')
+    expect(getImageModelFamily('gemini-nano-banana-2.1')).toBe('gemini')
+    expect(isGeminiImageModel('gemini-nano-banana-3')).toBe(true)
+    expect(getRatioOptionsForModel('gemini-nano-banana-3')).toEqual([
+      'auto',
+      '1:1',
+      '3:2',
+      '2:3',
+      '4:3',
+      '3:4',
+      '4:5',
+      '5:4',
+      '16:9',
+      '9:16',
+      '21:9',
+    ])
+    expect(isGeminiImageModel('gemini-3.5-flash')).toBe(false)
   })
 })
 

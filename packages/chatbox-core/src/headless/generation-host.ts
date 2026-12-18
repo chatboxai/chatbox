@@ -6,6 +6,7 @@ import { buildContext } from '@shared/context/builder'
 import { convertToModelMessages } from '@shared/services/model-message-converter'
 import type { ModelInterface } from '@shared/models/types'
 import { createMessage, type Message, type SessionHeader } from '@shared/types'
+import { resolveRequestReasoningReplay } from '@shared/utils/reasoning-control'
 import type { ToolSet } from 'ai'
 import { createDefaultSettings } from '../domain/settings/settings-defaults'
 import { GenerationService, type GenerationServiceDependencies } from '../generation/GenerationService'
@@ -100,11 +101,24 @@ export async function generateTerminalSession(options: {
           attachmentResolver: attachments,
           language: request.globalSettings.language,
         })
+        const replay = resolveRequestReasoningReplay({
+          provider: request.settings.provider,
+          model: options.model,
+          lastPromptMessage: promptMessages.at(-1),
+        })
         return {
           promptMessages,
-          coreMessages: await convertToModelMessages(promptMessages, unsupported),
+          coreMessages: await convertToModelMessages(promptMessages, unsupported, {
+            modelSupportVision: false,
+            ...replay.conversion,
+          }),
           tools: options.tools,
-          chatOptions: { agentMode: true, maxSteps: options.maxSteps, signal: request.signal },
+          chatOptions: {
+            agentMode: true,
+            maxSteps: options.maxSteps,
+            signal: request.signal,
+            providerOptions: replay.providerOptions,
+          },
           infoParts: [],
           fallbackToolCallPart: undefined,
           systemPrompt: options.systemPrompt,

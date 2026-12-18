@@ -284,4 +284,24 @@ describe('shared image catalog', () => {
     expect(groups.map((group) => group.providerId)).toEqual(['openai-responses'])
     expect(groups[0].models[0].modelId).toBe('gpt-mainline')
   })
+
+  it('uses the configured API endpoint when determining whether a custom model supports image output', () => {
+    const settings = defaultSettings()
+    settings.providers = {
+      relay: {
+        endpoints: { [ModelProviderType.OpenAI]: { apiHost: 'https://openai.example' } },
+        models: [
+          { modelId: 'claude-model', type: 'image' },
+          { modelId: 'image-model', type: 'image', apiStyle: 'openai' },
+        ],
+      },
+    }
+    const groups = buildImageModelGroups({
+      providers: [{ id: 'relay', name: 'Relay', isCustom: true, type: ModelProviderType.Claude }],
+      settings,
+      platform: 'desktop',
+      remoteModels: {},
+    })
+    expect(groups.flatMap((group) => group.models.map((model) => model.modelId))).toEqual(['image-model'])
+  })
 })

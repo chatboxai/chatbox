@@ -2,10 +2,11 @@ import { isActionAvailableInMode, type SessionMode } from '@chatbox/core/session
 import type { PromptCacheDeleteTarget } from '@chatbox/core/session/prompt-cache-policy'
 import NiceModal from '@ebay/nice-modal-react'
 import { ActionIcon, Button, Checkbox, Collapse, Flex, Group, Stack, Text } from '@mantine/core'
+import { getProviderDisplayName } from '@shared/providers'
 import type { Message } from '@shared/types'
 import { getMessageText } from '@shared/utils/message'
 import { IconChevronDown, IconChevronUp, IconPencil, IconTrash } from '@tabler/icons-react'
-import { type FC, memo, useCallback, useEffect, useState } from 'react'
+import { type FC, memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import Markdown from '@/components/Markdown'
 import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
@@ -15,6 +16,8 @@ import { useSettingsStore } from '@/stores/settingsStore'
 import { dismissPromptCacheBreakConfirm, isPromptCacheBreakConfirmDismissed } from '@/utils/prompt-cache-confirm'
 import { ScalableIcon } from '../common/ScalableIcon'
 import { Modal } from '../layout/Overlay'
+import { getMessageHeader } from './message-header'
+import { getMessageTokenDisplay } from './message-token-display'
 
 interface SummaryMessageProps {
   msg: Message
@@ -47,8 +50,32 @@ const SummaryMessage: FC<SummaryMessageProps> = ({
   const enableMarkdownRendering = useSettingsStore((state) => state.enableMarkdownRendering)
   const enableLaTeXRendering = useSettingsStore((state) => state.enableLaTeXRendering)
   const enableMermaidRendering = useSettingsStore((state) => state.enableMermaidRendering)
+  const showModelName = useSettingsStore((state) => state.showModelName)
+  const showTokenUsed = useSettingsStore((state) => state.showTokenUsed)
+  const customProviders = useSettingsStore((state) => state.customProviders)
 
   const summaryText = getMessageText(msg)
+
+  const tips = useMemo(() => {
+    const items: { label: string; tooltip?: string }[] = []
+    const header = getMessageHeader(msg, {
+      fallbackLabel: t('Assistant'),
+      showModelName: showModelName ?? true,
+      showTime: false,
+      lookupProviderName: (providerId) => getProviderDisplayName(providerId, customProviders),
+    })
+    if (header.meta.model) {
+      items.push({ label: header.meta.model, tooltip: [header.name, header.detail].filter(Boolean).join(' · ') })
+    }
+    const tokenDisplay = showTokenUsed ? getMessageTokenDisplay(msg) : null
+    if (tokenDisplay) {
+      items.push({ label: `${tokenDisplay.totalTokens} tokens`, tooltip: t('Total tokens consumed') as string })
+      if (tokenDisplay.cachedInputTokens) {
+        items.push({ label: `${tokenDisplay.cachedInputTokens} cached`, tooltip: t('Cached input tokens') as string })
+      }
+    }
+    return items
+  }, [msg, t, showModelName, showTokenUsed, customProviders])
 
   const canDeleteSummary = onDelete !== undefined && isActionAvailableInMode('delete-message', sessionMode)
 
@@ -127,6 +154,18 @@ const SummaryMessage: FC<SummaryMessageProps> = ({
             <Text size="sm" c="chatbox-secondary" className="whitespace-pre-wrap">
               {summaryText}
             </Text>
+          )}
+
+          {tips.length > 0 && (
+            <Flex align="center" gap={4} wrap="wrap" mt="xs" className="overflow-hidden">
+              {tips.map((tip, i) => (
+                <Tooltip key={tip.label} label={tip.tooltip} withArrow>
+                  <Text size="11px" c="chatbox-tertiary" ff="monospace" lh={1.4} className="whitespace-nowrap">
+                    {i > 0 ? `· ${tip.label}` : tip.label}
+                  </Text>
+                </Tooltip>
+              ))}
+            </Flex>
           )}
 
           {isLatestSummary && (

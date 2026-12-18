@@ -66,6 +66,16 @@ it('invalidates prefetched links after another window commits a different path',
   expect(membership?.status === 'ready' && membership.rows.map((row) => row.selected)).toEqual([false, true])
 })
 
+it('skips a thread links prefetch that the current revision already holds', async () => {
+  const store = new IndexedDBSessionRowStore()
+  stores.push(store)
+  await store.writeRows(relationFixture())
+  await store.prefetchThreadLinks({ sessionId: 'transcript', threadId: 'old', expectedRevision: 1 })
+  const transaction = vi.spyOn(IDBDatabase.prototype, 'transaction')
+  await store.prefetchThreadLinks({ sessionId: 'transcript', threadId: 'old', expectedRevision: 1 })
+  expect(transaction).not.toHaveBeenCalled()
+})
+
 it('discards an aborted background prefetch and reloads on the next request', async () => {
   const store = new IndexedDBSessionRowStore()
   stores.push(store)

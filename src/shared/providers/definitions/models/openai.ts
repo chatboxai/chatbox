@@ -3,6 +3,7 @@ import { extractReasoningMiddleware, wrapLanguageModel } from 'ai'
 import AbstractAISDKModel from '../../../models/abstract-ai-sdk'
 import { fetchRemoteModels } from '../../../models/openai-compatible'
 import type { CallChatCompletionOptions, CallSettings } from '../../../models/types'
+import type { TranscriptionEndpoint } from '../../../models/transcription'
 import { createFetchWithProxy } from '../../../models/utils/fetch-proxy'
 import { createOpenAIChatCompletionSseFetch } from '../../../models/utils/openai-chat-sse-termination'
 import type { ProviderModelInfo } from '../../../types'
@@ -29,6 +30,8 @@ interface Options {
   skipRemoteModelList?: boolean
   /** Skip host normalization (e.g. for Copilot API which doesn't use /v1 prefix) */
   skipHostNormalization?: boolean
+  /** Transcription API of providers that reuse this class with a non-OpenAI speech endpoint. */
+  transcriptionApi?: TranscriptionEndpoint['api']
 }
 
 export default class OpenAI extends AbstractAISDKModel {
@@ -83,6 +86,16 @@ export default class OpenAI extends AbstractAISDKModel {
       model: provider.chat(this.options.model.modelId),
       middleware: extractReasoningMiddleware({ tagName: 'think' }),
     })
+  }
+
+  protected getTranscriptionEndpoint(): TranscriptionEndpoint {
+    return {
+      api: this.options.transcriptionApi,
+      baseURL: this.options.apiHost,
+      apiKey: this.options.apiKey,
+      headers: this.getRequestHeaders(),
+      fetch: this.options.customFetch || createFetchWithProxy(this.options.useProxy, this.dependencies),
+    }
   }
 
   protected getImageModel(modelId?: string) {

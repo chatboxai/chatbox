@@ -42,6 +42,11 @@
   --chatbox-tint-error-disabled: #ff8787;
   --chatbox-tint-warning: #fab005;
   --chatbox-tint-success: #12b886;
+  --chatbox-chart-1: #228be6;
+  --chatbox-chart-2: #e8590c;
+  --chatbox-chart-3: #7048e8;
+  --chatbox-chart-4: #12b886;
+  --chatbox-chart-5: #fab005;
 
   --chatbox-border-primary: #dee2e6;
   --chatbox-border-secondary: #ced4da;
@@ -137,6 +142,11 @@
   --chatbox-tint-error-disabled: rgb(255, 107, 107, 0.5);
   --chatbox-tint-warning: #ffd43b;
   --chatbox-tint-success: #63e6be;
+  --chatbox-chart-1: #4dabf7;
+  --chatbox-chart-2: #ff922b;
+  --chatbox-chart-3: #9775fa;
+  --chatbox-chart-4: #38d9a9;
+  --chatbox-chart-5: #ffd43b;
 
   --chatbox-border-primary: rgb(255 255 255 / 12%);
   --chatbox-border-secondary: rgb(255 255 255 / 24%);
@@ -292,7 +302,8 @@
 .katex-display {
   overflow-x: auto;
   overflow-y: hidden;
-  padding-bottom: 0.5rem;
+  /* Even room on every side keeps frames such as \fcolorbox clear of the scroll box's clipping edge. */
+  padding: 0.5rem 0.25rem;
 }
 
 .katex-display > .katex {
@@ -301,10 +312,11 @@
   min-width: 100%;
 }
 
-/* Hide scrollbar for inline math */
-.katex:not(.katex-display) {
-  /* max-width: 100%; */
-  overflow: hidden;
+/* Oversized inline math scrolls within its own paragraph; the math itself stays inline on the text baseline. */
+p:has(> .katex) {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 0.125em;
 }
 
 /* Style scrollbar for displayed math equations */
@@ -690,4 +702,80 @@ div[data-vaul-drawer] {
   .chatbox-scroll-top-fade {
   -webkit-mask-image: linear-gradient(to bottom, transparent, black 12px);
   mask-image: linear-gradient(to bottom, transparent, black 12px);
+}
+
+[data-branch-switching="row"],
+[data-branch-switching="head"] .msg-block > :not([data-fork-switcher]) {
+  opacity: 0.5;
+  transition: opacity 200ms ease 150ms;
+}
+
+@keyframes chatbox-floating-panel-in-bottom {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes chatbox-floating-panel-in-top {
+  from {
+    opacity: 0;
+    transform: translateY(-14px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes chatbox-floating-backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.chatbox-floating-panel-in-bottom {
+  transform-origin: bottom center;
+  animation: chatbox-floating-panel-in-bottom 190ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.chatbox-floating-panel-in-top {
+  transform-origin: top center;
+  animation: chatbox-floating-panel-in-top 190ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.chatbox-floating-panel-morph {
+  transition:
+    left 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    top 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    height 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 180ms ease;
+}
+
+.chatbox-floating-panel-morph:has(> [role="separator"][aria-orientation="horizontal"]:active) {
+  transition: none;
+}
+
+.chatbox-floating-backdrop-in {
+  animation: chatbox-floating-backdrop-in 180ms ease-out;
+  transition:
+    opacity 200ms ease,
+    backdrop-filter 200ms ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chatbox-floating-panel-in-bottom,
+  .chatbox-floating-panel-in-top,
+  .chatbox-floating-backdrop-in {
+    animation: none;
+  }
+  .chatbox-floating-panel-morph,
+  .chatbox-floating-backdrop-in {
+    transition: none;
+  }
 }

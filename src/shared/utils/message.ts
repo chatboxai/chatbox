@@ -194,37 +194,6 @@ export function mergeMessages(a: Message, b: Message): Message {
   return ret
 }
 
-export function fixMessageRoleSequence(messages: Message[]): Message[] {
-  let result: Message[] = []
-  if (messages.length <= 1) {
-    result = messages
-  } else {
-    let currentMessage = cloneMessage(messages[0]) // 复制，避免后续修改导致的引用问题
-
-    for (let i = 1; i < messages.length; i++) {
-      const message = cloneMessage(messages[i]) // 复制消息避免修改原对象
-
-      if (message.role === currentMessage.role) {
-        currentMessage = mergeMessages(currentMessage, message)
-      } else {
-        result.push(currentMessage)
-        currentMessage = message
-      }
-    }
-    result.push(currentMessage)
-  }
-  // 如果顺序中的第一条 assistant 消息前面不是 user 消息，则插入一个 user 消息
-  const firstAssistantIndex = result.findIndex((m) => m.role === 'assistant')
-  if (firstAssistantIndex !== -1 && result[firstAssistantIndex - 1]?.role !== 'user') {
-    result = [
-      ...result.slice(0, firstAssistantIndex),
-      { role: 'user', contentParts: [{ type: 'text', text: 'OK.' }], id: 'user_before_assistant_id' },
-      ...result.slice(firstAssistantIndex),
-    ]
-  }
-  return result
-}
-
 function hasCompletedToolCalls(message: Message): boolean {
   return Boolean(
     message.contentParts?.some(

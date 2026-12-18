@@ -3,6 +3,7 @@ import { type ModelProvider, ModelProviderEnum } from '@shared/types'
 import { useRouterState } from '@tanstack/react-router'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import useChatboxAIModels from '@/hooks/useChatboxAIModels'
+import type { UserLicense } from '@/packages/remote'
 import { useLanguage, useProviderSettings, useSettingsStore } from '@/stores/settingsStore'
 import { VIEW_TRANSITION_DURATION, VIEW_TRANSITION_TIMING } from './constants'
 import { LicenseKeyView } from './LicenseKeyView'
@@ -63,7 +64,7 @@ export function ChatboxAISettings({ padded = false }: { padded?: boolean }) {
 
   const [licenseModalState, setLicenseModalState] = useState<{
     show: boolean
-    licenses: any[]
+    licenses: UserLicense[]
     onConfirm?: (licenseKey: string) => void
     onCancel?: () => void
   }>({
@@ -72,7 +73,7 @@ export function ChatboxAISettings({ padded = false }: { padded?: boolean }) {
   })
 
   const showLicenseSelectionModal = useCallback(
-    (params: { licenses: any[]; onConfirm: (licenseKey: string) => void; onCancel: () => void }) => {
+    (params: { licenses: UserLicense[]; onConfirm: (licenseKey: string) => void; onCancel: () => void }) => {
       setLicenseModalState({
         show: true,
         ...params,

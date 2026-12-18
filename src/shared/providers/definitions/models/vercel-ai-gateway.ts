@@ -52,30 +52,11 @@ export default class VercelAIGateway extends AbstractAISDKModel {
       const response = await provider.getAvailableModels()
       return response.models
         .filter((m) => !m.modelType || m.modelType === 'language')
-        .map((m) => {
-          const capabilities: ProviderModelInfo['capabilities'] = []
-
-          // Infer capabilities from the underlying provider in the model ID
-          const providerId = m.specification?.provider || m.id.split('/')[0]
-          if (providerId) {
-            const lower = providerId.toLowerCase()
-            // Most gateway models support tool use
-            if (!lower.includes('perplexity')) {
-              capabilities.push('tool_use')
-            }
-            // Vision support for known providers
-            if (['anthropic', 'openai', 'google', 'xai', 'meta'].some((p) => lower.includes(p))) {
-              capabilities.push('vision')
-            }
-          }
-
-          return {
-            modelId: m.id,
-            nickname: m.name,
-            type: 'chat' as const,
-            ...(capabilities.length > 0 ? { capabilities } : {}),
-          }
-        })
+        .map((m) => ({
+          modelId: m.id,
+          nickname: m.name,
+          type: 'chat' as const,
+        }))
     } catch (err) {
       console.error('Failed to fetch Vercel AI Gateway models:', err)
       return []

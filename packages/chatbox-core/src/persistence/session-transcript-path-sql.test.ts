@@ -5,9 +5,10 @@ import { SessionSearchService } from '../application/session/SessionSearchServic
 import { SessionRowConflictError, type SessionRowSnapshot } from '../ports/session-row-store'
 import { projectRowFixture } from '../ports/testing/session-row-fixtures'
 import { transcriptFixture } from '../ports/testing/session-transcript-contract'
-import { InMemorySessionRecordStore } from '../testing/InMemorySessionRecordStore'
-import { openNodeSessionRowDatabase, type NodeSessionRowSqlDatabase } from './node-sqlite.test-support'
-import { SqlSessionRowStore, type SessionRowSqlBindValue } from './session-row-sql'
+import { InMemorySessionRecordStore } from './memory-session-record-store'
+import { type NodeSessionRowSqlDatabase, openNodeSessionRowDatabase } from './node-sqlite.test-support'
+import { SqlSessionRowStore } from './session-row-sql'
+import type { SessionRowSqlBindValue } from './session-row-sql-encoding'
 
 const databases: NodeSessionRowSqlDatabase[] = []
 const pathQuery = (sql: string) => sql.includes('WITH RECURSIVE transcript_path(')

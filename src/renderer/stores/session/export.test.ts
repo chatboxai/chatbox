@@ -38,6 +38,7 @@ vi.mock('@/lib/format-chat', () => ({
   formatChatAsTxt: mocks.formatted,
   formatChatAsInteractiveHtml: mocks.interactive,
 }))
+
 import { exportSessionChat, exportSessionJson } from './export'
 
 function createBranchedSession(): Session {

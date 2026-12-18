@@ -12,7 +12,7 @@ export type ChatboxAIGroupView = {
   isFeaturedOnly: boolean
 }
 
-export function isChatboxAIProPlan(plan: ChatboxAIPlan): boolean {
+export function isChatboxAIProCatalogPlan(plan: ChatboxAIPlan): boolean {
   return plan === 'pro' || plan === 'pro_plus'
 }
 
@@ -28,7 +28,11 @@ export function isChatboxAIProTrialActive(license: ChatboxAILicense, now = Date.
 }
 
 export function isChatboxAIModelLocked(groupId: string, license: ChatboxAILicense): boolean {
-  return isChatboxAIAdvancedGroup(groupId) && !isChatboxAIProPlan(license?.plan) && !isChatboxAIProTrialActive(license)
+  return (
+    isChatboxAIAdvancedGroup(groupId) &&
+    !isChatboxAIProCatalogPlan(license?.plan) &&
+    !isChatboxAIProTrialActive(license)
+  )
 }
 
 export function getChatboxAIModelName(model: { modelName?: string; modelId: string }): string {

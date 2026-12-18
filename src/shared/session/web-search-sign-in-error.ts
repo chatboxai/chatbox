@@ -1,6 +1,8 @@
+import { ChatboxAIAPIError } from '../models/errors'
 import type { Message } from '../types'
 
-const CHATBOX_SEARCH_LICENSE_REQUIRED = 20024
+/** The Chatbox API error a web_search tool call reports when Chatbox AI search needs a signed-in licence. */
+export const CHATBOX_SEARCH_LICENSE_REQUIRED = ChatboxAIAPIError.codeNameMap.chatbox_search_license_key_required.code
 
 export function messageHasChatboxSearchSignInError(message: Message | undefined): boolean {
   return (message?.contentParts ?? []).some((part) => {
@@ -8,13 +10,4 @@ export function messageHasChatboxSearchSignInError(message: Message | undefined)
     const result = part.result as { errorCode?: unknown } | undefined
     return result?.errorCode === CHATBOX_SEARCH_LICENSE_REQUIRED
   })
-}
-
-export function latestConversationMessageHasChatboxSearchSignInError(messages: Message[]): boolean {
-  for (let index = messages.length - 1; index >= 0; index--) {
-    const message = messages[index]
-    if (message.role === 'system' || message.isForkMarker || message.isSummary) continue
-    return messageHasChatboxSearchSignInError(message)
-  }
-  return false
 }

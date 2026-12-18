@@ -29,7 +29,6 @@ export interface MobileHistoryDrawerProps {
   isFetchingNextPage: boolean
   onItemClick: (record: ImageGeneration) => void
   onLoadMore: () => void
-  onNewCreation: () => void
   onDelete: (id: string) => void
 }
 
@@ -44,7 +43,6 @@ export function MobileHistoryDrawer({
   isFetchingNextPage,
   onItemClick,
   onLoadMore,
-  onNewCreation,
   onDelete,
 }: MobileHistoryDrawerProps) {
   const { t } = useTranslation()
@@ -55,29 +53,12 @@ export function MobileHistoryDrawer({
         <Drawer.Overlay className="fixed inset-0 bg-chatbox-background-mask-overlay" />
         <Drawer.Content className="flex flex-col rounded-t-xl h-[70vh] fixed bottom-0 left-0 right-0 outline-none bg-[var(--chatbox-background-primary)]">
           <Drawer.Handle />
-          <Flex
-            align="center"
-            justify="space-between"
-            px="md"
-            py="sm"
-            className="border-b border-[var(--chatbox-border-primary)]"
-          >
+          <Flex align="center" justify="center" px="md" pt={4} pb="sm">
             <Drawer.Title asChild>
-              <Text size="xs" fw={600} c="dimmed" tt="uppercase" style={{ letterSpacing: 0.5 }}>
+              <Text fz={16} fw={600} lh="24px" ta="center">
                 {t('History')}
               </Text>
             </Drawer.Title>
-            <ActionIcon
-              variant="subtle"
-              color="gray"
-              size="sm"
-              onClick={() => {
-                onNewCreation()
-                onOpenChange(false)
-              }}
-            >
-              <IconPlus size={16} />
-            </ActionIcon>
           </Flex>
 
           <Box flex={1}>
@@ -314,7 +295,7 @@ export function MobileRatioDrawer({ open, onOpenChange, options, selectedRatio, 
                 `}
               >
                 <Text size="sm" fw={selectedRatio === ratio ? 600 : 400} ta="center">
-                  {ratio}
+                  {ratio === 'auto' ? t('Auto ratio') : ratio}
                 </Text>
               </UnstyledButton>
             ))}

@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react'
+import { chatboxAccountQueryKeys } from '@/packages/chatbox-account-queries'
 import { authInfoStore, useAuthInfoStore } from '@/stores/authInfoStore'
 import * as premiumActions from '@/stores/premiumActions'
 import queryClient from '@/stores/queryClient'
@@ -47,11 +48,7 @@ export function useAuthTokens() {
 
       authInfoStore.getState().clearTokens()
 
-      queryClient.removeQueries({ queryKey: ['userProfile'] })
-      queryClient.removeQueries({ queryKey: ['userLicenses'] })
-      queryClient.removeQueries({ queryKey: ['licenseDetail'] })
-      queryClient.removeQueries({ queryKey: ['licenseInspection'] })
-      queryClient.removeQueries({ queryKey: ['license-detail'] })
+      queryClient.removeQueries({ queryKey: chatboxAccountQueryKeys.all })
     } catch (error) {
       console.error('Failed to clear auth tokens:', error)
     }

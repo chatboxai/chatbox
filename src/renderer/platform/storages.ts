@@ -1,10 +1,9 @@
 import { CapacitorSQLite, SQLiteConnection, type SQLiteDBConnection } from '@capacitor-community/sqlite'
 import localforage from 'localforage'
 import { v4 as uuidv4 } from 'uuid'
-import { StorageKey } from '@/storage'
+import { StorageKey } from '@/storage/storage-key'
 import { reportError } from '@/utils/sentry'
-import platform from '.'
-import type { Storage } from './interfaces'
+import type { Platform, Storage } from './interfaces'
 
 const DIAGNOSTIC_KEY_SUFFIXES = ['_tokenMap', '_parserType'] as const
 
@@ -48,7 +47,7 @@ export class DesktopFileStorage implements Storage {
     return 'DESKTOP_FILE'
   }
 
-  public async setStoreValue(key: string, value: any) {
+  public async setStoreValue(key: string, value: unknown) {
     // 为什么要序列化？
     // 为了实现进程通信，electron invoke 会自动对传输数据进行序列化，
     // 但如果数据包含无法被序列化的类型（比如函数）将直接报错：
@@ -63,14 +62,14 @@ export class DesktopFileStorage implements Storage {
   public delStoreValue(key: string) {
     return this.ipc.invoke('delStoreValue', key)
   }
-  public async getAllStoreValues(): Promise<{ [key: string]: any }> {
+  public async getAllStoreValues(): Promise<{ [key: string]: unknown }> {
     const json = await this.ipc.invoke('getAllStoreValues')
     return JSON.parse(json)
   }
   public async getAllStoreKeys(): Promise<string[]> {
     return this.ipc.invoke('getAllStoreKeys')
   }
-  public async setAllStoreValues(data: { [key: string]: any }) {
+  public async setAllStoreValues(data: { [key: string]: unknown }) {
     await this.ipc.invoke('setAllStoreValues', JSON.stringify(data))
   }
 }
@@ -89,7 +88,7 @@ export class LocalStorage implements Storage {
     return 'LOCAL_STORAGE'
   }
 
-  public async setStoreValue(key: string, value: any) {
+  public async setStoreValue(key: string, value: unknown) {
     // 为什么序列化成 JSON？
     // 因为 IndexedDB 作为底层驱动时，可以直接存储对象，但是如果对象中包含函数或引用，将会直接报错
     localStorage.setItem(key, JSON.stringify(value))
@@ -101,8 +100,8 @@ export class LocalStorage implements Storage {
   public async delStoreValue(key: string) {
     return localStorage.removeItem(key)
   }
-  public async getAllStoreValues(): Promise<{ [key: string]: any }> {
-    const ret: { [key: string]: any } = {}
+  public async getAllStoreValues(): Promise<{ [key: string]: unknown }> {
+    const ret: { [key: string]: unknown } = {}
 
     // 仅返回有效的key
     for (const key of this.validStorageKeys) {
@@ -122,7 +121,7 @@ export class LocalStorage implements Storage {
     // 仅返回有效的key
     return Object.keys(localStorage).filter((k) => this.validStorageKeys.includes(k))
   }
-  public async setAllStoreValues(data: { [key: string]: any }): Promise<void> {
+  public async setAllStoreValues(data: { [key: string]: unknown }): Promise<void> {
     for (const [key, value] of Object.entries(data)) {
       await this.setStoreValue(key, value)
     }
@@ -599,11 +598,11 @@ class SQLiteStorage {
   }
 
   // 获取所有键值对
-  async getAllItems(): Promise<{ [key: string]: any }> {
+  async getAllItems(): Promise<{ [key: string]: unknown }> {
     await this.ensureInitialized()
 
     try {
-      const keyValueObject: { [key: string]: any } = {}
+      const keyValueObject: { [key: string]: unknown } = {}
       for (const key of await this.getAllKeys()) {
         const value = await this.getItem(key)
         if (value !== null) keyValueObject[key] = value
@@ -683,7 +682,7 @@ export class MobileSQLiteStorage implements Storage {
   public delStoreValues(keys: string[]) {
     return this.sqliteStorage.removeItems(keys)
   }
-  public async setStoreValue(key: string, value: any) {
+  public async setStoreValue(key: string, value: unknown) {
     await this.sqliteStorage.setItem(key, serializeStoreValue(this.getStorageType(), key, value))
   }
   public async getStoreValue(key: string) {
@@ -693,7 +692,7 @@ export class MobileSQLiteStorage implements Storage {
   public async delStoreValue(key: string) {
     await this.sqliteStorage.removeItem(key)
   }
-  public async getAllStoreValues(): Promise<{ [key: string]: any }> {
+  public async getAllStoreValues(): Promise<{ [key: string]: unknown }> {
     const items = await this.sqliteStorage.getAllItems()
     for (const key in items) {
       if (items[key] && typeof items[key] === 'string') {
@@ -709,7 +708,7 @@ export class MobileSQLiteStorage implements Storage {
   public async getAllStoreKeys(): Promise<string[]> {
     return this.sqliteStorage.getAllKeys()
   }
-  public async setAllStoreValues(data: { [key: string]: any }): Promise<void> {
+  public async setAllStoreValues(data: { [key: string]: unknown }): Promise<void> {
     for (const [key, value] of Object.entries(data)) {
       await this.setStoreValue(key, value)
     }
@@ -723,7 +722,7 @@ export class IndexedDBStorage implements Storage {
     return 'INDEXEDDB'
   }
 
-  public async setStoreValue(key: string, value: any) {
+  public async setStoreValue(key: string, value: unknown) {
     // 为什么序列化成 JSON？
     // 因为 IndexedDB 作为底层驱动时，可以直接存储对象，但是如果对象中包含函数或引用，将会直接报错
     try {
@@ -745,8 +744,8 @@ export class IndexedDBStorage implements Storage {
   public async delStoreValue(key: string) {
     return await this.store.removeItem(key)
   }
-  public async getAllStoreValues(): Promise<{ [key: string]: any }> {
-    const ret: { [key: string]: any } = {}
+  public async getAllStoreValues(): Promise<{ [key: string]: unknown }> {
+    const ret: { [key: string]: unknown } = {}
     await this.store.iterate((json, key) => {
       if (typeof json === 'string') {
         try {
@@ -764,17 +763,17 @@ export class IndexedDBStorage implements Storage {
   public async getAllStoreKeys(): Promise<string[]> {
     return this.store.keys()
   }
-  public async setAllStoreValues(data: { [key: string]: any }): Promise<void> {
+  public async setAllStoreValues(data: { [key: string]: unknown }): Promise<void> {
     for (const [key, value] of Object.entries(data)) {
       await this.setStoreValue(key, value)
     }
   }
 }
 
-export function getOldVersionStorages(): Storage[] {
-  if (platform.type === 'desktop') {
+export function getOldVersionStorages(host: Pick<Platform, 'isDesktopLike' | 'type'>): Storage[] {
+  if (host.isDesktopLike) {
     return [new DesktopFileStorage()]
-  } else if (platform.type === 'mobile') {
+  } else if (host.type === 'mobile') {
     return [new IndexedDBStorage(), new MobileSQLiteStorage(), new LocalStorage()]
   }
   return [new LocalStorage()]

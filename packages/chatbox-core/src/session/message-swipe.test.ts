@@ -3,6 +3,7 @@ import { getMessageMenuEntries, type MessageMenuAvailability } from './message-m
 import {
   getMessageSwipeCuePin,
   getMessageSwipeCuePinProgress,
+  getMessageSwipeEditRingTop,
   getMessageSwipeMode,
   getMessageSwipeOffset,
   getMessageSwipeProgress,
@@ -10,6 +11,7 @@ import {
   isMessageSwipeArmed,
   MESSAGE_SWIPE,
   MESSAGE_SWIPE_CUE,
+  MESSAGE_SWIPE_EDIT_RING,
   resolveMessageSwipeAxis,
   resolveMessageSwipeDistance,
 } from './message-swipe'
@@ -125,8 +127,15 @@ describe('getMessageSwipeMode', () => {
     ).toBe('unavailable')
   })
 
-  it('has no swipe on user or system messages, or without a menu', () => {
-    expect(getMessageSwipeMode('user', getMessageMenuEntries({ role: 'user' }, all))).toBe('none')
+  it('opens the editor on user messages whose menu has Edit', () => {
+    expect(getMessageSwipeMode('user', getMessageMenuEntries({ role: 'user' }, all))).toBe('edit')
+    expect(getMessageSwipeMode('user', getMessageMenuEntries({ role: 'user' }, { ...all, edit: false }))).toBe(
+      'unavailable'
+    )
+  })
+
+  it('has no swipe on system messages, or without a menu', () => {
+    expect(getMessageSwipeMode('user', [])).toBe('none')
     expect(getMessageSwipeMode('system', getMessageMenuEntries({ role: 'system' }, all))).toBe('none')
     expect(getMessageSwipeMode('assistant', [])).toBe('none')
   })
@@ -159,5 +168,19 @@ describe('getMessageSwipeCuePinProgress', () => {
     expect(getMessageSwipeCuePinProgress(0)).toBe(0)
     expect(getMessageSwipeCuePinProgress(MESSAGE_SWIPE_CUE.height / 2)).toBe(0.5)
     expect(getMessageSwipeCuePinProgress(500)).toBe(1)
+  })
+})
+
+describe('getMessageSwipeEditRingTop', () => {
+  const { size } = MESSAGE_SWIPE_EDIT_RING
+
+  it('centres the ring on the finger', () => {
+    expect(getMessageSwipeEditRingTop(100, 400)).toBe(100 - size / 2)
+  })
+
+  it('keeps the ring within the message', () => {
+    expect(getMessageSwipeEditRingTop(4, 400)).toBe(0)
+    expect(getMessageSwipeEditRingTop(398, 400)).toBe(400 - size)
+    expect(getMessageSwipeEditRingTop(10, 20)).toBe(0)
   })
 })

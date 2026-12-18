@@ -1,9 +1,10 @@
 import type { SessionRowStorePort } from '../ports/session-row-store'
 import { SessionRowConflictError } from '../ports/session-row-store'
+import { resourceEntryReferences } from '../session/resource-library'
 import { throwIfAborted } from '../utils/abort'
 import { collectHeaderResourceReferences, collectMessageReferences, type ResourceReference } from './index'
 
-/** Scan complete message rows at one revision without collecting a session body. */
+/** Scan complete message rows at one revision without collecting a session body, then the session library. */
 export async function* iterateRowResourceReferences(
   source: SessionRowStorePort,
   sessionId: string,
@@ -30,4 +31,10 @@ export async function* iterateRowResourceReferences(
   if (!threads.has(commit.record.activeThreadId)) throw new Error('Resource scan active thread is unavailable')
   const revision = await source.getRevision(sessionId)
   if (revision !== commit.revision) throw new SessionRowConflictError(sessionId, commit.revision, revision)
+  // The session library keeps resources alive after the messages that introduced them are gone.
+  const library = await source.readResourceLibrary?.(sessionId)
+  for (const entry of library?.entries ?? []) {
+    throwIfAborted(signal)
+    yield* resourceEntryReferences(entry, sessionId)
+  }
 }

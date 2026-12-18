@@ -235,6 +235,19 @@ describe('row token estimation', () => {
     ).rejects.toMatchObject({ name: 'AbortError' })
     expect(f.repository.readSessionTokenPage).toHaveBeenCalledTimes(1)
   })
+  it('yields between history pages at background priority when the host offers it', async () => {
+    const postTask = vi.fn(async (callback: () => void, _options: { priority: 'background' }) => callback())
+    vi.stubGlobal('scheduler', { postTask })
+    try {
+      const total = SESSION_TOKEN_PAGE_MESSAGES + 1
+      const f = fixture(Array.from({ length: total }, (_, i) => message(`m${i}`)))
+      await f.service.estimate({ sessionId: 's' })
+      expect(postTask).toHaveBeenCalled()
+      expect(postTask.mock.calls.every(([, options]) => options.priority === 'background')).toBe(true)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
   it('supports native AbortSignals without throwIfAborted', async () => {
     const controller = new AbortController()
     Object.defineProperty(controller.signal, 'throwIfAborted', { value: undefined })

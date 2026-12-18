@@ -171,8 +171,22 @@ Write in ${language}; if the conversation itself is mainly in a different langua
 Be concise but complete. Do NOT include prefaces or meta-commentary.`
 }
 
-export function summarizeConversation(msgs: Message[], language: string, prompt?: string): Message[] {
-  const instructionText = prompt?.trim() || getDefaultCompactionPrompt(language)
+/**
+ * The model does not see its output limit, so a capped summary is told a length target
+ * below the cap and what to keep first; a reply that reaches the cap is cut off mid-summary.
+ */
+function getSummaryLengthTarget(maxOutputTokens: number): string {
+  return `Keep the summary under about ${Math.floor(maxOutputTokens * 0.75)} tokens; the reply is cut off at ${maxOutputTokens} tokens. If space is tight, keep the goal, the current state, and the next steps first.`
+}
+
+export function summarizeConversation(
+  msgs: Message[],
+  language: string,
+  prompt?: string,
+  maxOutputTokens?: number
+): Message[] {
+  const instruction = prompt?.trim() || getDefaultCompactionPrompt(language)
+  const instructionText = maxOutputTokens ? `${instruction}\n\n${getSummaryLengthTarget(maxOutputTokens)}` : instruction
 
   const instructionMessage: Message = {
     id: `summary-instruction-${Date.now()}`,

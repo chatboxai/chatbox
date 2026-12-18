@@ -104,4 +104,36 @@ describe('createOllamaReasoningFetch', () => {
     expect(fetchFunction).toHaveBeenNthCalledWith(1, 'http://ollama/api/upload', binaryInit)
     expect(fetchFunction).toHaveBeenNthCalledWith(2, 'http://ollama/api/tags', undefined)
   })
+
+  it('sends a request again without reasoning_effort none when Ollama rejects it', async () => {
+    const fetchFunction = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response('invalid reasoning value', { status: 400 }))
+      .mockResolvedValueOnce(new Response('{}'))
+    const wrapped = createOllamaReasoningFetch(fetchFunction)
+    const response = await wrapped('http://ollama/v1/chat/completions', {
+      method: 'POST',
+      body: JSON.stringify({ model: 'qwen3:8b', messages: [], reasoning_effort: 'none', max_tokens: 4096 }),
+    })
+
+    expect(response.status).toBe(200)
+    expect(fetchFunction).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(String(fetchFunction.mock.calls[1]?.[1]?.body))).toEqual({
+      model: 'qwen3:8b',
+      messages: [],
+      max_tokens: 4096,
+    })
+    expect(fetchFunction.mock.calls[1]?.[1]).toMatchObject({ method: 'POST' })
+  })
+
+  it('returns other failed responses as they are', async () => {
+    const fetchFunction = vi.fn<typeof globalThis.fetch>(() => Promise.resolve(new Response('bad', { status: 400 })))
+    const wrapped = createOllamaReasoningFetch(fetchFunction)
+    const response = await wrapped('http://ollama/v1/chat/completions', {
+      body: JSON.stringify({ model: 'qwen3:8b', messages: [] }),
+    })
+
+    expect(response.status).toBe(400)
+    expect(fetchFunction).toHaveBeenCalledTimes(1)
+  })
 })

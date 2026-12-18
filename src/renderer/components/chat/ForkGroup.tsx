@@ -12,8 +12,9 @@ import { TestId } from '@shared/automation/testids'
 import { supportsSessionGeneration } from '@shared/session/capabilities'
 import type { SessionType } from '@shared/types'
 import { IconAlignRight, IconChevronLeft, IconChevronRight, IconFold, IconTrash } from '@tabler/icons-react'
+import { useForkSwitchTarget } from '@chatbox/react/query'
 import { type UseQueryResult, useQueries, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { rendererApplication } from '@/app/renderer-application'
 import { useIsSmallScreen } from '@/hooks/useScreenChange'
@@ -34,10 +35,32 @@ type ForkGroupProps = {
   assistantAvatarKey?: string
   sessionPicUrl?: string
   assistantName?: string
+  /** Role of the selected branch's head message, which picks the switcher wording. */
+  headRole?: 'user' | 'assistant'
+  /**
+   * Renders the selected branch's head message with the fork controls placed above it. Without it, the controls
+   * stand alone under the pivot message.
+   */
+  children?: (forkControls: ReactNode) => ReactNode
 }
 
 type Branch = SessionForkOptionsPage['branches'][number]
 type RevealedMessages = Map<string, Set<string>>
+type ForkViewState = {
+  count: number
+  selectedBranchId: string
+  expanded: boolean
+  revealedBranchIds: Set<string>
+  revealedMessages: RevealedMessages
+  newBranchStart: number | null
+}
+
+// The controls of one fork move between messages: to the new head when another branch gets selected, and between
+// the pivot and the head as transcript pages load. Each move remounts them, so their view state and the arrow a
+// keyboard switch started from carry over to the new mount, keyed by session and pivot.
+const forkViewStates = new Map<string, ForkViewState>()
+const pendingSwitchFocus = new Map<string, { target: 'next' | 'prev'; from: string; failed: boolean }>()
+const movingFocus = new Map<string, 'next' | 'prev'>()
 
 function liveReveals(messages: SessionGenerationControl['cancellableMessages']): RevealedMessages {
   const result: RevealedMessages = new Map()
@@ -54,7 +77,9 @@ function liveReveals(messages: SessionGenerationControl['cancellableMessages']):
 }
 
 export default function ForkGroup(props: ForkGroupProps) {
-  const { sessionId, sessionType, msgId, fork, sessionLocks, sessionMode = 'chat' } = props
+  const { sessionId, sessionType, msgId, fork, sessionLocks, sessionMode = 'chat', headRole, children } = props
+  const attached = children !== undefined
+  const isVersionSwitch = headRole === 'user'
   const { t } = useTranslation()
   const isSmallScreen = useIsSmallScreen()
   const queryClient = useQueryClient()
@@ -65,14 +90,24 @@ export default function ForkGroup(props: ForkGroupProps) {
       ),
     [props.liveMessages, fork.pivotId, fork.selectedBranchId]
   )
-  const [expanded, setExpanded] = useState(false)
-  const [switching, setSwitching] = useState(false)
+  const forkKey = `${sessionId}\0${fork.pivotId}`
+  const shownPosition = useForkSwitchTarget(rendererApplication.forkSwitches, sessionId, fork.pivotId) ?? fork.position
+  const [saved] = useState(() => forkViewStates.get(forkKey))
+  // A view kept for another selected branch is reset, as a mounted group resets when the selection changes.
+  const kept = saved?.selectedBranchId === fork.selectedBranchId ? saved : undefined
+  const [expanded, setExpanded] = useState(kept?.expanded ?? false)
+  const [pendingSwitches, setPendingSwitches] = useState(0)
   const [switchError, setSwitchError] = useState<string | null>(null)
   const [flash, setFlash] = useState(false)
-  const [revealedBranchIds, setRevealedBranchIds] = useState(() => new Set(liveReveals(liveMessages).keys()))
-  const [revealedMessages, setRevealedMessages] = useState(() => liveReveals(liveMessages))
-  const [newBranchStart, setNewBranchStart] = useState<number | null>(null)
-  const previousFork = useRef({ count: fork.count, selectedBranchId: fork.selectedBranchId })
+  const [revealedBranchIds, setRevealedBranchIds] = useState(
+    () => kept?.revealedBranchIds ?? new Set(liveReveals(liveMessages).keys())
+  )
+  const [revealedMessages, setRevealedMessages] = useState(() => kept?.revealedMessages ?? liveReveals(liveMessages))
+  const [newBranchStart, setNewBranchStart] = useState<number | null>(kept?.newBranchStart ?? null)
+  const previousFork = useRef({ count: kept?.count ?? fork.count, selectedBranchId: fork.selectedBranchId })
+  const previousButton = useRef<HTMLButtonElement>(null)
+  const nextButton = useRef<HTMLButtonElement>(null)
+  const inheritedFocus = useRef(pendingSwitchFocus.get(forkKey))
   const needOptions = expanded || revealedBranchIds.size > 0 || newBranchStart !== null || liveMessages.length > 0
   const options = rendererApplication.sessionHooks.useSessionForks(sessionId, needOptions ? fork.pivotId : null)
   const switchGate = getSessionActionGate('switch-fork', sessionLocks, { sessionMode })
@@ -112,7 +147,26 @@ export default function ForkGroup(props: ForkGroupProps) {
     previousFork.current = { count: fork.count, selectedBranchId: fork.selectedBranchId }
   }, [fork.count, fork.selectedBranchId, liveMessages])
 
-  const previousCount = useRef(fork.count)
+  useEffect(() => {
+    forkViewStates.set(forkKey, {
+      ...previousFork.current,
+      expanded,
+      revealedBranchIds,
+      revealedMessages,
+      newBranchStart,
+    })
+  }, [forkKey, expanded, revealedBranchIds, revealedMessages, newBranchStart, fork.count, fork.selectedBranchId])
+
+  // A move renders the new controls before the old ones unmount, so this only drops the view once no message shows it.
+  useEffect(
+    () => () => {
+      forkViewStates.delete(forkKey)
+      pendingSwitchFocus.delete(forkKey)
+    },
+    [forkKey]
+  )
+
+  const previousCount = useRef(saved?.count ?? fork.count)
   useEffect(() => {
     const added = fork.count > previousCount.current
     previousCount.current = fork.count
@@ -121,6 +175,34 @@ export default function ForkGroup(props: ForkGroupProps) {
     const timer = setTimeout(() => setFlash(false), 2000)
     return () => clearTimeout(timer)
   }, [fork.count])
+
+  // An arrow focused when its controls move hands focus to the same arrow of the controls mounted in the same commit:
+  // layout cleanups run before the old buttons leave the document, and the new controls' layout effects right after.
+  useLayoutEffect(() => {
+    const moved = movingFocus.get(forkKey)
+    if (moved) {
+      movingFocus.delete(forkKey)
+      ;(moved === 'next' ? nextButton : previousButton).current?.focus({ preventScroll: true })
+    }
+    const next = nextButton.current
+    const previous = previousButton.current
+    return () => {
+      const target = document.activeElement === next ? 'next' : document.activeElement === previous ? 'prev' : null
+      if (!target) return
+      movingFocus.set(forkKey, target)
+      setTimeout(() => movingFocus.delete(forkKey))
+    }
+  }, [forkKey])
+
+  // Focus returns once these controls show the branch the switch reached, or right away when it failed.
+  useEffect(() => {
+    if (pendingSwitches > 0) return
+    const pending = pendingSwitchFocus.get(forkKey) ?? inheritedFocus.current
+    if (!pending || (!pending.failed && pending.from === fork.selectedBranchId)) return
+    pendingSwitchFocus.delete(forkKey)
+    inheritedFocus.current = undefined
+    ;(pending.target === 'next' ? nextButton : previousButton).current?.focus({ preventScroll: true })
+  }, [pendingSwitches, forkKey, fork.selectedBranchId])
 
   useEffect(() => {
     if (needOptions && options.hasNextPage && !options.isFetchingNextPage && !options.isError)
@@ -142,24 +224,40 @@ export default function ForkGroup(props: ForkGroupProps) {
   }, [newBranchStart, options.branches, options.isLoading, options.hasNextPage, options.isError, fork.count])
 
   const switchTo = useCallback(
-    async (target: 'next' | 'prev' | { branchId: string }) => {
-      if (switching) return
+    async (target: 'next' | 'prev' | { branchId: string; position: number }) => {
       if (!switchGate.allowed) {
         void notifySessionLockBlocked(switchGate.reason, t)
         return
       }
-      setSwitching(true)
+      const focused = document.activeElement
+      if (
+        typeof target === 'string' &&
+        focused &&
+        focused === (target === 'next' ? nextButton : previousButton).current
+      )
+        pendingSwitchFocus.set(forkKey, { target, from: fork.selectedBranchId, failed: false })
+      setPendingSwitches((count) => count + 1)
       setSwitchError(null)
       try {
-        if (typeof target === 'string') await switchFork(sessionId, fork.pivotId, target)
-        else await switchForkTo(sessionId, fork.pivotId, target.branchId)
+        await rendererApplication.forkSwitches.run(
+          sessionId,
+          fork.pivotId,
+          fork,
+          typeof target === 'string' ? target : { position: target.position },
+          () =>
+            typeof target === 'string'
+              ? switchFork(sessionId, fork.pivotId, target)
+              : switchForkTo(sessionId, fork.pivotId, target.branchId)
+        )
       } catch (error) {
+        const pending = pendingSwitchFocus.get(forkKey)
+        if (pending) pending.failed = true
         setSwitchError(error instanceof Error ? error.message : String(error))
       } finally {
-        setSwitching(false)
+        setPendingSwitches((count) => count - 1)
       }
     },
-    [switchGate, t, sessionId, fork.pivotId, switching]
+    [switchGate, t, sessionId, fork, forkKey]
   )
 
   const alternativeEntries = options.branches
@@ -239,14 +337,13 @@ export default function ForkGroup(props: ForkGroupProps) {
   const navigation = (
     <Flex gap="xs" align="center">
       <ActionIcon
+        ref={previousButton}
         data-testid={TestId.message.forkPrevious}
-        loading={switching}
-        aria-busy={switching || undefined}
         variant="subtle"
-        size={20}
+        size={isSmallScreen ? 28 : 20}
         radius="lg"
         color={flash ? 'chatbox-secondary' : 'chatbox-tertiary'}
-        aria-label={forkControlsLocked ? lockReason : t('Previous reply')}
+        aria-label={forkControlsLocked ? lockReason : isVersionSwitch ? t('Previous version') : t('Previous reply')}
         aria-disabled={forkControlsLocked}
         data-disabled={forkControlsLocked || undefined}
         onClick={() => switchTo('prev')}
@@ -299,18 +396,17 @@ export default function ForkGroup(props: ForkGroupProps) {
           size="xs"
           className="cursor-pointer"
         >
-          {fork.position + 1} / {fork.count}
+          {shownPosition + 1} / {fork.count}
         </Text>
       </ActionMenu>
       <ActionIcon
+        ref={nextButton}
         data-testid={TestId.message.forkNext}
-        loading={switching}
-        aria-busy={switching || undefined}
         variant="subtle"
-        size={20}
+        size={isSmallScreen ? 28 : 20}
         radius="lg"
         color={flash ? 'chatbox-secondary' : 'chatbox-tertiary'}
-        aria-label={forkControlsLocked ? lockReason : t('Next reply')}
+        aria-label={forkControlsLocked ? lockReason : isVersionSwitch ? t('Next version') : t('Next reply')}
         aria-disabled={forkControlsLocked}
         data-disabled={forkControlsLocked || undefined}
         onClick={() => switchTo('next')}
@@ -319,14 +415,19 @@ export default function ForkGroup(props: ForkGroupProps) {
       </ActionIcon>
     </Flex>
   )
-  return (
+  const edge = attached ? (isVersionSwitch ? 'flex-end' : 'flex-start') : 'flex-end'
+  const controls = (
     <Stack data-testid={TestId.message.forkGroup} data-message-id={msgId} gap="xs">
       {switchError && (
         <Text role="alert" size="xs" c="chatbox-error">
           {switchError}
         </Text>
       )}
-      <Flex justify="flex-end" pr="md" mr="md" className="self-end">
+      <Flex
+        justify={edge}
+        className={attached ? undefined : 'self-end'}
+        {...(attached ? { mx: isSmallScreen ? -4 : -2 } : { pr: 'md', mr: 'md' })}
+      >
         {forkControlsLocked && !isSmallScreen ? (
           <Tooltip label={lockReason} withArrow>
             <Box className="inline-flex">{navigation}</Box>
@@ -345,16 +446,17 @@ export default function ForkGroup(props: ForkGroupProps) {
           index={index}
           query={query}
           revealedMessageIds={[...(revealedMessages.get(branch.branchId) ?? [])]}
-          switchTo={() => switchTo({ branchId: branch.branchId })}
+          switchTo={() => switchTo({ branchId: branch.branchId, position: index })}
           forkControlsLocked={forkControlsLocked}
           lockReason={lockReason}
           isSmallScreen={isSmallScreen}
+          attached={attached}
         />
       ))}
       {visibleBranches.length > 0 &&
         visibleBranches.length < alternativeBranches.length &&
         previewQueries.every((query) => !query.isLoading) && (
-          <Flex justify="flex-end" pr="md" mr="md">
+          <Flex justify={edge} {...(attached ? {} : { pr: 'md', mr: 'md' })}>
             <Text size="xs" c="chatbox-tertiary">
               {t('Showing {{shown}} of {{total}} other replies', {
                 shown: visibleBranches.length,
@@ -365,6 +467,7 @@ export default function ForkGroup(props: ForkGroupProps) {
         )}
     </Stack>
   )
+  return attached ? children(controls) : controls
 }
 
 function BranchPreview(
@@ -377,6 +480,7 @@ function BranchPreview(
     forkControlsLocked: boolean
     lockReason: string
     isSmallScreen: boolean
+    attached: boolean
   }
 ) {
   const { t } = useTranslation()
@@ -403,7 +507,7 @@ function BranchPreview(
   return (
     <Stack
       gap={0}
-      mx="md"
+      mx={props.attached ? 0 : 'md'}
       p="xs"
       className={`rounded-lg border border-solid border-chatbox-border-primary bg-chatbox-background-primary shadow-sm ${GLASS_FILL_CLASS}`}
     >

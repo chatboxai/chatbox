@@ -28,7 +28,7 @@ patchedDependencies:
     hash: d911137eb72db9dddccc301e63a76bbc221a180ce91960f39a925726bf3bcba5
     path: patches/fflate@0.8.3.patch
   libsql@0.5.22:
-    hash: 1cd6cac4cce1855ac60c054495f98b9ba467098185ea666dff300e0245a4c75f
+    hash: 04ff30100f84e32194fb0a83928b147404a947325cca9ba951e7c244e36873d1
     path: patches/libsql@0.5.22.patch
   mdast-util-gfm-autolink-literal@2.0.1:
     hash: 934e31b0ea322d46e1ed0b965746902ff8d2260983709b5a81337f6cc26e4b09
@@ -279,6 +279,9 @@ importers:
       '@floating-ui/dom':
         specifier: ^1.7.5
         version: 1.7.5
+      '@huggingface/tokenizers':
+        specifier: 0.2.0
+        version: 0.2.0
       '@jitl/quickjs-singlefile-browser-release-sync':
         specifier: 0.32.0
         version: 0.32.0
@@ -642,9 +645,6 @@ importers:
       material-ui-popup-state:
         specifier: ^5.0.4
         version: 5.3.6(@mui/material@5.18.0(@emotion/react@11.14.0(@types/react@18.3.31)(react@18.3.1))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@18.3.31)(react@18.3.1))(@types/react@18.3.31)(react@18.3.1))(@types/react@18.3.31)(react-dom@18.3.1(react@18.3.1))(react@18.3.1))(@types/react@18.3.31)(react@18.3.1)
-      mermaid:
-        specifier: ^11.13.0
-        version: 11.13.0
       mini-css-extract-plugin:
         specifier: ^2.7.6
         version: 2.10.0(webpack@5.104.1)
@@ -654,6 +654,9 @@ importers:
       node-loader:
         specifier: ^2.0.0
         version: 2.1.0(webpack@5.104.1)
+      onnxruntime-web:
+        specifier: 1.30.0
+        version: 1.30.0
       optics-ts:
         specifier: ^2.4.0
         version: 2.4.1
@@ -666,6 +669,9 @@ importers:
       pdfjs-dist:
         specifier: ^6.0.227
         version: 6.0.227
+      pele:
+        specifier: 1.12.0
+        version: 1.12.0
       photoswipe:
         specifier: ^5.4.4
         version: 5.4.4
@@ -865,6 +871,9 @@ importers:
         specifier: ^5.0.6
         version: 5.0.11(@types/react@18.3.31)(immer@10.2.0)(react@18.3.1)(use-sync-external-store@1.6.0(react@18.3.1))
     optionalDependencies:
+      '@libsql/win32-arm64-msvc':
+        specifier: link:native/libsql-win32-arm64-msvc
+        version: link:native/libsql-win32-arm64-msvc
       '@rollup/rollup-darwin-arm64':
         specifier: 4.48.1
         version: 4.48.1
@@ -2638,6 +2647,9 @@ packages:
     engines: {node: '>=18.14.1'}
     peerDependencies:
       hono: ^4
+
+  '@huggingface/tokenizers@0.2.0':
+    resolution: {integrity: sha512-LidMHe1FpcSYH4vcSjXooda34pC0M8m1gmDOv7SQi6Iv+ib1zX7J3sHBCC9/3FPCkn2k1b55FneVqMRxrr99pg==}
 
   '@hutson/parse-repository-url@3.0.2':
     resolution: {integrity: sha512-H9XAx3hc0BQHY6l+IFSWHDySypcXsvsuLhgYLUGywmJ5pswRVQJUHpOsobnLYp2ZUaUlKiKDrgWWhosOwAEM8Q==}
@@ -8699,6 +8711,9 @@ packages:
     resolution: {integrity: sha512-b6suED+5/3rTpUBdG1gupIl8MPFCAMA0QXwmljLhvCUKcUvdE4gWky9zpuGCcXHOsz4J9wPGNWq6OKpmIzz3hQ==}
     hasBin: true
 
+  flatbuffers@25.9.23:
+    resolution: {integrity: sha512-MI1qs7Lo4Syw0EOzUl0xjs2lsoeqFku44KpngfIduHBYvzm8h2+7K8YMQh1JtVVVrUvhLpNwqVi4DERegUJhPQ==}
+
   flatted@3.4.2:
     resolution: {integrity: sha512-PjDse7RzhcPkIJwy5t7KPWQSZ9cAbzQXcafsetQoD7sOJRQlGikNbx7yZp2OotDnJyrDcbyRq3Ttb18iYOqkxA==}
 
@@ -9032,6 +9047,9 @@ packages:
   gray-matter@4.0.3:
     resolution: {integrity: sha512-5v6yZd4JK3eMI3FqqCouswVqwugaA9r4dNZB1wwcmrD02QkV5H0y7XBQW8QwQqEaZY1pM9aqORSORhJRdNK44Q==}
     engines: {node: '>=6.0'}
+
+  guid-typescript@1.0.9:
+    resolution: {integrity: sha512-Y8T4vYhEfwJOTbouREvG+3XDsjr8E3kIr7uf+JZ0BYloFsttiHU0WfvANVsR7TxNUJa/WpCnw/Ino/p+DeBhBQ==}
 
   gulp-sort@2.0.0:
     resolution: {integrity: sha512-MyTel3FXOdh1qhw1yKhpimQrAmur9q1X0ZigLmCOxouQD+BD3za9/89O+HfbgBQvvh4igEbp0/PUWO+VqGYG1g==}
@@ -11011,6 +11029,12 @@ packages:
   oniguruma-to-es@4.3.4:
     resolution: {integrity: sha512-3VhUGN3w2eYxnTzHn+ikMI+fp/96KoRSVK9/kMTcFqj1NRDh2IhQCKvYxDnWePKRXY/AqH+Fuiyb7VHSzBjHfA==}
 
+  onnxruntime-common@1.30.0:
+    resolution: {integrity: sha512-7fdVWjAID1dVhH/G8qK3APARunV4VkBFoCQAP7qp4Wkab0mrorvmc+sqiT+mKXOzDqdjN5j+/Z9nb4gzNPWcyA==}
+
+  onnxruntime-web@1.30.0:
+    resolution: {integrity: sha512-q0y+JrrtukXSzsBWEMccVfqX25LRmosXHF+CaRJmg8pZClzcV7svNc4rKY3jL02Vb7QmRMDs1SigqR4CXAfKYQ==}
+
   open@10.2.0:
     resolution: {integrity: sha512-YgBpdJHPyQ2UE5x+hlSXcnejzAvD0b22U2OuAP+8OnlJT+PjWPxtgmGqKKc+RgTM63U9gN0YzrYc71R2WT/hTA==}
     engines: {node: '>=18'}
@@ -11223,6 +11247,10 @@ packages:
     resolution: {integrity: sha512-ZI3LnwUv5nOGbQzD9c2iDG6toheuXSZP5esSHBjopsXH4dg19soufvpUGA3uohi5anFtGb2lhAVdHzH6R/Evvg==}
     engines: {node: '>=8'}
 
+  pele@1.12.0:
+    resolution: {integrity: sha512-3OdOK6rvkaTB569R4/I8U0H82MqPRxj7vfkbowa2rRhgSBPFhvWlfFy5eae0jP+2A6hE8abE17nsdyxJz2VBiQ==}
+    engines: {node: '>=20'}
+
   pend@1.2.0:
     resolution: {integrity: sha512-F3asv42UuXchdzt+xXqfW1OGlVBe+mxa2mqI0pg5yAHZPvFmY3Y6drSf/GQ1A86WgWEN9Kzh/WrgKa6iGcHXLg==}
 
@@ -11304,6 +11332,9 @@ packages:
   pkg-up@3.1.0:
     resolution: {integrity: sha512-nDywThFk1i4BQK4twPQ6TA4RT8bDY96yeuCVBWL3ePARCiEKDRSrNGbFIgUJpLp+XeIR65v8ra7WuJOFUBtkMA==}
     engines: {node: '>=8'}
+
+  platform@1.3.6:
+    resolution: {integrity: sha512-fnWVljUchTro6RiCFvCXBbNhJc2NijN7oIQxbwsyL0buWJPG85v81ehlHI9fXrJsMNgTofEoWIQeClKpgxFLrg==}
 
   plist@3.1.0:
     resolution: {integrity: sha512-uysumyrvkUX0rX/dEVqt8gC3sTBzd4zoWfLeS29nb53imdaXVvLINYXTI2GNqzaMuvacNx4uJQ8+b3zXR0pkgQ==}
@@ -17123,6 +17154,8 @@ snapshots:
     dependencies:
       hono: 4.11.7
 
+  '@huggingface/tokenizers@0.2.0': {}
+
   '@hutson/parse-repository-url@3.0.2': {}
 
   '@iconify/types@2.0.0': {}
@@ -17386,7 +17419,7 @@ snapshots:
       '@libsql/core': 0.15.15
       '@libsql/hrana-client': 0.7.0
       js-base64: 3.7.8
-      libsql: 0.5.22(patch_hash=1cd6cac4cce1855ac60c054495f98b9ba467098185ea666dff300e0245a4c75f)
+      libsql: 0.5.22(patch_hash=04ff30100f84e32194fb0a83928b147404a947325cca9ba951e7c244e36873d1)
       promise-limit: 2.7.0
     transitivePeerDependencies:
       - bufferutil
@@ -24561,6 +24594,8 @@ snapshots:
 
   flat@5.0.2: {}
 
+  flatbuffers@25.9.23: {}
+
   flatted@3.4.2: {}
 
   follow-redirects@1.15.11: {}
@@ -24967,6 +25002,8 @@ snapshots:
       kind-of: 6.0.3
       section-matter: 1.0.0
       strip-bom-string: 1.0.0
+
+  guid-typescript@1.0.9: {}
 
   gulp-sort@2.0.0:
     dependencies:
@@ -26030,7 +26067,7 @@ snapshots:
 
   libphonenumber-js@1.12.36: {}
 
-  libsql@0.5.22(patch_hash=1cd6cac4cce1855ac60c054495f98b9ba467098185ea666dff300e0245a4c75f):
+  libsql@0.5.22(patch_hash=04ff30100f84e32194fb0a83928b147404a947325cca9ba951e7c244e36873d1):
     dependencies:
       '@neon-rs/load': 0.0.4
       detect-libc: 2.0.2
@@ -27315,6 +27352,17 @@ snapshots:
       regex: 6.1.0
       regex-recursion: 6.0.2
 
+  onnxruntime-common@1.30.0: {}
+
+  onnxruntime-web@1.30.0:
+    dependencies:
+      flatbuffers: 25.9.23
+      guid-typescript: 1.0.9
+      long: 5.3.2
+      onnxruntime-common: 1.30.0
+      platform: 1.3.6
+      protobufjs: 7.5.4
+
   open@10.2.0:
     dependencies:
       default-browser: 5.5.0
@@ -27532,6 +27580,8 @@ snapshots:
 
   peek-readable@4.1.0: {}
 
+  pele@1.12.0: {}
+
   pend@1.2.0: {}
 
   pg-int8@1.0.1: {}
@@ -27619,6 +27669,8 @@ snapshots:
   pkg-up@3.1.0:
     dependencies:
       find-up: 3.0.0
+
+  platform@1.3.6: {}
 
   plist@3.1.0:
     dependencies:

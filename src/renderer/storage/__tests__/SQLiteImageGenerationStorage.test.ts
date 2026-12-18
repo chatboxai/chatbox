@@ -67,6 +67,7 @@ function makeRow(record: ImageGeneration): Record<string, unknown> {
     aspect_ratio: null,
     source: JSON.stringify(record.source),
     conversation_id: record.conversationId ?? null,
+    task_finished: record.taskFinished ? 1 : null,
   }
 }
 
@@ -140,6 +141,7 @@ describe('SQLiteImageGenerationStorage', () => {
       null,
       JSON.stringify(source),
       null,
+      null,
     ])
 
     mockDatabase.query.mockResolvedValueOnce({ values: [makeRow(record)] })
@@ -177,7 +179,26 @@ describe('SQLiteImageGenerationStorage', () => {
       null,
       JSON.stringify(source),
       null,
+      null,
       'record-1',
     ])
+  })
+
+  it('adds the task_finished column and round-trips the finished mark', async () => {
+    const storage = new SQLiteImageGenerationStorage()
+    await storage.initialize()
+    expect(mockDatabase.execute).toHaveBeenCalledWith('ALTER TABLE image_generation ADD COLUMN task_finished INTEGER')
+
+    const record = makeRecord({ status: 'error', taskFinished: true })
+    await storage.create(record)
+    expect(mockDatabase.run).toHaveBeenLastCalledWith(
+      expect.stringContaining('source, task_finished'),
+      expect.arrayContaining([1])
+    )
+    mockDatabase.query.mockResolvedValueOnce({ values: [makeRow(record)] })
+    await expect(storage.getById(record.id)).resolves.toMatchObject({ taskFinished: true })
+
+    mockDatabase.query.mockResolvedValueOnce({ values: [makeRow(makeRecord({ status: 'error' }))] })
+    await expect(storage.getById(record.id)).resolves.toMatchObject({ taskFinished: undefined })
   })
 })

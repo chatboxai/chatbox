@@ -15,6 +15,7 @@ export function RouteComponent() {
   const smartSwitchingDefault = useUIStore((s) => s.agentModeSmartSwitchingDefault)
   const setAgentModeSmartSwitchingDefault = useUIStore((s) => s.setAgentModeSmartSwitchingDefault)
   const memoryEnabled = useSettingsStore((s) => s.memoryEnabled !== false)
+  const conversationHistorySearchEnabled = useSettingsStore((s) => s.conversationHistorySearchEnabled === true)
   const setSettings = useSettingsStore((s) => s.setSettings)
   // Memory is global and platform-independent; Smart Switching and Soul only mean
   // something where agent mode runs, so the page narrows to memory elsewhere.
@@ -28,7 +29,7 @@ export function RouteComponent() {
       <SettingsSection title={t('Behavior')}>
         {showAgentSettings && (
           <SettingSwitchRow
-            id="smart-switching"
+            settingId="smart-switching"
             label={t('Smart Switching')}
             description={t('Suggest Work Mode on the first message.')}
             checked={smartSwitchingDefault}
@@ -36,13 +37,19 @@ export function RouteComponent() {
           />
         )}
         <SettingSwitchRow
-          id="memory"
+          settingId="memory"
           label={t('Memory')}
           description={t(
             'Save facts from conversations and recall them in new chats. Works in both Chat and Work Mode.'
           )}
           checked={memoryEnabled}
           onChange={(checked) => setSettings({ memoryEnabled: checked })}
+        />
+        <SettingSwitchRow
+          label={t('Conversation History Search')}
+          description={t('Let the model search older messages in this conversation and receive matching excerpts.')}
+          checked={conversationHistorySearchEnabled}
+          onChange={(checked) => setSettings({ conversationHistorySearchEnabled: checked })}
         />
       </SettingsSection>
 

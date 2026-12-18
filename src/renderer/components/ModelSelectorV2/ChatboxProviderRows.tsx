@@ -141,7 +141,7 @@ export function ChatboxProviderRows({
           providerName: provider.name,
           modelId,
           name: getChatboxAIModelName(model),
-          capabilities: model.capabilities,
+          capabilities: providerModel.capabilities,
           costLevel: model.costLevel,
           description: model.description,
           pricing: model.pricing,

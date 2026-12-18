@@ -281,10 +281,7 @@ function inferHandled(event: SentryEventLike, tags: Record<string, SentryTagValu
 
 function sanitizeUrl(value: string): string {
   try {
-    const url = new URL(value)
-    url.search = ''
-    url.hash = ''
-    return url.toString()
+    return new URL(value).href.split(/[?#]/, 1)[0]
   } catch {
     return value.split(/[?#]/, 1)[0]
   }
@@ -600,4 +597,24 @@ export function createSentryEventProcessor(options: SentryEventProcessorOptions)
       return null
     }
   }
+}
+
+export interface SentryErrorDimensions {
+  domain: string
+  operation: string
+  priority?: SentryErrorPriority
+  handled?: boolean
+}
+
+/** Applies the searchable error dimensions shared by every Sentry report. */
+export function setErrorScopeTags(
+  scope: { setTag(key: string, value: string): unknown },
+  dimensions: SentryErrorDimensions
+): void {
+  scope.setTag('component', dimensions.domain)
+  scope.setTag('operation', dimensions.operation)
+  scope.setTag('error_domain', dimensions.domain)
+  scope.setTag('error_operation', dimensions.operation)
+  scope.setTag('error_priority', dimensions.priority ?? 'normal')
+  scope.setTag('error_handled', String(dimensions.handled ?? true))
 }

@@ -6,7 +6,8 @@ import { fireEvent, render, screen, within } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 
-const { showModalMock, isDismissedMock, dismissMock } = vi.hoisted(() => ({
+const { showModalMock, isDismissedMock, dismissMock, displaySettings } = vi.hoisted(() => ({
+  displaySettings: {} as Record<string, boolean | undefined>,
   showModalMock: vi.fn(),
   isDismissedMock: vi.fn((_action?: string) => false),
   dismissMock: vi.fn((_action?: string) => undefined),
@@ -23,8 +24,13 @@ vi.mock('@/lib/utils', () => ({
   cn: (...classes: (string | false | null | undefined)[]) => classes.filter(Boolean).join(' '),
 }))
 vi.mock('@/stores/settingsStore', () => ({
-  useSettingsStore: (selector: (state: Record<string, boolean>) => boolean) =>
-    selector({ enableMarkdownRendering: false, enableLaTeXRendering: false, enableMermaidRendering: false }),
+  useSettingsStore: (selector: (state: Record<string, boolean | undefined>) => unknown) =>
+    selector({
+      enableMarkdownRendering: false,
+      enableLaTeXRendering: false,
+      enableMermaidRendering: false,
+      ...displaySettings,
+    }),
 }))
 vi.mock('@/utils/prompt-cache-confirm', () => ({
   isPromptCacheBreakConfirmDismissed: isDismissedMock,
@@ -62,6 +68,7 @@ function expandSummary() {
 describe('SummaryMessage mode policy', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    for (const key of Object.keys(displaySettings)) delete displaySettings[key]
     isDismissedMock.mockReturnValue(false)
     Object.defineProperty(window, 'matchMedia', {
       writable: true,
@@ -158,5 +165,53 @@ describe('SummaryMessage mode policy', () => {
     renderSummary({ highlighted: true })
 
     expect(screen.getByText('compacted history')).toBeTruthy()
+  })
+
+  test('shows the model and token usage of the summary request like a reply', () => {
+    displaySettings.showTokenUsed = true
+    renderSummary({
+      msg: {
+        ...summary,
+        aiProvider: 'openai',
+        aiProviderName: 'OpenAI',
+        model: 'OpenAI (gpt-4.1-mini)',
+        modelId: 'gpt-4.1-mini',
+        usage: { inputTokens: 1200, outputTokens: 300, totalTokens: 1500, cachedInputTokens: 800 },
+        finishReason: 'stop',
+      },
+    })
+    expandSummary()
+
+    expect(screen.getByText('OpenAI (gpt-4.1-mini)')).toBeTruthy()
+    expect(screen.getByText('· 1500 tokens')).toBeTruthy()
+    expect(screen.getByText('· 800 cached')).toBeTruthy()
+  })
+
+  test('follows the model-name and token display settings', () => {
+    displaySettings.showModelName = false
+    displaySettings.showTokenUsed = false
+    renderSummary({
+      msg: {
+        ...summary,
+        aiProvider: 'openai',
+        model: 'OpenAI (gpt-4.1-mini)',
+        modelId: 'gpt-4.1-mini',
+        usage: { totalTokens: 1500 },
+        finishReason: 'stop',
+      },
+    })
+    expandSummary()
+
+    expect(screen.queryByText(/gpt-4\.1-mini/)).toBeNull()
+    expect(screen.queryByText(/tokens/)).toBeNull()
+  })
+
+  test('a summary without recorded model or usage shows no details line', () => {
+    displaySettings.showTokenUsed = true
+    renderSummary()
+    expandSummary()
+
+    expect(screen.queryByText(/tokens/)).toBeNull()
+    expect(screen.queryByText(/·/)).toBeNull()
   })
 })

@@ -1,5 +1,9 @@
-import type { SessionRowCommit } from '../ports/session-row-store'
 import type {
+  SessionContextPathEntry,
+  SessionContextPathRead,
+  SessionContextPathRequest,
+  SessionContextWindowRead,
+  SessionContextWindowRequest,
   SessionKnownMessageMetadata,
   SessionMessageMetadataRead,
   SessionMessageMetadataRequest,
@@ -7,7 +11,11 @@ import type {
   SessionMessageRelationsRequest,
   SessionMessageRelationsSelector,
 } from '../ports/session-row-relations'
-import type { MessageRowMetadata } from '../session/session-tree/types'
+import type { SessionRowCommit } from '../ports/session-row-store'
+import { rowPathFacts } from '../session/context-path-facts'
+import type { ContextPathIndex } from '../session/context-path-index'
+import { selectContextWindow } from '../session/context-window'
+import type { MessageRowMetadata, SessionMessageFacts } from '../session/session-tree/types'
 
 export interface SessionRelationReader {
   /** Includes the start row; native readers bound traversal and transport to this page. */
@@ -27,6 +35,13 @@ export interface SessionRelationReader {
     options: { afterDepth?: number; limit: number; paused: true }
   ): Promise<Array<{ row: MessageRowMetadata; depth: number }>>
   messages?(ids: readonly string[]): Promise<MessageRowMetadata[]>
+  /**
+   * The thread's rows by id, shared with the reader's graph for one synchronous walk:
+   * callers copy what they keep and never mutate a row.
+   */
+  rowLookup?(threadId: string): Promise<(id: string) => Omit<MessageRowMetadata, 'selected'> | null>
+  /** The selected-path index of a thread's resident graph, or null when the graph cannot provide one. */
+  pathIndex?(threadId: string, rootMessageId: string | null): Promise<ContextPathIndex | null>
   message(id: string): Promise<MessageRowMetadata | null>
   children(
     threadId: string,
@@ -56,6 +71,121 @@ export function requireMessageFacts(
 
 export function requireKnownMetadata(row: MessageRowMetadata): row is SessionKnownMessageMetadata {
   return requireMessageFacts(row) && typeof row.selected === 'boolean'
+}
+
+type ContextPathRow = Omit<MessageRowMetadata, 'selected'> & { facts: SessionMessageFacts }
+
+function contextPathEntry(row: ContextPathRow): SessionContextPathEntry {
+  const { facts } = row
+  return {
+    messageId: row.messageId,
+    kind: row.kind,
+    status: row.status,
+    facts: {
+      role: facts.role,
+      contextEligible: facts.contextEligible,
+      isForkMarker: facts.isForkMarker,
+      steered: facts.steered,
+      finishReason: facts.finishReason,
+      hasError: facts.hasError,
+      retainsContentAfterError: facts.retainsContentAfterError,
+      errorContentVersion: facts.errorContentVersion,
+      hasToolCall: facts.hasToolCall,
+      promptCacheChars: facts.promptCacheChars,
+    },
+  }
+}
+
+/**
+ * Walks a whole causal path inside one read, copying only the facts context
+ * planning needs. Anything a relation page would reject (a missing, foreign,
+ * repeated or factless row) makes the path unavailable, so callers take the
+ * paged walk and report the same error it does.
+ */
+export async function readContextPath(
+  request: SessionContextPathRequest,
+  commit: SessionRowCommit,
+  reader: SessionRelationReader
+): Promise<SessionContextPathRead> {
+  const unavailable = { ...commit, status: 'unavailable' as const }
+  if (!reader.rowLookup || commit.record.rowFormatVersion !== 3) return unavailable
+  if (!request.sessionId || !request.threadId || !request.messageId) return unavailable
+  try {
+    const lookup = await reader.rowLookup(request.threadId)
+    const reverse: ContextPathRow[] = []
+    const seen = new Set<string>()
+    for (let id: string | null = request.messageId; id !== null; ) {
+      const row = lookup(id)
+      if (
+        !row ||
+        row.messageId !== id ||
+        row.sessionId !== request.sessionId ||
+        row.threadId !== request.threadId ||
+        seen.has(id) ||
+        !requireMessageFacts(row)
+      )
+        return unavailable
+      seen.add(id)
+      reverse.push(row)
+      id = row.parentMessageId
+    }
+    const path = reverse.reverse()
+    return {
+      ...commit,
+      status: 'ready',
+      entries: path.map(contextPathEntry),
+      beforeTarget: rowPathFacts(path, request.excludeLeaf),
+    }
+  } catch {
+    return unavailable
+  }
+}
+
+/**
+ * A bounded context read from the thread's selected-path index. The index must describe the
+ * thread row the caller read at the same revision (root and active leaf); anything else, and
+ * every case the bounded selector does not cover, answers `unavailable`.
+ */
+export async function readContextWindow(
+  request: SessionContextWindowRequest,
+  commit: SessionRowCommit,
+  reader: Pick<SessionRelationReader, 'pathIndex'>
+): Promise<SessionContextWindowRead> {
+  const unavailable = (reason: string) => ({ ...commit, status: 'unavailable' as const, reason })
+  if (!reader.pathIndex || commit.record.rowFormatVersion !== 3) return unavailable('no-index')
+  if (!request.sessionId || !request.threadId || !request.leafId) return unavailable('invalid-request')
+  let index: ContextPathIndex | null
+  try {
+    index = await reader.pathIndex(request.threadId, request.rootMessageId)
+  } catch {
+    return unavailable('no-index')
+  }
+  if (
+    !index ||
+    index.rootMessageId !== request.rootMessageId ||
+    (index.length ? index.rowAt(index.length - 1).messageId : null) !== request.activeLeafMessageId
+  )
+    return unavailable('index-mismatch')
+  const outcome = selectContextWindow(index, request)
+  if (outcome.status !== 'ready') return unavailable(outcome.reason)
+  const { selection } = outcome
+  const entry = (depth: number) => {
+    const row = index.rowAt(depth)
+    return contextPathEntry(row as ContextPathRow)
+  }
+  return {
+    ...commit,
+    status: 'ready',
+    window: {
+      selected: selection.selected.map(entry),
+      candidates: selection.candidates.map(entry),
+      ...(selection.point ? { compactionPoint: { ...selection.point } } : {}),
+      canManualCompact: selection.canManualCompact,
+      beforeTarget: selection.beforeTarget,
+      scope: { length: index.length, fingerprint: index.fingerprint() },
+      rowsRead: selection.rowsRead,
+    },
+  }
 }
 
 export async function readMetadataSelection(
@@ -102,6 +232,7 @@ function selectorKey(selector: SessionMessageRelationsSelector): string {
     case 'selected-path':
       return JSON.stringify([selector.kind, selector.messageId, selector.includeStart !== false])
     case 'ancestors':
+    case 'branch-origin':
       return JSON.stringify([selector.kind, selector.messageId])
     case 'status':
       return JSON.stringify([selector.kind, selector.status])
@@ -169,6 +300,38 @@ export async function readRelationsPage(
     }
     const continuation = nextId(rows.at(-1) ?? last)
     if (continuation) next = { id: continuation, phase: 'emit' }
+  } else if (selector.kind === 'branch-origin') {
+    if (previous) throw new Error('Branch origin reads have no continuation')
+    let startId: string | null = selector.messageId
+    while (startId !== null) {
+      const found = await reader.path(request.threadId, startId, 'ancestors', 201)
+      if (!found.length) {
+        if (startId === selector.messageId) return { ...commit, status: 'target-missing', messageId: startId }
+        throw new Error('Missing message relationship')
+      }
+      if (found.length > 201 || found[0].messageId !== startId) throw new Error('Invalid relation path page')
+      let origin: MessageRowMetadata | undefined
+      for (let index = 0; index < found.length && !origin; index++) {
+        const row = found[index]
+        if (row.sessionId !== request.sessionId || row.threadId !== request.threadId)
+          throw new Error('Relation crosses a thread boundary')
+        if (seen.has(row.messageId) || row.parentMessageId === row.messageId)
+          throw new Error('Cyclic message relationship')
+        seen.add(row.messageId)
+        if (index > 0 && found[index - 1].parentMessageId !== row.messageId)
+          throw new Error('Broken message relationship')
+        if (row.branchId !== null) origin = row
+      }
+      if (origin) {
+        if (!requireKnownMetadata(origin))
+          return { ...commit, status: 'projection-unavailable', messageIds: [origin.messageId], threadIds: [] }
+        rows.push(origin)
+        break
+      }
+      const last = found.at(-1)!
+      if (found.length < 201 && last.parentMessageId !== null) throw new Error('Missing message relationship')
+      startId = last.parentMessageId
+    }
   } else if (selector.kind === 'status') {
     if (selector.status !== 'generating' || (previous && previous.phase !== 'emit'))
       throw new Error('Invalid message status page')

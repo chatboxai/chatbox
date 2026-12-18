@@ -2,7 +2,13 @@ import { describe, expect, it, vi } from 'vitest'
 import { InMemorySessionRepository } from '../testing/InMemorySessionRepository'
 import { createMessage } from '../types'
 import type { Message, Session } from '../types/session'
-import { openSessionChatExport, formatSessionAsJson, formatChatAsMarkdown, formatChatAsTxt } from './chat-export'
+import {
+  type ExportThreadSelection,
+  openSessionChatExport,
+  formatSessionAsJson,
+  formatChatAsMarkdown,
+  formatChatAsTxt,
+} from './chat-export'
 
 async function source(session: Session) {
   const repository = new InMemorySessionRepository()
@@ -12,10 +18,10 @@ async function source(session: Session) {
   return { repository, reader }
 }
 
-async function exportThreads(session: Session, archived: boolean, branches = false) {
+async function exportThreads(session: Session, selection: ExportThreadSelection, branches = false) {
   const { reader } = await source(session)
   const output: Array<{ name: string; messages: Message[] }> = []
-  for await (const thread of reader.formattedThreads(archived, branches)) {
+  for await (const thread of reader.formattedThreads(selection, branches)) {
     const messages: Message[] = []
     for await (const message of thread.messages) messages.push(message)
     output.push({ name: thread.name, messages })
@@ -122,7 +128,7 @@ describe('row chat export', () => {
     ])
   })
 
-  it('only includes archived thread branches for all-thread export', async () => {
+  it('keeps archived branches within the chosen export scope', async () => {
     const archivedPivot = message('archived-pivot', 'user', 'archived question')
     const session: Session = {
       id: 'session',
@@ -153,6 +159,14 @@ describe('row chat export', () => {
       'Archived (Branch 1/2)',
       'Archived (Branch 2/2)',
       'Session',
+    ])
+    const archive = { threadId: 'archived' }
+    expect((await exportThreads(session, archive)).map(messageTexts)).toEqual([
+      ['archived question', 'archived active'],
+    ])
+    expect((await exportThreads(session, archive, true)).map(messageTexts)).toEqual([
+      ['archived question', 'archived active'],
+      ['archived question', 'archived saved'],
     ])
   })
 })

@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   createSessionRowRelationsContract,
-  relationFixture,
   generatingRelationFixture,
+  relationFixture,
 } from '../ports/testing/session-row-relations-contract'
-import { InMemorySessionRowStore } from '../testing/InMemorySessionRowStore'
-import { openNodeSessionRowDatabase, type NodeSessionRowSqlDatabase } from './node-sqlite.test-support'
+import { InMemorySessionRowStore } from './memory-session-row-store'
+import { type NodeSessionRowSqlDatabase, openNodeSessionRowDatabase } from './node-sqlite.test-support'
+import { loadSqlThreadLinks } from './session-row-relations-sql'
 import { SqlSessionRowStore } from './session-row-sql'
+
 const databases: NodeSessionRowSqlDatabase[] = []
 function createStore() {
   const database = openNodeSessionRowDatabase()
@@ -162,7 +164,10 @@ it('slices attachment metadata during point body reads within the bridge budget'
   const reader = new SqlSessionRowStore({
     execute: (sql) => database.execute(sql),
     executeBatch: (statements, options) => database.executeBatch(statements, options),
-    query: async <T>(sql: string, params: import('./session-row-sql').SessionRowSqlBindValue[] = []): Promise<T[]> => {
+    query: async <T>(
+      sql: string,
+      params: import('./session-row-sql-encoding').SessionRowSqlBindValue[] = []
+    ): Promise<T[]> => {
       const records = await query<T>(sql, params)
       const escaped = JSON.stringify(records).replace(/[\u007f-\uffff]/g, () => '\\u0000')
       maximum = Math.max(maximum, new TextEncoder().encode(escaped).length)
@@ -245,27 +250,182 @@ it('invalidates warmed links after replacement and derives the next local write 
   expect(thread?.status === 'ready' && thread.thread.activeLeafMessageId).toBe('inactive')
 })
 
-it('derives membership for path, children and status pages in one SQL question', async () => {
+it('answers path, children and status pages from the loaded thread graph', async () => {
   const { database, store } = createStore()
   const snapshot = relationFixture()
   snapshot.rows.messages.find((row) => row.messageId === 'old-1')!.status = 'generating'
   await store.writeRows(snapshot)
+  await store.prefetchThreadLinks({ sessionId: 'transcript', threadId: 'old', expectedRevision: 1 })
+  const fresh = new SqlSessionRowStore(database, undefined, { readByteBudget: 'none' })
   for (const selector of [
     { kind: 'selected-path' as const, messageId: 'old-0' },
     { kind: 'children' as const, parentMessageId: 'old-0' },
     { kind: 'status' as const, status: 'generating' as const },
   ]) {
+    const request = { sessionId: 'transcript', threadId: 'old', expectedRevision: 1, selector, limit: 200 }
     const query = vi.spyOn(database, 'query')
-    const page = await store.readMessageRelationsPage({
-      sessionId: 'transcript',
-      threadId: 'old',
-      expectedRevision: 1,
-      selector,
-      limit: 200,
-    })
+    const page = await store.readMessageRelationsPage(request)
+    expect(query.mock.calls.map(([sql]) => sql).join('\n')).not.toMatch(/FROM session_messages/)
+    query.mockRestore()
     expect(page?.status).toBe('ready')
     if (page?.status === 'ready') for (const row of page.rows) expect(row.selected).toBe(row.messageId !== 'inactive')
-    expect(query.mock.calls.filter(([sql]) => sql.includes('relation_page'))).toHaveLength(1)
-    query.mockRestore()
+    expect(page).toEqual(await fresh.readMessageRelationsPage(request))
   }
+})
+
+it('reads metadata of messages in loaded thread graphs without querying messages', async () => {
+  const { database, store } = createStore()
+  await store.writeRows(relationFixture())
+  const ids = ['active-0', 'active-2', 'inactive', 'old-1']
+  for (const threadId of ['active', 'old'])
+    await store.prefetchThreadLinks({ sessionId: 'transcript', threadId, expectedRevision: 1 })
+  const query = vi.spyOn(database, 'query')
+  const cached = await store.readMessageMetadata({ sessionId: 'transcript', messageIds: ids, expectedRevision: 1 })
+  expect(query.mock.calls.map(([sql]) => sql).join('\n')).not.toMatch(/FROM session_messages/)
+  query.mockRestore()
+  const fresh = new SqlSessionRowStore(database, undefined, { readByteBudget: 'none' })
+  expect(cached).toEqual(
+    await fresh.readMessageMetadata({ sessionId: 'transcript', messageIds: ids, expectedRevision: 1 })
+  )
+})
+
+it('selects metadata from loaded thread links without walking the active path in SQL', async () => {
+  const { database, store } = createStore()
+  await store.writeRows(relationFixture())
+  const ids = ['active-0', 'active-2', 'inactive', 'old-1']
+  const walked = await store.readMessageMetadata({ sessionId: 'transcript', messageIds: ids, expectedRevision: 1 })
+  for (const threadId of ['active', 'old'])
+    await store.readMessageRelationsPage({
+      sessionId: 'transcript',
+      threadId,
+      selector: { kind: 'children', parentMessageId: `${threadId}-0` },
+      limit: 1,
+      expectedRevision: 1,
+    })
+  const query = vi.spyOn(database, 'query')
+  const cached = await store.readMessageMetadata({ sessionId: 'transcript', messageIds: ids, expectedRevision: 1 })
+  expect(query.mock.calls.map(([sql]) => sql).join('\n')).not.toMatch(/WITH RECURSIVE/)
+  const selection = (read: typeof cached) =>
+    read?.status === 'ready' ? Object.fromEntries(read.rows.map((row) => [row.messageId, row.selected])) : read?.status
+  expect(selection(cached)).toEqual(selection(walked))
+  expect(selection(cached)).toEqual({ 'active-0': true, 'active-2': true, inactive: false, 'old-1': true })
+})
+
+it('reads metadata in one SQL question when no thread graph is loaded', async () => {
+  const { database, store } = createStore()
+  await store.writeRows(relationFixture())
+  await store.readCommit('transcript')
+  const query = vi.spyOn(database, 'query')
+  const read = await store.readMessageMetadata({
+    sessionId: 'transcript',
+    messageIds: ['active-0', 'old-1'],
+    expectedRevision: 1,
+  })
+  expect(read?.status).toBe('ready')
+  expect(query.mock.calls.filter(([sql]) => sql.includes('FROM session_messages'))).toHaveLength(1)
+})
+
+it('loads bounded thread links with one bridge response per page', async () => {
+  const { database, store } = createStore()
+  const fixture = relationFixture()
+  const base = fixture.rows.messages[0]
+  const id = (index: number) => `wide-${String(index).padStart(4, '0')}-${'x'.repeat(900)}`
+  const count = 1000
+  fixture.rows.messages = Array.from({ length: count }, (_, index) => ({
+    ...base,
+    messageId: id(index),
+    parentMessageId: index ? id(index - 1) : null,
+    activeChildId: index === count - 1 ? null : id(index + 1),
+    pendingBranchId: undefined,
+    pendingBranchOrder: undefined,
+    forkCreatedAt: undefined,
+    siblingOrder: 0,
+    message: { id: id(index), role: 'user' as const, contentParts: [] },
+  }))
+  fixture.rows.threads = [
+    {
+      ...fixture.rows.threads.find((thread) => thread.threadId === 'old')!,
+      threadOrder: -1,
+      rootMessageId: id(0),
+      activeLeafMessageId: id(count - 1),
+    },
+  ]
+  fixture.record.activeThreadId = 'old'
+  await store.writeRows(fixture)
+  const query = vi.spyOn(database, 'query')
+  const links = await loadSqlThreadLinks(database, 'transcript', 'old', true)
+  const responses = await Promise.all(
+    query.mock.calls
+      .map((call, index) => ({ sql: call[0], result: query.mock.results[index].value as Promise<unknown[]> }))
+      .filter(({ sql }) => sql.includes('response_bytes'))
+      .map(({ result }) => result)
+  )
+  const returned = responses.map((rows) => rows.length)
+  const sized = responses.map((rows) => Number((rows[0] as { source_count: number }).source_count))
+  expect(links.pathIndex(id(0))?.length).toBe(count)
+  expect(returned.reduce((sum, rows) => sum + rows, 0)).toBe(count)
+  expect(Math.max(...returned)).toBeLessThan(200)
+  expect(sized.reduce((sum, rows) => sum + rows, 0)).toBeLessThan(count * 1.5)
+})
+
+it('skips a thread links prefetch that the current revision already holds', async () => {
+  const { database, store } = createStore()
+  await store.writeRows(relationFixture())
+  await store.prefetchThreadLinks({ sessionId: 'transcript', threadId: 'old', expectedRevision: 1 })
+  const query = vi.spyOn(database, 'query')
+  await store.prefetchThreadLinks({ sessionId: 'transcript', threadId: 'old', expectedRevision: 1 })
+  expect(query).not.toHaveBeenCalled()
+})
+
+it('serves a repeated thread state read at the same revision with one revision check', async () => {
+  const { database, store } = createStore()
+  await store.writeRows(relationFixture())
+  const first = await store.readThreadState({ sessionId: 'transcript', threadId: 'old', expectedRevision: 1 })
+  const query = vi.spyOn(database, 'query')
+  const again = await store.readThreadState({ sessionId: 'transcript', threadId: 'old', expectedRevision: 1 })
+  expect(again).toEqual(first)
+  expect(query.mock.calls.map(([sql]) => sql)).toEqual([expect.stringContaining('FROM session_row_heads')])
+})
+
+it('reads the thread state another store committed after a cached read', async () => {
+  const { database, store } = createStore()
+  const snapshot = relationFixture()
+  await store.writeRows(snapshot)
+  await store.readThreadState({ sessionId: 'transcript', threadId: 'old', expectedRevision: 1 })
+  snapshot.revision = 2
+  snapshot.rows.messages.find((row) => row.messageId === 'old-0')!.activeChildId = 'inactive'
+  snapshot.rows.threads.find((row) => row.threadId === 'old')!.activeLeafMessageId = 'inactive'
+  await new SqlSessionRowStore(database, undefined, { readByteBudget: 'none' }).writeRows(snapshot, 1)
+  const thread = await store.readThreadState({ sessionId: 'transcript', threadId: 'old', expectedRevision: 2 })
+  expect(thread?.revision).toBe(2)
+  expect(thread?.status === 'ready' && thread.thread.activeLeafMessageId).toBe('inactive')
+})
+
+it('reads the commit and thread state a local commit published without querying them back', async () => {
+  const { database, store } = createStore()
+  const snapshot = relationFixture()
+  await store.writeRows(snapshot)
+  const edited = snapshot.rows.messages.find((row) => row.messageId === 'old-0')!
+  await store.applyDiff(
+    {
+      sessionId: 'transcript',
+      threads: { upsert: [], delete: [] },
+      messages: { upsert: [], delete: [] },
+      messageMetadataUpsert: [{ ...edited, updatedAt: 1234 }],
+    },
+    { record: snapshot.record, revision: 2 },
+    1
+  )
+  const request = { sessionId: 'transcript', threadId: snapshot.record.activeThreadId, expectedRevision: 2 }
+  const query = vi.spyOn(database, 'query')
+  const commit = await store.readCommit('transcript')
+  const thread = await store.readThreadState(request)
+  expect(query.mock.calls.map(([sql]) => sql)).toEqual([
+    expect.stringContaining('FROM session_row_heads'),
+    expect.stringContaining('FROM session_row_heads'),
+  ])
+  query.mockRestore()
+  const fresh = new SqlSessionRowStore(database, undefined, { readByteBudget: 'none' })
+  expect(commit).toEqual(await fresh.readCommit('transcript'))
+  expect(thread).toEqual(await fresh.readThreadState(request))
 })

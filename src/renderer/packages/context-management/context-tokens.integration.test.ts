@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { renderHook } from '@testing-library/react'
-import type { UseTokenEstimationOptions } from '@/packages/token-estimation/hooks/useTokenEstimation'
 import { describe, expect, it, vi } from 'vitest'
+import type { UseTokenEstimationOptions } from '@/packages/token-estimation/hooks/useTokenEstimation'
+
 const read = vi.hoisted(() =>
   vi.fn((_options: UseTokenEstimationOptions) => ({
     contextTokens: 42,
@@ -11,7 +12,9 @@ const read = vi.hoisted(() =>
   }))
 )
 vi.mock('@/packages/token-estimation/hooks/useTokenEstimation', () => ({ useTokenEstimation: read }))
+
 import { useContextTokens } from './context-tokens'
+
 describe('context token row facade', () => {
   it('forwards only identity, policy and draft inputs to independent estimation', () => {
     const view = renderHook(() =>

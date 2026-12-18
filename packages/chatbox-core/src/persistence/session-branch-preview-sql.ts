@@ -1,7 +1,7 @@
 import type { SessionBranchPreview, SessionBranchPreviewRequest } from '../ports/session-branch-source'
 import type { SessionRowCommit } from '../ports/session-row-store'
 import { assertBranchPreviewRevision, validateBranchPreviewRequest } from './session-branch-preview'
-import type { SessionRowSqlBindValue, SessionRowSqlDatabase } from './session-row-sql'
+import type { SessionRowSqlBindValue, SessionRowSqlDatabase } from './session-row-sql-encoding'
 
 /** Path identities stay in SQLite; only preview identities and scalar statistics cross the driver. */
 const BRANCH_PREVIEW_SQL = `WITH RECURSIVE

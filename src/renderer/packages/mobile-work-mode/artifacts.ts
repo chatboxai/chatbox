@@ -1,5 +1,6 @@
 import { buildWorkArtifactPreview } from '@shared/mobile-work/artifact-preview'
-import { base64ToText, workspacePath } from '@shared/mobile-work/workspace-path'
+import { workspacePath } from '@shared/mobile-work/workspace-path'
+import { base64ToText } from '@shared/utils/base64'
 import type { WorkArtifact } from '@shared/work-artifacts'
 
 const MAX_ARTIFACT_BYTES = 20 * 1024 * 1024

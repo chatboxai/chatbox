@@ -1,3 +1,4 @@
+import { attachToolOutputBudget, DEFAULT_TOOL_OUTPUT_BUDGET } from '@chatbox/core/generation/tool-output-budget'
 import { BUILT_IN_BROWSER_SCRIPT_HELPERS, type BuiltInBrowserDownload } from '@shared/built-in-browser'
 import type { SandboxProvider } from '@shared/sandbox-provider'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -133,7 +134,23 @@ describe('browser tool', () => {
     expect(result).toMatchObject({ originalLength: 2_000, truncated: true })
     expect(output.value).toContain('Title: Example')
     expect(output.value).toContain('Page: p-1')
-    expect(output.value).toContain('[Content truncated. Showing 500 of 2000 characters.]')
+    expect(output.value).toContain(
+      '[Content truncated. Showing 500 of 2000 characters. Pass a larger maxLength (up to 50000) to read more.]'
+    )
+  })
+
+  it('shortens a page to the call budget and says how to reach the rest', async () => {
+    const tool = browserTool(createBrowser('a'.repeat(5_000)))
+    const input = { command: 'read', url: 'https://example.com' }
+    const budget = { ...DEFAULT_TOOL_OUTPUT_BUDGET, maxChars: 1_000 }
+
+    const result = await tool.execute(input, attachToolOutputBudget({ toolCallId: 'call' }, budget))
+    const output = tool.toModelOutput({ toolCallId: 'call', input, output: result }) as { value: string }
+
+    expect(result).toMatchObject({ content: 'a'.repeat(1_000), originalLength: 5_000, truncated: true })
+    expect(output.value).toContain(
+      '[Content truncated. Showing 1000 of 5000 characters. read always starts at the top of the page; use snapshot with query or scope, or run, to reach the rest.]'
+    )
   })
 
   it('tells the model once the user acted on the page and which earlier runs finished', async () => {
@@ -411,6 +428,95 @@ describe('browser snapshot command', () => {
         '[Showing 1 of 40 lines. Pass cursor "p-1@1" with the same query and scope to continue.]',
       ].join('\n')
     )
+  })
+
+  it('keeps the snapshot lines that fit the call budget and continues after them', async () => {
+    const browser = createBrowser('')
+    const lines = Array.from({ length: 4 }, (_, index) => `- link "Item ${index}" [e${index}] ${'x'.repeat(300)}`)
+    vi.mocked(browser.request).mockResolvedValue({
+      page: 'p-1',
+      url: 'https://example.com/',
+      title: 'Example',
+      content: lines.join('\n'),
+      snapshot: { totalLines: 40, nextCursor: 'p-1~v@14' },
+    })
+    const tool = browserTool(browser)
+    const input = { command: 'snapshot', cursor: 'p-1~v@10' }
+    const budget = { ...DEFAULT_TOOL_OUTPUT_BUDGET, maxChars: 700 }
+
+    const result = await tool.execute(input, attachToolOutputBudget({ toolCallId: 'call' }, budget))
+    const output = tool.toModelOutput({ toolCallId: 'call', input, output: result }) as { value: string }
+
+    expect(result).toMatchObject({ content: lines.slice(0, 2).join('\n'), nextCursor: 'p-1~v@12' })
+    expect(output.value).toContain(
+      '[Showing 2 of 40 lines. Pass cursor "p-1~v@12" with the same query and scope to continue.]'
+    )
+  })
+
+  it('continues after the kept lines of the last snapshot page from the cursor it was given', async () => {
+    const browser = createBrowser('')
+    const lines = Array.from({ length: 4 }, (_, index) => `- link "Item ${index}" [e${index}] ${'x'.repeat(300)}`)
+    vi.mocked(browser.request).mockResolvedValue({
+      page: 'p-1',
+      url: 'https://example.com/',
+      title: 'Example',
+      content: lines.join('\n'),
+      snapshot: { totalLines: 14 },
+    })
+    const tool = browserTool(browser)
+    const input = { command: 'snapshot', cursor: 'p-1~v@10' }
+    const budget = { ...DEFAULT_TOOL_OUTPUT_BUDGET, maxChars: 700 }
+
+    const result = await tool.execute(input, attachToolOutputBudget({ toolCallId: 'call' }, budget))
+
+    expect(result).toMatchObject({ content: lines.slice(0, 2).join('\n'), nextCursor: 'p-1~v@12' })
+  })
+
+  it('suggests a page size when the first snapshot page has no cursor to continue from', async () => {
+    const browser = createBrowser('')
+    const lines = Array.from({ length: 4 }, (_, index) => `- link "Item ${index}" [e${index}] ${'x'.repeat(300)}`)
+    vi.mocked(browser.request).mockResolvedValue({
+      page: 'p-1',
+      url: 'https://example.com/',
+      title: 'Example',
+      content: lines.join('\n'),
+      snapshot: { totalLines: 4 },
+    })
+    const tool = browserTool(browser)
+    const input = { command: 'snapshot' }
+    const budget = { ...DEFAULT_TOOL_OUTPUT_BUDGET, maxChars: 700 }
+
+    const result = await tool.execute(input, attachToolOutputBudget({ toolCallId: 'call' }, budget))
+    const output = tool.toModelOutput({ toolCallId: 'call', input, output: result }) as { value: string }
+
+    expect(result).not.toHaveProperty('nextCursor')
+    expect(output.value).toContain(
+      '[Output limit reached after 2 of the 4 lines this snapshot returned. Pass maxLength=1000 to page through them with cursors.]'
+    )
+  })
+
+  it('asks for a narrower snapshot when the whole page is already below the smallest page size', async () => {
+    const browser = createBrowser('')
+    const lines = Array.from({ length: 4 }, (_, index) => `- text "${'内容'.repeat(95)}" [e${index}]`)
+    vi.mocked(browser.request).mockResolvedValue({
+      page: 'p-1',
+      url: 'https://example.com/',
+      title: 'Example',
+      content: lines.join('\n'),
+      snapshot: { totalLines: 4 },
+    })
+    const tool = browserTool(browser)
+    const input = { command: 'snapshot' }
+    const budget = { ...DEFAULT_TOOL_OUTPUT_BUDGET, maxChars: 500 }
+
+    const result = await tool.execute(input, attachToolOutputBudget({ toolCallId: 'call' }, budget))
+    const output = tool.toModelOutput({ toolCallId: 'call', input, output: result }) as { value: string }
+
+    expect(lines.join('\n').length).toBeLessThan(1000)
+    expect(output.value).toContain(
+      '[Output limit reached after 2 of the 4 lines this snapshot returned. Narrow it with query or scope to see the rest.]'
+    )
+    expect(output.value).not.toContain('maxLength=')
   })
 
   it('says when only a modal dialog is shown and reports a scope that is gone', async () => {

@@ -39,7 +39,7 @@ vi.mock('@ebay/nice-modal-react', () => ({
 
 vi.mock('@/platform', () => ({ default: platformMock }))
 
-vi.mock('@/stores/imageGenerationStore', () => ({
+vi.mock('@/stores/imageGenerationActions', () => ({
   useCurrentGeneratingId: () => null,
   useImageGenerationRecord: () => ({ data: undefined, isFetched: true }),
   useImageGenerationRecords: () => [],

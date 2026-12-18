@@ -8,7 +8,7 @@ import {
   type SessionThread,
   type TokenCountMap,
 } from './types/session'
-import type { DocumentParserConfig, DocumentParserType } from './types/settings'
+import type { DocumentParserConfig, DocumentParserType, Settings } from './types/settings'
 
 export type Updater<T extends object> = Partial<T> | UpdaterFn<T>
 export type UpdaterFn<T extends object> = (data: T | null | undefined) => T
@@ -34,9 +34,6 @@ export interface AgentModeEntry {
 export function isChatSession(session: Session) {
   return session.type === 'chat' || !session.type
 }
-export function isPictureSession(session: Session) {
-  return session.type === 'picture'
-}
 
 export function createMessage(role: MessageRole = MessageRoleEnum.User, content: string = ''): Message {
   return {
@@ -47,22 +44,8 @@ export function createMessage(role: MessageRole = MessageRoleEnum.User, content:
   }
 }
 
-export type Language =
-  | 'en'
-  | 'zh-Hans'
-  | 'zh-Hant'
-  | 'ja'
-  | 'ko'
-  | 'ru'
-  | 'de'
-  | 'fr'
-  | 'pt-PT'
-  | 'es'
-  | 'ar'
-  | 'it-IT'
-  | 'sv'
-  | 'nb-NO'
-  | 'tr'
+/** App interface language; the settings schema is the source of the allowed values. */
+export type Language = Settings['language']
 
 export interface Config {
   uuid: string

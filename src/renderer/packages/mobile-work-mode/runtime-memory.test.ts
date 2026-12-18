@@ -1,14 +1,16 @@
 import { createMemoryToolContext, MemoryService } from '@chatbox/core/application/memory'
 import { createDefaultSettings } from '@chatbox/core/domain/settings'
 import type { GenerationPreparationRequest } from '@chatbox/core/generation'
+import { resourceLibraryView } from '@chatbox/core/session/resource-library'
 import { InMemoryKeyValueStorage } from '@chatbox/core/testing'
 import { WORK_INSTRUCTIONS } from '@shared/mobile-work/LocalWorkMode'
-import { workspaceInputPath } from '@shared/mobile-work/workspace-inputs'
+import { workspaceInputPath, workspaceLibraryPath } from '@shared/mobile-work/workspace-inputs'
 import type { ModelInterface } from '@shared/models/types'
 import type { Message } from '@shared/types'
 import type { ModelDependencies } from '@shared/types/adapters'
 import type { MemoryScope } from '@shared/types/agent-persona'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { currentBlobStorage } from '@/adapters/CurrentBlobStorage'
 import { buildPausedAgentMemoryTools } from '@/packages/model-calls/toolsets/agent-memory'
 import { prepareCapacitorMemoryContext } from './memory-context'
 import { capacitorWorkMode, prepareCapacitorWorkMode } from './runtime'
@@ -92,7 +94,20 @@ async function prepare(input: GenerationPreparationRequest<ModelDependencies>) {
 describe('Capacitor Work memory integration', () => {
   beforeEach(() => {
     state.memory = new MemoryService({ storage: new InMemoryKeyValueStorage() })
-    state.seed.mockReset()
+    state.seed.mockReset().mockResolvedValue({ unplaced: [] })
+  })
+
+  it('includes history search among active Work tools after opt-in', async () => {
+    const input = request()
+    expect((await prepare(input)).tools.search_conversation_history).toBeUndefined()
+
+    input.globalSettings.conversationHistorySearchEnabled = true
+    const prepared = await prepare(input)
+    expect(prepared.tools.search_conversation_history?.execute).toBeDefined()
+    expect(JSON.stringify(prepared.promptMessages)).toContain('call search_conversation_history')
+    expect((await prepared.chatOptions.prepareStep({ messages: [] })).activeTools).toContain(
+      'search_conversation_history'
+    )
   })
 
   it('keeps Copilot memory isolated and frozen while exposing it with local Work tools', async () => {
@@ -150,11 +165,49 @@ describe('Capacitor Work memory integration', () => {
 
     const prepared = await prepare(input)
 
-    expect(state.seed).toHaveBeenCalledWith('session', expect.arrayContaining([input.messages[2]]), expect.anything())
+    expect(state.seed).toHaveBeenCalledWith(
+      'session',
+      expect.arrayContaining([input.messages[2]]),
+      expect.anything(),
+      []
+    )
     expect(JSON.stringify(prepared.promptMessages)).toContain(
       `<WORKSPACE_PATH>${workspaceInputPath(report)}</WORKSPACE_PATH>`
     )
     expect(prepared.attachmentPolicy?.workspacePath).toBe(workspaceInputPath)
+  })
+
+  it('seeds the workspace through the shared entry with the session resource library', async () => {
+    const input = request()
+    input.resources = resourceLibraryView('session', 2, [
+      { id: 'file:old', kind: 'file', name: 'old.txt', storageKey: 'parsed-old', fileId: 'old', registeredAt: 1 },
+    ])
+    const seedForGeneration = vi.spyOn(capacitorWorkMode, 'seedForGeneration')
+
+    await prepare(input)
+
+    expect(seedForGeneration).toHaveBeenCalledWith(input, currentBlobStorage)
+    expect(state.seed).toHaveBeenCalledWith('session', input.messages.slice(0, 2), currentBlobStorage, [
+      { name: 'old.txt', storageKey: 'parsed-old', id: 'old' },
+    ])
+    seedForGeneration.mockRestore()
+  })
+
+  it('tells the model which session files the workspace could not hold and rejects reading them', async () => {
+    const contract = { id: 'contract', name: 'contract.pdf', storageKey: 'parsed-contract' }
+    state.seed.mockResolvedValue({ unplaced: [contract] })
+
+    const prepared = await prepare(request())
+
+    const prompt = JSON.stringify(prepared.promptMessages)
+    expect(prompt).toContain('1 session files from earlier turns, threads, or branches are not in the workspace')
+    expect(prompt).toContain('contract.pdf')
+    await expect(
+      prepared.tools.read_file.execute?.(
+        { path: workspaceLibraryPath(contract) },
+        { toolCallId: 'read', messages: [], context: undefined }
+      )
+    ).rejects.toThrow('contract.pdf is not in the workspace because the workspace is full')
   })
 
   it('honors global memory disable and reloads the frozen slice when the setting changes', async () => {

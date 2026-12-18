@@ -46,6 +46,9 @@ export class SQLiteImageGenerationStorage implements ImageGenerationStorage {
     if (!columns.values?.some((column) => column.name === 'conversation_id')) {
       await this.database.execute('ALTER TABLE image_generation ADD COLUMN conversation_id TEXT')
     }
+    if (!columns.values?.some((column) => column.name === 'task_finished')) {
+      await this.database.execute('ALTER TABLE image_generation ADD COLUMN task_finished INTEGER')
+    }
   }
 
   private async addColumnIfNotExists(columnName: string, columnDef: string): Promise<void> {
@@ -78,6 +81,7 @@ export class SQLiteImageGenerationStorage implements ImageGenerationStorage {
       task_id: record.taskId || null,
       aspect_ratio: record.aspectRatio || null,
       source: record.source ? JSON.stringify(record.source) : null,
+      task_finished: record.taskFinished ? 1 : null,
       conversation_id: record.conversationId ?? null,
     }
   }
@@ -106,6 +110,7 @@ export class SQLiteImageGenerationStorage implements ImageGenerationStorage {
       taskId: (row.task_id as string) || undefined,
       aspectRatio: row.aspect_ratio as string | undefined,
       source: row.source ? JSON.parse(row.source as string) : undefined,
+      taskFinished: row.task_finished ? true : undefined,
       conversationId: (row.conversation_id as string) || undefined,
     }
   }
@@ -116,8 +121,8 @@ export class SQLiteImageGenerationStorage implements ImageGenerationStorage {
 
     await this.database.run(
       `INSERT INTO image_generation
-       (id, prompt, reference_images, generated_images, generated_image_thumbnails, created_at, model_provider, model_id, dalle_style, image_generate_num, status, parent_id, error, error_code, error_item_uuid, task_id, aspect_ratio, source, conversation_id)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, prompt, reference_images, generated_images, generated_image_thumbnails, created_at, model_provider, model_id, dalle_style, image_generate_num, status, parent_id, error, error_code, error_item_uuid, task_id, aspect_ratio, source, task_finished, conversation_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         row.id,
         row.prompt,
@@ -137,6 +142,7 @@ export class SQLiteImageGenerationStorage implements ImageGenerationStorage {
         row.task_id,
         row.aspect_ratio,
         row.source,
+        row.task_finished,
         row.conversation_id,
       ]
     )
@@ -155,7 +161,7 @@ export class SQLiteImageGenerationStorage implements ImageGenerationStorage {
        prompt = ?, reference_images = ?, generated_images = ?, generated_image_thumbnails = ?, created_at = ?,
        model_provider = ?, model_id = ?, dalle_style = ?, image_generate_num = ?,
        status = ?, parent_id = ?, error = ?, error_code = ?, error_item_uuid = ?,
-       task_id = ?, aspect_ratio = ?, source = ?, conversation_id = ?
+       task_id = ?, aspect_ratio = ?, source = ?, task_finished = ?, conversation_id = ?
        WHERE id = ?`,
       [
         row.prompt,
@@ -175,6 +181,7 @@ export class SQLiteImageGenerationStorage implements ImageGenerationStorage {
         row.task_id,
         row.aspect_ratio,
         row.source,
+        row.task_finished,
         row.conversation_id,
         id,
       ]

@@ -200,3 +200,65 @@ describe('model step execution', () => {
     expect(MessageSchema.shape.usage.parse(state.usage)).toMatchObject({ cachedInputTokens: 12, reasoningTokens: 2 })
   })
 })
+
+describe('model output observer', () => {
+  it('has seen the whole step output when a tool runs behind a slow stream consumer', async () => {
+    let step = 0
+    const model = new MockLanguageModelV4({
+      doStream: async () => {
+        step += 1
+        const chunks: LanguageModelV4StreamPart[] =
+          step === 1
+            ? [
+                { type: 'stream-start', warnings: [] },
+                { type: 'reasoning-start', id: 'r' },
+                ...Array.from(
+                  { length: 50 },
+                  (): LanguageModelV4StreamPart => ({ type: 'reasoning-delta', id: 'r', delta: 'x'.repeat(100) })
+                ),
+                { type: 'reasoning-end', id: 'r' },
+                { type: 'text-start', id: 't' },
+                { type: 'text-delta', id: 't', delta: 'Reading.' },
+                { type: 'text-end', id: 't' },
+                { type: 'tool-call', toolCallId: 'c1', toolName: 'read', input: '{"path":"a.txt"}' },
+                { type: 'finish', finishReason: { unified: 'tool-calls', raw: undefined }, usage },
+              ]
+            : [
+                { type: 'stream-start', warnings: [] },
+                { type: 'finish', finishReason: { unified: 'stop', raw: undefined }, usage },
+              ]
+        return { stream: convertArrayToReadableStream(chunks) }
+      },
+    })
+    let output = ''
+    const onRequestStart = vi.fn(() => {
+      output = ''
+    })
+    const atExecute: string[] = []
+    const tools = {
+      read: {
+        inputSchema: jsonSchema({ type: 'object' }),
+        execute: async () => {
+          atExecute.push(output)
+          return 'ok'
+        },
+      },
+    } as unknown as ToolSet
+
+    const stream = new TestModel(model).chatStream(messages, {
+      tools,
+      modelOutput: {
+        onRequestStart,
+        onOutput: (text) => {
+          output += text
+        },
+      },
+    })
+    // Like the generation consumer, which persists between chunks.
+    for await (const _chunk of stream) await new Promise((resolve) => setTimeout(resolve, 2))
+
+    expect(atExecute).toEqual([`${'x'.repeat(5000)}Reading.{"path":"a.txt"}`])
+    expect(onRequestStart).toHaveBeenCalledTimes(2)
+    expect(output).toBe('')
+  })
+})

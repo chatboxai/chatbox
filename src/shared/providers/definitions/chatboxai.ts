@@ -10,6 +10,13 @@ export const chatboxAIProvider = defineProvider({
     website: 'https://chatboxai.app',
     docs: 'https://chatboxai.app/help-center',
   },
+  // Chatbox AI chat models accept tools unless the server reports their capabilities.
+  modelCapabilities: {
+    resolve: (model, capabilities) =>
+      model.capabilities === undefined && (!model.type || model.type === 'chat') && !capabilities.includes('tool_use')
+        ? [...capabilities, 'tool_use']
+        : capabilities,
+  },
   createModel: (config) => {
     return new ChatboxAI(
       {

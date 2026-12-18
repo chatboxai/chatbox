@@ -116,9 +116,9 @@ vi.mock('@/analytics/agent-mode', () => ({
 
 vi.mock('@/packages/mcp/controller', () => ({
   mcpController: {
-    getAvailableTools: () => ({
-      mcp_tool: { execute: async () => ({}) },
-    }),
+    getAvailableToolGroups: () => [
+      { serverId: 'test', server: 'test', tools: { echo: { execute: async () => ({}) } } },
+    ],
   },
 }))
 
@@ -344,7 +344,7 @@ describe('buildToolsForSession', () => {
     expect(result.tools.load_skill).toBeUndefined()
     expect(result.tools.chatbox_cli).toBeUndefined()
     expect(result.tools.user_exec).toBeUndefined()
-    expect(result.tools.mcp_tool).toBeUndefined()
+    expect(result.tools.mcp__test__echo).toBeUndefined()
     expect(result.instructions).not.toContain('## Skills')
     expect(result.instructions).not.toContain('Chatbox Account CLI')
     // Memory tools are mode-independent, so tool-use communication guidance stays.
@@ -384,6 +384,33 @@ describe('buildToolsForSession', () => {
     expect(withCopilotScope.tools.save_memory).toBeDefined()
     expect(withCopilotScope.tools.delete_memory).toBeDefined()
     expect(withCopilotScope.instructions).toContain('## Persistent Memory')
+  })
+
+  test('history search requires opt-in, a session and basic tool support in Chat mode', async () => {
+    const model = createMockModel({ isSupportToolUse: (scope) => scope === undefined })
+    const options: BuildToolsOptions = {
+      sessionId: 'current-session',
+      webBrowsing: false,
+      messages: [],
+      agentMode: 'off',
+      globalSettings: { memoryEnabled: false, language: 'en' },
+    }
+
+    expect((await buildToolsForSession(model, options)).tools.search_conversation_history).toBeUndefined()
+
+    options.globalSettings = { memoryEnabled: false, conversationHistorySearchEnabled: true, language: 'en' }
+    const enabled = await buildToolsForSession(model, options)
+    expect(enabled.tools.search_conversation_history?.execute).toBeDefined()
+    expect(enabled.instructions).toContain('call search_conversation_history')
+    expect(enabled.tools.save_memory).toBeUndefined()
+    expect(
+      (await buildToolsForSession(model, { ...options, sessionId: undefined })).tools.search_conversation_history
+    ).toBeUndefined()
+    const unsupported = createMockModel({ isSupportToolUse: () => false })
+    expect((await buildToolsForSession(unsupported, options)).tools.search_conversation_history).toBeUndefined()
+
+    options.globalSettings.conversationHistorySearchEnabled = false
+    expect((await buildToolsForSession(model, options)).tools.search_conversation_history).toBeUndefined()
   })
 
   function pausedMemoryMessage(
@@ -600,7 +627,7 @@ describe('buildToolsForSession', () => {
     })
 
     expect(result.tools.knowledge_base).toBeDefined()
-    expect(result.tools.mcp_tool).toBeUndefined()
+    expect(result.tools.mcp__test__echo).toBeUndefined()
     expect(result.tools.load_skill).toBeUndefined()
     expect(result.tools.user_exec).toBeUndefined()
     expect(result.tools.list_files).toBeUndefined()
@@ -619,7 +646,7 @@ describe('buildToolsForSession', () => {
 
     expect(result.tools.web_search).toBeDefined()
     expect(result.tools.knowledge_base).toBeDefined()
-    expect(result.tools.mcp_tool).toBeUndefined()
+    expect(result.tools.mcp__test__echo).toBeUndefined()
     expect(result.tools.load_skill).toBeUndefined()
   })
 
@@ -640,7 +667,7 @@ describe('buildToolsForSession', () => {
     const result = await buildToolsForSession(model, options)
 
     expect(result.tools.load_skill).toBeDefined()
-    expect(result.tools.mcp_tool).toBeDefined()
+    expect(result.tools.mcp__test__echo).toBeDefined()
     expect(result.tools.knowledge_base).toBeUndefined()
     // Sandbox tools NOT present when code_execution is active
     for (const name of sandboxToolNames) {
@@ -722,6 +749,7 @@ describe('buildToolsForSession', () => {
     expect(buildRunCommandToolMock).toHaveBeenCalledWith(expect.objectContaining({ platform: 'win32' }))
     expect(result.instructions).toContain('run command toolset')
     expect(result.instructions).toContain('Sandbox working directory: C:/sandbox/session-1')
+    expect(result.instructions).toContain('On Windows, treat text files as UTF-8')
     expect(result.instructions).not.toContain('Bash')
     expect(result.instructions).not.toContain('sandboxed environment for lightweight code execution')
   })
@@ -809,7 +837,7 @@ describe('buildToolsForSession', () => {
     })
 
     expect(result.tools.knowledge_base).toBeDefined()
-    expect(result.tools.mcp_tool).toBeDefined()
+    expect(result.tools.mcp__test__echo).toBeDefined()
     expect(result.tools.load_skill).toBeDefined()
     expect(result.tools.list_files).toBeDefined()
   })
@@ -911,6 +939,11 @@ describe('buildToolsForSession', () => {
       'Git Bash accepts `C:/Users/name/...`, while WSL uses `/mnt/c/Users/name/...`'
     )
     expect(result.instructions).toContain('structured file tools for host paths outside it')
+    expect(result.instructions).toContain(
+      'On Windows, treat text files as UTF-8 and prefer write_file and edit_file to create or change them'
+    )
+    expect(result.instructions).toContain('pass `-Encoding utf8` instead of relying on the system ANSI/GBK code page')
+    expect(result.instructions).toContain('never "repair" garbled text by re-decoding it with another code page')
   })
 
   test('webBrowsing=true exposes parse_link when configured search provider supports it', async () => {
@@ -1789,6 +1822,9 @@ describe('user_exec tool', () => {
 
     expect(result.instructions).toContain('On Windows, user_exec runs PowerShell commands')
     expect(result.instructions).toContain('instead of Bash-only operators such as &&')
+    expect(result.instructions).toContain(
+      'When PowerShell reads or writes text files, use `-Encoding utf8` instead of relying on the system ANSI code page'
+    )
     expect(result.instructions).toContain('user_exec already starts in the first user-granted working directory')
     await result.tools.user_exec.execute({ command: 'git status' }, {
       toolCallId: 'tool-call-windows-cwd',
@@ -2037,6 +2073,7 @@ describe('buildToolsForSession script tool and sandbox guidance', () => {
     })
 
     expect(result.instructions.includes('On Windows, prefer PowerShell')).toBe(windows)
+    expect(result.instructions.includes('On Windows, treat text files as UTF-8')).toBe(windows)
     expect(result.instructions.includes('In Bash, `~` and `$HOME` point to the working directory')).toBe(bashHome)
   })
 })

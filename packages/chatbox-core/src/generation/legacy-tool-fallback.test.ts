@@ -1,3 +1,4 @@
+import { IncompleteGenerationError } from '@shared/models/errors'
 import type { ModelInterface } from '@shared/models/types'
 import type { Message, ToolUseScope } from '@shared/types'
 import { describe, expect, it, vi } from 'vitest'
@@ -184,5 +185,20 @@ describe('applyLegacyToolFallback', () => {
       expect.any(AbortSignal)
     )
     expect(dependencies.constructMessagesWithSearchResults).toHaveBeenCalledWith(promptMsgs, [webResult])
+  })
+
+  it('answers without a search when the planning reply stops early', async () => {
+    const promptMsgs = [createMessage('latest result')]
+    const dependencies = createDependencies()
+    dependencies.searchByPromptEngineering = vi.fn(() =>
+      Promise.reject(new IncompleteGenerationError('content-filter'))
+    )
+
+    const result = await applyLegacyToolFallback(
+      { ...createOptions(createModel(['knowledge-base']), promptMsgs), knowledgeBase: undefined },
+      dependencies
+    )
+
+    expect(result).toEqual({ promptMsgs, fallbackToolCallPart: undefined })
   })
 })

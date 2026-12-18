@@ -150,7 +150,7 @@ export function ContextLimitSettingRow({
   return (
     <div className="settings-section-body flex flex-col min-w-0 rounded-xl border border-dashed border-chatbox-border-primary">
       <SettingRow
-        id="max-context"
+        settingId="max-context"
         label={<ContextLimitLabel />}
         description={t('Keep it at No Limit and let auto-compaction manage context')}
         controlLayout="block"

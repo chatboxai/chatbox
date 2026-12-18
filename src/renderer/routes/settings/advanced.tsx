@@ -55,7 +55,7 @@ function ProxyRow() {
 
   return (
     <SettingRow
-      id="proxy"
+      settingId="proxy"
       label={t('Network Proxy')}
       description={t('Supports http, https and socks5. Leave empty to connect directly.')}
       controlLayout="block"
@@ -133,7 +133,7 @@ export function RouteComponent() {
       <SettingsSection title={t('Diagnostics & privacy')}>
         <DiagnosticLogsRow />
         <SettingSwitchRow
-          id="error-reporting"
+          settingId="error-reporting"
           label={t('Error Reporting')}
           description={t(
             'Chatbox respects your privacy and only uploads anonymous error data and events when necessary. You can change your preferences at any time in the settings.'

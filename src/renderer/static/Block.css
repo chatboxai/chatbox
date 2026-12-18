@@ -48,6 +48,11 @@
   }
 }
 
+/* Keep transient vertical overflow from changing the message width. */
+.msg-block .msg-content::-webkit-scrollbar:vertical {
+  width: 0;
+}
+
 /* Small screens space messages by a fixed gap above each one, so the trailing margin of the last block is dropped. */
 .msg-block .msg-content-trim-end > :last-child,
 .msg-block .msg-content-trim-end > :last-child > :last-child,

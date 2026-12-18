@@ -1452,14 +1452,26 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
             droppedImages++
             continue
           }
-          const base64 = await picUtils.getImageBase64AndResize(file)
-          const key = StorageKeyGenerator.picture('input-box')
-          await saveBlob.mutateAsync({ key, value: base64 })
-          setPreConstructedMessage((prev) => ({
-            ...prev,
-            pictureKeys: [...(prev.pictureKeys || []), key].slice(0, MAX_IMAGES),
-          }))
-          imageCount++
+          try {
+            const base64 = await picUtils.getImageBase64AndResize(file)
+            const key = StorageKeyGenerator.picture('input-box')
+            await saveBlob.mutateAsync({ key, value: base64 })
+            setPreConstructedMessage((prev) => ({
+              ...prev,
+              pictureKeys: [...(prev.pictureKeys || []), key].slice(0, MAX_IMAGES),
+            }))
+            imageCount++
+          } catch (error) {
+            toastActions.add(
+              t('Failed to upload {{filename}}: {{error}}', {
+                filename: file.name,
+                error:
+                  error instanceof Error
+                    ? error.message
+                    : t('Failed to parse file. Please try again or use a different file format.'),
+              })
+            )
+          }
         } else {
           if (platform.type === 'mobile' && isAgentModeActive) {
             if (file.size > LOCAL_WORK_ATTACHMENT_MAX_BYTES) {

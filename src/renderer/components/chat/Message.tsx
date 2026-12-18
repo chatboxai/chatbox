@@ -743,7 +743,11 @@ const _Message: FC<Props> = (props) => {
     workDurationMs >= 1000
       ? `${t('Worked for {{time}}', { time: formatElapsedTime(workDurationMs) })} · ${workStepLabel}`
       : workStepLabel
-  const [processCollapsed, setProcessCollapsed] = useProcessTimelineCollapse(props.sessionMode, msg.generating)
+  const [processCollapsed, setProcessCollapsed] = useProcessTimelineCollapse(
+    props.sessionMode,
+    msg.generating,
+    JSON.stringify([sessionId, msg.id])
+  )
 
   // When collapsed, hide the process and show the final answer. The answer can span
   // multiple parts after the last step (e.g. text + image), so show the whole answer

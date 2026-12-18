@@ -83,6 +83,7 @@ import platform from '@/platform'
 import { StorageKeyGenerator } from '@/storage/StoreStorage'
 import * as atoms from '@/stores/atoms'
 import { useSessionAgentMode } from '@/stores/session/agent-mode'
+import { switchCurrentSession } from '@/stores/session/crud'
 import { useSessionSettings } from '@/stores/session/session-settings'
 import { resolveWebBrowsingMode } from '@/stores/session/web-browsing'
 import { settingsStore, useSettingsStore } from '@/stores/settingsStore'
@@ -123,7 +124,9 @@ import type { ModelSelectorController } from '../ModelSelectorV2/types'
 import AgentModeButton from './AgentModeButton'
 import { FileMiniCard, getParserTypeLabel, ImageMiniCard } from './Attachments'
 import { getAgentModeUIState } from './agentModeState'
+import { ChatExportImportModal } from './ChatExportImportModal'
 import { ComposerSettingsMenu } from './ComposerSettingsMenu'
+import { type ChatExportPromptBatch, isChatExportCandidateFile, partitionChatExportFiles } from './chatExportAttachment'
 import { ImageUploadInput } from './ImageUploadInput'
 import {
   COMPOSER_NOTICE_CLASS_NAME,
@@ -1420,8 +1423,19 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
 
     // Desktop execution accepts arbitrary files; mobile execution uses its local document formats.
     const isAgentModeActive = agentModeUIState.isActive
+    const [chatExportPromptQueue, setChatExportPromptQueue] = useState<ChatExportPromptBatch[]>([])
+    const pendingImportedSessionIdRef = useRef<string | null>(null)
+    const exportDetectControllersRef = useRef<Set<AbortController>>(new Set())
 
-    const insertFiles = async (files: File[], options: InsertFilesOptions = {}) => {
+    useEffect(() => {
+      const controllers = exportDetectControllersRef.current
+      return () => {
+        for (const controller of controllers) controller.abort()
+        controllers.clear()
+      }
+    }, [])
+
+    const attachFilesDirectly = async (files: File[], options: InsertFilesOptions = {}) => {
       const MAX_IMAGES = MAX_CHAT_IMAGE_ATTACHMENTS
       const MAX_ATTACHMENTS = 20
       // 用本地累加器跟踪本次新增数量：同步循环内 state/ref 可能尚未刷新，靠它做无竞态的限额判断
@@ -1544,6 +1558,83 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
         )
       }
     }
+
+    const fallbackAttachOrReject = async (
+      acceptedFiles: File[],
+      rejectedFiles: File[],
+      options: InsertFilesOptions
+    ) => {
+      if (acceptedFiles.length > 0) await attachFilesDirectly(acceptedFiles, options)
+      if (rejectedFiles.length > 0) {
+        const rejectedNames = rejectedFiles.map((file) => file.name).join(', ')
+        toastActions.add(t('Unsupported file type: {{fileName}}', { fileName: rejectedNames }))
+      }
+    }
+
+    const canAttachNormallyInMode = (file: File): boolean => {
+      if (file.type.startsWith('image/')) return true
+      if (isAgentModeActive) {
+        return platform.type === 'mobile' ? isLocalWorkAttachment(file.name) : true
+      }
+      return isSupportedFile(file.name)
+    }
+
+    const inspectAndInsertFiles = async (
+      acceptedFiles: File[],
+      rejectedFiles: File[] = [],
+      options: InsertFilesOptions = {}
+    ) => {
+      if (sessionType === 'picture' || options.source === 'pasted-text') {
+        await fallbackAttachOrReject(acceptedFiles, rejectedFiles, options)
+        return
+      }
+      const entries = [
+        ...acceptedFiles.map((file) => ({
+          file,
+          canAttachNormally: canAttachNormallyInMode(file),
+        })),
+        ...rejectedFiles.map((file) => ({ file, canAttachNormally: false })),
+      ]
+      if (entries.length === 0) return
+
+      const hasCandidate = entries.some((entry) => isChatExportCandidateFile(entry.file))
+      if (!hasCandidate) {
+        await fallbackAttachOrReject(acceptedFiles, rejectedFiles, options)
+        return
+      }
+
+      const controller = new AbortController()
+      exportDetectControllersRef.current.add(controller)
+      const progressToast = toastActions.add(t('Checking file…'), null)
+      let partitioned: Awaited<ReturnType<typeof partitionChatExportFiles>>
+      try {
+        partitioned = await partitionChatExportFiles(entries, { signal: controller.signal })
+      } catch {
+        if (controller.signal.aborted) return
+        await fallbackAttachOrReject(acceptedFiles, rejectedFiles, options)
+        return
+      } finally {
+        toastActions.remove(progressToast)
+        exportDetectControllersRef.current.delete(controller)
+      }
+      if (controller.signal.aborted) return
+
+      const acceptedSet = new Set(acceptedFiles)
+      const directFiles = [
+        ...partitioned.normalFiles,
+        ...partitioned.rejectedFiles.filter((file) => acceptedSet.has(file)),
+      ]
+      const droppedRejections = partitioned.rejectedFiles.filter((file) => !acceptedSet.has(file))
+
+      await fallbackAttachOrReject(directFiles, droppedRejections, options)
+      if (partitioned.batches.length > 0) {
+        setChatExportPromptQueue((prev) => [...prev, ...partitioned.batches])
+      }
+    }
+
+    const insertFiles = async (files: File[], options: InsertFilesOptions = {}) => {
+      await inspectAndInsertFiles(files, [], options)
+    }
     insertFilesRef.current = insertFiles
 
     const onFileInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -1621,12 +1712,10 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
     // 拖拽上传
     const { getRootProps, getInputProps } = useDropzone({
       onDrop: (acceptedFiles: File[], fileRejections) => {
-        insertFiles(acceptedFiles)
-        // Show toast for rejected files (only in non-agent mode, agent mode accepts all)
-        if (fileRejections.length > 0) {
-          const rejectedNames = fileRejections.map((r) => r.file.name).join(', ')
-          toastActions.add(t('Unsupported file type: {{fileName}}', { fileName: rejectedNames }))
-        }
+        void inspectAndInsertFiles(
+          acceptedFiles,
+          fileRejections.map((r) => r.file as File)
+        )
       },
       // In agent mode, accept all file types; otherwise restrict to supported formats
       accept: isAgentModeActive ? undefined : getFileAcceptConfig(),
@@ -2350,6 +2439,31 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
             </AdaptiveModal.Actions>
           </Stack>
         </AdaptiveModal>
+
+        <ChatExportImportModal
+          batch={chatExportPromptQueue[0] ?? null}
+          onImportComplete={(importedSessionId) => {
+            pendingImportedSessionIdRef.current ??= importedSessionId
+          }}
+          onClose={() => {
+            setChatExportPromptQueue((prev) => {
+              const remaining = prev.slice(1)
+              if (remaining.length === 0 && pendingImportedSessionIdRef.current) {
+                const targetSessionId = pendingImportedSessionIdRef.current
+                pendingImportedSessionIdRef.current = null
+                queueMicrotask(() => switchCurrentSession(targetSessionId))
+              }
+              return remaining
+            })
+          }}
+          onClearQueue={() => {
+            pendingImportedSessionIdRef.current = null
+            setChatExportPromptQueue([])
+          }}
+          onAttachNormally={(files) => {
+            void attachFilesDirectly(files)
+          }}
+        />
       </Box>
     )
   }

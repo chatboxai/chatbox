@@ -16,6 +16,12 @@ import {
   getBackupImportPartialResult,
 } from '@chatbox/core/backup-v3'
 import {
+  importChatboxHtmlFile,
+  importChatboxSessionFile,
+  type SingleSessionImportHost,
+  type SingleSessionImportResult,
+} from '@chatbox/core/importers/chat-attachment'
+import {
   type DeepSeekImportFolder,
   type DeepSeekImportProgress,
   type DeepSeekImportResult,
@@ -103,6 +109,8 @@ function host(jobId: string, workspace: IndexedDBBackupWorkspace): BackupHostOpt
 
 class RendererBackupService {
   private snapshot: RendererBackupSnapshot | null = null
+  private singleImportController: AbortController | null = null
+  private singleImportPromise: Promise<unknown> | null = null
   private controller: AbortController | null = null
   private listeners = new Set<() => void>()
   private lastProgressAt = 0
@@ -117,9 +125,13 @@ class RendererBackupService {
     this.snapshot = value
     for (const listener of this.listeners) listener()
   }
-  isActive = () => this.snapshot !== null
+  isActive = () => this.snapshot !== null || this.singleImportPromise !== null
   cancelAndWait = async () => {
     this.cancel()
+    const singleImport = this.singleImportPromise
+    if (singleImport) {
+      await singleImport.catch(() => undefined)
+    }
     if (!this.snapshot) return
     await new Promise<void>((resolve) => {
       const unsubscribe = this.subscribe(() => {
@@ -132,6 +144,7 @@ class RendererBackupService {
   }
   cancel = () => {
     this.controller?.abort()
+    this.singleImportController?.abort()
     if (this.snapshot) this.update({ ...this.snapshot, cancelling: true })
   }
   async listSessions(
@@ -323,11 +336,71 @@ class RendererBackupService {
     if (importSignal && !importSignal.aborted) trackDeepSeekImportResult(source, result)
     return result
   }
+  importSessionFile(
+    file: File,
+    kind: 'chatbox-session-jsonl' | 'chatbox-session-json'
+  ): Promise<SingleSessionImportResult> {
+    return this.runSingleSessionImport((options, signal) =>
+      importChatboxSessionFile({
+        source: file,
+        kind,
+        host: options,
+        createId: uuid,
+        signal,
+      })
+    )
+  }
+  importHtmlFile(file: File): Promise<SingleSessionImportResult> {
+    return this.runSingleSessionImport((options, signal) =>
+      importChatboxHtmlFile({
+        source: file,
+        fileName: file.name,
+        parseHtml: (html) => new DOMParser().parseFromString(html, 'text/html'),
+        host: options,
+        createId: uuid,
+        signal,
+      })
+    )
+  }
+  private runSingleSessionImport(
+    action: (options: SingleSessionImportHost, signal: AbortSignal) => Promise<SingleSessionImportResult>
+  ): Promise<SingleSessionImportResult> {
+    if (this.snapshot || this.singleImportPromise) throw new Error('A backup operation is already in progress')
+    const controller = new AbortController()
+    this.singleImportController = controller
+    const jobId = uuid()
+    const workspace = new IndexedDBBackupWorkspace(jobId)
+    const task = (async () => {
+      try {
+        const result = await action(
+          {
+            jobId,
+            rows: platform.getSessionRowStore(),
+            metadata: platform.getSessionMetaStorage(),
+            resources: createRendererBackupResources(workspace),
+            getSettings: () => rendererApplication.settings.getSettings(),
+          },
+          controller.signal
+        )
+        await Promise.allSettled([rendererApplication.sessions.reloadFromStorage()])
+        void rendererApplication.queryClient.resetQueries().catch(() => {})
+        return result
+      } finally {
+        await workspace.dispose().catch(() => undefined)
+        if (this.singleImportController === controller) {
+          this.singleImportController = null
+          this.singleImportPromise = null
+        }
+      }
+    })()
+    this.singleImportPromise = task
+    return task
+  }
   private async run<T extends Partial<Pick<BackupResult, 'cleanupPending' | 'refreshPending'>>>(
     operation: RendererBackupSnapshot['operation'],
     action: (options: BackupHostOptions, signal: AbortSignal) => Promise<T>
   ): Promise<T> {
-    if (this.snapshot) throw new Error('A backup operation is already in progress')
+    if (this.snapshot || this.singleImportPromise) throw new Error('A backup operation is already in progress')
     const controller = new AbortController()
     this.controller = controller
     this.update({

@@ -14,14 +14,16 @@ import {
   IconLink,
   IconShieldCheck,
 } from '@tabler/icons-react'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { trackDeepSeekImportClick } from '@/analytics/deepseek-import'
+import { usePendingBackupImport } from '@/app/pending-backup-import'
 import { rendererApplication } from '@/app/renderer-application'
 import { rendererBackupService } from '@/app/renderer-backup'
 import platform from '@/platform'
 import deepSeekLogo from '@/static/icons/providers/deepseek.png'
 import { switchCurrentSession } from '@/stores/session/crud'
+import * as toastActions from '@/stores/toastActions'
 import { BackupDialog } from './BackupDialog'
 import classes from './DeepSeekImport.module.css'
 import { SettingRow, SettingsSection } from './SettingsLayout'
@@ -64,23 +66,36 @@ export function DeepSeekImportControls() {
     setUseFolder(false)
     setFolderChoice('deepseek-default')
   }
-  const select = async (file: File | null) => {
-    if (!file) return
-    inspection.current?.abort()
-    const controller = new AbortController()
-    inspection.current = controller
-    setReading(true)
-    setError(undefined)
-    setPreview(undefined)
-    try {
-      const count = await inspectDeepSeekArchive(file, controller.signal)
-      if (!controller.signal.aborted) setPreview({ file, count })
-    } catch (failure) {
-      if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : String(t('Import failed')))
-    } finally {
-      if (inspection.current === controller) setReading(false)
+  const select = useCallback(
+    async (file: File | null) => {
+      if (!file) return
+      inspection.current?.abort()
+      const controller = new AbortController()
+      inspection.current = controller
+      setReading(true)
+      setError(undefined)
+      setPreview(undefined)
+      try {
+        const count = await inspectDeepSeekArchive(file, controller.signal)
+        if (!controller.signal.aborted) setPreview({ file, count })
+      } catch (failure) {
+        if (!controller.signal.aborted)
+          setError(failure instanceof Error ? failure.message : String(t('Import failed')))
+      } finally {
+        if (inspection.current === controller) setReading(false)
+      }
+    },
+    [t]
+  )
+
+  usePendingBackupImport('deepseek-archive', (pendingFile) => {
+    if (rendererBackupService.getSnapshot()) {
+      toastActions.add(t('A backup operation is already in progress.'))
+      return
     }
-  }
+    setOpened(true)
+    void select(pendingFile)
+  })
   const start = async (input: File | string, total?: number) => {
     if (typeof input === 'string' && isDeepSeekShareUrl(input)) {
       setError(

@@ -12,7 +12,9 @@ import { Box, Button, Checkbox, FileButton, Radio, Stack, Text } from '@mantine/
 import { IconChevronDown, IconChevronRight, IconCircleCheck, IconInfoCircle } from '@tabler/icons-react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { usePendingBackupImport } from '@/app/pending-backup-import'
 import { rendererBackupService } from '@/app/renderer-backup'
+import * as toastActions from '@/stores/toastActions'
 import { type BackupConversationOption, BackupConversationSelector } from './BackupConversationSelector'
 import { BackupDialog } from './BackupDialog'
 import classes from './BackupDialog.module.css'
@@ -145,25 +147,45 @@ export function BackupControls() {
     }
   }
 
-  const openImport = async (file: File | null) => {
-    if (!file) return
-    setIsPreviewing(true)
-    setResult(null)
-    try {
-      const manifest = await inspectBackup(file)
-      setPreview({ file, manifest })
-    } catch (error) {
-      setResult({
-        operation: 'import',
-        title: t('Import failed'),
-        message: error instanceof Error ? error.message : String(error),
-        error: true,
-      })
-    } finally {
-      setIsPreviewing(false)
-      resetInput.current?.()
+  const openImport = useCallback(
+    async (file: File | null) => {
+      if (!file) return
+      setIsPreviewing(true)
+      setResult(null)
+      try {
+        const manifest = await inspectBackup(file)
+        setPreview({ file, manifest })
+      } catch (error) {
+        setResult({
+          operation: 'import',
+          title: t('Import failed'),
+          message: error instanceof Error ? error.message : String(error),
+          error: true,
+        })
+      } finally {
+        setIsPreviewing(false)
+        resetInput.current?.()
+      }
+    },
+    [t]
+  )
+
+  usePendingBackupImport('chatbox-backup', (pendingFile) => {
+    if (rendererBackupService.getSnapshot?.()) {
+      toastActions.add(t('A backup operation is already in progress.'))
+      return
     }
-  }
+    const generating = rendererBackupService.getGeneratingSessionIds()
+    if (generating.length) {
+      setBlocked({ operation: 'import', names: [...generating] })
+      void rendererBackupService.getConversationNames(generating).then(
+        (names) => setBlocked((current) => (current ? { operation: 'import', names } : null)),
+        () => {}
+      )
+      return
+    }
+    void openImport(pendingFile)
+  })
 
   const importBackup = async () => {
     if (!preview) return

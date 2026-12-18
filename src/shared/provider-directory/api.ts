@@ -1,5 +1,12 @@
 import { resolveChatboxAPIOrigin } from '../request/chatbox-api-origin'
-import { type DirectoryList, DirectoryListSchema, type DirectorySiteDetail, DirectorySiteDetailSchema } from './schema'
+import { extractMatchableDirectoryHost } from './match'
+import {
+  type DirectoryList,
+  DirectoryListSchema,
+  type DirectorySiteDetail,
+  DirectorySiteDetailSchema,
+  DirectorySiteMatchSchema,
+} from './schema'
 
 export interface ProviderDirectoryRequestOptions {
   apiOrigin?: string
@@ -32,4 +39,16 @@ export async function requestProviderDirectorySite(
   return DirectorySiteDetailSchema.parse(
     await getDirectoryJSON(`/api/provider_directory/${encodeURIComponent(siteId)}`, options)
   )
+}
+
+export async function requestProviderDirectoryMatch(
+  host: string,
+  options: ProviderDirectoryRequestOptions = {}
+): Promise<DirectorySiteDetail | null> {
+  const normalizedHost = extractMatchableDirectoryHost(host)
+  if (!normalizedHost) return null
+  const result = DirectorySiteMatchSchema.parse(
+    await getDirectoryJSON(`/api/provider_directory/match?host=${encodeURIComponent(normalizedHost)}`, options)
+  )
+  return result.site
 }

@@ -11,7 +11,11 @@ import {
   directoryUsers,
   formatDirectoryModelMetrics,
 } from '@shared/provider-directory/format'
-import { buildDirectoryImportUpdate, findDirectoryProvider } from '@shared/provider-directory/import'
+import {
+  buildDirectoryImportUpdate,
+  directoryImportKeepsKeyFor,
+  findDirectoryProvider,
+} from '@shared/provider-directory/import'
 import { IconArrowLeft, IconExternalLink, IconFlag } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
@@ -130,6 +134,14 @@ export function ProviderDirectoryDetail({ siteId }: { siteId: string }) {
 
   const site = detail.data
   const existing = findDirectoryProvider(customProviders, siteId)
+  const existingSettings = existing ? providers?.[existing.id] : undefined
+  const keepsKey =
+    site &&
+    directoryImportKeepsKeyFor(site, {
+      apiHost: existingSettings?.apiHost,
+      apiPath: existingSettings?.apiPath,
+      type: existing?.type,
+    })
 
   const back = (
     <Anchor
@@ -173,9 +185,16 @@ export function ProviderDirectoryDetail({ siteId }: { siteId: string }) {
         site,
         settings: { providers, customProviders },
         newProviderId: `custom-provider-${uuidv4()}`,
+        mode: 'replace',
       })
       setSettings(result.update)
-      addToast(result.isUpdate ? t('Provider updated successfully') : t('Provider imported successfully'))
+      addToast(
+        result.isUpdate
+          ? keepsKey
+            ? t('Provider updated successfully')
+            : t('Provider updated. Enter the API key for the new addresses.')
+          : t('Provider imported successfully')
+      )
       navigate({ to: '/settings/provider/$providerId', params: { providerId: result.providerId } })
     } catch (error) {
       addToast(error instanceof Error ? error.message : t('Failed to import provider'))
@@ -191,7 +210,13 @@ export function ProviderDirectoryDetail({ siteId }: { siteId: string }) {
         {t('Open')}
       </Button>
       <PopoverConfirm
-        title={t("Replace this provider's address and model list with the directory version? Your API key is kept.")}
+        title={
+          keepsKey
+            ? t("Replace this provider's address and model list with the directory version? Your API key is kept.")
+            : t(
+                "Replace this provider's address and model list with the directory version? Its requests go to another host, so enter the API key after updating."
+              )
+        }
         onConfirm={handleImport}
       >
         <Button>{t('Update from directory')}</Button>

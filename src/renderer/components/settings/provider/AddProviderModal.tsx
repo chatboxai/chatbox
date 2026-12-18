@@ -1,5 +1,6 @@
 import { Button, Flex, Stack, Text, TextInput, UnstyledButton } from '@mantine/core'
 import { TestId } from '@shared/automation/testids'
+import { PROVIDER_DIRECTORY_BROWSE_ENABLED } from '@shared/provider-directory/availability'
 import { ModelProviderType } from '@shared/types'
 import { IconBuildingStore, IconChevronRight } from '@tabler/icons-react'
 import { useNavigate } from '@tanstack/react-router'
@@ -51,7 +52,7 @@ export function AddProviderModal({ opened, onClose }: AddProviderModalProps) {
   return (
     <AdaptiveModal size="sm" opened={opened} onClose={onClose} centered title={t('Add provider')}>
       <Stack gap="xs">
-        {!hideForStoreReview && (
+        {!hideForStoreReview && PROVIDER_DIRECTORY_BROWSE_ENABLED && (
           <UnstyledButton
             onClick={() => {
               onClose()

@@ -2,6 +2,12 @@ import { normalizeModelCapabilities } from '@shared/models/capability-vocabulary
 import { API_STYLE_BY_PROVIDER_TYPE, type CustomProviderApiType } from '@shared/providers/api-style'
 import { buildImportedProviderSettingsUpdate } from '@shared/providers/import-provider-settings'
 import {
+  normalizeClaudeHost,
+  normalizeGeminiHost,
+  normalizeOpenAIApiHostAndPath,
+  normalizeOpenAIResponsesHostAndPath,
+} from '@shared/utils/llm_utils'
+import {
   type CustomProviderBaseInfo,
   ModelProviderType,
   type ProviderInfo,
@@ -36,6 +42,97 @@ function toProviderModel(model: DirectoryModel, apiType: ModelProviderType, prim
   return info
 }
 
+const DIRECTORY_STYLE_BY_PROVIDER_TYPE: Partial<Record<ProviderInfo['type'], DirectoryApiStyle>> = {
+  [ModelProviderType.OpenAI]: 'openai',
+  [ModelProviderType.OpenAIResponses]: 'openai-responses',
+  [ModelProviderType.Claude]: 'claude',
+  [ModelProviderType.Gemini]: 'gemini',
+}
+
+type KeyHostSource = Pick<ProviderSettings, 'apiHost' | 'apiPath'> & { type?: ProviderInfo['type'] }
+
+function keyHostSource(
+  settings: Pick<Settings, 'providers' | 'customProviders'>,
+  providerId: string | undefined
+): KeyHostSource | undefined {
+  if (!providerId) return undefined
+  const provider = settings.providers?.[providerId]
+  const type = settings.customProviders?.find((custom) => custom.id === providerId)?.type
+  if (!provider && !type) return undefined
+  return { apiHost: provider?.apiHost, apiPath: provider?.apiPath, type }
+}
+
+function singleSchemeApiHost(apiHost: string | undefined): string | undefined {
+  if (!apiHost?.trim()) return undefined
+  const absolute = absoluteApiHost(apiHost)
+  const afterScheme = absolute.slice(absolute.indexOf('://') + 3)
+  return afterScheme.includes('://') ? undefined : absolute
+}
+
+function apiHostOriginOf(provider: KeyHostSource | undefined): string | undefined {
+  const withScheme = singleSchemeApiHost(provider?.apiHost)
+  if (!withScheme) return undefined
+  let origin: string
+  try {
+    origin = new URL(withScheme).origin.toLowerCase()
+  } catch {
+    return undefined
+  }
+  const ownStyle = provider?.type ? DIRECTORY_STYLE_BY_PROVIDER_TYPE[provider.type] : undefined
+  if (ownStyle) {
+    return requestOriginOf(ownStyle, withScheme, provider?.apiPath) === origin ? origin : undefined
+  }
+  const styles: DirectoryApiStyle[] = ['openai', 'openai-responses', 'claude', 'gemini']
+  if (styles.some((style) => requestOriginOf(style, withScheme, provider?.apiPath) !== origin)) return undefined
+  return origin
+}
+
+function requestOriginOf(
+  style: DirectoryApiStyle,
+  apiHost: string | undefined,
+  apiPath: string | undefined
+): string | undefined {
+  const withScheme = singleSchemeApiHost(apiHost)
+  if (!withScheme) return undefined
+  let requestHost: string
+  switch (style) {
+    case 'openai':
+      requestHost = normalizeOpenAIApiHostAndPath({ apiHost: withScheme, apiPath }).apiHost
+      break
+    case 'openai-responses':
+      requestHost = normalizeOpenAIResponsesHostAndPath({ apiHost: withScheme, apiPath }).apiHost
+      break
+    case 'claude':
+      requestHost = normalizeClaudeHost(withScheme).apiHost
+      break
+    case 'gemini':
+      requestHost = normalizeGeminiHost(withScheme).apiHost
+      break
+  }
+  try {
+    return new URL(requestHost).origin.toLowerCase()
+  } catch {
+    return undefined
+  }
+}
+
+export function directoryImportKeepsApiKey(
+  site: Pick<DirectorySiteDetail, 'endpoints'>,
+  keyHost: string | undefined
+): boolean {
+  if (!keyHost || site.endpoints.length === 0) return false
+  return site.endpoints.every(
+    (endpoint) => requestOriginOf(endpoint.api_style, endpoint.api_host, endpoint.api_path) === keyHost
+  )
+}
+
+export function directoryImportKeepsKeyFor(
+  site: Pick<DirectorySiteDetail, 'endpoints'>,
+  provider: KeyHostSource | undefined
+): boolean {
+  return directoryImportKeepsApiKey(site, apiHostOriginOf(provider))
+}
+
 export type DirectoryImportTarget = Pick<CustomProviderBaseInfo, 'id'> & Pick<ProviderSettings, 'apiKey'>
 
 export function findDirectoryProvider(
@@ -43,6 +140,11 @@ export function findDirectoryProvider(
   siteId: string
 ): CustomProviderBaseInfo | undefined {
   return customProviders?.find((provider) => provider.directoryListingId === siteId)
+}
+
+function absoluteApiHost(apiHost: string): string {
+  const trimmed = apiHost.trim()
+  return /^[a-z][a-z\d+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`
 }
 
 export function buildDirectoryProviderConfig(site: DirectorySiteDetail, target: DirectoryImportTarget): ProviderInfo {
@@ -59,7 +161,7 @@ export function buildDirectoryProviderConfig(site: DirectorySiteDetail, target: 
     const apiType = providerTypeOfDirectoryStyle(endpoint.api_style)
     if (apiType !== primary && !endpoints[apiType]) {
       endpoints[apiType] = {
-        apiHost: endpoint.api_host,
+        apiHost: absoluteApiHost(endpoint.api_host),
         ...(endpoint.api_path ? { apiPath: endpoint.api_path } : {}),
       }
     }
@@ -78,7 +180,7 @@ export function buildDirectoryProviderConfig(site: DirectorySiteDetail, target: 
     iconUrl: site.logo_url,
     urls: { website: site.website_url, apiKey: site.api_key_url, docs: site.docs_url },
     directoryListingId: site.id,
-    apiHost: primaryEndpoint?.api_host,
+    apiHost: primaryEndpoint ? absoluteApiHost(primaryEndpoint.api_host) : undefined,
     apiPath: primaryEndpoint?.api_path ?? '',
     apiKey: target.apiKey ?? '',
     endpoints,
@@ -88,20 +190,47 @@ export function buildDirectoryProviderConfig(site: DirectorySiteDetail, target: 
 
 export type DirectoryImportResult = { providerId: string; isUpdate: boolean; update: Partial<Settings> }
 
+export type DirectoryImportMode = 'new' | 'replace'
+
 export function buildDirectoryImportUpdate(params: {
   site: DirectorySiteDetail
   settings: Pick<Settings, 'providers' | 'customProviders'>
   newProviderId: string
+  mode: DirectoryImportMode
+  apiKeyFromProviderId?: string
 }): DirectoryImportResult {
-  const { site, settings, newProviderId } = params
+  const { site, settings, newProviderId, mode } = params
   const { providers, customProviders } = settings
-  const existing = findDirectoryProvider(customProviders, site.id)
+  const existing = mode === 'replace' ? findDirectoryProvider(customProviders, site.id) : undefined
   const providerId = existing?.id ?? newProviderId
+  const keySourceId = existing?.id ?? params.apiKeyFromProviderId ?? providerId
+  const apiKey = directoryImportKeepsApiKey(site, apiHostOriginOf(keyHostSource(settings, keySourceId)))
+    ? providers?.[keySourceId]?.apiKey
+    : undefined
   const update = buildImportedProviderSettingsUpdate({
-    importedConfig: buildDirectoryProviderConfig(site, { id: providerId, apiKey: providers?.[providerId]?.apiKey }),
+    importedConfig: buildDirectoryProviderConfig(site, { id: providerId, apiKey }),
     existingProvider: existing ? { ...existing, ...providers?.[providerId] } : null,
     providers,
     customProviders,
   })
   return { providerId, isUpdate: Boolean(existing), update }
+}
+
+export function buildDirectoryApplyToCustomProviderUpdate(params: {
+  site: DirectorySiteDetail
+  providerId: string
+  settings: Pick<Settings, 'providers' | 'customProviders'>
+}): Partial<Settings> {
+  const { site, providerId, settings } = params
+  const { providers, customProviders } = settings
+  const existing = customProviders?.find((provider) => provider.id === providerId)
+  const apiKey = directoryImportKeepsApiKey(site, apiHostOriginOf(keyHostSource(settings, providerId)))
+    ? providers?.[providerId]?.apiKey
+    : undefined
+  return buildImportedProviderSettingsUpdate({
+    importedConfig: buildDirectoryProviderConfig(site, { id: providerId, apiKey }),
+    existingProvider: existing ? { ...existing, ...providers?.[providerId] } : null,
+    providers,
+    customProviders,
+  })
 }

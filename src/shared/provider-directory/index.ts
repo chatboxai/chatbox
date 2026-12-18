@@ -1,8 +1,14 @@
 export {
   type ProviderDirectoryRequestOptions,
   requestProviderDirectory,
+  requestProviderDirectoryMatch,
   requestProviderDirectorySite,
 } from './api'
+export { PROVIDER_DIRECTORY_BROWSE_ENABLED } from './availability'
+export {
+  type CustomProviderDirectoryFillState,
+  isCustomProviderBlankForDirectoryFill,
+} from './fill'
 export {
   DIRECTORY_MIN_USERS,
   type DirectoryCount,
@@ -20,11 +26,15 @@ export {
   formatDirectoryModelMetrics,
 } from './format'
 export {
+  buildDirectoryApplyToCustomProviderUpdate,
   buildDirectoryImportUpdate,
+  directoryImportKeepsKeyFor,
   buildDirectoryProviderConfig,
+  type DirectoryImportMode,
   type DirectoryImportResult,
   findDirectoryProvider,
 } from './import'
+export { extractMatchableDirectoryHost } from './match'
 export type {
   DirectoryApiStyle,
   DirectoryList,
@@ -32,5 +42,7 @@ export type {
   DirectoryModelMetrics,
   DirectorySite,
   DirectorySiteDetail,
+  DirectorySiteMatch,
 } from './schema'
+export { DirectorySiteMatchSchema } from './schema'
 export { filterDirectorySites } from './search'

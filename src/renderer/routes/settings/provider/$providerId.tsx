@@ -68,6 +68,7 @@ import { AdaptiveModal } from '@/components/common/AdaptiveModal'
 import PopoverConfirm from '@/components/common/PopoverConfirm'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
 import { ModelList } from '@/components/ModelList'
+import { CustomProviderHostMatchHint } from '@/components/settings/provider/directory/CustomProviderHostMatchHint'
 import { ProviderBalanceSection } from '@/components/settings/provider/ProviderBalanceSection'
 import { SettingRow, SettingSwitchRow, SettingsPage, SettingsSection } from '@/components/settings/SettingsLayout'
 import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
@@ -856,6 +857,15 @@ function ProviderSettings({ providerId }: { providerId: string }) {
                         </Text>
                       </Flex>
                     )}
+                    <CustomProviderHostMatchHint
+                      providerId={baseInfo.id}
+                      providerType={baseInfo.type}
+                      apiHost={providerSettings?.apiHost}
+                      apiPath={providerSettings?.apiPath}
+                      models={providerSettings?.models}
+                      endpoints={providerSettings?.endpoints}
+                      directoryListingId={baseInfo.directoryListingId}
+                    />
                   </Stack>
                 )}
               />

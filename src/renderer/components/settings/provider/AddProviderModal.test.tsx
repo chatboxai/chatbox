@@ -44,9 +44,10 @@ function renderModal(hideForStoreReview: boolean) {
 }
 
 describe('AddProviderModal provider directory entry', () => {
-  it('shows the directory entry once the store review has passed', () => {
+  it('hides the directory entry while the directory listing is unavailable', () => {
     renderModal(false)
-    expect(screen.getByText('Browse provider directory')).toBeTruthy()
+    expect(screen.queryByText('Browse provider directory')).toBeNull()
+    expect(screen.getByText('Name')).toBeTruthy()
   })
 
   it('hides the directory entry during store review', () => {

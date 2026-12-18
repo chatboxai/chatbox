@@ -101,6 +101,10 @@ export const DirectoryListSchema = z.object({
   window_end: optionalText.catch(undefined),
 })
 
+export const DirectorySiteMatchSchema = z.object({
+  site: DirectorySiteDetailSchema.nullable().catch(null),
+})
+
 export type DirectoryModel = z.output<typeof DirectoryModelSchema>
 export type DirectoryEndpoint = z.output<typeof DirectoryEndpointSchema>
 export type DirectoryMetrics = z.output<typeof DirectoryMetricsSchema>
@@ -108,3 +112,4 @@ export type DirectorySite = z.output<typeof DirectorySiteSchema>
 export type DirectoryModelMetrics = z.output<typeof DirectoryModelMetricsSchema>
 export type DirectorySiteDetail = z.output<typeof DirectorySiteDetailSchema>
 export type DirectoryList = z.output<typeof DirectoryListSchema>
+export type DirectorySiteMatch = z.output<typeof DirectorySiteMatchSchema>

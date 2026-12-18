@@ -5,11 +5,13 @@ import {
   type ImageGenerationAPIResponse,
 } from '@chatbox/core/application/image-generation'
 import { throwIfAborted } from '@chatbox/core/utils/abort'
+import { extractMatchableDirectoryHost } from '@shared/provider-directory/match'
 import {
   type DirectoryList,
   DirectoryListSchema,
   type DirectorySiteDetail,
   DirectorySiteDetailSchema,
+  DirectorySiteMatchSchema,
 } from '@shared/provider-directory/schema'
 import { ofetch } from 'ofetch'
 import { z } from 'zod'
@@ -715,6 +717,18 @@ export async function fetchProviderDirectorySite(siteId: string, signal?: AbortS
   return DirectorySiteDetailSchema.parse(
     await getProviderDirectoryJSON(`/api/provider_directory/${encodeURIComponent(siteId)}`, signal)
   )
+}
+
+export async function fetchProviderDirectoryMatch(
+  host: string,
+  signal?: AbortSignal
+): Promise<DirectorySiteDetail | null> {
+  const normalizedHost = extractMatchableDirectoryHost(host)
+  if (!normalizedHost) return null
+  const result = DirectorySiteMatchSchema.parse(
+    await getProviderDirectoryJSON(`/api/provider_directory/match?host=${encodeURIComponent(normalizedHost)}`, signal)
+  )
+  return result.site
 }
 
 const ChatboxAIModelAccessSchema = z.object({

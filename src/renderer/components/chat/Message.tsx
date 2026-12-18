@@ -936,6 +936,9 @@ const _Message: FC<Props> = (props) => {
   )
   const [actionMenuOpened, setActionMenuOpened] = useState(false)
   const [feedbackMenuOpened, setFeedbackMenuOpened] = useState(false)
+  const [pointerReached, setPointerReached] = useState(false)
+  const mountActionButtons = useCallback(() => setPointerReached(true), [])
+  const actionButtonsMounted = pointerReached || buttonGroup === 'always' || actionMenuOpened || feedbackMenuOpened
   const actionMenuRequest = useRef(0)
   const handleActionMenuChange = useCallback(
     (opened: boolean) => {
@@ -1324,89 +1327,109 @@ const _Message: FC<Props> = (props) => {
       align="center"
     >
       <Flex data-testid={TestId.message.actionBar} gap={0} align="center" className={actionBarCardClass}>
-        {!msg.generating && msg.role === 'assistant' && (
-          <MessageActionIcon
-            testId={TestId.message.actionBarRetry}
-            icon={IconReload}
-            tooltip={generationLocked ? getSessionLockNotice('generating', t) : t('Reply Again')}
-            onClick={handleMessageRetry}
-            disabled={generationLocked && !isSmallScreen}
-          />
-        )}
-        {canReplyBelow && msg.role !== 'assistant' && (
-          <MessageActionIcon
-            testId={TestId.message.actionBarRetryBelow}
-            icon={IconArrowDown}
-            tooltip={replyBelowGate.allowed ? t('Reply Again Below') : getSessionLockNotice(replyBelowGate.reason, t)}
-            disabled={!replyBelowGate.allowed}
-            onClick={onGenerateMore}
-          />
-        )}
-        {canEditMessage &&
-          !msg.model?.startsWith('Chatbox-AI') &&
-          !(msg.role === 'assistant' && props.sessionType === 'picture') && (
-            <MessageActionIcon
-              testId={TestId.message.actionBarEdit}
-              icon={IconPencil}
-              tooltip={t('Edit')}
-              onClick={onEditClick}
-            />
-          )}
-        {!(props.sessionType === 'picture' && msg.role === 'assistant') && (
-          <MessageActionIcon
-            testId={TestId.message.actionBarCopy}
-            icon={IconCopy}
-            tooltip={t('Copy')}
-            onClick={onCopyMsg}
-          />
-        )}
-        {!msg.generating &&
-          msg.role === 'assistant' &&
-          canSendFeedback &&
-          (isSmallScreen ? (
+        {actionButtonsMounted ? (
+          <>
+            {!msg.generating && msg.role === 'assistant' && (
+              <MessageActionIcon
+                testId={TestId.message.actionBarRetry}
+                icon={IconReload}
+                tooltip={generationLocked ? getSessionLockNotice('generating', t) : t('Reply Again')}
+                onClick={handleMessageRetry}
+                disabled={generationLocked && !isSmallScreen}
+              />
+            )}
+            {canReplyBelow && msg.role !== 'assistant' && (
+              <MessageActionIcon
+                testId={TestId.message.actionBarRetryBelow}
+                icon={IconArrowDown}
+                tooltip={
+                  replyBelowGate.allowed ? t('Reply Again Below') : getSessionLockNotice(replyBelowGate.reason, t)
+                }
+                disabled={!replyBelowGate.allowed}
+                onClick={onGenerateMore}
+              />
+            )}
+            {canEditMessage &&
+              !msg.model?.startsWith('Chatbox-AI') &&
+              !(msg.role === 'assistant' && props.sessionType === 'picture') && (
+                <MessageActionIcon
+                  testId={TestId.message.actionBarEdit}
+                  icon={IconPencil}
+                  tooltip={t('Edit')}
+                  onClick={onEditClick}
+                />
+              )}
+            {!(props.sessionType === 'picture' && msg.role === 'assistant') && (
+              <MessageActionIcon
+                testId={TestId.message.actionBarCopy}
+                icon={IconCopy}
+                tooltip={t('Copy')}
+                onClick={onCopyMsg}
+              />
+            )}
+            {!msg.generating &&
+              msg.role === 'assistant' &&
+              canSendFeedback &&
+              (isSmallScreen ? (
+                <ActionMenu
+                  type="desktop"
+                  position="top-start"
+                  items={feedbackOptions.map((option) => ({
+                    text: option.label,
+                    testId: option.testId,
+                    icon: msg.feedback === option.rating ? option.activeIcon : option.icon,
+                    onClick: () => onFeedback(option.rating),
+                  }))}
+                  opened={feedbackMenuOpened}
+                  onChange={setFeedbackMenuOpened}
+                >
+                  <MessageActionIcon
+                    testId={TestId.message.actionBarFeedback}
+                    icon={
+                      feedbackOptions.find((option) => option.rating === msg.feedback)?.activeIcon ?? IconThumbUpDown
+                    }
+                    color={msg.feedback ? 'chatbox-brand' : 'chatbox-secondary'}
+                    tooltip={t('Feedback')}
+                  />
+                </ActionMenu>
+              ) : (
+                feedbackOptions.map((option) => (
+                  <MessageActionIcon
+                    key={option.rating}
+                    testId={option.testId}
+                    icon={msg.feedback === option.rating ? option.activeIcon : option.icon}
+                    color={msg.feedback === option.rating ? 'chatbox-brand' : 'chatbox-secondary'}
+                    aria-pressed={msg.feedback === option.rating}
+                    tooltip={option.label}
+                    onClick={() => onFeedback(option.rating)}
+                  />
+                ))
+              ))}
+            {!msg.generating && props.sessionType === 'picture' && msg.role === 'assistant' && (
+              <MessageActionIcon
+                icon={IconPhotoPlus}
+                tooltip={t('Generate More Images Below')}
+                onClick={onGenerateMore}
+              />
+            )}
             <ActionMenu
-              type="desktop"
-              position="top-start"
-              items={feedbackOptions.map((option) => ({
-                text: option.label,
-                testId: option.testId,
-                icon: msg.feedback === option.rating ? option.activeIcon : option.icon,
-                onClick: () => onFeedback(option.rating),
-              }))}
-              opened={feedbackMenuOpened}
-              onChange={setFeedbackMenuOpened}
+              items={actionMenuItems}
+              contentTestId={TestId.message.actionMenu}
+              opened={actionMenuOpened}
+              onChange={handleActionMenuChange}
             >
-              <MessageActionIcon
-                testId={TestId.message.actionBarFeedback}
-                icon={feedbackOptions.find((option) => option.rating === msg.feedback)?.activeIcon ?? IconThumbUpDown}
-                color={msg.feedback ? 'chatbox-brand' : 'chatbox-secondary'}
-                tooltip={t('Feedback')}
-              />
+              <MessageActionIcon testId={TestId.message.actionMore} icon={IconDotsVertical} tooltip={t('More')} />
             </ActionMenu>
-          ) : (
-            feedbackOptions.map((option) => (
-              <MessageActionIcon
-                key={option.rating}
-                testId={option.testId}
-                icon={msg.feedback === option.rating ? option.activeIcon : option.icon}
-                color={msg.feedback === option.rating ? 'chatbox-brand' : 'chatbox-secondary'}
-                aria-pressed={msg.feedback === option.rating}
-                tooltip={option.label}
-                onClick={() => onFeedback(option.rating)}
-              />
-            ))
-          ))}
-        {!msg.generating && props.sessionType === 'picture' && msg.role === 'assistant' && (
-          <MessageActionIcon icon={IconPhotoPlus} tooltip={t('Generate More Images Below')} onClick={onGenerateMore} />
+          </>
+        ) : (
+          <div aria-hidden className="flex" style={{ padding: 'calc(0.25rem * var(--mantine-scale))' }}>
+            <ScalableIcon
+              icon={IconDotsVertical}
+              size={isSmallScreen ? 20 : ICON_SIZE.inline}
+              strokeWidth={ICON_STROKE_WIDTH}
+            />
+          </div>
         )}
-        <ActionMenu
-          items={actionMenuItems}
-          contentTestId={TestId.message.actionMenu}
-          opened={actionMenuOpened}
-          onChange={handleActionMenuChange}
-        >
-          <MessageActionIcon testId={TestId.message.actionMore} icon={IconDotsVertical} tooltip={t('More')} />
-        </ActionMenu>
       </Flex>
     </Flex>
   )
@@ -1508,6 +1531,8 @@ const _Message: FC<Props> = (props) => {
         data-message-role={msg.role}
         {...{ [AutomationStateAttr.messageLayout]: messageLayoutValue }}
         ref={ref}
+        onPointerEnter={mountActionButtons}
+        onMouseEnter={mountActionButtons}
         id={props.id}
         key={msg.id}
         className={cn(
@@ -1578,6 +1603,8 @@ const _Message: FC<Props> = (props) => {
       data-testid={TestId.message.item}
       data-message-role={msg.role}
       ref={ref}
+      onPointerEnter={mountActionButtons}
+      onMouseEnter={mountActionButtons}
       id={props.id}
       key={msg.id}
       className={cn(

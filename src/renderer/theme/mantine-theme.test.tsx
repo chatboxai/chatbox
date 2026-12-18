@@ -98,3 +98,45 @@ describe('Mantine dropdowns under the app theme', () => {
     expect(option.closest(`.${GLASS_SURFACE_CLASS}`)).not.toBeNull()
   })
 })
+
+describe('Mantine portals under the app theme', () => {
+  it('mounts closed menus and popovers of a list into one shared portal node', async () => {
+    renderWithTheme(
+      <>
+        {['a', 'b', 'c'].map((id) => (
+          <Menu key={id}>
+            <Menu.Target>
+              <button type="button">{id}</button>
+            </Menu.Target>
+            <Menu.Dropdown>
+              <Menu.Item>item</Menu.Item>
+            </Menu.Dropdown>
+          </Menu>
+        ))}
+        <Popover>
+          <Popover.Target>
+            <button type="button">popover</button>
+          </Popover.Target>
+          <Popover.Dropdown>content</Popover.Dropdown>
+        </Popover>
+      </>
+    )
+    await screen.findByText('popover')
+    expect(document.querySelectorAll('body > div[data-portal]')).toHaveLength(1)
+  })
+
+  it('renders an opened menu inside the shared portal node', async () => {
+    renderWithTheme(
+      <Menu opened>
+        <Menu.Target>
+          <button type="button">target</button>
+        </Menu.Target>
+        <Menu.Dropdown data-testid="dropdown">
+          <Menu.Item>item</Menu.Item>
+        </Menu.Dropdown>
+      </Menu>
+    )
+    const dropdown = await screen.findByTestId('dropdown')
+    expect(dropdown.closest('[data-mantine-shared-portal-node]')).not.toBeNull()
+  })
+})

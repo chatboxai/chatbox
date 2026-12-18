@@ -153,6 +153,7 @@ interface RenderOptions {
   sessionLocks?: SessionLockState
   sessionType?: 'chat' | 'picture'
   atForkPoint?: boolean
+  pointerAway?: boolean
 }
 
 function renderMessage(msg: MessageType, buttonGroup: MessageButtonGroup = 'auto', options: RenderOptions = {}) {
@@ -173,7 +174,9 @@ function renderMessage(msg: MessageType, buttonGroup: MessageButtonGroup = 'auto
       </TooltipProvider>
     </MantineProvider>
   )
-  return screen.getByTestId(TestId.message.item)
+  const item = screen.getByTestId(TestId.message.item)
+  if (!options.pointerAway) fireEvent.pointerEnter(item)
+  return item
 }
 
 function openMoreMenu() {
@@ -235,6 +238,26 @@ describe.each(['bubble', 'classic'] as const)('small-screen message action bar i
     const row = screen.getByTestId(TestId.message.actionBar).parentElement?.className.split(' ') ?? []
     expect(row).toEqual(expect.arrayContaining(['invisible', 'opacity-0', 'group-hover/message:visible']))
     expect(row.some((name) => name.includes('hover:none'))).toBe(false)
+  })
+
+  test.each([
+    ['an earlier reply', reply()],
+    ['a user message', userMessage()],
+  ])('%s mounts its action buttons once the pointer reaches the message', (_, msg) => {
+    const item = renderMessage(msg, 'auto', { pointerAway: true })
+    const bar = screen.getByTestId(TestId.message.actionBar)
+    expect(within(bar).queryByRole('button')).toBeNull()
+    expect(bar.querySelector('svg')).not.toBeNull()
+    fireEvent.pointerEnter(item)
+    expect(within(bar).getByTestId(TestId.message.actionBarCopy)).toBeTruthy()
+    expect(within(bar).getByTestId(TestId.message.actionMore)).toBeTruthy()
+    fireEvent.pointerLeave(item)
+    expect(within(bar).getByTestId(TestId.message.actionMore)).toBeTruthy()
+  })
+
+  test('the last reply mounts its action buttons without the pointer', () => {
+    renderMessage(reply(), 'always', { pointerAway: true })
+    expect(screen.getByTestId(TestId.message.actionBarCopy)).toBeTruthy()
   })
 
   test('Reply Again in the bar regenerates the reply', async () => {

@@ -45,6 +45,21 @@ describe('session startup diagnostics', () => {
     expect(sessionStartupRecovery.getDiagnostic('s')).toBeUndefined()
   })
 
+  it('settles a session that never failed without notifying subscribers', () => {
+    let notified = 0
+    const unsubscribe = sessionStartupRecovery.subscribe(() => notified++)
+    sessionStartupRecovery.begin('s')
+    sessionStartupRecovery.settle('s')
+    expect(notified).toBe(0)
+    sessionStartupRecovery.fail('s', new Error('database is locked'))
+    notified = 0
+    sessionStartupRecovery.begin('s')
+    sessionStartupRecovery.settle('s')
+    expect(notified).toBe(1)
+    expect(sessionStartupRecovery.getLoadTarget('s')).toBe('s')
+    unsubscribe()
+  })
+
   it('does not fabricate an exception for a previous interrupted process', () => {
     localStorage.setItem('chatbox.sessionStartupInflight', JSON.stringify({ sessionId: 's', startedAt: 1 }))
     sessionStartupRecovery.promotePreviousAttempt()

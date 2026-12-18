@@ -158,7 +158,11 @@ export class BuiltInBrowserController {
   getSession(): Session {
     if (BuiltInBrowserController.configuredSession) return BuiltInBrowserController.configuredSession
     const ses = session.fromPartition(BUILT_IN_BROWSER_PARTITION)
-    ses.setUserAgent(browserUserAgent(ses.getUserAgent()))
+    const nativeUserAgent = ses.getUserAgent()
+    ses.setUserAgent(browserUserAgent(nativeUserAgent))
+    ses.webRequest.onBeforeSendHeaders({ urls: ['https://accounts.google.com/*'] }, ({ requestHeaders }, callback) => {
+      callback({ requestHeaders: { ...requestHeaders, 'User-Agent': nativeUserAgent } })
+    })
     // Camera, microphone, location, notifications and similar prompts are not needed to read or sign in.
     ses.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
     ses.setPermissionCheckHandler(() => false)

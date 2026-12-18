@@ -103,6 +103,7 @@ const profile = vi.hoisted(() => ({
 }))
 type RequestDetails = { webContentsId?: number; method: string; url: string; statusCode?: number; error?: string }
 const webRequest = vi.hoisted(() => ({
+  beforeSendHeaders: vi.fn(),
   responseStarted: [] as Array<(details: RequestDetails) => void>,
   failed: [] as Array<(details: RequestDetails) => void>,
 }))
@@ -151,6 +152,7 @@ vi.mock('electron', () => {
     setPermissionCheckHandler: vi.fn(),
     on: vi.fn(),
     webRequest: {
+      onBeforeSendHeaders: webRequest.beforeSendHeaders,
       onResponseStarted: (listener: (details: RequestDetails) => void) => webRequest.responseStarted.push(listener),
       onErrorOccurred: (listener: (details: RequestDetails) => void) => webRequest.failed.push(listener),
     },
@@ -199,6 +201,20 @@ describe('BuiltInBrowserController reads', () => {
   afterEach(() => {
     vi.useRealTimers()
     uploadHooks.duringFileCheck = null
+  })
+
+  it('sends the native user agent only to the Google sign-in host', () => {
+    controller.getSession()
+    expect(webRequest.beforeSendHeaders).toHaveBeenCalledWith(
+      { urls: ['https://accounts.google.com/*'] },
+      expect.any(Function)
+    )
+    const [, listener] = webRequest.beforeSendHeaders.mock.calls[0]
+    const callback = vi.fn()
+    listener({ requestHeaders: { 'User-Agent': 'Mozilla/5.0 Chrome/140', Accept: 'text/html' } }, callback)
+    expect(callback).toHaveBeenCalledWith({
+      requestHeaders: { 'User-Agent': 'Mozilla/5.0 Chrome/140 Electron/38.0.0', Accept: 'text/html' },
+    })
   })
 
   it('clears website storage, HTTP authentication and pooled connections globally', async () => {

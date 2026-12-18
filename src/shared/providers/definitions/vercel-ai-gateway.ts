@@ -8,6 +8,7 @@ export const vercelAIGatewayProvider = defineProvider({
   type: ModelProviderType.OpenAI,
   modelsDevProviderId: 'vercel',
   curatedModelIds: [
+    'openai/gpt-6.3-astra',
     'openai/gpt-6.2-astra',
     'openai/gpt-6.2-sol',
     'openai/gpt-6-astra',
@@ -72,6 +73,13 @@ export const vercelAIGatewayProvider = defineProvider({
   defaultSettings: {
     apiHost: 'https://ai-gateway.vercel.sh/v3/ai',
     models: [
+      {
+        modelId: 'openai/gpt-6.3-astra',
+        nickname: 'GPT-6.3 Astra',
+        capabilities: ['tool_use', 'reasoning', 'vision'],
+        contextWindow: 1_050_000,
+        maxOutput: 128_000,
+      },
       {
         modelId: 'openai/gpt-6.2-astra',
         nickname: 'GPT-6.2 Astra',

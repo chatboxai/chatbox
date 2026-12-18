@@ -20,6 +20,7 @@ export const geminiProvider = defineProvider({
     'gemini-3.1-pro-preview',
     'gemini-3.1-flash-lite',
     'gemini-3-flash-preview',
+    'gemini-nano-banana-3',
     'gemini-3-pro-image',
     'gemini-3.1-flash-image',
     'gemini-2.5-flash-lite',
@@ -102,6 +103,12 @@ export const geminiProvider = defineProvider({
         modelId: 'gemini-3-flash-preview',
         capabilities: ['vision', 'reasoning', 'tool_use'],
         contextWindow: 1_048_576,
+        maxOutput: 65_536,
+      },
+      {
+        modelId: 'gemini-nano-banana-3',
+        capabilities: ['vision', 'reasoning'],
+        contextWindow: 131_072,
         maxOutput: 65_536,
       },
       {

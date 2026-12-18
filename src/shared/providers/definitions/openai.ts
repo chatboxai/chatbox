@@ -10,6 +10,7 @@ export const openaiProvider = defineProvider({
   type: ModelProviderType.OpenAI,
   modelsDevProviderId: 'openai',
   curatedModelIds: [
+    'gpt-6.3-astra',
     'gpt-6.2-astra',
     'gpt-6.2-sol',
     'gpt-6-astra',
@@ -24,7 +25,6 @@ export const openaiProvider = defineProvider({
     'gpt-5.4-nano',
     'gpt-5.2',
     'gpt-5.2-pro',
-    'o3-pro',
     'gpt-4.1',
     'gpt-4.1-mini',
     'gpt-4o',
@@ -39,6 +39,12 @@ export const openaiProvider = defineProvider({
     apiHost: 'https://api.openai.com',
     // https://platform.openai.com/docs/models
     models: [
+      {
+        modelId: 'gpt-6.3-astra',
+        capabilities: ['vision', 'tool_use', 'reasoning'],
+        contextWindow: 1_050_000,
+        maxOutput: 128_000,
+      },
       {
         modelId: 'gpt-6.2-astra',
         capabilities: ['vision', 'tool_use', 'reasoning'],
@@ -122,12 +128,6 @@ export const openaiProvider = defineProvider({
         capabilities: ['vision', 'tool_use', 'reasoning'],
         contextWindow: 400_000,
         maxOutput: 128_000,
-      },
-      {
-        modelId: 'o3-pro',
-        capabilities: ['vision', 'tool_use', 'reasoning'],
-        contextWindow: 200_000,
-        maxOutput: 100_000,
       },
       {
         modelId: 'gpt-4.1',

@@ -9,6 +9,7 @@ import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, Command
 import { useIsSmallScreen } from '@/hooks/useScreenChange'
 import { cn } from '@/lib/utils'
 import { useRouteSessionId } from '@/navigation'
+import { conversationToolRecords } from '@/packages/model-calls/toolsets/conversation-tool-output'
 import { switchCurrentSession } from '@/stores/session/crud'
 import { prepareSessionSearchTarget } from '@/stores/session-search-target'
 import { searchSessions } from '@/stores/sessionHelpers'
@@ -73,9 +74,9 @@ export default function SearchDialog() {
     setMode('command')
     setSearchInput(e.currentTarget.value)
   }
-  const onSearchClick = async (flag: 'current-session' | 'global') => {
+  const onSearchClick = async (flag: 'current-session' | 'current-tool-records' | 'global') => {
     const query = searchInput.trim()
-    if (!query || (flag === 'current-session' && !currentSessionId)) return
+    if (!query || (flag !== 'global' && !currentSessionId)) return
     cancelSearch()
     const controller = new AbortController()
     request.current = controller
@@ -88,7 +89,8 @@ export default function SearchDialog() {
     ref.current?.select()
     try {
       const result = await searchSessions(query, {
-        sessionId: flag === 'current-session' ? (currentSessionId ?? undefined) : undefined,
+        sessionId: flag === 'global' ? undefined : (currentSessionId ?? undefined),
+        ...(flag === 'current-tool-records' ? { conversationOnly: true, toolRecords: conversationToolRecords } : {}),
         hideSystemPromptMessage,
         signal: controller.signal,
         onProgress: (progress) => {
@@ -143,11 +145,18 @@ export default function SearchDialog() {
           {mode === 'command' && !globalOnly && (
             <CommandList>
               <CommandGroup heading={t('Search')}>
-                {(['current-session', 'global'] as const).map((flag) => (
+                {(['current-session', 'current-tool-records', 'global'] as const).map((flag) => (
                   <CommandItem
                     key={flag}
                     value={`search-${flag}`}
-                    data-testid={flag === 'global' ? TestId.session.searchAll : TestId.session.searchCurrent}
+                    data-testid={
+                      flag === 'global'
+                        ? TestId.session.searchAll
+                        : flag === 'current-session'
+                          ? TestId.session.searchCurrent
+                          : undefined
+                    }
+                    disabled={flag !== 'global' && !currentSessionId}
                     className={
                       theme.palette.mode === 'dark' ? 'aria-selected:bg-slate-500' : 'aria-selected:bg-slate-100'
                     }
@@ -155,7 +164,13 @@ export default function SearchDialog() {
                   >
                     <ScanSearch className="mr-2 h-4 w-4" />
                     <span>
-                      {t(flag === 'global' ? 'Search All Conversations' : 'Search in Current Conversation')}
+                      {t(
+                        flag === 'global'
+                          ? 'Search All Conversations'
+                          : flag === 'current-tool-records'
+                            ? 'Search tool records in current conversation'
+                            : 'Search in Current Conversation'
+                      )}
                       {searchInput.length > 0 ? ` "${searchInput}"` : ''}
                     </span>
                   </CommandItem>
@@ -186,7 +201,7 @@ export default function SearchDialog() {
                     >
                       {hits.map((hit, hitIndex) => (
                         <CommandItem
-                          key={JSON.stringify([hit.sessionId, hit.messageId])}
+                          key={JSON.stringify([hit.sessionId, hit.messageId, hit.toolCallId])}
                           value={`result-${groupIndex}-${hitIndex}`}
                           data-testid={TestId.session.searchResult}
                           {...{ [AutomationAdjacentAttr.sessionId]: hit.sessionId }}
@@ -198,7 +213,10 @@ export default function SearchDialog() {
                           )}
                           onSelect={() => selectHit(hit)}
                         >
-                          <span className="w-full whitespace-pre-wrap break-words">{hit.preview}</span>
+                          <span className="w-full whitespace-pre-wrap break-words">
+                            {hit.toolName && <span className="block font-medium">{hit.toolName}</span>}
+                            {hit.preview}
+                          </span>
                         </CommandItem>
                       ))}
                     </CommandGroup>

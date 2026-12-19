@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { createWriteStream, existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { readSandboxFileBytes } from './sandbox/read-file-base64'
 
 const INLINE_STREAM_PREVIEW_BYTES = 6_000
 export const MAX_COMMAND_OUTPUT_CAPTURE_BYTES = 10 * 1024 * 1024
@@ -29,6 +31,10 @@ export interface CommandOutputCapture {
   finish(): Promise<string | undefined>
 }
 
+function commandOutputPrefix(toolCallId?: string): string {
+  return toolCallId?.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 80) || 'command'
+}
+
 export function createCommandOutputCapturePath(toolCallId?: string): string {
   const now = Date.now()
   if (now - lastCleanupAt >= CLEANUP_INTERVAL_MS) {
@@ -37,8 +43,25 @@ export function createCommandOutputCapturePath(toolCallId?: string): string {
   }
   const captureRoot = getCommandOutputCaptureRoot()
   mkdirSync(captureRoot, { recursive: true, mode: 0o700 })
-  const safeToolCallId = toolCallId?.replace(/[^A-Za-z0-9_-]/g, '-').slice(0, 80) || 'command'
-  return path.join(captureRoot, `${safeToolCallId}-${randomUUID()}.txt`)
+  return path.join(captureRoot, `${commandOutputPrefix(toolCallId)}-${randomUUID()}.txt`)
+}
+
+export async function readCommandOutputCapture(filePath: string, toolCallId: string): Promise<string | null> {
+  const root = getCommandOutputCaptureRoot()
+  const name = path.basename(filePath)
+  const prefix = `${commandOutputPrefix(toolCallId)}-`
+  if (!path.isAbsolute(filePath) || path.resolve(filePath) !== path.resolve(root, name) || !name.startsWith(prefix)) {
+    return null
+  }
+  if (!/^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}\.txt$/i.test(name.slice(prefix.length))) return null
+  try {
+    const result = await readSandboxFileBytes({ filePath, maxBytes: MAX_COMMAND_OUTPUT_CAPTURE_BYTES }, [
+      await realpath(root),
+    ])
+    return result.success ? result.bytes.toString('utf8') : null
+  } catch {
+    return null
+  }
 }
 
 /** Remove retained output captures after their short-lived session references have expired. */

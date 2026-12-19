@@ -9,6 +9,7 @@ import {
   createCommandOutputCapturePath,
   getCommandOutputCaptureRoot,
   MAX_COMMAND_OUTPUT_CAPTURE_BYTES,
+  readCommandOutputCapture,
 } from './command-output-capture'
 
 describe('createCommandOutputCapture', () => {
@@ -37,11 +38,32 @@ describe('createCommandOutputCapture', () => {
       capture.append('stdout', stdout)
       capture.append('stderr', stderr)
       await expect(capture.finish()).resolves.toBe(outputPath)
-      expect(statSync(outputPath).mode & 0o777).toBe(0o600)
+      if (process.platform !== 'win32') expect(statSync(outputPath).mode & 0o777).toBe(0o600)
       const stored = readFileSync(outputPath)
       expect(stored.includes(stdout)).toBe(true)
       expect(stored.includes(stderr)).toBe(true)
     } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('reads a retained capture for its tool call and rejects unrelated or missing files', async () => {
+    const root = mkdtempSync(path.join(tmpdir(), 'chatbox-command-output-read-'))
+    try {
+      configureCommandOutputCaptureRoot(root)
+      const filePath = createCommandOutputCapturePath('audit-call')
+      const capture = createCommandOutputCapture(filePath)
+      capture.append('stdout', Buffer.from(`${'audit log\n'.repeat(800)}137 objects`))
+      await expect(capture.finish()).resolves.toBe(filePath)
+      await expect(readCommandOutputCapture(filePath, 'audit-call')).resolves.toContain('137 objects')
+      await expect(readCommandOutputCapture(filePath, 'unrelated-call')).resolves.toBeNull()
+      const unrelatedPath = path.join(root, path.basename(filePath))
+      writeFileSync(unrelatedPath, 'outside the capture directory')
+      await expect(readCommandOutputCapture(unrelatedPath, 'audit-call')).resolves.toBeNull()
+      rmSync(filePath)
+      await expect(readCommandOutputCapture(filePath, 'audit-call')).resolves.toBeNull()
+    } finally {
+      configureCommandOutputCaptureRoot(tmpdir())
       rmSync(root, { recursive: true, force: true })
     }
   })

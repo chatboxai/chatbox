@@ -53,17 +53,24 @@ describe('Gemini model listing', () => {
           models: [
             model('gemini-z', ['generateContent']),
             model('other', ['generateContent']),
-            model('gemini-embedding', ['embedContent']),
+            model('gemini-embedding', ['embedContent', 'countTokens', 'asyncBatchEmbedContent']),
+            model('gemini-tokens', ['countTokens']),
             model('gemini-a', ['generateContent']),
           ],
         })
       )
     )
     expect(await factories[kind](dependencies(apiRequest)).listModels()).toEqual(
-      ['gemini-a', 'gemini-z'].map((id) => ({
+      (
+        [
+          ['gemini-a', 'chat'],
+          ['gemini-embedding', 'embedding'],
+          ['gemini-z', 'chat'],
+        ] as const
+      ).map(([id, type]) => ({
         modelId: id,
         nickname: id,
-        type: 'chat',
+        type,
         contextWindow: 123_456,
         maxOutput: 8_192,
       }))

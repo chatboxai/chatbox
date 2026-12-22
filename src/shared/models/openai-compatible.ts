@@ -5,6 +5,7 @@ import type { ModelDependencies } from '../types/adapters'
 import AbstractAISDKModel from './abstract-ai-sdk'
 import { ApiError } from './errors'
 import { looksLikeEmbeddingModel } from './model-type'
+import { isFreeOpenRouterCatalogEntry } from './openrouter-free-policy'
 import type { CallChatCompletionOptions, ModelInterface } from './types'
 import { createFetchWithProxy } from './utils/fetch-proxy'
 import { createOpenAIChatCompletionSseFetch } from './utils/openai-chat-sse-termination'
@@ -144,6 +145,7 @@ export async function fetchRemoteModels(
     useProxy?: boolean
     extraHeaders?: Record<string, string>
     customFetch?: typeof globalThis.fetch
+    freeOpenRouterOnly?: boolean
   },
   dependencies: ModelDependencies
 ) {
@@ -166,7 +168,8 @@ export async function fetchRemoteModels(
   if (!json.data) {
     throw new ApiError(JSON.stringify(json))
   }
-  return json.data.map((item) => {
+  const models = params.freeOpenRouterOnly ? json.data.filter(isFreeOpenRouterCatalogEntry) : json.data
+  return models.map((item) => {
     const modelInfo: ProviderModelInfo = {
       modelId: item.id,
       type: looksLikeEmbeddingModel(item.id) ? 'embedding' : 'chat',

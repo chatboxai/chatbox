@@ -1,8 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router'
-import { ChatboxAISettings } from './provider/chatbox-ai/-components/ChatboxAISettings'
+import { Text } from '@mantine/core'
 
 export const Route = createFileRoute('/settings/chatbox-ai')({ component: RouteComponent })
 
 export function RouteComponent() {
-  return <ChatboxAISettings padded />
+  return <Text p="lg">Chatbox AI subscriptions are disabled. Configure OpenRouter or a local model instead.</Text>
 }

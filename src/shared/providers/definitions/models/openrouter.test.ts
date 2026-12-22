@@ -112,7 +112,7 @@ function getCacheControls(body: RequestBody): unknown[] {
 describe('OpenRouter prompt caching', () => {
   it('sends Anthropic cache breakpoints for streamed Claude requests', async () => {
     const customFetch = createStreamingFetch()
-    const model = createModel('anthropic/claude-sonnet-4.5', customFetch)
+    const model = createModel('anthropic/claude-sonnet-4.5:free', customFetch)
 
     for await (const _part of model.chatStream(messages, {})) {
       // drain the stream
@@ -128,7 +128,7 @@ describe('OpenRouter prompt caching', () => {
 
   it('reports cached prompt tokens for streamed Claude requests', async () => {
     const customFetch = createStreamingFetch()
-    const result = await createModel('anthropic/claude-sonnet-4.5', customFetch).chat(messages, {})
+    const result = await createModel('anthropic/claude-sonnet-4.5:free', customFetch).chat(messages, {})
 
     expect(getCacheControls(getRequestBody(customFetch))[0]).toEqual({ type: 'ephemeral' })
     expect(result.usage).toMatchObject({ inputTokens: 5000, cachedInputTokens: 4800 })
@@ -136,7 +136,7 @@ describe('OpenRouter prompt caching', () => {
 
   it('sends cache breakpoints and reports cached tokens for non-streaming Claude requests', async () => {
     const customFetch = createJsonFetch()
-    const result = await createModel('anthropic/claude-opus-4.1', customFetch, false).chat(messages, {})
+    const result = await createModel('anthropic/claude-opus-4.1:free', customFetch, false).chat(messages, {})
 
     const body = getRequestBody(customFetch)
     expect(body).not.toHaveProperty('stream', true)
@@ -151,7 +151,7 @@ describe('OpenRouter prompt caching', () => {
 
   it('leaves non-Claude requests without cache breakpoints', async () => {
     const customFetch = createStreamingFetch()
-    const model = createModel('openai/gpt-5', customFetch)
+    const model = createModel('openai/gpt-5:free', customFetch)
 
     for await (const _part of model.chatStream(messages, {})) {
       // drain the stream
@@ -184,7 +184,7 @@ describe('OpenRouter prompt caching', () => {
       },
     ]
     const customFetch = createStreamingFetch()
-    const model = createModel('anthropic/claude-sonnet-4.5', customFetch)
+    const model = createModel('anthropic/claude-sonnet-4.5:free', customFetch)
 
     for await (const _part of model.chatStream(toolMessages, {})) {
       // drain the stream

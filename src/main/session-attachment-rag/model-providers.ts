@@ -1,19 +1,16 @@
 import type { EmbeddingModel } from 'ai'
 import { CohereClient } from 'cohere-ai'
 import { getProviderSettings } from '../../shared/providers'
-import { getChatboxAPIOrigin } from '../../shared/request/chatboxai_pool'
 import { parseKnowledgeBaseModelString } from '../../shared/utils/knowledge-base-model-parser'
 import { sentry } from '../adapters/sentry'
 import { cache } from '../cache'
 import { DashScopeRerankClient, isDashScopeHost } from '../knowledge-base/dashscope-rerank-client'
 import { createEmbeddingProviderFromModelString } from '../knowledge-base/model-providers'
 import { getDefaultEmbeddingModelString } from '../rag-default-models'
-import { getSettings, store } from '../store-node'
+import { getSettings } from '../store-node'
 import { getLogger } from '../util'
 
 const log = getLogger('session-attachment-rag:model-providers')
-
-const SESSION_ATTACHMENT_EMBEDDING_MODEL = 'chatbox-ai:text-embedding-3-small'
 
 export type SessionAttachmentEmbeddingProviderResolution = {
   provider: EmbeddingModel
@@ -24,7 +21,7 @@ export type SessionAttachmentEmbeddingProviderResolution = {
 export function getSessionAttachmentEmbeddingModelString(): string | undefined {
   const settings = getSettings()
   const defaultEmbeddingModel = getDefaultEmbeddingModelString(settings)
-  return defaultEmbeddingModel || (store.get('settings.licenseKey') ? SESSION_ATTACHMENT_EMBEDDING_MODEL : undefined)
+  return defaultEmbeddingModel
 }
 
 export async function getSessionAttachmentEmbeddingProviderWithResolution(): Promise<SessionAttachmentEmbeddingProviderResolution> {
@@ -77,6 +74,9 @@ export async function getSessionAttachmentRerankProvider(modelString?: string | 
         }
 
         const { providerId, modelId } = parsed
+        if (providerId !== 'ollama' && providerId !== 'lm-studio') {
+          throw new Error('Free AI Desktop: remote reranking is disabled.')
+        }
         const settings = getSettings()
         const { providerSetting, formattedApiHost } = getProviderSettings(
           {
@@ -87,12 +87,8 @@ export async function getSessionAttachmentRerankProvider(modelString?: string | 
           settings
         )
 
-        let apiHost = formattedApiHost
-        let token = providerSetting.apiKey
-        if (providerId === 'chatbox-ai') {
-          apiHost = getChatboxAPIOrigin()
-          token = store.get('settings.licenseKey')
-        }
+        const apiHost = formattedApiHost
+        const token = providerSetting.apiKey
 
         if (!token) {
           throw new Error(`Missing token for rerank provider: ${providerId}`)

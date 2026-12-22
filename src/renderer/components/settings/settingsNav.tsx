@@ -18,7 +18,6 @@ import {
   IconPalette,
   type IconProps,
   IconRobotFace,
-  IconSparkles,
   IconStack2,
   IconTool,
   IconWand,
@@ -27,7 +26,6 @@ import {
 import type { ElementType } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useProviders } from '@/hooks/useProviders'
-import useVersion from '@/hooks/useVersion'
 import platform from '@/platform'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { featureFlags } from '@/utils/feature-flags'
@@ -88,7 +86,6 @@ export function getSettingsNavGroups(): SettingsNavGroup[] {
   ]
 
   return [
-    { title: 'Account', items: [{ key: 'chatbox-ai', label: 'Chatbox AI', noTranslate: true, icon: IconSparkles }] },
     {
       title: 'Models',
       items: [
@@ -123,7 +120,7 @@ export function getSettingsNavGroups(): SettingsNavGroup[] {
           : [{ key: 'hotkeys' as const, label: 'Keyboard Shortcuts', icon: IconKeyboard }]),
         { key: 'data', label: 'Data & Backup', icon: IconDatabase, testId: TestId.settings.navData },
         { key: 'advanced', label: 'Advanced', icon: IconTool, testId: TestId.settings.navAdvanced },
-        { key: 'about', label: 'About & Updates', icon: IconInfoCircle, testId: TestId.settings.navAbout },
+        { key: 'about', label: 'About FreeAI Desk', noTranslate: true, icon: IconInfoCircle, testId: TestId.settings.navAbout },
       ],
     },
   ]
@@ -209,8 +206,6 @@ export const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
   ...(platform.type === 'desktop'
     ? ([
         { page: 'about', id: 'auto-launch', label: 'Launch at system startup' },
-        { page: 'about', id: 'auto-update', label: 'Automatic updates' },
-        { page: 'about', id: 'beta-update', label: 'Beta updates' },
       ] satisfies SettingsSearchEntry[])
     : []),
 ]
@@ -219,7 +214,6 @@ export const SETTINGS_SEARCH_ENTRIES: SettingsSearchEntry[] = [
 export function useSettingsNavMeta(): Partial<Record<SettingsPageKey, string>> {
   const { t } = useTranslation()
   const { providers } = useProviders()
-  const version = useVersion()
   const theme = useSettingsStore((s) => s.theme)
   const compactionThreshold = useSettingsStore((s) => s.compactionThreshold)
   const autoCompaction = useSettingsStore((s) => s.autoCompaction)
@@ -235,6 +229,6 @@ export function useSettingsNavMeta(): Partial<Record<SettingsPageKey, string>> {
     appearance: String(
       theme === Theme.Dark ? t('Dark Mode') : theme === Theme.Light ? t('Light Mode') : t('Follow System')
     ),
-    about: version.version && /\d/.test(version.version) ? version.version : undefined,
+    about: 'Preview',
   }
 }

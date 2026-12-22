@@ -11,7 +11,7 @@ import useNeedRoomForWinControls from '@/hooks/useNeedRoomForWinControls'
 import { useIsSmallScreen, useSidebarWidth } from '@/hooks/useScreenChange'
 import { navigateToSettings } from '@/modals/settings-navigation'
 import platform from '@/platform'
-import icon from '@/static/icon.png'
+import icon from '@/static/freeai-desk.png'
 import { useUIStore } from '@/stores/uiStore'
 import { IconButton } from '../common/IconButton'
 import ThemeSwitchButton from '../dev/ThemeSwitchButton'
@@ -67,9 +67,9 @@ export function AppTitleBar() {
       >
         {showSidebar && (
           <Flex align="center" gap="xs" miw={0} className="controls cursor-pointer" onClick={openAboutSettings}>
-            <Image src={icon} w={18} h={18} />
-            <Text span fz={14} fw={600} lh="20px" c="chatbox-primary" truncate>
-              Chatbox
+            <Image src={icon} w={24} h={24} alt="FreeAI Desk" />
+            <Text span fz={14} fw={700} lh="20px" c="chatbox-primary" truncate>
+              FreeAI Desk
             </Text>
           </Flex>
         )}

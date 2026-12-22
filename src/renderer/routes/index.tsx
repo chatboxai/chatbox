@@ -1,6 +1,6 @@
 import { selectIsSignedIn } from '@chatbox/react/stores'
 import NiceModal from '@ebay/nice-modal-react'
-import { ActionIcon, Avatar, Box, Divider, Flex, ScrollArea, Space, Stack, Text } from '@mantine/core'
+import { ActionIcon, Avatar, Box, Divider, Flex, Image, ScrollArea, Space, Stack, Text } from '@mantine/core'
 import {
   type AgentModeEntry,
   type CopilotDetail,
@@ -25,7 +25,7 @@ import { ChatboxWelcomeCard } from '@/components/common/ChatboxWelcomeCard'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
 import { ImageInStorage } from '@/components/Image'
 import InputBox, { type InputBoxPayload } from '@/components/InputBox/InputBox'
-import HomepageIcon from '@/components/icons/HomepageIcon'
+import freeaiLogo from '@/static/freeai-desk.png'
 import { contentColumnContainerClassName, paddedContentColumnClassName } from '@/components/layout/contentColumn'
 import Page from '@/components/layout/Page'
 import { getForceShowNewUserScenarioCardsFlag } from '@/dev/devToolsFlags'
@@ -36,7 +36,7 @@ import { useIsSmallScreen } from '@/hooks/useScreenChange'
 import { getRouter } from '@/navigation'
 import * as remote from '@/packages/remote'
 import { useAuthInfoStore } from '@/stores/authInfoStore'
-import { resolveChatboxLicenseDefaultModel } from '@/stores/defaultChatModel'
+import { FREE_DESKTOP_DEFAULT_MODEL, isAllowedDesktopModel } from '@shared/models/free-desktop-policy'
 import { getHasCompletedFirstSuccessfulChat } from '@/stores/firstSuccessfulChat'
 import { lastUsedModelStore } from '@/stores/lastUsedModelStore'
 import { getSessionAgentModeEntry } from '@/stores/session/agent-mode'
@@ -56,8 +56,8 @@ const scenarioAgentModeOff = {
 } satisfies AgentModeEntry
 
 const firstChatScenarioDefaultModel = {
-  provider: ModelProviderEnum.ChatboxAI,
-  modelId: 'chatboxai-3.5',
+  provider: ModelProviderEnum.OpenRouter,
+  modelId: 'openrouter/free',
 } satisfies Pick<SessionSettings, 'provider' | 'modelId'>
 
 export const Route = createFileRoute('/')({
@@ -94,8 +94,8 @@ function Index() {
     const settings = settingsStore.getState().getSettings()
     const model = settings.defaultChatModel
       ? { provider: settings.defaultChatModel.provider, modelId: settings.defaultChatModel.model }
-      : lastUsedModelStore.getState().chat || resolveChatboxLicenseDefaultModel(settings)
-    return { id: 'new', name: 'Untitled', type: 'chat', threadName: '', settings: { ...model } }
+      : lastUsedModelStore.getState().chat || FREE_DESKTOP_DEFAULT_MODEL
+    return { id: 'new', name: 'Untitled', type: 'chat', threadName: '', settings: { ...(isAllowedDesktopModel(model.provider, model.modelId) ? model : FREE_DESKTOP_DEFAULT_MODEL) } }
   })
   const [systemPrompt, setSystemPrompt] = useState(() => settingsStore.getState().defaultPrompt || '')
   const [hasCompletedFirstSuccessfulChat, setHasCompletedFirstSuccessfulChat] = useState<boolean | null>(null)
@@ -105,10 +105,6 @@ function Index() {
   const hasUserSelectedModelRef = useRef(false)
 
   const defaultChatModel = useSettingsStore((s) => s.defaultChatModel)
-  const licenseKey = useSettingsStore((s) => s.licenseKey)
-  const licenseDetail = useSettingsStore((s) => s.licenseDetail)
-  const licensePlanName = useSettingsStore((s) => s.licensePlanName)
-  const hasExpiredLicense = useSettingsStore((s) => s.hasExpiredLicense)
   const isLoggedIn = useAuthInfoStore(selectIsSignedIn)
   const welcomeCardMode = useHomeWelcomeCardMode()
 
@@ -174,13 +170,8 @@ function Index() {
             provider: defaultChatModel.provider,
             modelId: defaultChatModel.model,
           }
-        : resolveChatboxLicenseDefaultModel({
-            licenseKey,
-            hasExpiredLicense,
-            licenseDetail,
-            licensePlanName,
-          })
-      if (!defaultModel) {
+        : FREE_DESKTOP_DEFAULT_MODEL
+      if (!isAllowedDesktopModel(defaultModel.provider, defaultModel.modelId)) {
         return old
       }
       return {
@@ -194,11 +185,7 @@ function Index() {
   }, [
     defaultChatModel,
     hasCompletedFirstSuccessfulChat,
-    hasExpiredLicense,
     isLoggedIn,
-    licenseDetail,
-    licenseKey,
-    licensePlanName,
     session.copilotId,
   ])
 
@@ -431,9 +418,10 @@ function Index() {
             </Stack>
           ) : (
             <Stack align="center" justify="center" gap="sm" className="min-h-full">
-              <HomepageIcon className="h-8" />
-              <Text fw="600" size={isSmallScreen ? 'sm' : 'md'}>
-                {t('What can I help you with today?')}
+              <Image src={freeaiLogo} w={64} h={64} alt="FreeAI Desk" />
+              <Text fw={700} size={isSmallScreen ? 'xl' : '26px'}>What would you like to work on?</Text>
+              <Text c="dimmed" size="sm" ta="center" px="md">
+                Choose a free cloud model or a model on your computer to begin.
               </Text>
             </Stack>
           )}

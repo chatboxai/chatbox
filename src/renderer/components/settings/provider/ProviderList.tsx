@@ -1,8 +1,8 @@
-import { Button, Flex, Image, Indicator, ScrollArea, Stack, Text } from '@mantine/core'
+import { Flex, Image, Indicator, ScrollArea, Stack, Text } from '@mantine/core'
 import { AutomationAdjacentAttr, TestId } from '@shared/automation/testids'
-import { getVisibleSettingsProviders } from '@shared/provider-settings-presentation'
+import { FREE_DESKTOP_PROVIDER_IDS } from '@shared/models/free-desktop-policy'
 import type { ProviderBaseInfo } from '@shared/types'
-import { IconChevronRight, IconPlus } from '@tabler/icons-react'
+import { IconChevronRight } from '@tabler/icons-react'
 import { Link, useRouterState } from '@tanstack/react-router'
 import clsx from 'clsx'
 import { useMemo } from 'react'
@@ -16,10 +16,10 @@ import { ProviderIconImage } from './providerIcons'
 
 interface ProviderListProps {
   providers: ProviderBaseInfo[]
-  onAddProvider: () => void
+  onAddProvider?: () => void
 }
 
-export function ProviderList({ providers, onAddProvider }: ProviderListProps) {
+export function ProviderList({ providers }: ProviderListProps) {
   const { t } = useTranslation()
   const isSmallScreen = useIsSmallScreen()
   const routerState = useRouterState()
@@ -34,11 +34,7 @@ export function ProviderList({ providers, onAddProvider }: ProviderListProps) {
 
   const activatedProviderIds = useMemo(() => new Set(availableProviders.map((p) => p.id)), [availableProviders])
 
-  // Sort providers: ChatboxAI first, then activated/custom providers, then featured presets
-  const sortedProviders = useMemo(
-    () => getVisibleSettingsProviders(providers, activatedProviderIds),
-    [providers, activatedProviderIds]
-  )
+  const sortedProviders = FREE_DESKTOP_PROVIDER_IDS.flatMap((id) => providers.filter((p) => p.id === id))
 
   return (
     <Stack
@@ -108,16 +104,6 @@ export function ProviderList({ providers, onAddProvider }: ProviderListProps) {
           ))}
         </Stack>
       </ScrollArea>
-      <Stack gap="xs" mx="md" my="sm">
-        <Button
-          data-testid={TestId.settings.addProvider}
-          variant="outline"
-          leftSection={<ScalableIcon icon={IconPlus} />}
-          onClick={onAddProvider}
-        >
-          {t('Add')}
-        </Button>
-      </Stack>
     </Stack>
   )
 }

@@ -1,3 +1,4 @@
+import { assertFreeDesktopProvider } from '../models/free-desktop-policy'
 import { ModelProviderNotFoundError } from '../models/errors'
 import type { ModelInterface } from '../models/types'
 import { isUsingOAuth, mergeSharedOAuthProviderSettings, resolveEffectiveApiKey } from '../oauth'
@@ -74,6 +75,7 @@ export function getProviderSettings(
     providerBaseInfo.defaultSettings?.apiHost ||
     ''
   ).trim()
+  assertFreeDesktopProvider(provider, formattedApiHost, setting.modelId, providerSetting.useProxy)
   return {
     providerSetting,
     formattedApiHost,

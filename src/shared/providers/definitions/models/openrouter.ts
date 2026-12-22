@@ -4,6 +4,7 @@ import { extractReasoningMiddleware, wrapLanguageModel } from 'ai'
 import AbstractAISDKModel from '../../../models/abstract-ai-sdk'
 import { applyAnthropicCacheBreakpoints } from '../../../models/anthropic-cache'
 import { fetchRemoteModels } from '../../../models/openai-compatible'
+import { createFreeOnlyOpenRouterFetch, isFreeOpenRouterModelId } from '../../../models/openrouter-free-policy'
 import type { CallChatCompletionOptions } from '../../../models/types'
 import { createOpenAIChatCompletionSseFetch } from '../../../models/utils/openai-chat-sse-termination'
 import type { ProviderModelInfo } from '../../../types'
@@ -46,14 +47,16 @@ export default class OpenRouter extends AbstractAISDKModel {
     return createOpenRouter({
       apiKey: this.options.apiKey,
       headers: {
-        'HTTP-Referer': 'https://chatboxai.app',
-        'X-Title': 'Chatbox AI',
+        'X-Title': 'FreeAI Desk',
       },
-      fetch: createOpenAIChatCompletionSseFetch(this.options.customFetch),
+      fetch: createOpenAIChatCompletionSseFetch(createFreeOnlyOpenRouterFetch(this.options.customFetch)),
     })
   }
 
   protected getChatModel() {
+    if (!isFreeOpenRouterModelId(this.options.model.modelId)) {
+      throw new Error('Free-only mode: select an OpenRouter free model.')
+    }
     const provider = this.getProvider()
     return wrapLanguageModel({
       model: provider.languageModel(this.options.model.modelId),
@@ -107,6 +110,7 @@ export default class OpenRouter extends AbstractAISDKModel {
         apiHost: 'https://openrouter.ai/api/v1',
         apiKey: this.options.apiKey,
         useProxy: false,
+        freeOpenRouterOnly: true,
       },
       this.dependencies
     ).catch((err) => {

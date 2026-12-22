@@ -13,6 +13,7 @@ import {
   TextInput,
 } from '@mantine/core'
 import { TestId } from '@shared/automation/testids'
+import { isAllowedDesktopModel, isFreeDesktopProviderId } from '@shared/models/free-desktop-policy'
 import { SystemProviders } from '@shared/defaults'
 import { type OAuthProviderInfo, toOAuthProviderId, toOAuthSettingsProviderId } from '@shared/oauth'
 import { getProviderDefinition } from '@shared/providers'
@@ -175,6 +176,7 @@ function normalizeAPIHost(
 
 export function RouteComponent() {
   const { providerId } = Route.useParams()
+  if (!isFreeDesktopProviderId(providerId)) return <Text p="lg">This provider is disabled in Free AI Desktop.</Text>
   return <ProviderSettings key={providerId} providerId={providerId} />
 }
 
@@ -310,7 +312,7 @@ function ProviderSettings({ providerId }: { providerId: string }) {
   }
 
   const rawModels = providerSettings?.models || baseInfo?.defaultSettings?.models || []
-  const displayModels = enrichModelsFromRegistry(rawModels, providerId)
+  const displayModels = enrichModelsFromRegistry(rawModels.filter((m) => isAllowedDesktopModel(providerId, m.modelId)), providerId)
   // The connection check sends a chat request, so only chat models can run it.
   const checkableModels = displayModels.filter((model) => !model.type || model.type === 'chat')
   const usesResponsesTransportForOAuth = [ModelProviderEnum.OpenAI, ModelProviderEnum.OpenAIResponses].includes(
@@ -374,7 +376,9 @@ function ProviderSettings({ providerId }: { providerId: string }) {
       providerId,
       apiTypes: customApiTypes,
     })
-    if (!edited?.modelId) {
+    if (!edited?.modelId) return
+    if (!isAllowedDesktopModel(providerId, edited.modelId)) {
+      addToast('Only free OpenRouter or locally installed models are supported.')
       return
     }
 
@@ -394,7 +398,9 @@ function ProviderSettings({ providerId }: { providerId: string }) {
       providerId,
       apiTypes: customApiTypes,
     })
-    if (!edited?.modelId) {
+    if (!edited?.modelId) return
+    if (!isAllowedDesktopModel(providerId, edited.modelId)) {
+      addToast('Only free OpenRouter or locally installed models are supported.')
       return
     }
 
@@ -417,7 +423,7 @@ function ProviderSettings({ providerId }: { providerId: string }) {
 
   const [fetchingModels, setFetchingModels] = useState(false)
   const [fetchedModels, setFetchedModels] = useState<ProviderModelInfo[]>()
-  const fetchedDisplayModels = fetchedModels ? enrichModelsFromRegistry(fetchedModels, providerId) : []
+  const fetchedDisplayModels = fetchedModels ? enrichModelsFromRegistry(fetchedModels.filter((m) => isAllowedDesktopModel(providerId, m.modelId)), providerId) : []
 
   const handleFetchModels = async () => {
     if (!baseInfo) return

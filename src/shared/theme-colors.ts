@@ -18,15 +18,15 @@ export type InterfaceColorPreset = {
 export const DEFAULT_INTERFACE_COLORS: InterfaceColors = {
   light: {
     backgroundPrimary: '#ffffff',
-    backgroundSecondary: '#f3f3f3',
-    backgroundTertiary: '#dee2e6',
-    brand: '#228be6',
+    backgroundSecondary: '#f0f5f3',
+    backgroundTertiary: '#d8e6e1',
+    brand: '#146d62',
   },
   dark: {
     backgroundPrimary: '#242424',
     backgroundSecondary: '#3b3b3b',
     backgroundTertiary: '#424242',
-    brand: '#228be6',
+    brand: '#43b49d',
   },
 }
 

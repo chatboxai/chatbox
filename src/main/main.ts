@@ -53,7 +53,6 @@ import { setErrorScopeTags } from '../shared/utils/sentry_policy'
 import { flushSentry, sentry } from './adapters/sentry'
 import { registerAgentPersonaHandlers } from './agent-persona/ipc-handlers'
 import * as analystic from './analystic-node'
-import { AppUpdater } from './app-updater'
 import * as autoLauncher from './autoLauncher'
 import { formatTooLargeFileRead, readRegularFileBytesBounded } from './bounded-file-read'
 import { registerBuiltInBrowserHandlers } from './built-in-browser'
@@ -389,7 +388,7 @@ function unregisterShortcuts() {
 
 function createTray() {
   const locale = new Locale()
-  let iconPath = getAssetPath('icon.png')
+  let iconPath = getAssetPath('freeai-desk.png')
   if (process.platform === 'darwin') {
     // 生成 iconTemplate.png 的命令
     // gm convert -background none ./iconTemplateRawPreview.png -resize 130% -gravity center -extent 512x512 iconTemplateRaw.png
@@ -397,7 +396,7 @@ function createTray() {
     // gm convert ./iconTemplateRaw.png -colorspace gray -negate -threshold 50% -resize 64x64 -units PixelsPerInch -density 144 iconTemplate@2x.png
     iconPath = getAssetPath('iconTemplate.png')
   } else if (process.platform === 'win32') {
-    iconPath = getAssetPath('icon.ico')
+    iconPath = getAssetPath('freeai-desk.ico')
   }
   tray = new Tray(iconPath)
   const contextMenu = Menu.buildFromTemplate([
@@ -412,7 +411,7 @@ function createTray() {
       accelerator: 'Command+Q',
     },
   ])
-  tray.setToolTip('Chatbox')
+  tray.setToolTip('FreeAI Desk')
   tray.setContextMenu(contextMenu)
   tray.on('double-click', showOrHideWindow)
   return tray
@@ -494,7 +493,7 @@ async function createWindow() {
     state.height = bounds.height
   }
 
-  const qaWindowTitle = MAIN_RUNTIME_POLICY.qaTaskId ? `[QA:${MAIN_RUNTIME_POLICY.qaTaskId}] Chatbox` : undefined
+  const qaWindowTitle = MAIN_RUNTIME_POLICY.qaTaskId ? `[QA:${MAIN_RUNTIME_POLICY.qaTaskId}] FreeAI Desk` : undefined
 
   mainWindow = new BrowserWindow({
     show: false,
@@ -510,7 +509,7 @@ async function createWindow() {
     y: state.y,
     minWidth: windowState.minWidth,
     minHeight: windowState.minHeight,
-    icon: getAssetPath('icon.png'),
+    icon: getAssetPath('freeai-desk.png'),
     webPreferences: {
       spellcheck: true,
       webSecurity: false, // 其中一个作用是解决跨域问题
@@ -769,10 +768,19 @@ if (quitForInstallRequested) {
       startupWindowCreated = true
       await initializeSessionAttachmentRagAfterAppReady()
       ensureTray()
-      // HarmonyOS HAP updates are distributed outside electron-updater.
-      if (MAIN_RUNTIME_POLICY.startAppUpdater) {
-        new AppUpdater(() => mainWindow)
-      }
+      // An upstream updater could replace the modified fork with the original app.
+      // Keep compatible IPC channels, but don't contact the upstream update servers.
+      ipcMain.removeHandler('updater:check')
+      ipcMain.handle('updater:check', () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('updater:not-available')
+        }
+        return { started: false }
+      })
+      ipcMain.removeHandler('install-update')
+      ipcMain.handle('install-update', () => {
+        throw new Error('FreeAI Desk updates are installed manually.')
+      })
 
       // 处理启动时的 Deep Link：macOS 来自窗口创建前的 open-url 事件，Windows/Linux 来自命令行参数
       const url =

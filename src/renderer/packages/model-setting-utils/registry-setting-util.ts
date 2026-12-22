@@ -1,3 +1,4 @@
+import { assertFreeDesktopProvider } from '@shared/models/free-desktop-policy'
 import { mergeSharedOAuthProviderSettings, resolveEffectiveApiKey } from '@shared/oauth'
 import { getProviderDefinition } from '@shared/providers'
 import type { ModelProvider, ProviderBaseInfo, ProviderModelInfo, ProviderSettings, SessionType } from '@shared/types'
@@ -58,6 +59,7 @@ export default class RegistrySettingUtil extends BaseConfig implements ModelSett
       ''
     ).trim()
 
+    assertFreeDesktopProvider(this.provider, formattedApiHost, undefined, mergedSettings.useProxy)
     const modelInstance = definition.createModel({
       settings: { provider: this.provider, modelId: model.modelId },
       globalSettings: { providers: { [this.provider]: mergedSettings } } as Parameters<

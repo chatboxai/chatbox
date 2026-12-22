@@ -4,12 +4,10 @@ import SwipeableDrawer from '@mui/material/SwipeableDrawer'
 import { TestId } from '@shared/automation/testids'
 import {
   IconCode,
-  IconDownload,
   IconHelpCircle,
   IconInfoCircle,
   IconLayoutSidebarLeftCollapse,
   IconMessageChatbot,
-  IconPhotoPlus,
   IconPlus,
   type IconProps,
   IconSearch,
@@ -26,23 +24,17 @@ import { ICON_SIZE, ICON_STROKE_WIDTH, IconButton, type IconButtonProps } from '
 import { ScalableIcon } from './components/common/ScalableIcon'
 import ThemeSwitchButton from './components/dev/ThemeSwitchButton'
 import { useAppTitleBarHeight } from './components/layout/AppTitleBar'
-import { SidebarDesktopDownloadCard, useWebAppDownloadPromptVisible } from './components/layout/DesktopDownloadReminder'
-import { SidebarLowQuotaReminder } from './components/layout/LowQuotaReminder'
 import { overlayStackAtom } from './components/layout/Overlay'
 import { formatShortcut } from './components/Shortcut'
 import SessionList from './components/session/SessionList'
 import { FORCE_ENABLE_DEV_PAGES } from './dev/devToolsConfig'
 import { useIsSmallScreen, useSidebarWidth } from './hooks/useScreenChange'
-import useVersion from './hooks/useVersion'
 import { navigateToSettings } from './modals/settings-navigation'
 import { trackingEvent } from './packages/event'
-import { buildChatboxUrl } from './packages/remote'
-import platform from './platform'
 import { getSidebarModalSx } from './sidebar-drawer'
-import icon from './static/icon.png'
+import icon from './static/freeai-desk.png'
 import { useLanguage } from './stores/settingsStore'
 import { useUIStore } from './stores/uiStore'
-import { installUpdate, useUpdateStore } from './stores/updateStore'
 import { CHATBOX_BUILD_PLATFORM, CHATBOX_BUILD_TARGET } from './variables'
 
 interface ChatboxWebViewPlugin {
@@ -63,7 +55,6 @@ function setIosTextInteractionEnabled(enabled: boolean) {
 
 export default function Sidebar() {
   const { t } = useTranslation()
-  const versionHook = useVersion()
   const language = useLanguage()
   const navigate = useNavigate()
   const showSidebar = useUIStore((s) => s.showSidebar)
@@ -78,9 +69,6 @@ export default function Sidebar() {
   const sidebarWidth = useSidebarWidth()
 
   const isSmallScreen = useIsSmallScreen()
-  const showDownloadApp = CHATBOX_BUILD_PLATFORM === 'web'
-  const webAppDownloadPromptVisible = useWebAppDownloadPromptVisible()
-  const showDesktopDownloadCard = showDownloadApp && !isSmallScreen && webAppDownloadPromptVisible
 
   const [isResizing, setIsResizing] = useState(false)
   const resizeStartX = useRef<number>(0)
@@ -111,23 +99,6 @@ export default function Sidebar() {
     trackingEvent('create_new_conversation', { event_category: 'user' })
   }, [navigate, setShowSidebar, isSmallScreen])
 
-  const handleCreateNewPictureSession = useCallback(() => {
-    navigate({ to: '/image-creator' })
-    if (isSmallScreen) {
-      setShowSidebar(false)
-    }
-    trackingEvent('open_image_creator', { event_category: 'user' })
-  }, [isSmallScreen, setShowSidebar, navigate])
-
-  const handleDownloadApp = useCallback(() => {
-    void platform.openLink(
-      buildChatboxUrl(`/redirect_app/homepage/${language}?utm_source=web&utm_content=sidebar_download_app#download`)
-    )
-    if (isSmallScreen) {
-      setShowSidebar(false)
-    }
-    trackingEvent('download_app', { event_category: 'user' })
-  }, [isSmallScreen, language, setShowSidebar])
 
   const handleResizeStart = useCallback(
     (e: React.MouseEvent) => {
@@ -231,15 +202,10 @@ export default function Sidebar() {
               onClick={() => navigateToSettings('/about')}
               className="cursor-pointer"
             >
-              <Image src={icon} w={20} h={20} />
+              <Image src={icon} w={24} h={24} alt="FreeAI Desk" />
               <Text span c="chatbox-primary" fz={16} lh="24px" fw={600} truncate>
-                Chatbox
+                FreeAI Desk
               </Text>
-              {/\d/.test(versionHook.version) && (
-                <Text span c="chatbox-tertiary" size="sm">
-                  {versionHook.version}
-                </Text>
-              )}
               {FORCE_ENABLE_DEV_PAGES && <ThemeSwitchButton size="xs" />}
             </Flex>
           </Flex>
@@ -254,12 +220,6 @@ export default function Sidebar() {
             icon={IconSearch}
             shortcut={isSmallScreen ? undefined : ['mod', 'K']}
             onClick={handleOpenSearch}
-          />
-          <SidebarNavRow
-            testId={TestId.sidebar.newImage}
-            label={t('Create Image')}
-            icon={IconPhotoPlus}
-            onClick={handleCreateNewPictureSession}
           />
           <SidebarNavRow
             label={t('My Copilots')}
@@ -287,28 +247,8 @@ export default function Sidebar() {
           <SessionList sessionListViewportRef={sessionListViewportRef} atTopStateChange={setIsSessionListAtTop} />
         </Flex>
 
-        <SidebarUpdateBanner />
-
-        <Box px="xs" pb="xs" className="empty:hidden">
-          <SidebarLowQuotaReminder />
-        </Box>
-
-        {showDesktopDownloadCard && (
-          <Box px="xs" pb="xs">
-            <SidebarDesktopDownloadCard />
-          </Box>
-        )}
-
         <Stack gap="xs" px="xs" pb="xs">
           <Divider />
-          {showDownloadApp && !showDesktopDownloadCard && (
-            <SidebarNavRow
-              testId={TestId.sidebar.downloadApp}
-              label={t('Download app')}
-              icon={IconDownload}
-              onClick={handleDownloadApp}
-            />
-          )}
           {isSmallScreen && <NewChatButton onClick={handleCreateNewSession} />}
           <Flex align="center" gap={2}>
             <Box flex={1} miw={0}>
@@ -322,21 +262,19 @@ export default function Sidebar() {
                 }}
               />
             </Box>
-            {!versionHook.isExceeded && (
-              <Tooltip label={t('Help')} openDelay={500} withArrow>
-                <IconButton
-                  icon={IconHelpCircle}
-                  size={footerButtonSize}
-                  iconSize={footerIconSize}
-                  aria-label={t('Help')}
-                  color="chatbox-tertiary"
-                  onClick={() => {
-                    navigate({ to: '/guide' })
-                    closeOnSmallScreen()
-                  }}
-                />
-              </Tooltip>
-            )}
+            <Tooltip label={t('Help')} openDelay={500} withArrow>
+              <IconButton
+                icon={IconHelpCircle}
+                size={footerButtonSize}
+                iconSize={footerIconSize}
+                aria-label={t('Help')}
+                color="chatbox-tertiary"
+                onClick={() => {
+                  navigate({ to: '/guide' })
+                  closeOnSmallScreen()
+                }}
+              />
+            </Tooltip>
             {FORCE_ENABLE_DEV_PAGES && CHATBOX_BUILD_PLATFORM !== 'web' && (
               <Tooltip label="Dev Tools" openDelay={500} withArrow>
                 <IconButton
@@ -350,7 +288,6 @@ export default function Sidebar() {
               </Tooltip>
             )}
             <AboutButton
-              versionHook={versionHook}
               size={footerButtonSize}
               iconSize={footerIconSize}
               onClick={() => {
@@ -374,48 +311,13 @@ export default function Sidebar() {
   )
 }
 
-/**
- * Desktop: shows update banner when an update is downloaded and ready to install.
- * Not shown on mobile (mobile uses dot indicator on About link).
- */
-function SidebarUpdateBanner() {
-  const isMobile = CHATBOX_BUILD_TARGET === 'mobile_app'
-  if (isMobile) return null
-  return <SidebarUpdateBannerInner />
-}
-
-function SidebarUpdateBannerInner() {
-  const { t } = useTranslation()
-  const updateStatus = useUpdateStore((s) => s.status)
-  const updateVersion = useUpdateStore((s) => s.version)
-
-  if (updateStatus !== 'downloaded') return null
-
-  return (
-    <Box px="xs" pb={4}>
-      <Flex
-        align="center"
-        gap="xs"
-        px="sm"
-        py={6}
-        className="rounded-md cursor-pointer bg-chatbox-background-gray-secondary hover:bg-chatbox-background-gray-secondary-hover"
-        onClick={installUpdate}
-      >
-        <ScalableIcon icon={IconDownload} size={ICON_SIZE.inline} className="text-chatbox-brand flex-shrink-0" />
-        <Text size="sm" c="chatbox-primary" lineClamp={1} flex={1}>
-          {`${t('Update ready to install')}${updateVersion ? ` (v${updateVersion})` : ''}`}
-        </Text>
-      </Flex>
-    </Box>
-  )
-}
-
 function NewChatButton({ onClick }: { onClick: () => void }) {
   const { t } = useTranslation()
   const isSmallScreen = useIsSmallScreen()
   return (
     <Button
-      variant="light"
+      variant="filled"
+      radius="md"
       fullWidth
       h={isSmallScreen ? 44 : 36}
       mb={isSmallScreen ? 0 : 4}
@@ -466,31 +368,16 @@ function SidebarNavRow(props: {
   )
 }
 
-/**
- * About button with update dot indicator.
- * Desktop: shows dot when electron-updater detects update (downloaded/available).
- * Mobile: shows dot when remote API says needCheckUpdate.
- */
-function useShowUpdateDot(versionHook: ReturnType<typeof useVersion>) {
-  const updateStatus = useUpdateStore((s) => s.status)
-  const isMobile = CHATBOX_BUILD_TARGET === 'mobile_app'
-  return isMobile ? versionHook.needCheckUpdate : updateStatus === 'downloaded'
-}
-
 function AboutButton({
-  versionHook,
   size,
   iconSize,
   onClick,
 }: {
-  versionHook: ReturnType<typeof useVersion>
   size: IconButtonProps['size']
   iconSize: number
   onClick: () => void
 }) {
-  const { t } = useTranslation()
-  const showDot = useShowUpdateDot(versionHook)
-  const label = `${t('About')}${/\d/.test(versionHook.version) ? ` (${versionHook.version})` : ''}`
+  const label = 'About FreeAI Desk'
 
   return (
     <Tooltip label={label} openDelay={500} withArrow>
@@ -504,9 +391,6 @@ function AboutButton({
           color="chatbox-tertiary"
           onClick={onClick}
         />
-        {showDot && (
-          <Box w={8} h={8} bg="chatbox-brand" className="absolute top-1 right-1 pointer-events-none rounded-full" />
-        )}
       </Box>
     </Tooltip>
   )

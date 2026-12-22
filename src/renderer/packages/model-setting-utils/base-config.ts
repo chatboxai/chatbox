@@ -1,3 +1,4 @@
+import { isAllowedDesktopModel, isFreeDesktopProviderId } from '../../../shared/models/free-desktop-policy'
 import { getProviderDefinition } from '../../../shared/providers'
 import { mergeReportedModels } from '../../../shared/providers/model-config'
 import type {
@@ -47,6 +48,13 @@ export default abstract class BaseConfig implements ModelSettingUtil {
 
   // 有四个来源：本地写死、后端配置、服务商模型列表、models.dev registry（fallback + discovered）
   public async getMergeOptionGroups(providerSettings: ProviderSettings): Promise<ProviderModelInfo[]> {
+    if (isFreeDesktopProviderId(this.provider)) {
+      // Only list models reported by the selected server (plus explicitly saved free/local models).
+      // Do not mix in the remote Chatbox manifest or discovered paid registry models.
+      const fetched = await this.listProviderModels(providerSettings)
+      return this.mergeOptionGroups(providerSettings.models || [], fetched)
+        .filter((m) => isAllowedDesktopModel(this.provider, m.modelId))
+    }
     const definition = getProviderDefinition(this.provider)
     if (definition?.modelsDevProviderId) {
       await getRegistry()

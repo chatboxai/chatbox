@@ -1,50 +1,42 @@
+import { isAllowedDesktopModel, isFreeDesktopProviderId } from '@shared/models/free-desktop-policy'
 import { SystemProviders } from '@shared/defaults'
 import { mergeSharedOAuthProviderSettings } from '@shared/oauth'
 import { isSettingsProviderActivated } from '@shared/provider-settings-presentation'
 import { isProviderAvailableOnPlatform } from '@shared/providers'
-import { ModelProviderEnum, type ProviderInfo } from '@shared/types'
+import type { ProviderInfo } from '@shared/types'
 import { useCallback, useMemo } from 'react'
 import { enrichModelsFromRegistry, useModelRegistryVersion } from '@/packages/model-registry'
 import platform from '@/platform'
 import { useSettingsStore } from '@/stores/settingsStore'
-import useChatboxAIModels from './useChatboxAIModels'
 
 export const useProviders = () => {
   useModelRegistryVersion()
 
-  const { chatboxAIModels } = useChatboxAIModels()
   const setSettings = useSettingsStore((state) => state.setSettings)
-  const customProviders = useSettingsStore((state) => state.customProviders)
   const favoritedModelsSetting = useSettingsStore((state) => state.favoritedModels)
   const licenseKey = useSettingsStore((state) => state.licenseKey)
   const providerSettingsMap = useSettingsStore((state) => state.providers)
 
-  const allProviderBaseInfos = useMemo(() => [...SystemProviders(), ...(customProviders || [])], [customProviders])
+  const allProviderBaseInfos = useMemo(() => SystemProviders().filter((p) => isFreeDesktopProviderId(p.id) && isProviderAvailableOnPlatform(p.id, platform.type)), [])
   const providers = useMemo(
     () =>
       allProviderBaseInfos
         .map((p) => {
           const providerSettings = mergeSharedOAuthProviderSettings(p.id, providerSettingsMap)
-          if (p.id === ModelProviderEnum.ChatboxAI && licenseKey) {
-            return {
-              ...p,
-              ...providerSettings,
-              models: chatboxAIModels,
-            }
-          } else if (isSettingsProviderActivated(p, { licenseKey, providers: providerSettingsMap }, platform.type)) {
+          if (isSettingsProviderActivated(p, { licenseKey, providers: providerSettingsMap }, platform.type)) {
             const baseModels = providerSettings?.models || p.defaultSettings?.models || []
             return {
               ...p,
               ...providerSettings,
               // 如果没有自定义 models 列表，使用 defaultSettings，否则被自定义的列表（可能有添加或删除部分 model）覆盖, 不能包含用户排除过的 models
-              models: enrichModelsFromRegistry(baseModels, p.id),
+              models: enrichModelsFromRegistry(baseModels.filter((m) => isAllowedDesktopModel(p.id, m.modelId)), p.id),
             } as ProviderInfo
           } else {
             return null
           }
         })
         .filter((p) => !!p),
-    [providerSettingsMap, allProviderBaseInfos, chatboxAIModels, licenseKey]
+    [providerSettingsMap, allProviderBaseInfos, licenseKey]
   )
 
   const favoritedModels = useMemo(

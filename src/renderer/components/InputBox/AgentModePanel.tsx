@@ -361,6 +361,7 @@ const AgentModePanel = forwardRef<AgentModePanelHandle, AgentModePanelProps>(fun
     availableRecentDirectories,
     addWorkingDirectory: handleAddWorkingDirectory,
     selectRecentDirectory: handleSelectRecentDirectory,
+    removeRecentDirectory: handleRemoveRecentDirectory,
     removeWorkingDirectory: handleRemoveWorkingDirectory,
   } = useWorkingDirectoriesState(sessionId)
 
@@ -994,6 +995,7 @@ const AgentModePanel = forwardRef<AgentModePanelHandle, AgentModePanelProps>(fun
             disabled={workModeCapabilitiesDisabled}
             onRemove={(dir) => void handleRemoveWorkingDirectory(dir)}
             onSelectRecent={(dir) => void handleSelectRecentDirectory(dir)}
+            onRemoveRecent={handleRemoveRecentDirectory}
             onAdd={() => void handleAddWorkingDirectory()}
           />
         </>

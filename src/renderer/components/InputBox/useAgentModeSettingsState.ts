@@ -196,6 +196,10 @@ export function useWorkingDirectoriesState(sessionId: string) {
     [workingDirectories, updateWorkingDirectories]
   )
 
+  const removeRecentDirectory = useCallback((dir: string) => {
+    recentDirectoriesStore.getState().removeDirectory(dir)
+  }, [])
+
   const removeWorkingDirectory = useCallback(
     async (dir: string) => {
       await updateWorkingDirectories(workingDirectories.filter((item) => item !== dir))
@@ -208,6 +212,7 @@ export function useWorkingDirectoriesState(sessionId: string) {
     availableRecentDirectories,
     addWorkingDirectory,
     selectRecentDirectory,
+    removeRecentDirectory,
     removeWorkingDirectory,
   }
 }

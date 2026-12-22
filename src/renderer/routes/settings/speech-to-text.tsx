@@ -14,7 +14,7 @@ export function RouteComponent() {
   const speechToText = extension.speechToText ?? {
     enabled: false,
     baseUrl: '',
-    model: 'FunAudioLLM/SenseVoiceSmall',
+    model: 'sensevoice',
     apiKey: '',
   }
   const update = (updates: Partial<typeof speechToText>) =>
@@ -27,33 +27,32 @@ export function RouteComponent() {
 
   return (
     <Stack p="md" gap="xl" maw={560}>
-      <Title order={5}>{t('Speech to Text')}</Title>
+      <Title order={5}>{t('Audio file transcription')}</Title>
       <Switch
         checked={speechToText.enabled}
-        label={t('Enable audio transcription')}
+        label={t('Transcribe audio file')}
         onChange={(event) => update({ enabled: event.currentTarget.checked })}
       />
       <TextInput
         value={speechToText.baseUrl}
-        label={t('OpenAI-compatible Base URL')}
+        label={t('API Host')}
         placeholder="http://127.0.0.1:8000/v1"
-        onChange={(event) => update({ baseUrl: event.currentTarget.value })}
+        onChange={(event) => update({ baseUrl: event.currentTarget.value, apiKey: '' })}
       />
       <TextInput
         value={speechToText.model}
         label={t('Model')}
-        placeholder="FunAudioLLM/SenseVoiceSmall"
+        placeholder="sensevoice"
         onChange={(event) => update({ model: event.currentTarget.value })}
       />
       <PasswordInput
-        value={speechToText.apiKey}
+        value={speechToText.apiKey ?? ''}
         label={t('API Key')}
+        placeholder={t('optional') ?? undefined}
         onChange={(event) => update({ apiKey: event.currentTarget.value })}
       />
       <Text size="xs" c="chatbox-gray">
-        {t(
-          'Audio is sent directly to this service. The service must allow browser CORS requests. Audio transcription is currently available on desktop and web only.'
-        )}
+        {t('Selected files go directly to this OpenAI-compatible service. Allow CORS for the web app.')}
       </Text>
     </Stack>
   )

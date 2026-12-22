@@ -7,7 +7,14 @@ export interface OpenAICompatibleTranscriptionConfig {
 type FetchLike = typeof fetch
 
 function getTranscriptionUrl(baseUrl: string): string {
-  const normalized = baseUrl.trim().replace(/\/+$/, '').replace(/\/v1$/, '')
+  const value = baseUrl.trim()
+  const invalid = 'Use an HTTP or HTTPS Base URL without credentials, query parameters or fragments'
+  if (!/^https?:\/\//i.test(value) || /[?#]/.test(value) || !URL.canParse(value)) {
+    throw new Error(invalid)
+  }
+  const url = new URL(value)
+  if (url.username || url.password) throw new Error(invalid)
+  const normalized = url.href.replace(/\/+$/, '').replace(/\/v1$/, '')
   return `${normalized}/v1/audio/transcriptions`
 }
 
@@ -23,6 +30,8 @@ export async function transcribeOpenAICompatibleAudio(
   const apiKey = config.apiKey?.trim()
   const response = await request(getTranscriptionUrl(config.baseUrl), {
     method: 'POST',
+    redirect: 'error',
+    credentials: 'omit',
     headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
     body: formData,
   })

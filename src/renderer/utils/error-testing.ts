@@ -25,7 +25,7 @@ export const errorTestingUtils = {
   // Test cannot read properties error
   triggerPropertyError: () => {
     try {
-      const obj: any = null
+      const obj = null as unknown as { nonExistentProperty: { anotherProperty: unknown } }
       return obj.nonExistentProperty.anotherProperty
     } catch (e) {
       throw e
@@ -47,6 +47,6 @@ export const errorTestingUtils = {
 
 // Make it available globally in development
 if (process.env.NODE_ENV === 'development') {
-  ;(window as any).errorTestingUtils = errorTestingUtils
+  ;(window as Window & { errorTestingUtils?: typeof errorTestingUtils }).errorTestingUtils = errorTestingUtils
   log.info('Error testing utilities available at window.errorTestingUtils')
 }

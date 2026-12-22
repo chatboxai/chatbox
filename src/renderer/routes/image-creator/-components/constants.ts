@@ -1,6 +1,6 @@
 export const MAX_REFERENCE_IMAGES = 14
 
-export const HISTORY_PANEL_WIDTH = 170
+export const HISTORY_PANEL_WIDTH = 200
 
 export { getRatioOptionsForModel } from '@shared/providers/definitions/image-models'
 
@@ -34,42 +34,36 @@ export function isDirectImageSource(value: string): boolean {
   return isHttpImageSource(value) || value.startsWith('data:image/') || value.startsWith('blob:')
 }
 
-export function getBase64ImageSize(base64: string): Promise<{ width: number; height: number }> {
+export const GENERATED_IMAGE_LOAD_TIMEOUT_MS = 30_000
+
+export function getImageSizeFromUrl(url: string, signal?: AbortSignal): Promise<{ width: number; height: number }> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Image loading aborted', 'AbortError'))
+      return
+    }
+
     const img = new window.Image()
     const cleanup = () => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', abort)
       img.onload = null
       img.onerror = null
-      // Drop the reference to large base64 strings early.
-      try {
-        img.src = ''
-      } catch {
-        // ignore
-      }
     }
-    img.onload = () => {
-      const size = { width: img.width, height: img.height }
+    const fail = (error: Error) => {
       cleanup()
-      resolve(size)
+      img.removeAttribute('src')
+      reject(error)
     }
-    img.onerror = (err) => {
-      cleanup()
-      reject(err)
-    }
-    img.src = base64
-  })
-}
-
-export function getImageSizeFromUrl(url: string): Promise<{ width: number; height: number }> {
-  return new Promise((resolve, reject) => {
-    const img = new window.Image()
+    const abort = () => fail(new DOMException('Image loading aborted', 'AbortError'))
+    const timer = setTimeout(() => fail(new Error('Image loading timed out')), GENERATED_IMAGE_LOAD_TIMEOUT_MS)
+    signal?.addEventListener('abort', abort, { once: true })
     img.crossOrigin = 'anonymous'
     img.onload = () => {
-      resolve({ width: img.width, height: img.height })
+      cleanup()
+      resolve({ width: img.naturalWidth, height: img.naturalHeight })
     }
-    img.onerror = (err) => {
-      reject(err)
-    }
+    img.onerror = () => fail(new Error('Failed to load image'))
     img.src = url
   })
 }

@@ -1,0 +1,377 @@
+.layout {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.footerActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  width: 100%;
+}
+
+.intro {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 4px 0;
+}
+
+.transfer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--chatbox-tint-secondary);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--chatbox-tint-primary);
+}
+
+.brand img {
+  width: 30px;
+  height: 30px;
+  object-fit: contain;
+}
+
+.assurance {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  color: var(--chatbox-tint-secondary);
+  font-size: 13px;
+  line-height: 20px;
+}
+
+.assurance svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--chatbox-tint-success);
+}
+
+.fileCard {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  border: 1px dashed var(--chatbox-tint-brand);
+  border-radius: 14px;
+  background: var(--chatbox-background-brand-secondary);
+  transition:
+    border-color 150ms,
+    background-color 150ms;
+}
+
+.fileCard[data-ready="true"] {
+  border-style: solid;
+  border-color: var(--chatbox-border-primary);
+  background: var(--chatbox-background-primary);
+}
+
+.fileCard[data-dragging="true"] {
+  border-style: solid;
+  box-shadow: inset 0 0 0 1px var(--chatbox-tint-brand);
+}
+
+.fileHeading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+
+.fileIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 44px;
+  height: 48px;
+  border: 1px solid var(--chatbox-border-primary);
+  border-radius: 10px;
+  background: var(--chatbox-background-primary);
+  color: var(--chatbox-tint-brand);
+}
+
+.fileText {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.fileName {
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.fileMeta {
+  color: var(--chatbox-tint-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.fileActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.separator {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-block: -6px;
+  color: var(--chatbox-tint-tertiary);
+  font-size: 11px;
+  line-height: 16px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.separator::before,
+.separator::after {
+  height: 1px;
+  flex: 1;
+  background: var(--chatbox-border-primary);
+  content: "";
+}
+
+.linkRow {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+.linkField {
+  min-width: 0;
+  flex: 1;
+}
+
+.destination {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-block: 16px;
+  border-top: 1px solid var(--chatbox-border-primary);
+  border-bottom: 1px solid var(--chatbox-border-primary);
+}
+
+.sectionTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--chatbox-tint-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.tips {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  color: var(--chatbox-tint-secondary);
+  font-size: 12px;
+  line-height: 19px;
+}
+
+.tips p {
+  margin: 0;
+}
+
+.tipsBody {
+  display: grid;
+  gap: 6px;
+  padding-inline-start: 24px;
+}
+
+.mobileHint {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--chatbox-background-secondary);
+}
+
+.resultHeading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.resultIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  color: var(--chatbox-tint-success);
+  background: var(--chatbox-background-secondary);
+}
+
+.resultIcon[data-tone="warning"] {
+  color: var(--chatbox-tint-warning);
+}
+
+.resultIcon[data-tone="error"] {
+  color: var(--chatbox-tint-error);
+}
+
+.stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 16px 0;
+  border: 1px solid var(--chatbox-border-primary);
+  border-radius: 12px;
+  background: var(--chatbox-background-secondary);
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding-inline: 10px;
+}
+
+.stat + .stat {
+  border-inline-start: 1px solid var(--chatbox-border-primary);
+}
+
+.stat strong {
+  font-size: 28px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 34px;
+  letter-spacing: -0.04em;
+}
+
+.stat span {
+  color: var(--chatbox-tint-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  text-align: center;
+}
+
+.review {
+  overflow: hidden;
+  border: 1px solid var(--chatbox-border-primary);
+  border-radius: 12px;
+}
+
+.review summary {
+  padding: 14px 16px;
+  cursor: pointer;
+  color: var(--chatbox-tint-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.reviewBody {
+  padding: 0 16px 14px;
+}
+
+.reviewToolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-block: 12px;
+  border-top: 1px solid var(--chatbox-border-primary);
+}
+
+.reviewList {
+  max-height: 240px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.reviewRow {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding-block: 10px;
+  border-top: 1px solid var(--chatbox-border-primary);
+}
+
+.progressPanel {
+  width: 100%;
+  padding-block: 20px;
+}
+
+.progressMark {
+  display: grid;
+  place-items: center;
+  width: 72px;
+  height: 72px;
+  margin-bottom: 4px;
+  border-radius: 22px;
+  background: var(--chatbox-background-brand-secondary);
+}
+
+.progressBar {
+  width: min(100%, 360px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fileCard {
+    transition: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .footerActions {
+    flex-wrap: wrap;
+  }
+
+  .footerActions > button {
+    min-height: 42px;
+    flex: 1;
+  }
+
+  .layout {
+    gap: 18px;
+  }
+
+  .fileCard {
+    gap: 14px;
+    padding: 16px;
+  }
+
+  .fileActions > button {
+    flex: 1;
+    min-height: 42px;
+  }
+
+  .linkRow {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .linkRow > button {
+    min-height: 42px;
+  }
+
+  .tipsBody {
+    padding-inline-start: 0;
+  }
+
+  .stat strong {
+    font-size: 25px;
+  }
+}

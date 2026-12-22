@@ -1,0 +1,92 @@
+import { fetchLMStudioModels } from '@shared/models/lmstudio-models'
+import { looksLikeEmbeddingModel } from '@shared/models/model-type'
+import { fetchOllamaModels, type JsonTransport } from '@shared/models/ollama-models'
+import { ModelProviderEnum, type ProviderModelInfo } from '@shared/types'
+
+export { looksLikeEmbeddingModel } from '@shared/models/model-type'
+
+import { z } from 'zod'
+import { getServiceBaseUrl, type LocalServiceProviderId } from './services'
+
+export type LocalServiceModelKind = 'chat' | 'embedding'
+
+export interface LocalServiceModel {
+  modelId: string
+  kind: LocalServiceModelKind
+  capabilities?: ProviderModelInfo['capabilities']
+  contextWindow?: number
+  /** Absent when the service doesn't report it; the UI shows "unknown" rather than an estimate. */
+  sizeBytes?: number
+  /** Absent when the service doesn't report it. */
+  loaded?: boolean
+  /** Context of the currently loaded instance; observed state, never saved as a model fact. */
+  runtimeContextWindow?: number
+}
+
+export type LocalServiceSnapshot = { status: 'connected'; models: LocalServiceModel[] } | { status: 'unreachable' }
+
+export type LocalServiceTransport = JsonTransport
+
+const DEFAULT_TIMEOUT_MS = 4000
+
+const OpenAIModelsSchema = z.object({ data: z.array(z.object({ id: z.string() })) })
+
+async function readOllama(baseUrl: string, transport: LocalServiceTransport, signal: AbortSignal) {
+  const models = await fetchOllamaModels(baseUrl, transport, signal)
+  return models.map(
+    (model): LocalServiceModel => ({
+      modelId: model.modelId,
+      kind: model.type === 'embedding' ? 'embedding' : 'chat',
+      capabilities: model.capabilities,
+      contextWindow: model.contextWindow,
+      sizeBytes: model.sizeBytes,
+      loaded: model.loaded,
+      runtimeContextWindow: model.runtimeContextWindow,
+    })
+  )
+}
+
+async function readLMStudio(baseUrl: string, transport: LocalServiceTransport, signal: AbortSignal) {
+  const detailed = await fetchLMStudioModels(baseUrl, transport, signal).catch(() => undefined)
+  if (detailed) {
+    return detailed.map(
+      (model): LocalServiceModel => ({
+        modelId: model.modelId,
+        kind: model.type === 'embedding' ? 'embedding' : 'chat',
+        capabilities: model.capabilities,
+        contextWindow: model.contextWindow,
+        loaded: model.loaded,
+      })
+    )
+  }
+  const basic = OpenAIModelsSchema.parse(await transport.getJson(`${baseUrl}/v1/models`, signal))
+  return basic.data.map(
+    (model): LocalServiceModel => ({
+      modelId: model.id,
+      kind: looksLikeEmbeddingModel(model.id) ? 'embedding' : 'chat',
+    })
+  )
+}
+
+/** Connection state and models of an Ollama or LM Studio service at `apiHost`. */
+export async function fetchLocalServiceSnapshot(
+  providerId: LocalServiceProviderId,
+  apiHost: string,
+  transport: LocalServiceTransport,
+  timeoutMs = DEFAULT_TIMEOUT_MS
+): Promise<LocalServiceSnapshot> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const baseUrl = getServiceBaseUrl(apiHost)
+    const models =
+      providerId === ModelProviderEnum.Ollama
+        ? await readOllama(baseUrl, transport, controller.signal)
+        : await readLMStudio(baseUrl, transport, controller.signal)
+    return { status: 'connected', models }
+  } catch {
+    return { status: 'unreachable' }
+  } finally {
+    clearTimeout(timer)
+  }
+}

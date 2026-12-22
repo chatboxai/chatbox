@@ -14,6 +14,7 @@ import { StringDecoder } from 'node:string_decoder'
 import { pathToFileURL } from 'node:url'
 import type { SandboxRuntimeConfig } from '@anthropic-ai/sandbox-runtime'
 import { app, type UtilityProcess, utilityProcess } from 'electron'
+import { type FileEditRequest, type FileEditResult, fileEditError } from '../../shared/file-edits'
 import { sandboxAttachmentRelPath } from '../../shared/sandbox/attachment-path'
 import {
   SANDBOX_EXEC_ERROR_CODES,
@@ -40,11 +41,13 @@ import {
   createCommandOutputCapturePath,
   getCommandOutputCaptureRoot,
 } from '../command-output-capture'
+import { editTextFile, writeTextFile } from '../file-mutations'
 import { buildOperationFinishLog, buildOperationStartLog, createOperationId } from '../operation-log'
 import { killProcessTree } from '../process-tree'
 import { getChatboxQaPaths } from '../qa-runtime'
-import { runRipgrepFileList, runRipgrepSearch } from '../ripgrep-search'
+import { runRipgrepSearch } from '../ripgrep-search'
 import { getLogger } from '../util'
+import { commandSucceeds, findWindowsExecutables } from '../windows-executables'
 import { resolveWindowsPowerShell } from '../windows-powershell'
 import { pathContainsAttachmentSeedManifest } from './attachment-seed'
 import {
@@ -193,44 +196,10 @@ function isHarmonyBuild(): boolean {
   return process.env.CHATBOX_BUILD_TARGET === 'harmony_app'
 }
 
-/** True if a command can start and complete successfully. Used only on win32. */
-function commandSucceeds(cmd: string, args: string[], timeout = 3_000): boolean {
-  try {
-    return spawnSync(cmd, args, { stdio: 'ignore', windowsHide: true, timeout }).status === 0
-  } catch {
-    return false
-  }
-}
-
 export interface WindowsBashResolution {
   kind: 'git-bash' | 'path-bash' | 'wsl'
   cmd: string
   args: string[]
-}
-
-function findWindowsExecutables(name: 'git.exe' | 'bash.exe'): string[] {
-  try {
-    const result = spawnSync('where.exe', [name], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      windowsHide: true,
-      timeout: 3_000,
-    })
-    if (result.status !== 0 || !result.stdout) return []
-
-    const cwd = path.win32.resolve(process.cwd()).toLowerCase()
-    return result.stdout
-      .split(/\r?\n/)
-      .map((candidate) => candidate.trim())
-      .filter(Boolean)
-      .filter((candidate) => {
-        const resolved = path.win32.resolve(candidate).toLowerCase()
-        const dir = path.win32.dirname(resolved)
-        return dir !== cwd && !dir.startsWith(`${cwd}\\`)
-      })
-  } catch {
-    return []
-  }
 }
 
 function getKnownGitBashCandidates(): string[] {
@@ -1118,6 +1087,8 @@ export async function execCode(params: {
       if (globalGitConfig) envOverrides.GIT_CONFIG_GLOBAL = globalGitConfig
     }
   }
+  // why: Python on Windows otherwise opens text files with the ANSI code page (cp936 on Chinese systems).
+  if (isWindows) envOverrides.PYTHONUTF8 = '1'
 
   // Resolve the program that reads the code from stdin.
   let cmd: string
@@ -1482,6 +1453,7 @@ export async function readFile(
       startLine: number
       endLine: number
       totalLines: number
+      truncatedLineCount?: number
     }
     return { success: true, ...output }
   } catch (error) {
@@ -1514,7 +1486,7 @@ export async function writeFile(
     if (!existsSync(parentDir)) {
       mkdirSync(parentDir, { recursive: true })
     }
-    await fsWriteFile(resolved, content, 'utf-8')
+    await writeTextFile(resolved, content)
     return { success: true }
   } catch (error) {
     return { success: false, error: error instanceof Error ? error.message : String(error) }
@@ -1523,25 +1495,13 @@ export async function writeFile(
 
 export async function editFile(
   filePath: string,
-  input: {
-    search?: string
-    replace?: string
-    edits?: Array<{ search: string; replace: string }>
-  },
+  input: Omit<FileEditRequest, 'filePath'>,
   sessionId?: string
-): Promise<{ success: boolean; error?: string }> {
+): Promise<FileEditResult> {
   try {
-    const edits = input.edits?.length
-      ? input.edits
-      : input.search !== undefined && input.replace !== undefined
-        ? [{ search: input.search, replace: input.replace }]
-        : []
-    if (edits.length === 0) {
-      return { success: false, error: 'No edits provided' }
-    }
     const session = getSession(sessionId)
     if (!session?.workingDirectory) {
-      return { success: false, error: 'Sandbox not initialized' }
+      return fileEditError('SANDBOX_UNAVAILABLE')
     }
     const normalizedPath = normalizeWindowsShellPath(filePath)
     const resolved = path.isAbsolute(normalizedPath)
@@ -1549,24 +1509,11 @@ export async function editFile(
       : path.resolve(session.workingDirectory, normalizedPath)
     const validation = await validateSessionWritePath(session, resolved)
     if (!validation.valid) {
-      return { success: false, error: validation.error }
+      return fileEditError('PATH_REJECTED')
     }
-    let text = await fsReadFile(resolved, 'utf-8')
-    for (let index = 0; index < edits.length; index++) {
-      const edit = edits[index]
-      const first = text.indexOf(edit.search)
-      if (first === -1) {
-        return { success: false, error: `Edit ${index + 1}: search text not found` }
-      }
-      if (text.indexOf(edit.search, first + edit.search.length) !== -1) {
-        return { success: false, error: `Edit ${index + 1}: search text is not unique` }
-      }
-      text = text.slice(0, first) + edit.replace + text.slice(first + edit.search.length)
-    }
-    await fsWriteFile(resolved, text, 'utf-8')
-    return { success: true }
-  } catch (error) {
-    return { success: false, error: error instanceof Error ? error.message : String(error) }
+    return await editTextFile({ ...input, filePath: resolved })
+  } catch {
+    return fileEditError('SANDBOX_UNAVAILABLE')
   }
 }
 
@@ -1640,42 +1587,6 @@ export async function searchFiles(
   )
 }
 
-export async function findFiles(
-  dirPath: string,
-  pattern?: string,
-  sessionId?: string
-): Promise<SandboxOperationResult> {
-  const session = getSession(sessionId)
-  if (!session?.workingDirectory || session.state !== 'initialized') {
-    return { success: false, error: 'Sandbox not initialized' }
-  }
-
-  return await runRipgrepFileList(
-    { root: session.workingDirectory, path: dirPath, pattern },
-    {
-      prepareCommand: async (command, args) => {
-        if (process.platform === 'win32') return { command, args }
-        if (!globalSandboxManager || !session.sandboxConfig) {
-          throw new Error('Sandbox not initialized')
-        }
-        const innerCommand = [command, ...args].map((token) => shellQuote(token)).join(' ')
-        const customConfig = session.sandboxConfig as Parameters<typeof globalSandboxManager.wrapWithSandboxArgv>[2]
-        const wrapped = await globalSandboxManager.wrapWithSandboxArgv(innerCommand, undefined, customConfig)
-        return {
-          command: wrapped.argv[0],
-          args: wrapped.argv.slice(1),
-          env: wrapped.env,
-          detached: true,
-        }
-      },
-      terminate: killProcessTree,
-      onChild: (child) => {
-        if (child) trackRunningChild(session, child)
-      },
-    }
-  )
-}
-
 // ─── Sandbox lifecycle (continued) ───────────────────────────────────
 
 export async function resetSandbox(sessionId?: string): Promise<{ success: boolean; error?: string }> {
@@ -1700,7 +1611,7 @@ export async function resetSandbox(sessionId?: string): Promise<{ success: boole
 }
 
 /** Reset all active sandbox sessions. Called on app quit to clean up. */
-export async function resetAllSessions(): Promise<void> {
+export function resetAllSessions(): void {
   clearFailedCommandRetries()
   const ids = [...sessions.keys()]
   for (const id of ids) {

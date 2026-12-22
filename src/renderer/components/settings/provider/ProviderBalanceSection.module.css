@@ -1,0 +1,65 @@
+.entry {
+  display: grid;
+  width: 100%;
+  min-width: 0;
+  gap: 4px;
+}
+
+.label,
+.muted {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--chatbox-tint-secondary);
+}
+
+.amounts {
+  display: grid;
+  gap: 8px;
+}
+
+.amountRow {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.amount,
+.placeholder {
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  color: var(--chatbox-tint-primary);
+}
+
+.placeholder {
+  color: var(--chatbox-tint-tertiary);
+}
+
+.amount,
+.muted {
+  font-variant-numeric: tabular-nums;
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  margin-block-start: 8px;
+  padding-block-start: 8px;
+  border-block-start: 1px solid var(--chatbox-border-primary);
+}
+
+.status {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.error {
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--chatbox-tint-error);
+}

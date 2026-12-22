@@ -25,8 +25,25 @@ describe('transcribeOpenAICompatibleAudio', () => {
     expect(init.method).toBe('POST')
     expect(init.headers).toEqual({ Authorization: 'Bearer local-token' })
     expect(init.headers).not.toHaveProperty('Content-Type')
+    expect(init.redirect).toBe('error')
+    expect(init.credentials).toBe('omit')
     expect(init.body.get('model')).toBe('FunAudioLLM/SenseVoiceSmall')
     expect(init.body.get('file')).toBeInstanceOf(File)
+  })
+
+  it.each([
+    '',
+    '/v1',
+    'file:///tmp',
+    'https://user:pass@host',
+    'https://asr.example?token=a',
+    'https://asr.example/#v1',
+  ])('rejects invalid service URL %j before sending a file', async (baseUrl) => {
+    const request = vi.fn()
+    await expect(
+      transcribeOpenAICompatibleAudio({ baseUrl, model: 'sensevoice' }, new File(['audio'], 'clip.wav'), request)
+    ).rejects.toThrow('Base URL')
+    expect(request).not.toHaveBeenCalled()
   })
 
   it.each([

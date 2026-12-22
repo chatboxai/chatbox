@@ -2,7 +2,7 @@
  * Utility functions for Guide Session
  */
 
-import { settingsStore } from '@/stores/settingsStore'
+import { needEditSetting } from '@/stores/settingActions'
 import type { GuideToolPart } from './types'
 
 interface ShouldGuideEnterCompletedInput {
@@ -11,40 +11,9 @@ interface ShouldGuideEnterCompletedInput {
   hasValidConfig: boolean
 }
 
-/**
- * Check if user has valid configuration (license or provider)
- */
+/** Whether the user has a licence or a usable provider; the inverse of the root route's setup check. */
 export function checkHasValidConfig(): boolean {
-  const settings = settingsStore.getState()
-
-  // Has valid license (same check as needEditSetting in settingActions.ts)
-  if (settings.licenseKey) {
-    return true
-  }
-
-  // Has any provider with API key configured
-  if (settings.providers && Object.keys(settings.providers).length > 0) {
-    const providers = settings.providers
-    const keys = Object.keys(providers)
-
-    // Any provider with API key
-    if (keys.some((key) => !!providers[key].apiKey)) {
-      return true
-    }
-
-    // Ollama / LMStudio / custom provider with at least one model
-    if (
-      keys.some(
-        (key) =>
-          (key === 'Ollama' || key === 'LM Studio' || key.startsWith('custom-provider')) &&
-          providers[key].models?.length
-      )
-    ) {
-      return true
-    }
-  }
-
-  return false
+  return !needEditSetting()
 }
 
 /**
@@ -59,6 +28,16 @@ export function shouldGuideEnterCompleted(input: ShouldGuideEnterCompletedInput)
  */
 export function generateMessageId(): string {
   return `guide-msg-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
+}
+
+export function createImportConversationsToolPart(toolCallId: string, allowSkip: boolean): GuideToolPart {
+  return {
+    type: 'tool-show_import_conversations',
+    toolCallId,
+    toolName: 'show_import_conversations',
+    state: 'result',
+    result: { allowSkip },
+  }
 }
 
 /**

@@ -1,40 +1,21 @@
 import { findModelInRegistry } from '@shared/model-registry/enrich'
 import type { ModelMetadata } from '@shared/model-registry/types'
+import { resolveProviderModelInfo } from '@shared/providers/model-config'
 import type { ProviderModelInfo } from '@shared/types'
 import { getRegistrySync } from './fetch'
 
-/**
- * Enrich a list of models with metadata from the local models.dev registry.
- * Replaces the backend API call to getProviderModelsInfo.
- *
- * Enrichment strategy:
- * - capabilities, contextWindow, maxOutput: registry data OVERWRITES existing values
- *   (these are factual data, registry is more authoritative and up-to-date)
- * - nickname: only filled when missing (user may have customized it)
- * - type: only filled when missing (embedding/rerank may be set by provider definition)
- * - labels: only filled when missing
- */
+/** Resolve the UI model list through the same defaults, catalog and capability policy as getModel(). */
 export function enrichModelsFromRegistry(models: ProviderModelInfo[], chatboxProviderId: string): ProviderModelInfo[] {
   const registryData = getRegistrySync()
   const providerRegistry = registryData[chatboxProviderId]
 
-  if (!providerRegistry || models.length === 0) {
-    return models
-  }
-
-  return models.map((model) => {
-    const meta = findModelInRegistry(model.modelId, providerRegistry)
-    if (!meta) return model
-
-    return {
-      ...model,
-      capabilities: meta.capabilities.length > 0 ? meta.capabilities : model.capabilities,
-      contextWindow: meta.contextWindow > 0 ? meta.contextWindow : model.contextWindow,
-      maxOutput: meta.maxOutput > 0 ? meta.maxOutput : model.maxOutput,
-      nickname: model.nickname || meta.name,
-      type: model.type || meta.type,
-    }
-  })
+  return models.map((model) =>
+    resolveProviderModelInfo(
+      model,
+      chatboxProviderId,
+      providerRegistry ? findModelInRegistry(model.modelId, providerRegistry) : undefined
+    )
+  )
 }
 
 /**

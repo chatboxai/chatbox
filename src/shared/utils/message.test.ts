@@ -6,10 +6,11 @@ vi.mock('./word_count', () => ({
 
 import type { Message, MessageContentParts, MessagePicture } from '../types'
 import {
+  applyLastOutputTextEdit,
   cloneMessage,
   countMessageWords,
   finalizeStaleGeneratingMessage,
-  fixMessageRoleSequence,
+  getEditableTextPartIndexes,
   getMessageText,
   isEmptyMessage,
   isStaleGeneratingMessage,
@@ -507,87 +508,6 @@ describe('mergeMessages', () => {
   })
 })
 
-describe('fixMessageRoleSequence', () => {
-  it('returns single message unchanged', () => {
-    const single = [createMessage({ id: 'u1', role: 'user', contentParts: [{ type: 'text', text: 'hi' }] })]
-
-    expect(fixMessageRoleSequence(single)).toEqual(single)
-  })
-
-  it('returns single assistant message after prepending user placeholder', () => {
-    const message = createMessage({ id: 'only', role: 'assistant', contentParts: [textPart('solo')] })
-
-    const result = fixMessageRoleSequence([message])
-
-    expect(result).toHaveLength(2)
-    expect(result[0]).toEqual({ id: 'user_before_assistant_id', role: 'user', contentParts: [textPart('OK.')] })
-    expect(result[1]).toEqual(message)
-  })
-
-  it('merges consecutive same-role messages', () => {
-    const input = [
-      createMessage({ id: 'u1', role: 'user', contentParts: [{ type: 'text', text: 'a' }] }),
-      createMessage({ id: 'u2', role: 'user', contentParts: [{ type: 'text', text: 'b' }] }),
-      createMessage({ id: 'a1', role: 'assistant', contentParts: [{ type: 'text', text: 'c' }] }),
-      createMessage({ id: 'a2', role: 'assistant', contentParts: [{ type: 'text', text: 'd' }] }),
-    ]
-
-    const result = fixMessageRoleSequence(input)
-
-    expect(result).toHaveLength(2)
-    expect(result[0].role).toBe('user')
-    expect(result[0].contentParts).toEqual([
-      { type: 'text', text: 'a' },
-      { type: 'text', text: 'b' },
-    ])
-    expect(result[1].role).toBe('assistant')
-    expect(result[1].contentParts).toEqual([
-      { type: 'text', text: 'c' },
-      { type: 'text', text: 'd' },
-    ])
-  })
-
-  it('merges consecutive messages with the same role', () => {
-    const messages = [
-      createMessage({ id: 'u1', role: 'user', contentParts: [textPart('Q1')] }),
-      createMessage({ id: 'u2', role: 'user', contentParts: [textPart('Q2')] }),
-      createMessage({ id: 'a1', role: 'assistant', contentParts: [textPart('A1')] }),
-      createMessage({ id: 'a2', role: 'assistant', contentParts: [textPart('A2')] }),
-    ]
-
-    const result = fixMessageRoleSequence(messages)
-
-    expect(result).toEqual([
-      createMessage({ id: 'u1', role: 'user', contentParts: [textPart('Q1'), textPart('Q2')] }),
-      createMessage({ id: 'a1', role: 'assistant', contentParts: [textPart('A1'), textPart('A2')] }),
-    ])
-  })
-
-  it('inserts a user message before first assistant when needed', () => {
-    const input = [createMessage({ id: 'a1', role: 'assistant', contentParts: [{ type: 'text', text: 'hello' }] })]
-
-    const result = fixMessageRoleSequence(input)
-
-    expect(result[0]).toEqual({
-      role: 'user',
-      contentParts: [{ type: 'text', text: 'OK.' }],
-      id: 'user_before_assistant_id',
-    })
-    expect(result[1].role).toBe('assistant')
-  })
-
-  it('does not insert a user message when assistant is already preceded by user', () => {
-    const messages = [
-      createMessage({ id: 'u1', role: 'user', contentParts: [textPart('Question')] }),
-      createMessage({ id: 'a1', role: 'assistant', contentParts: [textPart('Answer')] }),
-    ]
-
-    const result = fixMessageRoleSequence(messages)
-
-    expect(result).toEqual(messages)
-  })
-})
-
 describe('sequenceMessages', () => {
   it('merges all system messages first', () => {
     const input = [
@@ -999,6 +919,90 @@ describe('finalizeStaleGeneratingMessage', () => {
     })
 
     expect(finalizeStaleGeneratingMessage(message, bootTime)).toBe(message)
+  })
+})
+
+describe('getEditableTextPartIndexes', () => {
+  const toolCall = {
+    type: 'tool-call' as const,
+    state: 'result' as const,
+    toolCallId: 'tool-1',
+    toolName: 'search',
+    args: {},
+    result: 'done',
+  }
+
+  it('returns every visible text part by default', () => {
+    expect(
+      getEditableTextPartIndexes([
+        { type: 'text', text: 'first' },
+        toolCall,
+        { type: 'text', text: 'second' },
+        { type: 'text', text: '', protocolOnly: true },
+      ])
+    ).toEqual([0, 2])
+  })
+
+  it('keeps only the last visible text when lastOutputTextOnly is set', () => {
+    expect(
+      getEditableTextPartIndexes(
+        [
+          { type: 'reasoning', text: 'thinking' },
+          { type: 'text', text: 'step note' },
+          toolCall,
+          { type: 'text', text: 'final answer' },
+        ],
+        { lastOutputTextOnly: true }
+      )
+    ).toEqual([3])
+  })
+})
+
+describe('applyLastOutputTextEdit', () => {
+  const toolCall = {
+    type: 'tool-call' as const,
+    state: 'result' as const,
+    toolCallId: 'tool-1',
+    toolName: 'search',
+    args: {},
+    result: 'done',
+  }
+
+  it('rewrites only the last visible text and keeps earlier steps', () => {
+    const original: MessageContentParts = [
+      { type: 'text', text: 'step note' },
+      toolCall,
+      { type: 'text', text: 'final answer' },
+    ]
+    const edited: MessageContentParts = [
+      { type: 'text', text: 'should not apply' },
+      toolCall,
+      { type: 'text', text: 'corrected answer' },
+    ]
+
+    expect(applyLastOutputTextEdit(original, edited)).toEqual([
+      { type: 'text', text: 'step note' },
+      toolCall,
+      { type: 'text', text: 'corrected answer' },
+    ])
+  })
+
+  it('appends a trailing text part when a multi-step message has no visible text', () => {
+    const original: MessageContentParts = [{ type: 'reasoning', text: 'thinking' }, toolCall]
+    const edited: MessageContentParts = [...original, { type: 'text', text: 'final answer' }]
+
+    expect(applyLastOutputTextEdit(original, edited)).toEqual([
+      { type: 'reasoning', text: 'thinking' },
+      toolCall,
+      { type: 'text', text: 'final answer' },
+    ])
+  })
+
+  it('recovers when the editor replaced a tool history with a single text part', () => {
+    const original: MessageContentParts = [toolCall]
+    const edited: MessageContentParts = [{ type: 'text', text: 'final answer' }]
+
+    expect(applyLastOutputTextEdit(original, edited)).toEqual([toolCall, { type: 'text', text: 'final answer' }])
   })
 })
 

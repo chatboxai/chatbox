@@ -1,3 +1,8 @@
+import {
+  API_STYLE_BY_PROVIDER_TYPE,
+  type CustomProviderApiType,
+  customProviderApiTypes,
+} from '@shared/providers/api-style'
 import CustomClaude from '@shared/providers/definitions/models/custom-claude'
 import CustomGemini from '@shared/providers/definitions/models/custom-gemini'
 import CustomOpenAI from '@shared/providers/definitions/models/custom-openai'
@@ -67,65 +72,51 @@ export default class CustomProviderSettingUtil extends BaseConfig implements Mod
   }
 
   protected async listProviderModels(settings: ProviderSettings): Promise<ProviderModelInfo[]> {
+    const [primary, ...others] = customProviderApiTypes(this.customProviderType, settings)
+    const results = await Promise.allSettled([
+      this.listModelsWithApiType(primary, settings, { apiHost: settings.apiHost, apiPath: settings.apiPath }),
+      ...others.map((type) =>
+        this.listModelsWithApiType(type, settings, settings.endpoints?.[type] ?? {}).then((models) =>
+          models.map((model) => ({ ...model, apiStyle: API_STYLE_BY_PROVIDER_TYPE[type] }))
+        )
+      ),
+    ])
+    const listed = results.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []))
+    if (listed.length === 0) {
+      throw (results[0] as PromiseRejectedResult).reason
+    }
+    const seen = new Set<string>()
+    return listed.flat().filter((model) => {
+      if (seen.has(model.modelId)) return false
+      seen.add(model.modelId)
+      return true
+    })
+  }
+
+  private async listModelsWithApiType(
+    type: CustomProviderApiType,
+    settings: ProviderSettings,
+    endpoint: { apiHost?: string; apiPath?: string }
+  ): Promise<ProviderModelInfo[]> {
     const model = settings.models?.[0] || { modelId: this.getDefaultModelId() }
     const dependencies = await createModelDependencies()
+    const options = {
+      apiHost: endpoint.apiHost || '',
+      apiKey: settings.apiKey || '',
+      model,
+      temperature: 0,
+      useProxy: settings.useProxy,
+    }
 
-    switch (this.customProviderType) {
-      case ModelProviderType.Claude: {
-        const customClaude = new CustomClaude(
-          {
-            apiHost: settings.apiHost!,
-            apiKey: settings.apiKey!,
-            model,
-            temperature: 0,
-            useProxy: settings.useProxy,
-          },
-          dependencies
-        )
-        return customClaude.listModels()
-      }
-      case ModelProviderType.Gemini: {
-        const customGemini = new CustomGemini(
-          {
-            apiHost: settings.apiHost!,
-            apiKey: settings.apiKey!,
-            model,
-            temperature: 0,
-            useProxy: settings.useProxy,
-          },
-          dependencies
-        )
-        return customGemini.listModels()
-      }
-      case ModelProviderType.OpenAIResponses: {
-        const customOpenAIResponses = new CustomOpenAIResponses(
-          {
-            apiHost: settings.apiHost || '',
-            apiKey: settings.apiKey || '',
-            apiPath: settings.apiPath || '',
-            model,
-            temperature: 0,
-            useProxy: settings.useProxy,
-          },
-          dependencies
-        )
-        return customOpenAIResponses.listModels()
-      }
-      case ModelProviderType.OpenAI:
-      default: {
-        const customOpenAI = new CustomOpenAI(
-          {
-            apiHost: settings.apiHost!,
-            apiKey: settings.apiKey!,
-            apiPath: settings.apiPath!,
-            model,
-            temperature: 0,
-            useProxy: settings.useProxy,
-          },
-          dependencies
-        )
-        return customOpenAI.listModels()
-      }
+    switch (type) {
+      case ModelProviderType.Claude:
+        return new CustomClaude(options, dependencies).listModels()
+      case ModelProviderType.Gemini:
+        return new CustomGemini(options, dependencies).listModels()
+      case ModelProviderType.OpenAIResponses:
+        return new CustomOpenAIResponses({ ...options, apiPath: endpoint.apiPath || '' }, dependencies).listModels()
+      default:
+        return new CustomOpenAI({ ...options, apiPath: endpoint.apiPath || '' }, dependencies).listModels()
     }
   }
 }

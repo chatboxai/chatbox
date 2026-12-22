@@ -4,6 +4,7 @@ type MockHighlighter = {
   getLoadedLanguages: () => string[]
   loadLanguage: ReturnType<typeof vi.fn>
   codeToHtml: ReturnType<typeof vi.fn>
+  codeToTokens: ReturnType<typeof vi.fn>
 }
 
 type MockShiki = {
@@ -29,6 +30,12 @@ vi.mock('shiki', () => {
       return Promise.resolve()
     }),
     codeToHtml: vi.fn((code: string, options: { lang: string }) => `<pre data-lang="${options.lang}">${code}</pre>`),
+    codeToTokens: vi.fn((code: string) => ({
+      tokens: code.split('\n').map((content) => [{ content, offset: 0 }]),
+      fg: '#ffffff',
+      bg: '#000000',
+      grammarState: { endOf: code },
+    })),
   }
   const createHighlighter = vi.fn(() => Promise.resolve(highlighter))
   const mockShiki: MockShiki = {
@@ -38,6 +45,7 @@ vi.mock('shiki', () => {
       loaded.clear()
       highlighter.loadLanguage.mockClear()
       highlighter.codeToHtml.mockClear()
+      highlighter.codeToTokens.mockClear()
       createHighlighter.mockClear()
     },
   }
@@ -132,5 +140,37 @@ describe('shiki language fallback', () => {
 
     await expect(mod.highlight('x', 'javascript', 'one-light')).resolves.toBe('<pre data-lang="javascript">x</pre>')
     expect(mockShiki.createHighlighter).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('shiki stream highlighter', () => {
+  it('streams a block only after its grammar has loaded', async () => {
+    const { mod } = await loadShikiModule()
+    await mod.preloadLanguage('text')
+
+    expect(mod.canStreamHighlight('python')).toBe(false)
+    expect(mod.createStreamHighlighter('python', 'one-light')).toBeNull()
+    await mod.preloadLanguage('python')
+    expect(mod.canStreamHighlight(' Python ')).toBe(true)
+    expect(mod.canStreamHighlight('text')).toBe(false)
+  })
+
+  it('tokenizes only completed lines and carries the grammar state forward', async () => {
+    const { mod, mockShiki } = await loadShikiModule()
+    await mod.preloadLanguage('python')
+    const stream = mod.createStreamHighlighter('python', 'one-dark-pro')
+    expect(stream).toMatchObject({ fg: '#ffffff', bg: '#000000' })
+    mockShiki.highlighter.codeToTokens.mockClear()
+
+    expect(stream?.tokenizer.pushCode('a = 1\n\nb')).toEqual([
+      [{ content: 'a = 1', offset: 0 }],
+      [{ content: '', offset: 0 }],
+    ])
+    expect(stream?.tokenizer.pushCode(' = 2')).toEqual([])
+    expect(stream?.tokenizer.pushCode('\n')).toEqual([[{ content: 'b = 2', offset: 0 }]])
+    expect(mockShiki.highlighter.codeToTokens.mock.calls).toEqual([
+      ['a = 1\n', { lang: 'python', theme: 'one-dark-pro', grammarState: undefined }],
+      ['b = 2', { lang: 'python', theme: 'one-dark-pro', grammarState: { endOf: 'a = 1\n' } }],
+    ])
   })
 })

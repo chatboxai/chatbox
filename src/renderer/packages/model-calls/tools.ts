@@ -1,6 +1,6 @@
 import type { Message } from '@shared/types'
 import { last } from 'lodash'
-import * as promptFormat from '@/packages/prompts'
+import * as promptFormat from '@shared/prompts'
 import platform from '@/platform'
 import * as settingActions from '@/stores/settingActions'
 import type { ModelInterface } from '../../../shared/models/types'
@@ -13,9 +13,7 @@ import { generateText } from '.'
  * @param result The model response result containing content parts
  * @returns The parsed search action object or null if none found
  */
-function extractSearchActionFromResult<T = any>(result: {
-  contentParts: Array<{ type: string; text?: string }>
-}): T | null {
+function extractSearchActionFromResult<T>(result: { contentParts: Array<{ type: string; text?: string }> }): T | null {
   const regex = /{(?:[^{}]|{(?:[^{}]|{[^{}]*})*})*}/g
   const textPart = result.contentParts.find((part) => part.type === 'text')
 
@@ -38,7 +36,12 @@ function extractSearchActionFromResult<T = any>(result: {
   return null
 }
 
-export async function searchByPromptEngineering(model: ModelInterface, messages: Message[], signal?: AbortSignal) {
+export async function searchByPromptEngineering(
+  model: ModelInterface,
+  messages: Message[],
+  sessionId: string,
+  signal?: AbortSignal
+) {
   const language = settingActions.getLanguage()
   const systemPrompt = promptFormat.contructSearchAction(language)
   const result = await generateText(
@@ -50,7 +53,8 @@ export async function searchByPromptEngineering(model: ModelInterface, messages:
         contentParts: [{ type: 'text', text: systemPrompt }],
       },
       ...messages,
-    ])
+    ]),
+    { sessionId }
   )
 
   const searchAction = extractSearchActionFromResult<{
@@ -69,7 +73,8 @@ export async function searchByPromptEngineering(model: ModelInterface, messages:
 export async function knowledgeBaseSearchByPromptEngineering(
   model: ModelInterface,
   messages: Message[],
-  knowledgeBaseId: number
+  knowledgeBaseId: number,
+  sessionId: string
 ) {
   const language = settingActions.getLanguage()
   const systemPrompt = promptFormat.constructKnowledgeBaseSearchAction(language)
@@ -82,7 +87,8 @@ export async function knowledgeBaseSearchByPromptEngineering(
         contentParts: [{ type: 'text', text: systemPrompt }],
       },
       ...messages,
-    ])
+    ]),
+    { sessionId }
   )
 
   const searchAction = await extractSearchActionFromResult<{
@@ -102,7 +108,8 @@ export async function knowledgeBaseSearchByPromptEngineering(
 export async function combinedSearchByPromptEngineering(
   model: ModelInterface,
   messages: Message[],
-  knowledgeBaseId?: number,
+  knowledgeBaseId: number,
+  sessionId: string,
   signal?: AbortSignal
 ) {
   const language = settingActions.getLanguage()
@@ -116,7 +123,8 @@ export async function combinedSearchByPromptEngineering(
         contentParts: [{ type: 'text', text: systemPrompt }],
       },
       ...messages,
-    ])
+    ]),
+    { sessionId }
   )
 
   const searchAction = await extractSearchActionFromResult<{

@@ -1,4 +1,11 @@
-import { type ModelProvider, ModelProviderEnum, ModelProviderType, type ProviderModelInfo } from '../types'
+import {
+  type ModelProvider,
+  ModelProviderEnum,
+  ModelProviderType,
+  type ProviderModelInfo,
+  type ProviderSettings,
+  type Settings,
+} from '../types'
 import { applyGitHubCopilotModelMetadata } from './definitions/github-copilot-routing'
 
 /**
@@ -23,6 +30,118 @@ export function apiStyleFromProviderType(
   type: ModelProviderType | string | undefined
 ): ProviderModelInfo['apiStyle'] | undefined {
   return type ? API_STYLE_BY_PROVIDER_TYPE[type as ModelProviderType] : undefined
+}
+
+export type CustomProviderApiType =
+  | ModelProviderType.OpenAI
+  | ModelProviderType.OpenAIResponses
+  | ModelProviderType.Claude
+  | ModelProviderType.Gemini
+
+export const CUSTOM_PROVIDER_API_TYPES: readonly CustomProviderApiType[] = [
+  ModelProviderType.OpenAI,
+  ModelProviderType.OpenAIResponses,
+  ModelProviderType.Claude,
+  ModelProviderType.Gemini,
+]
+
+export const CUSTOM_API_TYPE_NAMES: Record<CustomProviderApiType, string> = {
+  [ModelProviderType.OpenAI]: 'OpenAI',
+  [ModelProviderType.OpenAIResponses]: 'OpenAI Responses',
+  [ModelProviderType.Claude]: 'Claude',
+  [ModelProviderType.Gemini]: 'Gemini',
+}
+
+export function providerTypeFromApiStyle(apiStyle: ProviderModelInfo['apiStyle']): CustomProviderApiType | undefined {
+  switch (apiStyle) {
+    case 'anthropic':
+      return ModelProviderType.Claude
+    case 'google':
+      return ModelProviderType.Gemini
+    case 'openai-responses':
+      return ModelProviderType.OpenAIResponses
+    case 'openai':
+      return ModelProviderType.OpenAI
+    default:
+      return undefined
+  }
+}
+
+export function asCustomProviderApiType(type: ModelProviderType | string | undefined): CustomProviderApiType {
+  return CUSTOM_PROVIDER_API_TYPES.find((candidate) => candidate === type) ?? ModelProviderType.OpenAI
+}
+
+export function customProviderApiTypes(
+  primaryType: ModelProviderType | string | undefined,
+  providerSetting: Pick<ProviderSettings, 'endpoints'> | undefined
+): CustomProviderApiType[] {
+  const primary = asCustomProviderApiType(primaryType)
+  return [
+    primary,
+    ...CUSTOM_PROVIDER_API_TYPES.filter((type) => type !== primary && providerSetting?.endpoints?.[type]?.apiHost),
+  ]
+}
+
+export function customProviderEndpointTypes(
+  primaryType: ModelProviderType | string | undefined,
+  providerSetting: Pick<ProviderSettings, 'endpoints'> | undefined
+): CustomProviderApiType[] {
+  const primary = asCustomProviderApiType(primaryType)
+  return CUSTOM_PROVIDER_API_TYPES.filter(
+    (type) => type !== primary && providerSetting?.endpoints?.[type] !== undefined
+  )
+}
+
+export function settingsWithModelApiStyle(
+  settings: Settings,
+  providerId: string,
+  modelId: string,
+  apiStyle: ProviderModelInfo['apiStyle']
+): Settings {
+  const providerSetting = settings.providers?.[providerId]
+  const models = providerSetting?.models ?? []
+  const saved = models.find((model) => model.modelId === modelId)
+  const { apiStyle: _savedApiStyle, ...savedWithoutApiStyle } = saved ?? { modelId }
+  const edited: ProviderModelInfo = apiStyle ? { ...savedWithoutApiStyle, apiStyle } : savedWithoutApiStyle
+  return {
+    ...settings,
+    providers: {
+      ...settings.providers,
+      [providerId]: {
+        ...providerSetting,
+        models: saved ? models.map((model) => (model === saved ? edited : model)) : [...models, edited],
+      },
+    },
+  }
+}
+
+export interface CustomProviderRoute {
+  type: CustomProviderApiType
+  apiHost: string
+  apiPath: string
+  model: ProviderModelInfo
+}
+
+export function resolveCustomProviderRoute(params: {
+  primaryType: ModelProviderType | string | undefined
+  providerSetting: Pick<ProviderSettings, 'endpoints'> | undefined
+  apiHost: string
+  apiPath: string
+  model: ProviderModelInfo
+}): CustomProviderRoute {
+  const primary = asCustomProviderApiType(params.primaryType)
+  const requested = providerTypeFromApiStyle(params.model.apiStyle)
+  const endpoint = requested && requested !== primary ? params.providerSetting?.endpoints?.[requested] : undefined
+  const apiHost = endpoint?.apiHost?.trim()
+  if (requested && endpoint && apiHost) {
+    return { type: requested, apiHost, apiPath: endpoint.apiPath?.trim() || '', model: params.model }
+  }
+  return {
+    type: primary,
+    apiHost: params.apiHost,
+    apiPath: params.apiPath,
+    model: { ...params.model, apiStyle: API_STYLE_BY_PROVIDER_TYPE[primary] },
+  }
 }
 
 /**

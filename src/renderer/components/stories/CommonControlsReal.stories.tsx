@@ -1,23 +1,13 @@
 import { Box, Button, Group, Paper, Stack, Text } from '@mantine/core'
-import { MenuList, Button as MuiButton } from '@mui/material'
+import { Button as MuiButton } from '@mui/material'
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import { IconPencil, IconRefresh, IconTrash } from '@tabler/icons-react'
+import { IconPencil, IconRefresh } from '@tabler/icons-react'
 import { useEffect, useRef, useState } from 'react'
 import { AdaptiveModal } from '../common/AdaptiveModal'
-import { ConfirmDeleteButton, ConfirmDeleteMenuItem } from '../common/ConfirmDeleteButton'
-import CreatableSelect from '../common/CreatableSelect'
-import LazyNumberInput from '../common/LazyNumberInput'
-import { LazySlider } from '../common/LazySlider'
-import MaxContextMessageCountSlider from '../common/MaxContextMessageCountSlider'
-import { MessageLayoutSelector } from '../common/MessageLayoutPreview'
 import MiniButton from '../common/MiniButton'
-import PasswordTextField from '../common/PasswordTextField'
 import PopoverConfirm from '../common/PopoverConfirm'
 import { ScalableIcon } from '../common/ScalableIcon'
 import SliderWithInput from '../common/SliderWithInput'
-import TemperatureSlider from '../common/TemperatureSlider'
-import TextFieldReset from '../common/TextFieldReset'
-import TopPSlider from '../common/TopPSlider'
 
 const meta: Meta = {
   title: 'Real Components/Common Controls',
@@ -63,14 +53,6 @@ export const AdaptiveModalStates: StoryObj = {
   },
 }
 
-export const ConfirmDeleteStates: StoryObj = {
-  name: 'Confirm delete button and menu item idle confirm states',
-  parameters: {
-    uiInventoryTargets: ['src/renderer/components/common/ConfirmDeleteButton'],
-  },
-  render: () => <ConfirmDeleteFixture />,
-}
-
 export const PopoverConfirmStates: StoryObj = {
   name: 'Popover confirm opened and confirm action states',
   parameters: {
@@ -79,207 +61,48 @@ export const PopoverConfirmStates: StoryObj = {
   render: () => <PopoverConfirmFixture />,
 }
 
-export const MessageLayoutSelectorStates: StoryObj = {
-  name: 'Message layout selector classic bubble selected states',
+export const SliderWithInputStates: StoryObj = {
+  name: 'Slider with input states',
   parameters: {
-    uiInventoryTargets: ['src/renderer/components/common/MessageLayoutPreview'],
+    uiInventoryTargets: ['src/renderer/components/common/SliderWithInput'],
   },
   render: () => {
-    const [layout, setLayout] = useState<'left' | 'bubble'>('bubble')
-
-    return (
-      <Stack gap="lg">
-        <SurfaceLabel
-          title="MessageLayoutSelector"
-          description="Actual settings control for choosing classic left-aligned or bubble chat layout."
-        />
-        <MessageLayoutSelector value={layout} onValueChange={setLayout} />
-        <MessageLayoutSelector value="left" onValueChange={() => undefined} size="sm" />
-      </Stack>
-    )
-  },
-}
-
-export const NumericControlsStates: StoryObj = {
-  name: 'Lazy number slider combined slider and context count states',
-  parameters: {
-    uiInventoryTargets: [
-      'src/renderer/components/common/LazyNumberInput',
-      'src/renderer/components/common/LazySlider',
-      'src/renderer/components/common/SliderWithInput',
-      'src/renderer/components/common/MaxContextMessageCountSlider',
-    ],
-  },
-  render: () => {
-    const [lazyNumber, setLazyNumber] = useState<number | undefined>(24)
-    const [lazySlider, setLazySlider] = useState(0.38)
     const [sliderWithInput, setSliderWithInput] = useState<number | undefined>(0.72)
-    const [contextMessages, setContextMessages] = useState(Number.MAX_SAFE_INTEGER)
 
     return (
       <Stack gap="lg">
         <SurfaceLabel
-          title="Lazy numeric controls"
-          description="Actual deferred-change numeric inputs used by settings forms and context controls."
+          title="Slider with input"
+          description="Actual combined slider and numeric input used by settings."
         />
         <Paper withBorder radius="md" p="md">
-          <Stack gap="md">
-            <Group align="center">
-              <Text size="sm" w={180}>
-                Lazy number
-              </Text>
-              <LazyNumberInput value={lazyNumber} min={0} max={128} onChange={setLazyNumber} />
-              <LazyNumberInput value={undefined} placeholder="Not set" onChange={() => undefined} hideControls />
-              <LazyNumberInput value={32} disabled onChange={() => undefined} />
-            </Group>
-            <Stack gap="xs">
-              <Text size="sm">Lazy slider</Text>
-              <LazySlider value={lazySlider} min={0} max={1} step={0.01} onChange={setLazySlider} />
-            </Stack>
-            <Stack gap="xs">
-              <Text size="sm">Slider with input</Text>
-              <SliderWithInput value={sliderWithInput} onChange={setSliderWithInput} />
-            </Stack>
-            <MaxContextMessageCountSlider value={contextMessages} onChange={setContextMessages} />
-          </Stack>
+          <SliderWithInput value={sliderWithInput} onChange={setSliderWithInput} />
         </Paper>
       </Stack>
     )
   },
 }
 
-export const ModelParameterSliderStates: StoryObj = {
-  name: 'Temperature and top-p slider settings states',
+export const MiniButtonStates: StoryObj = {
+  name: 'Mini button enabled and disabled states',
   parameters: {
-    uiInventoryTargets: [
-      'src/renderer/components/common/TemperatureSlider',
-      'src/renderer/components/common/TopPSlider',
-    ],
+    uiInventoryTargets: ['src/renderer/components/common/MiniButton'],
   },
-  render: () => {
-    const [temperature, setTemperature] = useState(0.7)
-    const [topP, setTopP] = useState(0.9)
-
-    return (
-      <Stack gap="lg">
-        <SurfaceLabel
-          title="Model parameter sliders"
-          description="Actual legacy settings sliders for temperature and top-p with text input mirrors."
-        />
-        <Paper withBorder radius="md" p="md">
-          <TemperatureSlider value={temperature} onChange={setTemperature} />
-          <TopPSlider topP={topP} setTopP={setTopP} />
-        </Paper>
-      </Stack>
-    )
-  },
-}
-
-export const FormFieldStates: StoryObj = {
-  name: 'Creatable select password reset and mini button states',
-  parameters: {
-    uiInventoryTargets: [
-      'src/renderer/components/common/CreatableSelect',
-      'src/renderer/components/common/PasswordTextField',
-      'src/renderer/components/common/TextFieldReset',
-      'src/renderer/components/common/MiniButton',
-    ],
-  },
-  render: () => {
-    const [provider, setProvider] = useState('OpenAI')
-    const [providers, setProviders] = useState(['OpenAI', 'Claude', 'Gemini'])
-    const [password, setPassword] = useState('sk-storybook-redacted')
-    const [apiHost, setApiHost] = useState('https://api.openai.com/v1')
-
-    return (
-      <Stack gap="lg">
-        <SurfaceLabel
-          title="Form field controls"
-          description="Actual settings form controls for custom options, masked secrets, resettable text, and compact icon actions."
-        />
-        <Paper withBorder radius="md" p="md">
-          <Stack gap="md">
-            <CreatableSelect
-              label="Provider"
-              value={provider}
-              options={providers}
-              onChangeValue={setProvider}
-              onUpdateOptions={setProviders}
-            />
-            <PasswordTextField
-              label="API Key"
-              value={password}
-              setValue={setPassword}
-              helperText="The visibility toggle is the production password field affordance."
-            />
-            <TextFieldReset
-              label="API Host"
-              fullWidth
-              value={apiHost}
-              defaultValue="https://api.openai.com/v1"
-              onValueChange={setApiHost}
-              helperText="Reset button appears when the value differs from the default."
-            />
-            <Group>
-              <MiniButton tooltipTitle="Edit provider">
-                <ScalableIcon icon={IconPencil} size={18} />
-              </MiniButton>
-              <MiniButton disabled tooltipTitle="Disabled refresh">
-                <ScalableIcon icon={IconRefresh} size={18} />
-              </MiniButton>
-            </Group>
-          </Stack>
-        </Paper>
-      </Stack>
-    )
-  },
-}
-
-function ConfirmDeleteFixture() {
-  const buttonWrapperRef = useRef<HTMLDivElement>(null)
-  const menuWrapperRef = useRef<HTMLDivElement>(null)
-  const [deleted, setDeleted] = useState(0)
-
-  useEffect(() => {
-    const button = buttonWrapperRef.current?.querySelector('button')
-    const menuItem = menuWrapperRef.current?.querySelector('[role="menuitem"]') as HTMLElement | null
-    button?.click()
-    menuItem?.click()
-  }, [])
-
-  return (
+  render: () => (
     <Stack gap="lg">
-      <SurfaceLabel
-        title="ConfirmDeleteButton and ConfirmDeleteMenuItem"
-        description="Actual two-step destructive action controls, including the confirmation state after the first click."
-      />
-      <Group align="flex-start">
-        <Paper withBorder radius="md" p="md">
-          <Text fw={600} size="sm" mb="xs">
-            Button confirmation
-          </Text>
-          <div ref={buttonWrapperRef}>
-            <ConfirmDeleteButton
-              label="Delete provider"
-              icon={<ScalableIcon icon={IconTrash} size={18} />}
-              onDelete={() => setDeleted((value) => value + 1)}
-            />
-          </div>
-        </Paper>
-        <Paper withBorder radius="md" p="md">
-          <Text fw={600} size="sm" mb="xs">
-            Menu item confirmation
-          </Text>
-          <MenuList ref={menuWrapperRef}>
-            <ConfirmDeleteMenuItem label="Delete model" onDelete={() => setDeleted((value) => value + 1)} />
-          </MenuList>
-        </Paper>
-        <Text size="sm" c="dimmed">
-          Confirmed actions: {deleted}
-        </Text>
-      </Group>
+      <SurfaceLabel title="Mini button" description="Actual compact icon action used by attachments." />
+      <Paper withBorder radius="md" p="md">
+        <Group>
+          <MiniButton tooltipTitle="Edit provider">
+            <ScalableIcon icon={IconPencil} size={18} />
+          </MiniButton>
+          <MiniButton disabled tooltipTitle="Disabled refresh">
+            <ScalableIcon icon={IconRefresh} size={18} />
+          </MiniButton>
+        </Group>
+      </Paper>
     </Stack>
-  )
+  ),
 }
 
 function PopoverConfirmFixture() {

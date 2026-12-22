@@ -1,3 +1,5 @@
+import { canResumeImageGeneration } from '@chatbox/core/application/image-generation'
+import { ImageGenerationQueryKeys } from '@chatbox/react'
 import NiceModal from '@ebay/nice-modal-react'
 import {
   ActionIcon,
@@ -10,64 +12,80 @@ import {
   Stack,
   Text,
   Textarea,
+  Transition,
   UnstyledButton,
 } from '@mantine/core'
+import { TestId } from '@shared/automation/testids'
 import type { ImageGeneration, ImageGenerationModel } from '@shared/types'
 import { ModelProviderEnum } from '@shared/types'
 import {
   IconArrowUp,
   IconAspectRatio,
-  IconChevronRight,
+  IconChevronDown,
   IconHistory,
-  IconPhoto,
+  IconLayoutSidebarRight,
+  IconPhotoPlus,
   IconPlus,
   IconSparkles,
 } from '@tabler/icons-react'
 import { createFileRoute } from '@tanstack/react-router'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { JK_PAGE_NAMES } from '@/analytics/jk-events'
 import { ChatboxWelcomeCard } from '@/components/common/ChatboxWelcomeCard'
+import errorNoticeClasses from '@/components/common/ErrorNotice.module.css'
+import { ICON_SIZE, ICON_STROKE_WIDTH, IconButton } from '@/components/common/IconButton'
+import { ScalableIcon } from '@/components/common/ScalableIcon'
 import { ImageModelSelect } from '@/components/ImageModelSelect'
+import {
+  INPUT_SURFACE_CLASS_NAME,
+  INPUT_SURFACE_STYLE,
+  SEND_BUTTON_BLOCKED_CLASS,
+} from '@/components/InputBox/inputSurface'
 import Page from '@/components/layout/Page'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { useHomeWelcomeCardMode } from '@/hooks/useHomeWelcomeCardMode'
 import { type ImageModelGroup, useImageModelGroups } from '@/hooks/useImageModelGroups'
 import { useProviders } from '@/hooks/useProviders'
 import { useIsSmallScreen } from '@/hooks/useScreenChange'
-import useVersion from '@/hooks/useVersion'
 import { getLogger } from '@/lib/utils'
 import { resumeImageGenerationWithFollowUp } from '@/packages/chatbox-cli/image-task-follow-up'
-import storage from '@/storage'
-import { StorageKeyGenerator } from '@/storage/StoreStorage'
-import { useAuthInfoStore } from '@/stores/authInfoStore'
-import { cancelGeneration, createAndGenerate, retryGeneration } from '@/stores/imageGenerationActions'
+import imageFailurePlaceholder from '@/static/images/errors/img-fail-placeholder.png'
 import {
+  cancelGeneration,
+  createAndGenerate,
   deleteRecord,
-  IMAGE_GEN_LIST_QUERY_KEY,
-  imageGenerationStore,
+  retryGeneration,
   useCurrentGeneratingId,
-  useCurrentRecordId,
   useImageGenerationHistory,
   useImageGenerationRecord,
-} from '@/stores/imageGenerationStore'
+} from '@/stores/imageGenerationActions'
+import { imageGenerationStore, useCurrentRecordId } from '@/stores/imageGenerationStore'
+import { lastUsedModelStore, useLastUsedModelStore } from '@/stores/lastUsedModelStore'
 import { queryClient } from '@/stores/queryClient'
 import { settingsStore, useSettingsStore } from '@/stores/settingsStore'
 import * as toastActions from '@/stores/toastActions'
-import { getHomeWelcomeCardMode } from '@/utils/homeWelcomeCard'
-import {
-  getRatioOptionsForModel,
-  HISTORY_IMAGE_MODEL_DISPLAY_NAMES,
-  HISTORY_PANEL_WIDTH,
-  MAX_REFERENCE_IMAGES,
-} from './-components/constants'
+import { HISTORY_PANEL_WIDTH } from './-components/constants'
+import { DinoDash } from './-components/DinoDash'
 import { EmptyState } from './-components/EmptyState'
 import { GeneratedImagesGallery } from './-components/GeneratedImagesGallery'
 import { HistoryPanel } from './-components/HistoryPanel'
 import { ImageGenerationErrorTips } from './-components/ImageGenerationErrorTips'
 import { MobileHistoryDrawer, MobileModelDrawer, MobileRatioDrawer } from './-components/MobileDrawers'
-import { resolveImageModelSelection } from './-components/model-selection'
+import {
+  getHistoryImageModelDisplayName as resolveHistoryImageModelDisplayName,
+  getImageModelDisplayName as resolveImageModelDisplayName,
+} from './-components/model-display-name'
+import {
+  getImageModelRatioOptions,
+  resolveImageModelSelection,
+  resolveImageRatioSelection,
+} from './-components/model-selection'
 import { PromptDisplay } from './-components/PromptDisplay'
 import { ReferenceImagesPreview } from './-components/ReferenceImagesPreview'
 import { LoadingShimmer } from './-components/Shimmer'
+import { restoreRecordDraft } from './-hooks/recordDraft'
+import { useReferenceImageDraft } from './-hooks/useReferenceImageDraft'
 
 const log = getLogger('image-creator')
 
@@ -90,8 +108,13 @@ interface InputToolbarProps {
   onRatioSelect: (ratio: string) => void
   onModelSelect: (provider: string, model: string) => void
   onAddReference: () => void
-  onNewCreation: () => void
+  /** The send button, at the end of the row as in the chat composer. */
+  trailing: ReactNode
 }
+
+/** 30px toolbar pills, matching the chat composer's toolbar. */
+const TOOL_PILL_CLASS =
+  'flex h-[30px] items-center gap-1 rounded-md px-2 text-chatbox-tint-secondary transition-colors hover:bg-chatbox-background-secondary'
 
 function InputToolbar({
   isSmallScreen,
@@ -104,105 +127,76 @@ function InputToolbar({
   onRatioSelect,
   onModelSelect,
   onAddReference,
-  onNewCreation,
+  trailing,
 }: InputToolbarProps) {
   const { t } = useTranslation()
+  const ratioLabel = selectedRatio === 'auto' ? t('Auto ratio') : selectedRatio
+
+  const modelPill = (
+    <UnstyledButton
+      onClick={isSmallScreen ? onModelDrawerOpen : undefined}
+      className={`${TOOL_PILL_CLASS} min-w-0 bg-chatbox-background-secondary`}
+    >
+      <IconSparkles size={16} className="flex-none" />
+      <Text size="sm" c="inherit" className="max-w-[96px] truncate sm:max-w-[160px]">
+        {modelDisplayName}
+      </Text>
+      <IconChevronDown size={14} className="flex-none text-chatbox-tint-tertiary" />
+    </UnstyledButton>
+  )
+
+  const ratioPill = (
+    <UnstyledButton onClick={isSmallScreen ? onRatioDrawerOpen : undefined} className={`${TOOL_PILL_CLASS} min-w-0`}>
+      <IconAspectRatio size={16} className="flex-none" />
+      <Text size="sm" c="inherit" className="truncate">
+        {ratioLabel}
+      </Text>
+      <IconChevronDown size={14} className="flex-none text-chatbox-tint-tertiary" />
+    </UnstyledButton>
+  )
 
   return (
-    <Flex align="center" gap={0} className="shrink-0 w-full" justify="space-between">
-      {/* Left Group: Model, Ratio, Reference */}
-      <Flex align="center" gap={0}>
-        {/* Model Select */}
-        {isSmallScreen ? (
-          <UnstyledButton
-            onClick={onModelDrawerOpen}
-            className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--chatbox-background-tertiary)] transition-colors"
-          >
-            <IconSparkles size={16} className="text-[var(--chatbox-tint-secondary)]" />
-            <Text size="sm" className="text-[var(--chatbox-tint-secondary)] max-w-[120px] truncate">
-              {modelDisplayName}
-            </Text>
-            <IconChevronRight size={14} className="text-[var(--chatbox-tint-tertiary)] rotate-90" />
-          </UnstyledButton>
-        ) : (
-          <ImageModelSelect modelGroups={modelGroups} onSelect={onModelSelect}>
-            <UnstyledButton className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--chatbox-background-tertiary)] transition-colors">
-              <IconSparkles size={16} className="text-[var(--chatbox-tint-secondary)]" />
-              <Text size="sm" className="text-[var(--chatbox-tint-secondary)] max-w-[120px] truncate">
-                {modelDisplayName}
-              </Text>
-              <IconChevronRight size={14} className="text-[var(--chatbox-tint-tertiary)] rotate-90" />
-            </UnstyledButton>
-          </ImageModelSelect>
-        )}
+    <Flex align="center" gap={4} className="w-full shrink-0">
+      {isSmallScreen ? (
+        modelPill
+      ) : (
+        <ImageModelSelect modelGroups={modelGroups} onSelect={onModelSelect}>
+          {modelPill}
+        </ImageModelSelect>
+      )}
 
-        {/* Ratio Select */}
-        {isSmallScreen ? (
-          <UnstyledButton
-            onClick={onRatioDrawerOpen}
-            className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--chatbox-background-tertiary)] transition-colors"
-          >
-            <IconAspectRatio size={16} className="text-[var(--chatbox-tint-secondary)]" />
-            <Text size="sm" className="text-[var(--chatbox-tint-secondary)]">
-              {selectedRatio}
-            </Text>
-            <IconChevronRight size={14} className="text-[var(--chatbox-tint-tertiary)] rotate-90" />
-          </UnstyledButton>
-        ) : (
-          <Menu position="top" withinPortal shadow="md" radius="lg">
-            <Menu.Target>
-              <UnstyledButton className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--chatbox-background-tertiary)] transition-colors">
-                <IconAspectRatio size={16} className="text-[var(--chatbox-tint-secondary)]" />
-                <Text size="sm" className="text-[var(--chatbox-tint-secondary)]">
-                  {selectedRatio}
+      {isSmallScreen ? (
+        ratioPill
+      ) : (
+        <Menu position="top" withinPortal shadow="md" radius="lg">
+          <Menu.Target>{ratioPill}</Menu.Target>
+          <Menu.Dropdown className="!rounded-lg" style={{ minWidth: 100 }}>
+            {ratioOptions.map((ratio) => (
+              <Menu.Item key={ratio} onClick={() => onRatioSelect(ratio)} className="!rounded-lg">
+                <Text size="sm" fw={500} ta="center">
+                  {ratio === 'auto' ? t('Auto ratio') : ratio}
                 </Text>
-                <IconChevronRight size={14} className="text-[var(--chatbox-tint-tertiary)] rotate-90" />
-              </UnstyledButton>
-            </Menu.Target>
-            <Menu.Dropdown className="!rounded-lg" style={{ minWidth: 100 }}>
-              {ratioOptions.map((ratio) => (
-                <Menu.Item key={ratio} onClick={() => onRatioSelect(ratio)} className="!rounded-lg">
-                  <Text size="sm" fw={500} ta="center">
-                    {ratio}
-                  </Text>
-                </Menu.Item>
-              ))}
-            </Menu.Dropdown>
-          </Menu>
-        )}
+              </Menu.Item>
+            ))}
+          </Menu.Dropdown>
+        </Menu>
+      )}
 
-        {/* Reference Image Button */}
-        <UnstyledButton
-          onClick={onAddReference}
-          className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--chatbox-background-tertiary)] transition-colors"
-        >
-          <IconPhoto size={16} className="text-[var(--chatbox-tint-secondary)]" />
-          <Text size="sm" className="text-[var(--chatbox-tint-secondary)]">
-            {t('Upload')}
+      <UnstyledButton
+        onClick={onAddReference}
+        aria-label={t('Add Reference Image')}
+        title={t('Add Reference Image') || ''}
+        className={`${TOOL_PILL_CLASS} flex-none`}
+      >
+        <IconPhotoPlus size={16} className="flex-none" />
+        {!isSmallScreen && (
+          <Text size="sm" c="inherit" className="whitespace-nowrap">
+            {t('Add Reference Image')}
           </Text>
-        </UnstyledButton>
-      </Flex>
-
-      {/* Right Group: New Creation */}
-      <Flex align="center" gap={4}>
-        {/* New Creation Button */}
-        {isSmallScreen ? (
-          <ActionIcon variant="light" size="md" radius="lg" onClick={onNewCreation}>
-            <IconPlus size={18} />
-          </ActionIcon>
-        ) : (
-          <Button
-            variant="light"
-            size="compact-md"
-            radius="lg"
-            fz="sm"
-            leftSection={<IconPlus size={16} />}
-            onClick={onNewCreation}
-          >
-            {t('New Creation')}
-          </Button>
         )}
-      </Flex>
+      </UnstyledButton>
+
+      <div className="ml-auto flex-none">{trailing}</div>
     </Flex>
   )
 }
@@ -216,39 +210,43 @@ function ImageCreatorPage() {
   const isSmallScreen = useIsSmallScreen()
   const { providers } = useProviders()
   const imageModelGroups = useImageModelGroups()
-  const hasLicense = useSettingsStore((s) => Boolean(s.licenseKey))
-  const hasExpiredLicense = useSettingsStore((s) => s.hasExpiredLicense)
-  const isLoggedIn = useAuthInfoStore((s) => Boolean(s.accessToken && s.refreshToken))
-  const { isExceeded, isExceededResolved } = useVersion()
-  const welcomeCardMode = useMemo(
-    () =>
-      getHomeWelcomeCardMode({
-        providerCount: providers.length,
-        isLoggedIn,
-        hasLicense,
-        hasExpiredLicense,
-        hideForStoreReview: isExceeded || !isExceededResolved,
-      }),
-    [providers.length, isLoggedIn, hasLicense, hasExpiredLicense, isExceeded, isExceededResolved]
-  )
+  const welcomeCardMode = useHomeWelcomeCardMode()
 
   const [prompt, setPrompt] = useState('')
-  const [referenceImages, setReferenceImages] = useState<
-    { storageKey: string; sourceRecordId?: string; isTempUpload?: boolean }[]
-  >([])
-  const referenceImagesRef = useRef(referenceImages)
-  referenceImagesRef.current = referenceImages
-  const tempUploadKeysRef = useRef<Set<string>>(new Set())
-  const [showHistory, setShowHistory] = useState(true)
+  const {
+    images: referenceImages,
+    upload: handleImageUpload,
+    addReference: handleUseAsReference,
+    removeReference: handleRemoveReferenceImage,
+    replace: replaceReferenceImages,
+    clear: clearReferenceImages,
+    beginSubmission,
+  } = useReferenceImageDraft()
+  const picture = useLastUsedModelStore((state) => state.picture)
+  const [showHistory, setShowHistory] = useState(false)
   const [showMobileHistory, setShowMobileHistory] = useState(false)
-  const [selectedProvider, setSelectedProvider] = useState<string>(ModelProviderEnum.ChatboxAI)
-  const [selectedModel, setSelectedModel] = useState<string>('')
+  const selection = resolveImageModelSelection(
+    imageModelGroups,
+    picture?.provider ?? ModelProviderEnum.ChatboxAI,
+    picture?.modelId ?? ''
+  )
+  const selectedProvider = selection?.provider ?? ''
+  const selectedModel = selection?.model ?? ''
   const [selectedRatio, setSelectedRatio] = useState<string>('auto')
   const [showModelDrawer, setShowModelDrawer] = useState(false)
   const [showRatioDrawer, setShowRatioDrawer] = useState(false)
 
-  // Get ratio options based on selected model
-  const ratioOptions = getRatioOptionsForModel(selectedModel)
+  const selectedModelCapabilities = useMemo(
+    () =>
+      imageModelGroups
+        .find((group) => group.providerId === selectedProvider)
+        ?.models.find((model) => model.modelId === selectedModel)?.capabilities,
+    [imageModelGroups, selectedProvider, selectedModel]
+  )
+  const ratioOptions = useMemo(
+    () => getImageModelRatioOptions(selectedModel, selectedModelCapabilities),
+    [selectedModel, selectedModelCapabilities]
+  )
 
   const currentGeneratingId = useCurrentGeneratingId()
   const currentRecordId = useCurrentRecordId()
@@ -266,178 +264,108 @@ function ImageCreatorPage() {
     return historyData?.pages.flatMap((page) => page.items) ?? []
   }, [historyData])
 
+  const hadHistory = useRef(false)
+  useEffect(() => {
+    if (historyCache.length > 0 && !hadHistory.current) setShowHistory(true)
+    hadHistory.current = historyCache.length > 0
+  }, [historyCache.length])
+
   const isCurrentlyGenerating = currentGeneratingId !== null
+  const isWaitingForImages = currentRecord?.status === 'generating' && currentRecord.generatedImages.length === 0
+  const gameEnabled = useSettingsStore((s) => s.enableImageGenerationGame)
+  // A run left 'generating' by an earlier session has nothing behind it and keeps the shimmer. A record whose run
+  // started here keeps its game until its images arrive, which can be a moment after the run reports it is done.
+  const [startedRecordId, setStartedRecordId] = useState<string | null>(null)
+  if (currentGeneratingId && currentGeneratingId !== startedRecordId) setStartedRecordId(currentGeneratingId)
+  const showWaitingGame = gameEnabled && isWaitingForImages && currentRecord?.id === startedRecordId
 
   const fileInputRef = useRef<HTMLInputElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
 
-  const cleanupTempUploads = useCallback(async () => {
-    const keys = Array.from(tempUploadKeysRef.current)
-    tempUploadKeysRef.current.clear()
-    await Promise.all(
-      keys.map(async (key) => {
-        try {
-          await storage.delBlob(key)
-        } catch (e) {
-          log.error('Failed to cleanup temp reference image blob:', key, e)
-        }
-      })
-    )
-  }, [])
-
   useEffect(() => {
-    const nextSelection = resolveImageModelSelection(imageModelGroups, selectedProvider, selectedModel)
-    if (!nextSelection) {
-      setSelectedProvider('')
-      setSelectedModel('')
-      setSelectedRatio('auto')
-      return
-    }
-    if (nextSelection.provider === selectedProvider && nextSelection.model === selectedModel) return
+    setSelectedRatio((prev) => resolveImageRatioSelection(prev, ratioOptions))
+  }, [ratioOptions])
 
-    setSelectedProvider(nextSelection.provider)
-    setSelectedModel(nextSelection.model)
-    const ratioOptionsForFirstModel = getRatioOptionsForModel(nextSelection.model)
-    setSelectedRatio((prev) => (ratioOptionsForFirstModel.includes(prev) ? prev : 'auto'))
-  }, [imageModelGroups, selectedProvider, selectedModel])
+  const handleModelSelect = useCallback(
+    (provider: string, model: string) => {
+      lastUsedModelStore.getState().setPictureModel(provider, model)
 
-  // Cleanup orphan temp uploads if user leaves the page mid-way.
-  useEffect(() => {
-    return () => {
-      void cleanupTempUploads()
-    }
-  }, [cleanupTempUploads])
+      const capabilities = imageModelGroups
+        .find((group) => group.providerId === provider)
+        ?.models.find((option) => option.modelId === model)?.capabilities
+      const newRatioOptions = getImageModelRatioOptions(model, capabilities)
+      setSelectedRatio((prev) => resolveImageRatioSelection(prev, newRatioOptions))
+    },
+    [imageModelGroups]
+  )
 
-  const handleModelSelect = useCallback((provider: string, model: string) => {
-    setSelectedProvider(provider)
-    setSelectedModel(model)
-    // lastUsedModelStore.getState().setPictureModel(provider, model)
-
-    // Reset ratio to 'auto' if current ratio is not supported by the new model
-    const newRatioOptions = getRatioOptionsForModel(model)
-    setSelectedRatio((prev) => (newRatioOptions.includes(prev) ? prev : 'auto'))
-  }, [])
-
-  const handleImageUpload = useCallback((files: FileList | null) => {
-    if (!files || files.length === 0) return
-
-    let available = MAX_REFERENCE_IMAGES - referenceImagesRef.current.length
-    if (available <= 0) return
-
-    for (const file of Array.from(files)) {
-      if (!file.type.startsWith('image/')) continue
-      if (available <= 0) break
-      available--
-
-      const reader = new FileReader()
-      reader.onload = async (e) => {
-        const dataUrl = e.target?.result as string
-        const storageKey = StorageKeyGenerator.picture('image-creator-ref')
-        try {
-          await storage.setBlob(storageKey, dataUrl)
-        } catch (err) {
-          log.error('Failed to store uploaded reference image:', err)
-          return
-        }
-        // Prime blob cache so preview doesn't need to refetch immediately.
-        queryClient.setQueryData(['blob', storageKey], dataUrl)
-        tempUploadKeysRef.current.add(storageKey)
-        setReferenceImages((prev) => {
-          if (prev.length >= MAX_REFERENCE_IMAGES) return prev
-          return [...prev, { storageKey, isTempUpload: true }]
-        })
+  /** Checks shared by every way of starting a generation; shows why when it cannot start. */
+  const canGenerate = useCallback(
+    (provider: string, modelId: string | undefined) => {
+      if (!modelId) {
+        toastActions.add(t('Please select a model'))
+        return false
       }
-      reader.onerror = () => {
-        log.error('Failed to read image file:', file.name)
+      if (provider === ModelProviderEnum.ChatboxAI && !settingsStore.getState().licenseKey) {
+        toastActions.add(t('Please log in to Chatbox AI first'))
+        return false
       }
-      reader.readAsDataURL(file)
-    }
-  }, [])
-
-  const handleRemoveReferenceImage = useCallback((storageKey: string) => {
-    const current = referenceImagesRef.current.find((img) => img.storageKey === storageKey)
-    setReferenceImages((prev) => prev.filter((img) => img.storageKey !== storageKey))
-    if (current?.isTempUpload) {
-      tempUploadKeysRef.current.delete(storageKey)
-      void storage.delBlob(storageKey).catch((e) => log.error('Failed to delete temp reference image blob:', e))
-    }
-  }, [])
+      return true
+    },
+    [t]
+  )
 
   const handleSubmit = useCallback(async () => {
     if (!prompt.trim() || isCurrentlyGenerating) return
-    if (!selectedModel) {
-      toastActions.add(t('Please select a model'))
-      return
-    }
-
-    if (selectedProvider === ModelProviderEnum.ChatboxAI && !settingsStore.getState().licenseKey) {
-      toastActions.add(t('Please log in to Chatbox AI first'))
-      return
-    }
+    if (!canGenerate(selectedProvider, selectedModel)) return
 
     try {
-      // Collect all unique source record IDs from reference images (DAG support)
-      const parentIds = [
-        ...new Set(referenceImages.map((img) => img.sourceRecordId).filter((id): id is string => !!id)),
-      ]
-
-      await createAndGenerate({
-        prompt: prompt.trim(),
-        referenceImages: referenceImages.map((img) => img.storageKey),
-        model: {
-          provider: selectedProvider,
-          modelId: selectedModel,
-        },
-        imageGenerateNum: 1,
-        aspectRatio: selectedRatio,
-        parentIds: parentIds.length > 0 ? parentIds : undefined,
-      })
-
-      // Temp uploads are now "owned" by the created record; don't delete them on page leave.
-      tempUploadKeysRef.current.clear()
-      setPrompt('')
-      setReferenceImages([])
+      const submission = beginSubmission()
+      try {
+        await createAndGenerate(
+          {
+            prompt: prompt.trim(),
+            referenceImages: submission.referenceImages,
+            model: { provider: selectedProvider, modelId: selectedModel },
+            imageGenerateNum: 1,
+            aspectRatio: selectedRatio,
+            parentIds: submission.parentIds.length > 0 ? submission.parentIds : undefined,
+          },
+          { onRecordCreated: submission.commit }
+        )
+      } catch (error) {
+        await submission.rollback()
+        throw error
+      }
+      if (submission.complete()) textareaRef.current?.select()
     } catch (error) {
       log.error('Failed to generate image:', error)
     }
-  }, [prompt, referenceImages, selectedProvider, selectedModel, selectedRatio, isCurrentlyGenerating, t])
+  }, [prompt, beginSubmission, selectedProvider, selectedModel, selectedRatio, isCurrentlyGenerating, canGenerate])
 
-  const handleQuickPromptSubmit = useCallback(
-    async (quickPrompt: string) => {
+  /** Runs the record's request again as a new record, with its original model, ratio and references. */
+  const handleRegenerate = useCallback(
+    async (record: ImageGeneration) => {
       if (isCurrentlyGenerating) return
-      if (!selectedModel) {
-        toastActions.add(t('Please select a model'))
-        return
-      }
-
-      if (selectedProvider === ModelProviderEnum.ChatboxAI && !settingsStore.getState().licenseKey) {
-        toastActions.add(t('Please log in to Chatbox AI first'))
-        return
-      }
-
+      if (!canGenerate(record.model.provider, record.model.modelId)) return
       try {
         await createAndGenerate({
-          prompt: quickPrompt,
-          referenceImages: [],
-          model: {
-            provider: selectedProvider,
-            modelId: selectedModel,
-          },
-          imageGenerateNum: 1,
-          aspectRatio: 'auto',
+          prompt: record.prompt,
+          referenceImages: record.referenceImages,
+          model: record.model,
+          imageGenerateNum: record.imageGenerateNum,
+          aspectRatio: record.aspectRatio,
         })
       } catch (error) {
-        log.error('Failed to generate image:', error)
+        log.error('Failed to regenerate image:', error)
       }
     },
-    [selectedProvider, selectedModel, isCurrentlyGenerating, t]
+    [isCurrentlyGenerating, canGenerate]
   )
 
-  const handleUseAsReference = useCallback((storageKey: string, sourceRecordId?: string) => {
-    setReferenceImages((prev) => {
-      if (prev.length >= MAX_REFERENCE_IMAGES) return prev
-      return [...prev, { storageKey, sourceRecordId, isTempUpload: false }]
-    })
+  const handleQuickPromptSubmit = useCallback((quickPrompt: string) => {
+    setPrompt(quickPrompt)
+    textareaRef.current?.focus()
   }, [])
 
   const handleReportGeneratedImage = useCallback(async (record: ImageGeneration) => {
@@ -456,22 +384,26 @@ function ImageCreatorPage() {
 
   const handleHistoryClick = useCallback(
     async (record: ImageGeneration) => {
-      await cleanupTempUploads()
       imageGenerationStore.getState().setCurrentRecordId(record.id)
-      setPrompt(record.prompt)
-
-      setReferenceImages(record.referenceImages.map((key) => ({ storageKey: key, isTempUpload: false })))
+      await restoreRecordDraft(record, { setPrompt, replaceReferenceImages })
     },
-    [cleanupTempUploads]
+    [replaceReferenceImages]
+  )
+
+  const handleEditPrompt = useCallback(
+    async (record: ImageGeneration) => {
+      textareaRef.current?.focus()
+      await restoreRecordDraft(record, { setPrompt, replaceReferenceImages })
+    },
+    [replaceReferenceImages]
   )
 
   const handleNewCreation = useCallback(() => {
-    void cleanupTempUploads()
+    void clearReferenceImages()
     imageGenerationStore.getState().setCurrentRecordId(null)
     setPrompt('')
-    setReferenceImages([])
     textareaRef.current?.focus()
-  }, [cleanupTempUploads])
+  }, [clearReferenceImages])
 
   const handleLoadMoreHistory = useCallback(() => {
     if (hasNextPage && !isFetchingNextPage) {
@@ -482,27 +414,14 @@ function ImageCreatorPage() {
   const handleDelete = useCallback(async (id: string) => {
     try {
       await deleteRecord(id)
-      queryClient.invalidateQueries({ queryKey: [IMAGE_GEN_LIST_QUERY_KEY] })
+      queryClient.invalidateQueries({ queryKey: ImageGenerationQueryKeys.history })
     } catch (error) {
       log.error('Failed to delete record:', error)
     }
   }, [])
 
   const getImageModelDisplayName = useCallback(
-    (model: ImageGenerationModel) => {
-      const group = imageModelGroups.find((item) => item.providerId === model.provider)
-      const imageModel = group?.models.find((item) => item.modelId === model.modelId)
-      const provider = providers.find((item) => item.id === model.provider)
-      const providerModels = provider?.models || provider?.defaultSettings?.models || []
-      const providerModel = providerModels.find((item) => item.modelId === model.modelId)
-      const modelName = imageModel?.displayName || providerModel?.nickname || model.modelId || 'Image'
-
-      if (model.provider === ModelProviderEnum.ChatboxAI) {
-        return modelName
-      }
-      const providerName = group?.label || provider?.name || model.provider
-      return `${providerName} - ${modelName}`
-    },
+    (model: ImageGenerationModel) => resolveImageModelDisplayName(model, { imageModelGroups, providers }),
     [imageModelGroups, providers]
   )
 
@@ -515,43 +434,52 @@ function ImageCreatorPage() {
   }, [selectedProvider, selectedModel, getImageModelDisplayName, t])
 
   const getHistoryImageModelDisplayName = useCallback(
-    (model: ImageGenerationModel) => {
-      const legacyName = HISTORY_IMAGE_MODEL_DISPLAY_NAMES[model.modelId]
-      if (!legacyName) return getImageModelDisplayName(model)
-
-      if (model.provider === ModelProviderEnum.ChatboxAI) {
-        return legacyName
-      }
-
-      const group = imageModelGroups.find((item) => item.providerId === model.provider)
-      const provider = providers.find((item) => item.id === model.provider)
-      const providerName = group?.label || provider?.name || model.provider
-      return `${providerName} - ${legacyName}`
-    },
-    [getImageModelDisplayName, imageModelGroups, providers]
+    (model: ImageGenerationModel) => resolveHistoryImageModelDisplayName(model, { imageModelGroups, providers }),
+    [imageModelGroups, providers]
   )
 
   const headerRight = isSmallScreen ? (
-    <ActionIcon
-      variant="subtle"
-      color="gray"
-      size="md"
-      radius="lg"
-      onClick={() => setShowMobileHistory(true)}
-      className="controls"
-    >
-      <IconHistory size={20} />
-    </ActionIcon>
+    <Flex align="center" className="controls">
+      <IconButton
+        icon={IconHistory}
+        size="lg"
+        iconSize={ICON_SIZE.touch}
+        aria-label={t('History')}
+        onClick={() => setShowMobileHistory(true)}
+      />
+      <IconButton
+        icon={IconPlus}
+        size="lg"
+        iconSize={ICON_SIZE.touch}
+        aria-label={t('New')}
+        onClick={handleNewCreation}
+      />
+    </Flex>
   ) : (
-    <UnstyledButton
-      onClick={() => setShowHistory(!showHistory)}
-      className={`controls flex items-center gap-1.5 px-3 py-1.5 rounded-lg ${showHistory ? 'bg-[var(--chatbox-background-tertiary)]' : 'bg-[var(--chatbox-background-secondary)]'}`}
-    >
-      <IconHistory size={18} className="text-[var(--chatbox-tint-secondary)]" />
-      <Text size="sm" className="text-[var(--chatbox-tint-secondary)]">
-        {t('History')}
-      </Text>
-    </UnstyledButton>
+    <Flex align="center" gap="xxs" className="controls">
+      <Button
+        variant="subtle"
+        color="chatbox-secondary"
+        size="xs"
+        fw={400}
+        leftSection={<ScalableIcon icon={IconPlus} size={ICON_SIZE.inline} strokeWidth={ICON_STROKE_WIDTH} />}
+        onClick={handleNewCreation}
+      >
+        {t('New')}
+      </Button>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <IconButton
+            icon={IconLayoutSidebarRight}
+            aria-label={t('History')}
+            aria-pressed={showHistory}
+            variant={showHistory ? 'light' : 'subtle'}
+            onClick={() => setShowHistory(!showHistory)}
+          />
+        </TooltipTrigger>
+        <TooltipContent>{t('History')}</TooltipContent>
+      </Tooltip>
+    </Flex>
   )
 
   return (
@@ -561,46 +489,81 @@ function ImageCreatorPage() {
         <Flex direction="column" flex={1} h="100%" className="overflow-hidden relative">
           {/* Results Area */}
           <ScrollArea flex={1} type="auto" offsetScrollbars={!isSmallScreen}>
-            <Box maw={900} mx="auto" py="xl" px="md" className="min-h-full">
+            <Box maw={800} mx="auto" py="xl" px="md" className="min-h-full">
               {!currentRecord && <EmptyState onPromptSelect={handleQuickPromptSubmit} />}
 
               {currentRecord && (
                 <Stack gap="lg" className="animate-in fade-in duration-300">
-                  {currentRecord.status === 'generating' && currentRecord.generatedImages.length === 0 && (
-                    <LoadingShimmer />
-                  )}
-
-                  {currentRecord.generatedImages.length > 0 && (
-                    <Flex justify="center" w="100%">
-                      <GeneratedImagesGallery
-                        images={currentRecord.generatedImages}
-                        onUseAsReference={(urlOrKey) => handleUseAsReference(urlOrKey, currentRecord.id)}
-                        onReport={() => void handleReportGeneratedImage(currentRecord)}
-                      />
-                    </Flex>
-                  )}
-
-                  <PromptDisplay
-                    prompt={currentRecord.prompt}
-                    modelDisplayName={getImageModelDisplayName(currentRecord.model)}
-                    referenceImageCount={currentRecord.referenceImages.length}
-                  />
-
-                  {currentRecord.status === 'generating' && currentRecord.taskId && !isCurrentlyGenerating && (
-                    <Flex justify="center" w="100%">
-                      <Button variant="light" onClick={() => void resumeImageGenerationWithFollowUp(currentRecord.id)}>
-                        {t('Resume Generation')}
-                      </Button>
-                    </Flex>
+                  {currentRecord.status === 'error' && currentRecord.generatedImages.length === 0 && (
+                    <div className={errorNoticeClasses.placeholder}>
+                      <img src={imageFailurePlaceholder} alt="" />
+                    </div>
                   )}
 
                   {currentRecord.status === 'error' && (
                     <ImageGenerationErrorTips
                       record={currentRecord}
                       onRetry={() => void retryGeneration(currentRecord.id)}
+                      onEdit={() => void handleEditPrompt(currentRecord)}
+                      onResume={
+                        canResumeImageGeneration(currentRecord)
+                          ? () => void resumeImageGenerationWithFollowUp(currentRecord.id)
+                          : undefined
+                      }
                       isRetrying={isCurrentlyGenerating}
                     />
                   )}
+
+                  {/* The images and the waiting game share one cell, so finished images show under the fading game. */}
+                  <div className="grid empty:hidden [&>*]:self-start [&>*]:[grid-area:1/1]">
+                    {currentRecord.generatedImages.length > 0 && (
+                      <Flex justify="center" w="100%">
+                        <GeneratedImagesGallery
+                          images={currentRecord.generatedImages}
+                          thumbnails={currentRecord.generatedImageThumbnails}
+                          onUseAsReference={(urlOrKey) => handleUseAsReference(urlOrKey, currentRecord.id)}
+                          onReport={() => void handleReportGeneratedImage(currentRecord)}
+                        />
+                      </Flex>
+                    )}
+                    {gameEnabled && (
+                      <Transition key={currentRecord.id} mounted={showWaitingGame} transition="fade" duration={300}>
+                        {(styles) => (
+                          <DinoDash
+                            style={styles}
+                            waiting={showWaitingGame}
+                            // Focus moves on to the prompt, so the next Space types instead of scrolling the page.
+                            onLeaveWithFocus={() => textareaRef.current?.focus()}
+                          />
+                        )}
+                      </Transition>
+                    )}
+                    {isWaitingForImages && !showWaitingGame && <LoadingShimmer />}
+                  </div>
+
+                  <PromptDisplay
+                    prompt={currentRecord.prompt}
+                    modelDisplayName={getImageModelDisplayName(currentRecord.model)}
+                    referenceImageCount={currentRecord.referenceImages.length}
+                    aspectRatio={currentRecord.aspectRatio}
+                    onRegenerate={
+                      currentRecord.status === 'done' ? () => void handleRegenerate(currentRecord) : undefined
+                    }
+                    disabled={isCurrentlyGenerating}
+                  />
+
+                  {(currentRecord.status === 'pending' || currentRecord.status === 'generating') &&
+                    currentRecord.taskId &&
+                    !isCurrentlyGenerating && (
+                      <Flex justify="center" w="100%">
+                        <Button
+                          variant="light"
+                          onClick={() => void resumeImageGenerationWithFollowUp(currentRecord.id)}
+                        >
+                          {t('Resume Generation')}
+                        </Button>
+                      </Flex>
+                    )}
                 </Stack>
               )}
             </Box>
@@ -621,6 +584,7 @@ function ImageCreatorPage() {
 
               <input
                 ref={fileInputRef}
+                data-testid={TestId.imageCreator.referenceInput}
                 type="file"
                 accept="image/*"
                 multiple
@@ -628,61 +592,49 @@ function ImageCreatorPage() {
                 onChange={(e) => handleImageUpload(e.target.files)}
               />
 
-              <Box
-                className="rounded-lg bg-[var(--chatbox-background-secondary)] px-3 py-2"
-                style={{ border: '1px solid var(--chatbox-border-primary)' }}
-              >
+              <Box className={INPUT_SURFACE_CLASS_NAME} style={INPUT_SURFACE_STYLE}>
                 <Stack gap="xs">
-                  {/* Input Row */}
-                  <Flex align="flex-end" gap={4}>
-                    <Textarea
-                      ref={textareaRef}
-                      placeholder={t('Describe the image you want to create...') || ''}
-                      value={prompt}
-                      onChange={(e) => setPrompt(e.target.value)}
-                      minRows={2}
-                      maxRows={6}
-                      autosize
-                      size="sm"
-                      className="flex-1"
-                      styles={{
-                        root: { flex: 1 },
-                        wrapper: { flex: 1 },
-                        input: {
-                          border: 'none',
-                          backgroundColor: 'transparent',
-                          paddingLeft: 8,
-                          paddingRight: 8,
-                          '&:focus': { border: 'none', boxShadow: 'none' },
-                        },
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !e.shiftKey) {
-                          e.preventDefault()
-                          void handleSubmit()
-                        }
-                      }}
-                    />
+                  <Textarea
+                    ref={textareaRef}
+                    placeholder={t('Describe the image you want to create...') || ''}
+                    value={prompt}
+                    onChange={(e) => setPrompt(e.target.value)}
+                    onPaste={(e) => {
+                      const items = Array.from(e.clipboardData.items)
+                      const images = items
+                        .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+                        .map((item) => item.getAsFile())
+                        .filter((file): file is File => file !== null)
+                      if (images.length === 0) return
 
-                    {/* Send / Stop Button */}
-                    <ActionIcon
-                      size={32}
-                      variant="filled"
-                      color={isCurrentlyGenerating ? 'dark' : 'chatbox-brand'}
-                      radius="lg"
-                      onClick={isCurrentlyGenerating ? cancelGeneration : handleSubmit}
-                      disabled={(!prompt.trim() || !selectedModel) && !isCurrentlyGenerating}
-                      className={`shrink-0 mb-1 ${(!prompt.trim() || !selectedModel) && !isCurrentlyGenerating ? 'disabled:!opacity-100 !text-white' : ''}`}
-                      style={{
-                        cursor: isCurrentlyGenerating ? 'pointer' : undefined,
-                        ...((!prompt.trim() || !selectedModel) && !isCurrentlyGenerating
-                          ? { backgroundColor: 'rgba(222, 226, 230, 1)' }
-                          : {}),
-                      }}
-                    >
-                      {isCurrentlyGenerating ? <Loader size={16} color="white" /> : <IconArrowUp size={16} />}
-                    </ActionIcon>
-                  </Flex>
+                      if (!items.some((item) => item.kind === 'string' && item.type === 'text/plain')) {
+                        e.preventDefault()
+                      }
+                      handleImageUpload(images)
+                    }}
+                    minRows={2}
+                    maxRows={6}
+                    autosize
+                    size="sm"
+                    className="flex-1"
+                    styles={{
+                      root: { flex: 1 },
+                      wrapper: { flex: 1 },
+                      input: {
+                        border: 'none',
+                        backgroundColor: 'transparent',
+                        paddingLeft: 8,
+                        paddingRight: 8,
+                        '&:focus': { border: 'none', boxShadow: 'none' },
+                      },
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                        e.preventDefault()
+                        void handleSubmit()
+                      }
+                    }}
+                  />
 
                   {/* Toolbar Row */}
                   <InputToolbar
@@ -696,7 +648,21 @@ function ImageCreatorPage() {
                     onRatioSelect={setSelectedRatio}
                     onModelSelect={handleModelSelect}
                     onAddReference={() => fileInputRef.current?.click()}
-                    onNewCreation={handleNewCreation}
+                    trailing={
+                      <ActionIcon
+                        data-testid={TestId.imageCreator.submit}
+                        size={32}
+                        variant="filled"
+                        color={isCurrentlyGenerating ? 'dark' : 'chatbox-brand'}
+                        radius="xl"
+                        onClick={isCurrentlyGenerating ? cancelGeneration : handleSubmit}
+                        disabled={(!prompt.trim() || !selectedModel) && !isCurrentlyGenerating}
+                        className={`shrink-0 ${(!prompt.trim() || !selectedModel) && !isCurrentlyGenerating ? SEND_BUTTON_BLOCKED_CLASS : ''}`}
+                        style={{ cursor: isCurrentlyGenerating ? 'pointer' : undefined }}
+                      >
+                        {isCurrentlyGenerating ? <Loader size={16} color="white" /> : <IconArrowUp size={16} />}
+                      </ActionIcon>
+                    }
                   />
                 </Stack>
               </Box>
@@ -721,8 +687,6 @@ function ImageCreatorPage() {
             isFetchingNextPage={isFetchingNextPage}
             onItemClick={handleHistoryClick}
             onLoadMore={handleLoadMoreHistory}
-            onNewCreation={handleNewCreation}
-            onClose={() => setShowHistory(false)}
             onDelete={handleDelete}
           />
         )}
@@ -741,7 +705,6 @@ function ImageCreatorPage() {
               isFetchingNextPage={isFetchingNextPage}
               onItemClick={handleHistoryClick}
               onLoadMore={handleLoadMoreHistory}
-              onNewCreation={handleNewCreation}
               onDelete={handleDelete}
             />
 

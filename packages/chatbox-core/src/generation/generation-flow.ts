@@ -1,4 +1,5 @@
 import type { ModelStreamPart } from '@shared/models/types'
+import { convertToModelMessages } from '@shared/services/model-message-converter'
 import type {
   AppActionApprovalDetails,
   FileMutationApprovalStats,
@@ -7,7 +8,8 @@ import type {
   MessageContentToolCallPart,
   MessageToolCallPart,
 } from '@shared/types'
-import type { ToolSet } from 'ai'
+import { sequenceMessages } from '@shared/utils/message'
+import type { ModelMessage, ToolSet } from 'ai'
 import { isApprovalPauseReason } from '../message-approval'
 import type { StreamProcessorState } from './stream-chunk-processor'
 
@@ -21,6 +23,7 @@ type ExecutableTool = {
       approved?: boolean
       approvalWorkdir?: string
       approvalRetryOf?: string
+      approvalFileVersion?: string
       approvalDetails?: AppActionApprovalDetails
       abortSignal?: AbortSignal
     }
@@ -36,6 +39,7 @@ export function createPausedToolCallExecutionContext(
   approved: boolean
   approvalWorkdir?: string
   approvalRetryOf?: string
+  approvalFileVersion?: string
   approvalDetails?: AppActionApprovalDetails
   abortSignal?: AbortSignal
 } {
@@ -45,6 +49,9 @@ export function createPausedToolCallExecutionContext(
   return {
     toolCallId: part.toolCallId,
     approved,
+    ...(approved && part.pauseReason?.type === 'file_mutation_approval' && part.pauseReason.editPreview
+      ? { approvalFileVersion: part.pauseReason.editPreview.version }
+      : {}),
     ...(abortSignal ? { abortSignal } : {}),
     ...(approved &&
     (part.pauseReason?.type === 'user_exec_approval' || part.pauseReason?.type === 'command_escalation_approval') &&
@@ -57,6 +64,29 @@ export function createPausedToolCallExecutionContext(
     approvalDetails:
       approved && part.pauseReason?.type === 'app_action_approval' ? part.pauseReason.details : undefined,
   }
+}
+
+/**
+ * The conversation a resumed tool call answers to: the context before the target and the target's
+ * steps before the call's own step, as streaming execution passes it in `messages`.
+ */
+export function toolCallExecutionHistory(
+  previous: Message[],
+  message: Message,
+  toolCallId: string
+): Promise<ModelMessage[]> {
+  const parts = message.contentParts
+  const index = parts.findIndex((part) => part.type === 'tool-call' && part.toolCallId === toolCallId)
+  const call = parts[index]
+  const stepIndex = call?.type === 'tool-call' ? call.stepIndex : undefined
+  const stepStart =
+    stepIndex === undefined ? index : parts.findIndex((part) => 'stepIndex' in part && part.stepIndex === stepIndex)
+  const earlierSteps = parts.slice(0, Math.max(stepStart, 0))
+  return convertToModelMessages(
+    sequenceMessages(earlierSteps.length > 0 ? [...previous, { ...message, contentParts: earlierSteps }] : previous),
+    async () => null,
+    { modelSupportVision: false }
+  )
 }
 
 export class ToolCallLimitPausedError extends Error {
@@ -91,12 +121,13 @@ interface FileMutationPauseError {
   title: string
   preview: string
   stats?: unknown
+  editPreview?: { version: string; diffTruncated?: boolean }
 }
 
 /** Narrow the optional stats an older or third-party tool may omit or malform. */
 function toFileMutationStats(value: unknown): FileMutationApprovalStats | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
-  const { mode, edits, addedLines, removedLines } = value as Record<string, unknown>
+  const { mode, edits, addedLines, removedLines, approximate } = value as Record<string, unknown>
   if (mode !== 'write' && mode !== 'edit') return undefined
   if (typeof addedLines !== 'number' || typeof removedLines !== 'number') return undefined
   return {
@@ -104,6 +135,7 @@ function toFileMutationStats(value: unknown): FileMutationApprovalStats | undefi
     edits: typeof edits === 'number' ? edits : undefined,
     addedLines,
     removedLines,
+    ...(approximate === true ? { approximate: true } : {}),
   }
 }
 
@@ -217,6 +249,14 @@ export function getToolCallPause(error: unknown): {
         title: error.title,
         preview: error.preview,
         stats: toFileMutationStats(error.stats),
+        ...(typeof error.editPreview?.version === 'string'
+          ? {
+              editPreview: {
+                version: error.editPreview.version,
+                diffTruncated: error.editPreview.diffTruncated === true,
+              },
+            }
+          : {}),
       },
     }
   }

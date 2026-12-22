@@ -18,8 +18,20 @@ export const zhipuGLMCodingPlanProvider = defineProvider({
     apiPath: '/chat/completions',
     models: [
       {
+        modelId: 'glm-5.4',
+        capabilities: ['vision', 'reasoning', 'tool_use'],
+        contextWindow: 1_000_000,
+        maxOutput: 128_000,
+      },
+      {
         modelId: 'glm-5.3',
         capabilities: ['reasoning', 'tool_use'],
+        contextWindow: 1_000_000,
+        maxOutput: 128_000,
+      },
+      {
+        modelId: 'glm-5.3-flash',
+        capabilities: ['reasoning', 'vision', 'tool_use'],
         contextWindow: 1_000_000,
         maxOutput: 128_000,
       },
@@ -47,6 +59,7 @@ export const zhipuGLMCodingPlanProvider = defineProvider({
         topP: config.settings.topP,
         maxOutputTokens: config.settings.maxTokens,
         stream: config.settings.stream,
+        useProxy: config.dependencies.platformType === 'mobile' || config.providerSetting.useProxy,
       },
       config.dependencies
     )

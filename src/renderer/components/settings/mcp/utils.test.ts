@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest'
-import type { MCPServerConfig } from '@/packages/mcp/types'
+import type { MCPServerConfig } from '@chatbox/core/mcp'
 import {
   getConfigFromFormValues,
   getFormValuesFromConfig,
   type MCPServerConfigFormValues,
   parseServerFromJson,
   parseServersFromJson,
-} from './utils'
+} from '@chatbox/core/mcp'
 
 function createFormValues(command: string): MCPServerConfigFormValues {
   return {
@@ -101,5 +101,23 @@ describe('MCP stdio command form conversion', () => {
 
     expect(single?.protocolMode).toBe('auto')
     expect(bulk[0]?.protocolMode).toBe('auto')
+  })
+
+  it('accepts vendor one-click JSON with baseUrl inside an mcpServers wrapper', () => {
+    const config = parseServerFromJson(
+      JSON.stringify({
+        mcpServers: {
+          'openapi-mcp-core': {
+            type: 'streamableHttp',
+            isActive: true,
+            baseUrl: 'https://openapi-mcp.example.com/id/abc/mcp',
+          },
+        },
+      })
+    )
+
+    expect(config?.name).toBe('openapi-mcp-core')
+    expect(config?.transport).toEqual({ type: 'http', url: 'https://openapi-mcp.example.com/id/abc/mcp' })
+    expect(() => parseServerFromJson(JSON.stringify({ headers: {} }))).toThrow()
   })
 })

@@ -10,12 +10,18 @@ export const qwenProvider = defineProvider({
   type: ModelProviderType.OpenAI,
   modelsDevProviderId: 'alibaba',
   curatedModelIds: [
+    'qwen4-max',
+    'qwen3.8-max',
+    'qwen3.8-flash',
     'qwen3.7-max',
     'qwen3.7-plus',
     'qwen3.6-plus',
     'qwen3.6-flash',
     'qwen3-coder-plus',
     'qwen3-vl-plus',
+    'qwen3-rerank',
+    'qwen3.7-text-rerank',
+    'text-embedding-v4',
   ],
   urls: {
     website: 'https://chat.qwen.ai',
@@ -25,16 +31,34 @@ export const qwenProvider = defineProvider({
     apiHost: QWEN_API_HOST,
     models: [
       {
+        modelId: 'qwen4-max',
+        capabilities: ['vision', 'reasoning', 'tool_use'],
+        contextWindow: 1_000_000,
+        maxOutput: 131_072,
+      },
+      {
+        modelId: 'qwen3.8-max',
+        capabilities: ['vision', 'reasoning', 'tool_use'],
+        contextWindow: 1_000_000,
+        maxOutput: 131_072,
+      },
+      {
+        modelId: 'qwen3.8-flash',
+        capabilities: ['vision', 'reasoning', 'tool_use'],
+        contextWindow: 1_000_000,
+        maxOutput: 131_072,
+      },
+      {
         modelId: 'qwen3.7-max',
         capabilities: ['reasoning', 'tool_use'],
         contextWindow: 1_000_000,
-        maxOutput: 65_536,
+        maxOutput: 131_072,
       },
       {
         modelId: 'qwen3.7-plus',
         capabilities: ['vision', 'reasoning', 'tool_use'],
         contextWindow: 1_000_000,
-        maxOutput: 65_536,
+        maxOutput: 131_072,
       },
       {
         modelId: 'qwen3.6-plus',
@@ -51,6 +75,26 @@ export const qwenProvider = defineProvider({
       {
         modelId: 'qwen3-vl-plus',
         capabilities: ['vision', 'tool_use'],
+      },
+      {
+        modelId: 'qwen3-rerank',
+        type: 'rerank',
+      },
+      {
+        modelId: 'qwen3.7-text-rerank',
+        type: 'rerank',
+      },
+      {
+        modelId: 'qwen3-vl-rerank',
+        type: 'rerank',
+      },
+      {
+        modelId: 'text-embedding-v4',
+        type: 'embedding',
+      },
+      {
+        modelId: 'qwen3.7-text-embedding',
+        type: 'embedding',
       },
     ],
   },

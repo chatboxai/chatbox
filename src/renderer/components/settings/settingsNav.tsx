@@ -10,6 +10,7 @@ import {
   IconCircleDottedLetterM,
   IconCpu,
   IconDatabase,
+  IconFileMusic,
   IconFileText,
   IconInfoCircle,
   IconKeyboard,
@@ -44,6 +45,7 @@ export type SettingsPageKey =
   | 'skills'
   | 'agent'
   | 'document-parser'
+  | 'speech-to-text'
   | 'chat'
   | 'context'
   | 'appearance'
@@ -85,6 +87,9 @@ export function getSettingsNavGroups(): SettingsNavGroup[] {
       ? { key: 'agent', label: 'Agent & Memory', icon: IconRobotFace }
       : { key: 'agent', label: 'Memory', icon: IconBrain },
     { key: 'document-parser', label: 'Document Parser', icon: IconFileText },
+    ...(platform.type === 'mobile'
+      ? []
+      : [{ key: 'speech-to-text' as const, label: 'Audio file transcription', icon: IconFileMusic }]),
   ]
 
   return [

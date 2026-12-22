@@ -24,6 +24,7 @@ import {
   IconArrowUp,
   IconChevronRight,
   IconCirclePlus,
+  IconFileMusic,
   IconFilePencil,
   IconFolder,
   IconPhoto,
@@ -58,7 +59,7 @@ import { paddedContentColumnClassName } from '@/components/layout/contentColumn'
 import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
 import useInputBoxHistory from '@/hooks/useInputBoxHistory'
 import { useKnowledgeBase } from '@/hooks/useKnowledgeBase'
-import { messageDraftStorageKey } from '@/hooks/useMessageInput'
+import { messageDraftStorageKey, updateMessageDraft } from '@/hooks/useMessageInput'
 import { useProviders } from '@/hooks/useProviders'
 import { useSaveBlob } from '@/hooks/useSaveBlob'
 import { useIsSmallScreen } from '@/hooks/useScreenChange'
@@ -76,6 +77,7 @@ import {
 import { getModelContextWindowSync, useModelRegistryVersion } from '@/packages/model-registry'
 import * as picUtils from '@/packages/pic_utils'
 import { skillsController, subscribeSkillsChanged } from '@/packages/skills/controller'
+import { transcribeOpenAICompatibleAudio } from '@/packages/speech-to-text/openai-compatible'
 import { seedExactDraftTokens } from '@/packages/token-estimation'
 import { resolveTokenSandboxMode } from '@/packages/token-estimation/policy'
 import { useVoiceInputOffered } from '@/packages/voice-input/useVoiceInputOffered'
@@ -289,6 +291,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
     const [hasTextContent, setHasTextContent] = useState(false)
     const draftMessageIdRef = useRef<string | undefined>(undefined)
     const enabledSkillNames = useSettingsStore((state) => state.skills.enabledSkillNames)
+    const speechToText = useSettingsStore((state) => state.extension.speechToText)
     const [inputSkills, setInputSkills] = useState<Array<{ name: string; description: string }>>([])
     const [inputSkillsLoading, setInputSkillsLoading] = useState(false)
     const [skillCommandQuery, setSkillCommandQuery] = useState<string | null>(null)
@@ -586,6 +589,8 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
 
     const pictureInputRef = useRef<HTMLInputElement | null>(null)
     const fileInputRef = useRef<HTMLInputElement | null>(null)
+    const audioInputRef = useRef<HTMLInputElement | null>(null)
+    const [transcribingAudio, setTranscribingAudio] = useState(false)
 
     // Check if any preprocessing is in progress
     const isPreprocessing = useMemo(() => {
@@ -1664,6 +1669,29 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
     const onFileUploadClick = () => {
       fileInputRef.current?.click()
     }
+    const onAudioTranscriptionClick = () => {
+      audioInputRef.current?.click()
+    }
+    const onAudioTranscriptionChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+      const [file] = Array.from(event.currentTarget.files ?? [])
+      event.currentTarget.value = ''
+      if (!file || !speechToText?.enabled || transcribingAudio || platform.type === 'mobile') return
+      if (!speechToText.baseUrl.trim() || !speechToText.model.trim()) {
+        toastActions.add(t('Configure a speech-to-text service before transcribing audio.'))
+        return
+      }
+
+      setTranscribingAudio(true)
+      try {
+        const text = await transcribeOpenAICompatibleAudio(speechToText, file)
+        // The user may have switched chats during the request. Keep the draft that opened the picker.
+        updateMessageDraft(draftKey, (value) => `${value}${value.trim() ? '\n\n' : ''}${text}`)
+      } catch (error) {
+        toastActions.add(error instanceof Error ? error.message : t('Audio transcription failed'))
+      } finally {
+        setTranscribingAudio(false)
+      }
+    }
 
     const onImageDeleteClick = async (picKey: string) => {
       setPreConstructedMessage((prev) => ({
@@ -2214,10 +2242,24 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
                     : getFileAcceptString()
                 }
               />
+              <input
+                type="file"
+                ref={audioInputRef}
+                className="hidden"
+                accept="audio/*"
+                onChange={(event) => void onAudioTranscriptionChange(event)}
+              />
 
               {/* Left Group: Tool Buttons */}
               <Flex align="center" gap={0}>
-                <AttachmentMenu onImageUploadClick={onImageUploadClick} onFileUploadClick={onFileUploadClick} t={t} />
+                <AttachmentMenu
+                  onImageUploadClick={onImageUploadClick}
+                  onFileUploadClick={onFileUploadClick}
+                  onAudioTranscriptionClick={onAudioTranscriptionClick}
+                  speechToTextEnabled={Boolean(speechToText?.enabled) && platform.type !== 'mobile'}
+                  transcribingAudio={transcribingAudio}
+                  t={t}
+                />
 
                 <ReasoningControlButton
                   provider={model?.provider}
@@ -2485,8 +2527,18 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
 const AttachmentMenu: React.FC<{
   onImageUploadClick: () => void
   onFileUploadClick: () => void
+  onAudioTranscriptionClick: () => void
+  speechToTextEnabled: boolean
+  transcribingAudio: boolean
   t: (key: string) => string
-}> = ({ onImageUploadClick, onFileUploadClick, t }) => {
+}> = ({
+  onImageUploadClick,
+  onFileUploadClick,
+  onAudioTranscriptionClick,
+  speechToTextEnabled,
+  transcribingAudio,
+  t,
+}) => {
   const isSmallScreen = useIsSmallScreen()
   const toolbarIconSize = isSmallScreen ? 22 : 18
   return (
@@ -2525,6 +2577,15 @@ const AttachmentMenu: React.FC<{
         >
           {t('Select File')}
         </Menu.Item>
+        {speechToTextEnabled && (
+          <Menu.Item
+            leftSection={<IconFileMusic size={16} />}
+            onClick={onAudioTranscriptionClick}
+            disabled={transcribingAudio}
+          >
+            {transcribingAudio ? t('Loading...') : t('Transcribe audio file')}
+          </Menu.Item>
+        )}
       </Menu.Dropdown>
     </Menu>
   )

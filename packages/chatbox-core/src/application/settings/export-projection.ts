@@ -34,6 +34,10 @@ export function projectSettingsForExport(settings: Settings, includeCredentials:
     }
     if (settings.extension) {
       const extension = { ...settings.extension }
+      if (settings.extension.speechToText) {
+        extension.speechToText = { ...settings.extension.speechToText }
+        delete extension.speechToText.apiKey
+      }
       if (settings.extension.webSearch) {
         const webSearch = { ...settings.extension.webSearch }
         delete webSearch.tavilyApiKey

@@ -592,6 +592,8 @@ export async function fetchNativeDeepSeekPage(
 async function searchNativeAteve(query: string, options: NativeWebSearchOptions): Promise<NativeWebSearchResultItem[]> {
   const apiKey = options.apiKey?.trim()
   if (!apiKey) throw new Error('Ateve API key is required')
+  const normalizedQuery = query.trim().slice(0, 2000)
+  if (!normalizedQuery) return []
   const limit = Math.max(1, Math.min(20, Math.trunc(options.maxResults || DEFAULT_MAX_RESULTS)))
   const fetchFn = options.fetchFn ?? fetch
   const response = await fetchFn('https://api.ateve.ai/v1/search', {
@@ -601,7 +603,7 @@ async function searchNativeAteve(query: string, options: NativeWebSearchOptions)
       Authorization: `Bearer ${apiKey}`,
       'User-Agent': 'ateve-chatbox/0.1.0',
     },
-    body: JSON.stringify({ query, max_results: limit }),
+    body: JSON.stringify({ query: normalizedQuery, max_results: limit }),
     signal: options.signal as NativeFetchInit['signal'],
   } as NativeFetchInit)
   if (!response.ok) throw new Error(`Ateve search failed with status ${response.status}`)

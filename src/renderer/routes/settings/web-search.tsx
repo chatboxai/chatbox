@@ -165,7 +165,7 @@ export function RouteComponent() {
               await new AteveSearch(apiKey).search('Chatbox')
             }}
             failureMessage={t('API key invalid!')}
-            getKeyUrl="https://ateve.ai"
+            getKeyUrl="https://ateve.ai/keys"
           />
         )}
         {provider === 'querit' && (

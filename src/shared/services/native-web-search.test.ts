@@ -322,7 +322,11 @@ describe('Ateve web search', () => {
       expect.objectContaining({
         method: 'POST',
         body: JSON.stringify({ query: 'sdk docs', max_results: 1 }),
-        headers: expect.objectContaining({ Authorization: 'Bearer fixture', 'User-Agent': 'ateve-chatbox/0.1.0' }),
+        headers: expect.objectContaining({
+          Authorization: 'Bearer fixture',
+          'User-Agent': 'ateve-chatbox/0.1.0',
+          'X-Ateve-Client': 'ateve-chatbox/0.1.0',
+        }),
         signal,
       })
     )
@@ -339,5 +343,29 @@ describe('Ateve web search', () => {
   it('returns an empty list on a successful lookup with no matches', async () => {
     const fetchFn = mockFetchResponse({ results: [] })
     expect(await searchNativeWeb('q', { provider: 'ateve', apiKey: 'fixture', fetchFn })).toEqual([])
+  })
+})
+
+describe('Ateve response safety', () => {
+  it.each([401, 429, 503])('returns status %i without upstream details', async (status) => {
+    const fetchFn = mockFetchResponse({ error: 'Bearer fixture' }, false, status)
+    await expect(searchNativeWeb('q', { provider: 'ateve', apiKey: 'fixture', fetchFn })).rejects.toMatchObject({
+      message: `Ateve search failed with status ${status}`,
+      status,
+    })
+  })
+  it('drops transport error text', async () => {
+    const fetchFn = vi.fn().mockRejectedValue(new Error('Bearer fixture'))
+    await expect(searchNativeWeb('q', { provider: 'ateve', apiKey: 'fixture', fetchFn })).rejects.toThrow(
+      /^Ateve search request failed$/
+    )
+  })
+  it('filters unsafe URLs and echoed keys', async () => {
+    const results = ['https://', 'https://user:pwd@example.org', 'https://a/fixture', 'https://ok.example'].map(
+      (url) => ({ url, title: 'fixture' })
+    )
+    const fetchFn = mockFetchResponse({ results })
+    const hits = await searchNativeWeb('q', { provider: 'ateve', apiKey: 'fixture', fetchFn })
+    expect(hits).toEqual([{ link: 'https://ok.example', title: '[redacted]', snippet: '' }])
   })
 })

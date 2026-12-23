@@ -51,7 +51,7 @@ async function requestMobile(url: string, options: FetchOptions): Promise<HttpRe
   }
   const signal = options.signal
   if (!signal) return CapacitorHttp.request(request)
-  signal.throwIfAborted()
+  if (signal.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError')
 
   // Capacitor cannot stop an in-flight request. Reject immediately and discard its late result.
   let onAbort: (() => void) | undefined

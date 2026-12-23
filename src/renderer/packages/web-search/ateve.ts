@@ -1,5 +1,6 @@
 import { searchNativeWeb } from '@shared/services/native-web-search'
 import type { SearchResult } from '@shared/types'
+import platform from '@/platform'
 import WebSearch from './base'
 
 export class AteveSearch extends WebSearch {
@@ -12,7 +13,7 @@ export class AteveSearch extends WebSearch {
       provider: 'ateve',
       apiKey: this.apiKey,
       signal,
-      fetchFn: this.fetchCompat,
+      fetchFn: platform.type === 'mobile' ? this.fetchCompat : fetch,
     })
     return { items }
   }

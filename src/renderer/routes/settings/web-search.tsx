@@ -1,4 +1,5 @@
 import { Flex, Select, Text, UnstyledButton } from '@mantine/core'
+import { AteveHttpError } from '@shared/services/native-web-search'
 import type { Settings } from '@shared/types'
 import { IconCheck, IconX } from '@tabler/icons-react'
 import { createFileRoute } from '@tanstack/react-router'
@@ -164,7 +165,9 @@ export function RouteComponent() {
             check={async (apiKey) => {
               await new AteveSearch(apiKey).search('Chatbox')
             }}
-            failureMessage={t('API key invalid!')}
+            failureMessage={(error) =>
+              error instanceof AteveHttpError && error.status === 401 ? t('API key invalid!') : t('Connection failed')
+            }
             getKeyUrl="https://ateve.ai/keys"
           />
         )}

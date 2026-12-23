@@ -589,6 +589,12 @@ export async function fetchNativeDeepSeekPage(
   return { url: target, title: nonEmptyString(payload.title) ?? parsed.hostname, content: payload.content }
 }
 
+export class AteveHttpError extends Error {
+  constructor(readonly status: number) {
+    super(`Ateve search failed with status ${status}`)
+  }
+}
+
 async function searchNativeAteve(query: string, options: NativeWebSearchOptions): Promise<NativeWebSearchResultItem[]> {
   const apiKey = options.apiKey?.trim()
   if (!apiKey) throw new Error('Ateve API key is required')
@@ -596,26 +602,49 @@ async function searchNativeAteve(query: string, options: NativeWebSearchOptions)
   if (!normalizedQuery) return []
   const limit = Math.max(1, Math.min(20, Math.trunc(options.maxResults || DEFAULT_MAX_RESULTS)))
   const fetchFn = options.fetchFn ?? fetch
-  const response = await fetchFn('https://api.ateve.ai/v1/search', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey}`,
-      'User-Agent': 'ateve-chatbox/0.1.0',
-    },
-    body: JSON.stringify({ query: normalizedQuery, max_results: limit }),
-    signal: options.signal as NativeFetchInit['signal'],
-  } as NativeFetchInit)
-  if (!response.ok) throw new Error(`Ateve search failed with status ${response.status}`)
-  const payload = (await response.json()) as { results?: { title?: string; url?: string; snippet?: string }[] }
-  if (!Array.isArray(payload?.results)) throw new Error('Invalid Ateve search response')
+  let payload: { results?: { title?: string; url?: string; snippet?: string }[]; error?: unknown }
+  try {
+    const response = await fetchFn('https://api.ateve.ai/v1/search', {
+      method: 'POST',
+      redirect: 'error',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+        'User-Agent': 'ateve-chatbox/0.1.0',
+        'X-Ateve-Client': 'ateve-chatbox/0.1.0',
+      },
+      body: JSON.stringify({ query: normalizedQuery, max_results: limit }),
+      signal: options.signal as NativeFetchInit['signal'],
+    } as NativeFetchInit)
+    if (!response.ok) throw new AteveHttpError(response.status)
+    payload = await response.json()
+  } catch (error) {
+    if (error instanceof AteveHttpError) throw error
+    if (options.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
+      throw new DOMException('Aborted', 'AbortError')
+    }
+    throw new Error('Ateve search request failed')
+  }
+  if (payload?.error || !Array.isArray(payload?.results)) throw new Error('Invalid Ateve search response')
   const items: NativeWebSearchResultItem[] = []
   for (const hit of payload.results) {
-    if (typeof hit?.url !== 'string' || !/^https?:\/\//i.test(hit.url)) continue
+    if (
+      typeof hit?.url !== 'string' ||
+      !/^https?:\/\/[^/\s]/i.test(hit.url) ||
+      /[\s\\]/.test(hit.url) ||
+      hit.url.includes(apiKey)
+    )
+      continue
+    try {
+      const url = new URL(hit.url)
+      if (url.username || url.password) continue
+    } catch {
+      continue
+    }
     items.push({
-      title: typeof hit.title === 'string' ? hit.title : hit.url,
+      title: typeof hit.title === 'string' ? hit.title.replaceAll(apiKey, '[redacted]') : hit.url,
       link: hit.url,
-      snippet: typeof hit.snippet === 'string' ? hit.snippet : '',
+      snippet: typeof hit.snippet === 'string' ? hit.snippet.replaceAll(apiKey, '[redacted]') : '',
     })
     if (items.length >= limit) break
   }

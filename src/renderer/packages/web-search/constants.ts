@@ -4,6 +4,7 @@ export const WEB_SEARCH_PROVIDERS = [
   { value: 'deepseek', label: 'DeepSeek' },
   { value: 'tavily', label: 'Tavily' },
   { value: 'bocha', label: 'BoCha' },
+  { value: 'ateve', label: 'Ateve' },
   { value: 'querit', label: 'Querit' },
   { value: 'searxng', label: 'SearXNG' },
 ] as const

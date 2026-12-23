@@ -6,6 +6,7 @@ import platform from '@/platform'
 import { getExtensionSettings, getLanguage, getLicenseKey } from '@/stores/settingActions'
 import { settingsStore } from '@/stores/settingsStore'
 import { ChatboxAIAPIError } from '../../../shared/models/errors'
+import { AteveSearch } from './ateve'
 import type WebSearch from './base'
 import { BingSearch } from './bing'
 import { BingNewsSearch } from './bing-news'
@@ -62,6 +63,12 @@ function getSearchProviders() {
         throw ChatboxAIAPIError.fromCodeName('bocha_api_key_required', 'bocha_api_key_required')
       }
       selectedProviders.push(new BochaSearch(settings.webSearch.bochaApiKey))
+      break
+    case 'ateve':
+      if (!settings.webSearch.ateveApiKey) {
+        throw ChatboxAIAPIError.fromCodeName('ateve_api_key_required', 'ateve_api_key_required')
+      }
+      selectedProviders.push(new AteveSearch(settings.webSearch.ateveApiKey))
       break
     case 'querit':
       if (!settings.webSearch.queritApiKey) {

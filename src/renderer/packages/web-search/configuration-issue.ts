@@ -11,6 +11,7 @@ export type WebSearchConfigurationIssue =
   | 'deepseek-api-key'
   | 'tavily-api-key'
   | 'bocha-api-key'
+  | 'ateve-api-key'
   | 'querit-api-key'
   | 'searxng-instance'
 

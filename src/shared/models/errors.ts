@@ -388,6 +388,12 @@ export class ChatboxAIAPIError extends BaseError {
       i18nKey:
         'You have selected BoCha as the search provider, but an API key has not been entered yet. Please <OpenExtensionSettingButton>click here to open Settings</OpenExtensionSettingButton> and enter your API key, or choose a different search provider.',
     },
+    ateve_api_key_required: {
+      name: 'ateve_api_key_required',
+      code: 20053,
+      i18nKey:
+        'You have selected Ateve as the search provider, but an API key has not been entered yet. Please <OpenExtensionSettingButton>click here to open Settings</OpenExtensionSettingButton> and enter your API key, or choose a different search provider.',
+    },
     searxng_base_url_required: {
       name: 'searxng_base_url_required',
       code: 20036,

@@ -20,7 +20,15 @@ export interface NativeWebSearchResultItem {
 }
 
 /** Same provider set the renderer's Web Search settings expose. */
-export type NativeWebSearchProvider = 'build-in' | 'bing' | 'deepseek' | 'tavily' | 'bocha' | 'querit' | 'searxng'
+export type NativeWebSearchProvider =
+  | 'build-in'
+  | 'bing'
+  | 'deepseek'
+  | 'tavily'
+  | 'bocha'
+  | 'ateve'
+  | 'querit'
+  | 'searxng'
 
 export const nativeWebSearchProviderOptions: Array<{ id: NativeWebSearchProvider; label: string }> = [
   { id: 'build-in', label: 'Chatbox AI' },
@@ -28,6 +36,7 @@ export const nativeWebSearchProviderOptions: Array<{ id: NativeWebSearchProvider
   { id: 'deepseek', label: 'DeepSeek' },
   { id: 'tavily', label: 'Tavily' },
   { id: 'bocha', label: 'BoCha' },
+  { id: 'ateve', label: 'Ateve' },
   { id: 'querit', label: 'Querit' },
   { id: 'searxng', label: 'SearXNG' },
 ]
@@ -98,7 +107,7 @@ interface TavilyResponseItem {
 
 /** The parts of the settings that hold the API keys of key-authenticated search providers. */
 export interface NativeWebSearchCredentialSources {
-  extension: { webSearch: { tavilyApiKey?: string; bochaApiKey?: string; queritApiKey?: string } }
+  extension: { webSearch: { tavilyApiKey?: string; bochaApiKey?: string; ateveApiKey?: string; queritApiKey?: string } }
   providers?: Readonly<Record<string, { apiKey?: string } | undefined>>
 }
 
@@ -118,6 +127,8 @@ export function resolveNativeWebSearchApiKey(
       return sources.extension.webSearch.tavilyApiKey ?? ''
     case 'bocha':
       return sources.extension.webSearch.bochaApiKey ?? ''
+    case 'ateve':
+      return sources.extension.webSearch.ateveApiKey ?? ''
     case 'querit':
       return sources.extension.webSearch.queritApiKey ?? ''
     default:
@@ -137,6 +148,7 @@ export function hasNativeWebSearchConfiguration(
     settings.provider === 'deepseek' ||
     settings.provider === 'tavily' ||
     settings.provider === 'bocha' ||
+    settings.provider === 'ateve' ||
     settings.provider === 'querit'
   ) {
     return Boolean(settings.apiKey.trim())
@@ -155,6 +167,7 @@ export async function searchNativeWeb(
   if (provider === 'bing') return searchNativeBing(query, options)
   if (provider === 'build-in') return searchNativeChatbox(query, options)
   if (provider === 'bocha') return searchNativeBocha(query, options)
+  if (provider === 'ateve') return searchNativeAteve(query, options)
   if (provider === 'querit') return searchNativeQuerit(query, options)
   if (provider === 'searxng') return searchNativeSearxng(query, options)
   return searchNativeTavily(query, options)
@@ -574,4 +587,35 @@ export async function fetchNativeDeepSeekPage(
   if (payload?.error) throw new Error(`DeepSeek fetch failed${detail ? `: ${detail}` : ''}`)
   if (typeof payload?.content !== 'string') throw new Error('DeepSeek returned an invalid fetch response')
   return { url: target, title: nonEmptyString(payload.title) ?? parsed.hostname, content: payload.content }
+}
+
+async function searchNativeAteve(query: string, options: NativeWebSearchOptions): Promise<NativeWebSearchResultItem[]> {
+  const apiKey = options.apiKey?.trim()
+  if (!apiKey) throw new Error('Ateve API key is required')
+  const limit = Math.max(1, Math.min(20, Math.trunc(options.maxResults || DEFAULT_MAX_RESULTS)))
+  const fetchFn = options.fetchFn ?? fetch
+  const response = await fetchFn('https://api.ateve.ai/v1/search', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+      'User-Agent': 'ateve-chatbox/0.1.0',
+    },
+    body: JSON.stringify({ query, max_results: limit }),
+    signal: options.signal as NativeFetchInit['signal'],
+  } as NativeFetchInit)
+  if (!response.ok) throw new Error(`Ateve search failed with status ${response.status}`)
+  const payload = (await response.json()) as { results?: { title?: string; url?: string; snippet?: string }[] }
+  if (!Array.isArray(payload?.results)) throw new Error('Invalid Ateve search response')
+  const items: NativeWebSearchResultItem[] = []
+  for (const hit of payload.results) {
+    if (typeof hit?.url !== 'string' || !/^https?:\/\//i.test(hit.url)) continue
+    items.push({
+      title: typeof hit.title === 'string' ? hit.title : hit.url,
+      link: hit.url,
+      snippet: typeof hit.snippet === 'string' ? hit.snippet : '',
+    })
+    if (items.length >= limit) break
+  }
+  return items
 }

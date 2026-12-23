@@ -64,12 +64,14 @@ function getSearchProviders() {
       }
       selectedProviders.push(new BochaSearch(settings.webSearch.bochaApiKey))
       break
-    case 'ateve':
-      if (!settings.webSearch.ateveApiKey) {
+    case 'ateve': {
+      const apiKey = settings.webSearch.ateveApiKey?.trim()
+      if (!apiKey) {
         throw ChatboxAIAPIError.fromCodeName('ateve_api_key_required', 'ateve_api_key_required')
       }
-      selectedProviders.push(new AteveSearch(settings.webSearch.ateveApiKey))
+      selectedProviders.push(new AteveSearch(apiKey))
       break
+    }
     case 'querit':
       if (!settings.webSearch.queritApiKey) {
         throw ChatboxAIAPIError.fromCodeName('querit_api_key_required', 'querit_api_key_required')
@@ -112,6 +114,7 @@ async function _searchRelatedResults(query: string, signal?: AbortSignal) {
     })
   )
 
+  signal?.throwIfAborted()
   const successfulResults = results.flatMap((entry) => (entry.result ? [entry.result] : []))
   if (successfulResults.length === 0) {
     throw results[0]?.error ?? new Error('Web search failed')

@@ -188,8 +188,8 @@ async function testSearchSlot(deps: ModelRigTestDeps): Promise<SlotTestResult> {
   if (provider === 'bocha' && !deps.settings.extension?.webSearch?.bochaApiKey) {
     return fail('BoCha API key is missing', 'Add a BoCha API key in Web Search settings.')
   }
-  if (provider === 'ateve' && !deps.settings.extension?.webSearch?.ateveApiKey) {
-    return fail('Ateve API key is missing', 'Add a Ateve API key in Web Search settings.')
+  if (provider === 'ateve' && !deps.settings.extension?.webSearch?.ateveApiKey?.trim()) {
+    return fail('Ateve API key is missing', 'Add an Ateve API key in Web Search settings.')
   }
   if (provider === 'querit' && !deps.settings.extension?.webSearch?.queritApiKey) {
     return fail('Querit API key is missing', 'Add a Querit API key in Web Search settings.')

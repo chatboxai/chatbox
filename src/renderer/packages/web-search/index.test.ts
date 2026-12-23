@@ -172,6 +172,14 @@ describe('webSearchExecutor', () => {
     })
   })
 
+  it('reports a whitespace-only Ateve key as missing before searching', async () => {
+    mockGetExtensionSettings.mockReturnValue({
+      webSearch: { provider: 'ateve', ateveApiKey: '   ' },
+    } as ReturnType<typeof getExtensionSettings>)
+
+    await expect(testWebSearchConnection()).rejects.toMatchObject({ code: 20053 })
+  })
+
   it('searches DeepSeek with the DeepSeek model provider key', async () => {
     mockGetExtensionSettings.mockReturnValue({
       webSearch: { provider: 'deepseek' },

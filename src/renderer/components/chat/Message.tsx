@@ -1036,7 +1036,14 @@ const _Message: FC<Props> = (props) => {
                       <ReasoningContentUI message={msg} part={item} onCopyReasoningContent={onCopyReasoningContent} />
                     </div>
                   ) : item.type === 'text' ? (
-                    <div key={`text-${msg.id}-${index}`}>
+                    <div
+                      key={`text-${msg.id}-${index}`}
+                      className={
+                        enableMarkdownRendering
+                          ? '[&_:is(p,li,h1,h2,h3,h4,h5,h6)]:text-start [&_:is(p,li,h1,h2,h3,h4,h5,h6)]:[unicode-bidi:plaintext]'
+                          : undefined
+                      }
+                    >
                       {enableMarkdownRendering ? (
                         <Markdown
                           uniqueId={`${msg.id}-${index}`}
@@ -1054,7 +1061,7 @@ const _Message: FC<Props> = (props) => {
                           text={item.text}
                           streamKey={`${msg.id}-${index}`}
                           generating={msg.role === 'assistant' && msg.generating === true}
-                          className="break-words [overflow-wrap:anywhere] whitespace-pre-line"
+                          className="break-words [overflow-wrap:anywhere] whitespace-pre-line text-start [unicode-bidi:plaintext]"
                         />
                       )}
                     </div>

@@ -1,4 +1,11 @@
 import katex from 'katex'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import ReactMarkdown from 'react-markdown'
+import rehypeKatex from 'rehype-katex'
+import remarkBreaks from 'remark-breaks'
+import remarkGfm from 'remark-gfm'
+import remarkMath from 'remark-math'
 import { describe, expect, it } from 'vitest'
 import { processLaTeX, stripEmptyArrayColumnSeparators } from './latex'
 
@@ -151,6 +158,79 @@ describe('processLaTeX multiline and boundary handling', () => {
 
   it('protects multiline \\( \\) content from currency escaping', () => {
     expect(processLaTeX('\\(\n\\text{cost} $5\n\\)')).toBe('$\n\\text{cost} $5\n$')
+  })
+})
+
+describe('multiline display math rendering', () => {
+  const renderMarkdown = (input: string) =>
+    renderToStaticMarkup(
+      createElement(
+        ReactMarkdown,
+        { remarkPlugins: [remarkGfm, remarkMath, remarkBreaks], rehypePlugins: [rehypeKatex] },
+        processLaTeX(input)
+      )
+    )
+
+  it('renders a multiline display formula with content on the delimiter lines without swallowing later text', () => {
+    const input = '$$x^2 + y^2\n= z^2$$\n\n后续文字 $a$ 不应变红。\n\n$$\nu=v\n$$\n\n结束'
+    const html = renderMarkdown(input)
+
+    expect(html).not.toContain('katex-error')
+    expect(html.match(/class="katex-display"/g)).toHaveLength(2)
+    expect(html).toContain('<annotation encoding="application/x-tex">x^2 + y^2\n= z^2</annotation>')
+    expect(html).toContain('<p>后续文字 ')
+    expect(html).toContain('<p>结束</p>')
+  })
+
+  it.each([
+    ['$$a=b\nc=d$$', '$$\na=b\nc=d\n$$'],
+    ['$$a=b\r\nc=d$$  \r\n下一段', '$$\r\na=b\r\nc=d\r\n$$  \r\n下一段'],
+    ['$$\na=b\nc=d$$', '$$\na=b\nc=d\n$$'],
+  ])('normalizes nonstandard closing fences in %s', (input, expected) => {
+    expect(processLaTeX(input)).toBe(expected)
+  })
+
+  it.each([
+    ['- ~~~latex\n  $$a=b\n  c=d$$\n  ~~~', '$$a=b\nc=d$$'],
+    ['~~~latex\n$$unmatched\n~~~', '$$unmatched'],
+    ['- ````latex\n  $$a=b\n  c=d$$\n  ```\n  $$e=f\n  g=h$$\n  ````', '$$a=b\nc=d$$\n```\n$$e=f\ng=h$$'],
+  ])('does not rewrite literal display delimiters in a list code fence: %s', (input, codeText) => {
+    expect(processLaTeX(input)).toBe(input)
+    const html = renderMarkdown(input + '\n\n$$i=j\nk=l$$\n\nDone')
+    expect(html).toContain(`<code class="language-latex">${codeText}\n</code>`)
+    expect(html.match(/class="katex-display"/g)).toHaveLength(1)
+    expect(html).not.toContain('katex-error')
+    expect(html).toContain('<p>Done</p>')
+  })
+
+  it('normalizes separate formulas independently and is idempotent', () => {
+    const input = '$$a=b\nc=d$$\n\nText\n\n$$e=f\ng=h$$'
+    const normalized = '$$\na=b\nc=d\n$$\n\nText\n\n$$\ne=f\ng=h\n$$'
+    expect(processLaTeX(input)).toBe(normalized)
+    expect(processLaTeX(normalized)).toBe(normalized)
+  })
+
+  it.each([
+    '$$\na=b\nc=d\n$$',
+    '$$equation label\na=b\n$$',
+    '$$a=b$$',
+    'Use $a=b$ inline',
+    'Inline $$a=b\nc=d$$ continues',
+    '    $$a=b\n    c=d$$',
+    '  $$a=b\n  c=d$$',
+    '```latex\n$$a=b\nc=d$$\n```',
+    '````latex\n$$a=b\nc=d$$\n```\n$$e=f\ng=h$$\n````',
+    '~~~~latex\n$$a=b\nc=d$$\n~~~\n$$e=f\ng=h$$\n~~~~',
+    '```latex\n$$a=b\nc=d$$',
+    '~~~/latex\n$$a=b\nc=d$$',
+    '<pre>\n$$a=b\nc=d$$\n</pre>',
+    '``literal\n$$a=b\nc=d$$\nend``',
+    '$$a=b\nc=d$$ trailing text',
+    '$$$a=b\nc=d$$$',
+    '$$a=b\nc=d',
+    '$$a=b\nc=d\\$$',
+  ])('leaves standard math, single-line math and code intact: %s', (input) => {
+    expect(processLaTeX(input)).toBe(input)
   })
 })
 

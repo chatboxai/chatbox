@@ -59,6 +59,7 @@ export function SessionMenu({
   const isLargeScreen = useIsLargeScreen()
 
   const openSessionPanel = useUIStore((s) => s.openSessionPanel)
+  const setSearchDialogScope = useUIStore((s) => s.setSearchDialogScope)
   const widthFull = useUIStore((s) => s.widthFull)
   const setWidthFull = useUIStore((s) => s.setWidthFull)
   const agentModeEntry = useSessionAgentMode(sessionId)
@@ -130,6 +131,11 @@ export function SessionMenu({
           },
         ]
       : []),
+    {
+      text: t('Search in Conversation'),
+      reserveIconSpace: true,
+      onClick: () => setSearchDialogScope('current-session'),
+    },
     ...(showThreadHistory
       ? [
           {
@@ -140,7 +146,7 @@ export function SessionMenu({
           },
         ]
       : []),
-    ...(onEditSettings || isLargeScreen || showThreadHistory ? [{ divider: true as const }] : []),
+    { divider: true },
     {
       text: t('Duplicate Conversation'),
       icon: IconCopy,

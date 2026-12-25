@@ -18,6 +18,8 @@ import { combine, persist } from 'zustand/middleware'
 import platform from '@/platform'
 import { safeStorage } from './safeStorage'
 
+export type SearchDialogScope = 'all' | 'global' | 'current-session'
+
 export interface TranscriptNavigation {
   readonly owner: symbol
   readonly sessionId: string
@@ -141,8 +143,7 @@ export const uiStore = createStore(
         messageScrollingAtTop: false,
         messageScrollingAtBottom: false,
         showSidebar: platform.type !== 'mobile' && !isSmallScreenViewport(),
-        openSearchDialog: false,
-        searchDialogGlobalOnly: false, // 是否只显示全局搜索（用于对话列表）
+        searchDialogScope: null as SearchDialogScope | null,
         openAboutDialog: false, // 是否展示相关信息的窗口
         inputBoxWebBrowsingMode: false,
         sessionWebBrowsingMap: {} as Record<string, boolean | undefined>,
@@ -382,8 +383,8 @@ export const uiStore = createStore(
           set({ codeBlockWrap })
         },
 
-        setOpenSearchDialog: (openSearchDialog: boolean, globalOnly = false) => {
-          set({ openSearchDialog, searchDialogGlobalOnly: globalOnly })
+        setSearchDialogScope: (searchDialogScope: SearchDialogScope | null) => {
+          set({ searchDialogScope })
         },
 
         setOpenAboutDialog: (openAboutDialog: boolean) => {

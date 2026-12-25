@@ -159,18 +159,24 @@ vi.mock('../common/ErrorBoundary', () => ({ ErrorBoundary: ({ children }: { chil
 vi.mock('./Message', () => ({
   default: ({
     msg,
+    highlighted,
     readOnly,
     forkSwitcher,
     atForkPoint,
   }: {
     msg: Body
+    highlighted?: boolean
     readOnly?: boolean
     forkSwitcher?: ReactNode
     atForkPoint?: boolean
   }) => {
     h.bodyModes.push({ id: msg.id, readOnly })
     return (
-      <div data-testid={`message-${msg.id}`} data-at-fork-point={String(Boolean(atForkPoint))}>
+      <div
+        data-testid={`message-${msg.id}`}
+        data-highlighted={highlighted}
+        data-at-fork-point={String(Boolean(atForkPoint))}
+      >
         {forkSwitcher}
         {msg.role}
       </div>
@@ -1958,6 +1964,55 @@ describe('Virtuoso positioning', () => {
     fireEvent.touchEnd(viewport, { touches: [] })
     await waitFor(() => expect(h.controller!.getSnapshot().rows[0].messageId).toBe('m20'))
     expect(h.read).toHaveBeenCalledTimes(2)
+  })
+
+  test('highlights only the message opened from a different conversation', async () => {
+    const view = render(<Host search="m60" />)
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    expect(view.getByTestId('message-m60').getAttribute('data-highlighted')).toBe('true')
+    expect(view.getByTestId('message-m61').getAttribute('data-highlighted')).toBe('false')
+  })
+
+  test('moves the highlight to the selected search hit within the conversation', async () => {
+    const view = render(<Host />)
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    await act(async () => {
+      await h.navigation?.openSearch('m61')
+    })
+    expect(view.getByTestId('message-m61').getAttribute('data-highlighted')).toBe('true')
+    await act(async () => {
+      await h.navigation?.openSearch('m60')
+    })
+    expect(view.getByTestId('message-m60').getAttribute('data-highlighted')).toBe('true')
+    expect(view.getByTestId('message-m61').getAttribute('data-highlighted')).toBe('false')
+  })
+
+  test('restarts the highlight duration when the same hit is opened twice', async () => {
+    const view = render(<Host />)
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    vi.useFakeTimers()
+    try {
+      const select = async () => {
+        await act(async () => {
+          await h.navigation?.openSearch('m61')
+        })
+      }
+      await select()
+      act(() => {
+        vi.advanceTimersByTime(2000)
+      })
+      await select()
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      expect(view.getByTestId('message-m61').getAttribute('data-highlighted')).toBe('true')
+      act(() => {
+        vi.advanceTimersByTime(1500)
+      })
+      expect(view.getByTestId('message-m61').getAttribute('data-highlighted')).toBe('false')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   test('uses native initial and explicit message indexes for search', async () => {

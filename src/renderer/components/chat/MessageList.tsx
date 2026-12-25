@@ -183,7 +183,7 @@ const MessageList = forwardRef<
     () => new Map(transcript.threads.map((thread) => [thread.threadId, thread])),
     [transcript.threads]
   )
-  const [highlighted, setHighlighted] = useState<string | null>(null)
+  const [highlight, setHighlight] = useState<{ messageId: string } | null>(null)
   const [isNewMessage, setIsNewMessage] = useState(false)
   const [viewportHeight, setViewportHeight] = useState(0)
   const [atBottom, setAtBottom] = useState(false)
@@ -383,10 +383,10 @@ const MessageList = forwardRef<
     setFollowOutput(true)
   }, [atBottomRef, branchFollow, controller, setFollowOutput])
   useEffect(() => {
-    if (!highlighted) return
-    const timer = setTimeout(() => setHighlighted(null), 2500)
+    if (!highlight) return
+    const timer = setTimeout(() => setHighlight(null), 2500)
     return () => clearTimeout(timer)
-  }, [highlighted])
+  }, [highlight])
 
   const navigate = useCallback(
     (origin: 'head' | 'tail' | { messageId: string }) => {
@@ -397,7 +397,7 @@ const MessageList = forwardRef<
         sendFollowIntent.requestTail()
         setFollowOutput(true)
       } else leaveTail()
-      if (typeof origin === 'object') setHighlighted(origin.messageId)
+      if (typeof origin === 'object') setHighlight({ messageId: origin.messageId })
       return controller.navigate(origin)
     },
     [branchFollow, cancelBranchCreation, controller, leaveTail, sendFollowIntent, setFollowOutput]
@@ -536,13 +536,14 @@ const MessageList = forwardRef<
       prepareBranchCreation,
       navigateMessage: async (messageId) => {
         leaveTail()
-        setHighlighted(messageId)
+        setHighlight({ messageId })
         return controller.navigate({ messageId })
       },
       openSearch: async (messageId) => {
         leaveTail()
-        setHighlighted(messageId)
-        return controller.openSearch(messageId)
+        const opened = await controller.openSearch(messageId)
+        if (opened) setHighlight({ messageId })
+        return opened
       },
       viewThread: async (threadId) => {
         leaveTail()
@@ -580,8 +581,12 @@ const MessageList = forwardRef<
       positionedRequest.current = layout.requestId
       virtuoso.current.scrollToIndex(getTranscriptItemLocation(live.current.items, layout, topInset()))
     }
-    if (!live.current.items.length || measuredEpoch.current === state.windowEpoch)
-      controller.acknowledgeLayout(layout.requestId)
+    if (!live.current.items.length || measuredEpoch.current === state.windowEpoch) {
+      const applied = controller.acknowledgeLayout(layout.requestId)
+      if (applied && state.operation?.kind === 'open' && layout.kind === 'anchor' && layout.anchor.messageId) {
+        setHighlight({ messageId: layout.anchor.messageId })
+      }
+    }
   }, [controller, position.initialRequestId, topInset])
   useLayoutEffect(() => {
     applyLayout()
@@ -711,7 +716,7 @@ const MessageList = forwardRef<
       userDirection.current = null
       touchY.current = null
       scrollbarPointer.current = null
-      setHighlighted(target.messageId)
+      setHighlight({ messageId: target.messageId })
       // The small-screen navigation bar sits below the header overlay; land the message below both.
       virtuoso.current?.scrollToIndex(
         withTopInset(
@@ -751,6 +756,7 @@ const MessageList = forwardRef<
       <Message
         id={message.id}
         msg={message}
+        highlighted={message.id === highlight?.messageId}
         sessionId={session.id}
         sessionType={session.type || 'chat'}
         readOnly={session.type === 'picture'}
@@ -803,7 +809,7 @@ const MessageList = forwardRef<
                 sessionMode={sessionMode}
                 className={spacing}
                 isLatestSummary={message.id === headerRead.summary.lastSummaryMessageId}
-                highlighted={message.id === highlighted}
+                highlighted={message.id === highlight?.messageId}
                 shouldConfirmPromptCacheDelete={shouldConfirmPromptCacheDelete}
                 onDelete={
                   session.type === 'picture'

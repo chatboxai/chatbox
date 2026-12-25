@@ -176,6 +176,7 @@ interface Props {
   sessionId: string
   sessionType: SessionType
   msg: Message
+  highlighted?: boolean
   className?: string
   collapseThreshold?: number // 文本长度阀值, 超过这个长度则会被折叠
   buttonGroup?: MessageButtonGroup // 按钮组显示策略, auto: 只在 hover 时显示; always: 总是显示; none: 不显示
@@ -237,7 +238,8 @@ const _Message: FC<Props> = (props) => {
   const {
     sessionId,
     msg,
-    className,
+    highlighted,
+    className: customClassName,
     collapseThreshold,
     buttonGroup = 'auto',
     sessionLocks = IDLE_SESSION_LOCK_STATE,
@@ -963,6 +965,11 @@ const _Message: FC<Props> = (props) => {
   const conversationRole = msg.role === 'user' || msg.role === 'assistant' ? msg.role : null
   const messageLayoutValue = isBubbleLayout ? 'bubble' : 'classic'
   const isRightAlignedMessage = msg.role === 'user' && isUserMessageOnRight(messageLayoutValue)
+  const className = cn(
+    customClassName,
+    highlighted &&
+      'rounded-xl bg-chatbox-background-brand-secondary ring-2 ring-inset ring-chatbox-tint-brand transition-colors duration-500'
+  )
   const messageRoleClass = getMessageRoleClass(msg.role)
   const shouldShowAvatar = showAvatar ?? true
   const rowLayout = getConversationRowLayout(isSmallScreen, shouldShowAvatar, messageLayoutValue, widthFull)

@@ -9,8 +9,8 @@ import { render } from '@/test-utils'
 
 const mocks = vi.hoisted(() => ({
   open: false,
-  globalOnly: true,
-  currentSessionId: 'current',
+  scope: 'global',
+  currentSessionId: 'current' as string | null,
   hidePrompt: false,
   searchSessions: vi.fn(),
   setOpen: vi.fn(),
@@ -41,9 +41,8 @@ vi.mock('@/stores/uiStore', () => ({
   },
   useUIStore: (selector: (state: Record<string, unknown>) => unknown) =>
     selector({
-      openSearchDialog: mocks.open,
-      searchDialogGlobalOnly: mocks.globalOnly,
-      setOpenSearchDialog: mocks.setOpen,
+      searchDialogScope: mocks.open ? mocks.scope : null,
+      setSearchDialogScope: mocks.setOpen,
     }),
 }))
 vi.mock('@/stores/sessionHelpers', () => ({ searchSessions: mocks.searchSessions }))
@@ -60,8 +59,8 @@ import SearchDialog from './SearchDialog'
 function result(...hits: SessionSearchHit[]): SessionSearchResult {
   return { hits, failedSessionIds: [], limitReached: false }
 }
-function hit(preview: string, sessionId = 'current', messageId: string | undefined = preview): SessionSearchHit {
-  return { sessionId, sessionName: `Chat ${sessionId}`, messageId, preview }
+function hit(preview: string, sessionId = 'current', messageId = preview) {
+  return { sessionId, sessionName: `Chat ${sessionId}`, messageId, role: 'user' as const, preview }
 }
 function deferredSearch() {
   let resolve!: (value: SessionSearchResult) => void
@@ -82,7 +81,7 @@ function options(call = 0): SessionSearchOptions {
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.open = true
-  mocks.globalOnly = true
+  mocks.scope = 'global'
   mocks.currentSessionId = 'current'
   mocks.hidePrompt = false
   mocks.searchSessions.mockReset()
@@ -98,6 +97,101 @@ describe('SearchDialog', () => {
     expect(appRoot.getAttribute('aria-hidden')).toBeNull()
     unmount()
     appRoot.remove()
+  })
+
+  test('offers a clickable global action on the new chat page', async () => {
+    mocks.currentSessionId = null
+    render(<SearchDialog />)
+    expect(screen.queryByTestId(TestId.session.searchCurrent)).toBeNull()
+    const action = screen.getByTestId(TestId.session.searchAll)
+    fireEvent.click(action)
+    expect(mocks.searchSessions).not.toHaveBeenCalled()
+    fireEvent.input(screen.getByTestId(TestId.session.searchInput), { target: { value: ' global ' } })
+    fireEvent.click(action)
+    await screen.findByText('No results found')
+    expect(mocks.searchSessions).toHaveBeenCalledExactlyOnceWith('global', expect.anything())
+    expect(options().sessionId).toBeUndefined()
+  })
+
+  test.each(['click', 'enter'])('limits menu search to messages in this chat via %s', async (method) => {
+    mocks.scope = 'current-session'
+    mocks.searchSessions.mockResolvedValue(
+      result(
+        { ...hit('question'), role: 'user' },
+        { ...hit('response'), role: 'assistant' },
+        { ...hit('instruction'), role: 'system' },
+        { ...hit('output'), role: 'tool' }
+      )
+    )
+    render(<SearchDialog />)
+    const input = screen.getByPlaceholderText('Search in Current Conversation...')
+    expect(input.getAttribute('enterkeyhint')).toBe('search')
+    expect(screen.queryByTestId(TestId.session.searchAll)).toBeNull()
+    fireEvent.input(input, { target: { value: '  needle  ' } })
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true })
+    fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 })
+    expect(mocks.searchSessions).not.toHaveBeenCalled()
+    if (method === 'click') fireEvent.click(screen.getByTestId(TestId.session.searchCurrent))
+    else fireEvent.keyDown(input, { key: 'Enter' })
+    await screen.findByText('response')
+    expect(mocks.searchSessions).toHaveBeenCalledExactlyOnceWith(
+      'needle',
+      expect.objectContaining({
+        sessionId: 'current',
+        includeSessionTitle: false,
+      })
+    )
+    expect(screen.queryByText(/Chat current/)).toBeNull()
+    expect(screen.getAllByTestId(TestId.session.searchResult).map((item) => item.textContent)).toEqual([
+      'Userquestion',
+      'Assistantresponse',
+      'Systeminstruction',
+      'Tooloutput',
+    ])
+  })
+
+  test('resets global hits before reopening from the conversation menu', async () => {
+    mocks.searchSessions.mockResolvedValue(result({ ...hit('other match', 'other'), role: 'assistant' }))
+    const view = render(<SearchDialog />)
+    search('other')
+    await screen.findByText('other match')
+    expect(screen.getByText(/Chat other/)).toBeTruthy()
+    mocks.open = false
+    view.rerender(<SearchDialog />)
+    mocks.open = true
+    mocks.scope = 'current-session'
+    view.rerender(<SearchDialog />)
+    expect(screen.queryByText('other match')).toBeNull()
+    expect(screen.getByTestId(TestId.session.searchCurrent)).toBeTruthy()
+    expect(screen.queryByTestId(TestId.session.searchAll)).toBeNull()
+  })
+
+  test.each(['all', 'current-session'])(
+    'drops unavailable actions when leaving the conversation in %s scope',
+    (scope) => {
+      mocks.scope = scope
+      const view = render(<SearchDialog />)
+      mocks.currentSessionId = null
+      view.rerender(<SearchDialog />)
+      expect(screen.queryByTestId(TestId.session.searchCurrent)).toBeNull()
+      if (scope === 'all') expect(screen.getByTestId(TestId.session.searchAll)).toBeTruthy()
+      else {
+        expect(screen.queryByRole('dialog')).toBeNull()
+        expect(mocks.setOpen).toHaveBeenCalledWith(null)
+      }
+    }
+  )
+
+  test('retains both actions from the conversation sidebar', async () => {
+    mocks.searchSessions.mockResolvedValue(result(hit('matching message')))
+    mocks.scope = 'all'
+    render(<SearchDialog />)
+    expect(screen.getByTestId(TestId.session.searchCurrent)).toBeTruthy()
+    expect(screen.getByTestId(TestId.session.searchAll)).toBeTruthy()
+    fireEvent.input(screen.getByTestId(TestId.session.searchInput), { target: { value: 'matching' } })
+    fireEvent.click(screen.getByTestId(TestId.session.searchCurrent))
+    await screen.findByText(/Chat current/)
+    expect(options()).toMatchObject({ sessionId: 'current', includeSessionTitle: true })
   })
 
   test('replaces progressive snapshots and displays partial results while searching', async () => {
@@ -163,7 +257,7 @@ describe('SearchDialog', () => {
     fireEvent.click(screen.getByText('visible hit'))
     expect(mocks.openSearch).toHaveBeenCalledWith('visible hit')
     expect(mocks.switchSession).not.toHaveBeenCalled()
-    expect(mocks.setOpen).toHaveBeenCalledWith(false)
+    expect(mocks.setOpen).toHaveBeenCalledWith(null)
   })
 
   test('prepares a message target before switching to another conversation', async () => {
@@ -184,9 +278,23 @@ describe('SearchDialog', () => {
     )
     render(<SearchDialog />)
     search('Title')
-    fireEvent.click(await screen.findByText('Title result'))
+    const title = await screen.findByText('Title result')
+    expect(screen.getByText('Title')).toBeTruthy()
+    fireEvent.click(title)
     expect(mocks.prepareTarget).not.toHaveBeenCalled()
     expect(mocks.switchSession).toHaveBeenCalledWith('other')
+  })
+
+  test('retries a failed current conversation search without editing the query', async () => {
+    mocks.scope = 'current-session'
+    mocks.searchSessions.mockRejectedValueOnce(new Error('unavailable')).mockResolvedValueOnce(result(hit('recovered')))
+    render(<SearchDialog />)
+    search('needle')
+    await screen.findByText('Retry')
+    fireEvent.keyDown(screen.getByTestId(TestId.session.searchInput), { key: 'Enter' })
+    await screen.findByText('recovered')
+    expect(mocks.searchSessions).toHaveBeenLastCalledWith('needle', expect.objectContaining({ sessionId: 'current' }))
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   test('keeps readable results visible when some conversations fail', async () => {
@@ -196,5 +304,9 @@ describe('SearchDialog', () => {
     await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Error'))
     expect(screen.getByText('readable')).toBeTruthy()
     expect(screen.queryByText('No results found')).toBeNull()
+    mocks.searchSessions.mockResolvedValue(result(hit('retried')))
+    fireEvent.click(screen.getByText('Retry'))
+    await screen.findByText('retried')
+    expect(options(1).sessionId).toBeUndefined()
   })
 })

@@ -2,10 +2,10 @@ import type { SessionSearchHit } from '@chatbox/core/application/session'
 import { Dialog, DialogContent, useTheme } from '@mui/material'
 import { AutomationAdjacentAttr, TestId } from '@shared/automation/testids'
 import { Loader2, ScanSearch } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import Mark from '@/components/common/Mark'
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
+import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from '@/components/ui/command'
 import { useIsSmallScreen } from '@/hooks/useScreenChange'
 import { cn } from '@/lib/utils'
 import { useRouteSessionId } from '@/navigation'
@@ -13,25 +13,62 @@ import { switchCurrentSession } from '@/stores/session/crud'
 import { prepareSessionSearchTarget } from '@/stores/session-search-target'
 import { searchSessions } from '@/stores/sessionHelpers'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { uiStore, useUIStore } from '@/stores/uiStore'
+import { type SearchDialogScope, uiStore, useUIStore } from '@/stores/uiStore'
+
+type SearchTarget = Exclude<SearchDialogScope, 'all'>
+
+const SearchPreview = memo(function SearchPreview({ query, preview }: { query: string; preview: string }) {
+  return (
+    <div className="min-w-0 whitespace-pre-wrap break-words">
+      <Mark marks={[query]}>{preview}</Mark>
+    </div>
+  )
+})
 
 export default function SearchDialog() {
+  const scope = useUIStore((s) => s.searchDialogScope)
+  const currentSessionId = useRouteSessionId()
+  const setScope = useUIStore((s) => s.setSearchDialogScope)
+  const unavailable = scope === 'current-session' && !currentSessionId
+  useEffect(() => {
+    if (unavailable) setScope(null)
+  }, [unavailable, setScope])
+  if (!scope || unavailable) return null
+  return (
+    <ConversationSearch
+      key={`${scope}:${currentSessionId}`}
+      scope={currentSessionId ? scope : 'global'}
+      currentSessionId={currentSessionId}
+    />
+  )
+}
+
+function ConversationSearch({
+  scope,
+  currentSessionId,
+}: {
+  scope: SearchDialogScope
+  currentSessionId: string | null
+}) {
   const isSmallScreen = useIsSmallScreen()
-  const open = useUIStore((s) => s.openSearchDialog)
-  const setOpen = useUIStore((s) => s.setOpenSearchDialog)
-  const globalOnly = useUIStore((s) => s.searchDialogGlobalOnly)
-  const [mode, setMode] = useState<'command' | 'search-result'>('command')
+  const setScope = useUIStore((s) => s.setSearchDialogScope)
+  const [target, setTarget] = useState<SearchTarget | null>(null)
+  const targets: SearchTarget[] = scope === 'all' ? ['current-session', 'global'] : [scope]
   const [loading, setLoading] = useState(false)
   const [failed, setFailed] = useState(false)
   const [searchInput, setSearchInput] = useState('')
   const [searchResult, setSearchResult] = useState<SessionSearchHit[]>([])
-  const [searchMark, setSearchMark] = useState('')
   const request = useRef<AbortController | null>(null)
   const theme = useTheme()
   const { t } = useTranslation()
   const ref = useRef<HTMLInputElement>(null)
-  const currentSessionId = useRouteSessionId()
   const hideSystemPromptMessage = useSettingsStore((s) => s.hideSystemPromptMessage)
+  const placeholder = {
+    'current-session': t('Search in Current Conversation'),
+    global: t('Search conversations'),
+    all: t('Type a command or search'),
+  }[scope]
+  const roleLabels = { user: t('User'), assistant: t('Assistant'), system: t('System'), tool: t('Tool') }
   const groups = new Map<string, SessionSearchHit[]>()
   for (const hit of searchResult) {
     const group = groups.get(hit.sessionId) ?? []
@@ -44,51 +81,48 @@ export default function SearchDialog() {
     request.current = null
   }
   useEffect(() => {
-    if (!open) {
-      request.current?.abort()
-      request.current = null
-      setLoading(false)
-      return
-    }
     const timer = setTimeout(() => {
-      ref.current?.focus()
-      ref.current?.select()
+      if (!ref.current?.value) ref.current?.focus()
     }, 200)
     return () => {
       clearTimeout(timer)
       request.current?.abort()
       request.current = null
     }
-  }, [open])
+  }, [])
 
   const close = () => {
     cancelSearch()
-    setLoading(false)
-    setOpen(false)
+    setScope(null)
   }
   const onSearchInput = (e: React.ChangeEvent<HTMLInputElement>) => {
     cancelSearch()
     setLoading(false)
     setFailed(false)
-    setMode('command')
+    setTarget(null)
     setSearchInput(e.currentTarget.value)
   }
-  const onSearchClick = async (flag: 'current-session' | 'global') => {
+  const onSearchClick = async (flag: SearchTarget) => {
     const query = searchInput.trim()
-    if (!query || (flag === 'current-session' && !currentSessionId)) return
+    if (!query) {
+      ref.current?.focus()
+      return
+    }
+    if (flag === 'current-session' && !currentSessionId) return
     cancelSearch()
     const controller = new AbortController()
     request.current = controller
     const isCurrent = () => request.current === controller && !controller.signal.aborted
-    setMode('search-result')
+    setTarget(flag)
     setSearchResult([])
     setFailed(false)
     setLoading(true)
-    setSearchMark(query)
-    ref.current?.select()
+    if (isSmallScreen) ref.current?.blur()
+    else ref.current?.select()
     try {
       const result = await searchSessions(query, {
         sessionId: flag === 'current-session' ? (currentSessionId ?? undefined) : undefined,
+        includeSessionTitle: scope !== 'current-session',
         hideSystemPromptMessage,
         signal: controller.signal,
         onProgress: (progress) => {
@@ -122,39 +156,38 @@ export default function SearchDialog() {
   }
 
   return (
-    <Dialog keepMounted open={open} onClose={close} fullWidth maxWidth={mode === 'search-result' ? 'md' : 'sm'}>
+    <Dialog open onClose={close} fullWidth maxWidth={target ? 'md' : 'sm'}>
       <DialogContent sx={{ padding: '0.5rem' }}>
-        <Command shouldFilter={false}>
+        <Command shouldFilter={false} label={placeholder}>
           <CommandInput
             ref={ref}
             autoFocus={!isSmallScreen}
             value={searchInput}
             onInput={onSearchInput}
             onKeyDown={(event) => {
-              if (globalOnly && event.key === 'Enter' && searchInput.trim()) {
-                event.preventDefault()
-                void onSearchClick('global')
-              }
+              if (event.nativeEvent.isComposing || event.keyCode === 229) event.stopPropagation()
             }}
+            enterKeyHint="search"
             data-testid={TestId.session.searchInput}
             className={cn('border-none', 'shadow-none', theme.palette.mode === 'dark' ? 'text-white' : 'text-black')}
-            placeholder={globalOnly ? `${t('Search conversations')}...` : `${t('Type a command or search')}...`}
+            placeholder={`${placeholder}...`}
           />
-          {mode === 'command' && !globalOnly && (
+          {!target && (
             <CommandList>
-              <CommandGroup heading={t('Search')}>
-                {(['current-session', 'global'] as const).map((flag) => (
+              <CommandGroup heading={scope === 'all' ? t('Search') : undefined} value="search">
+                {targets.map((flag) => (
                   <CommandItem
                     key={flag}
                     value={`search-${flag}`}
                     data-testid={flag === 'global' ? TestId.session.searchAll : TestId.session.searchCurrent}
-                    className={
+                    className={cn(
+                      'min-h-11 cursor-pointer',
                       theme.palette.mode === 'dark' ? 'aria-selected:bg-slate-500' : 'aria-selected:bg-slate-100'
-                    }
+                    )}
                     onSelect={() => void onSearchClick(flag)}
                   >
                     <ScanSearch className="mr-2 h-4 w-4" />
-                    <span>
+                    <span className="min-w-0 truncate">
                       {t(flag === 'global' ? 'Search All Conversations' : 'Search in Current Conversation')}
                       {searchInput.length > 0 ? ` "${searchInput}"` : ''}
                     </span>
@@ -163,7 +196,7 @@ export default function SearchDialog() {
               </CommandGroup>
             </CommandList>
           )}
-          {mode === 'search-result' && (
+          {target && (
             <>
               {loading && (
                 <div role="status" aria-label={String(t('Search'))} className="flex justify-center items-center py-2">
@@ -175,36 +208,51 @@ export default function SearchDialog() {
                   {t('Error')}
                 </div>
               )}
-              <Mark marks={[searchMark]}>
-                <CommandList>
-                  {!loading && !failed && <CommandEmpty>{t('No results found')}</CommandEmpty>}
-                  {[...groups].map(([sessionId, hits], groupIndex) => (
-                    <CommandGroup
-                      key={sessionId}
-                      heading={`${t('Chat')} "${hits[0].sessionName}":`}
-                      className={cn('[&_[cmdk-group-heading]]:font-bold', '[&_[cmdk-group-heading]]:opacity-50')}
-                    >
-                      {hits.map((hit, hitIndex) => (
-                        <CommandItem
-                          key={JSON.stringify([hit.sessionId, hit.messageId])}
-                          value={`result-${groupIndex}-${hitIndex}`}
-                          data-testid={TestId.session.searchResult}
-                          {...{ [AutomationAdjacentAttr.sessionId]: hit.sessionId }}
-                          className={cn(
-                            theme.palette.mode === 'dark'
-                              ? 'bg-slate-600 aria-selected:bg-slate-500'
-                              : 'bg-slate-50 aria-selected:bg-slate-200',
-                            'my-1 cursor-pointer bg-opacity-50'
-                          )}
-                          onSelect={() => selectHit(hit)}
-                        >
-                          <span className="w-full whitespace-pre-wrap break-words">{hit.preview}</span>
-                        </CommandItem>
-                      ))}
-                    </CommandGroup>
-                  ))}
-                </CommandList>
-              </Mark>
+              <CommandList>
+                {!loading && failed && (
+                  <CommandItem
+                    value="retry"
+                    className="min-h-11 cursor-pointer"
+                    onSelect={() => void onSearchClick(target)}
+                  >
+                    {t('Retry')}
+                  </CommandItem>
+                )}
+                {!loading && !failed && !searchResult.length && (
+                  <div role="status" className="py-6 text-center text-sm">
+                    {t('No results found')}
+                  </div>
+                )}
+                {[...groups].map(([sessionId, hits], groupIndex) => (
+                  <CommandGroup
+                    key={sessionId}
+                    value={sessionId}
+                    heading={scope !== 'current-session' ? `${t('Chat')} "${hits[0].sessionName}":` : undefined}
+                    className={cn('[&_[cmdk-group-heading]]:font-bold', '[&_[cmdk-group-heading]]:opacity-50')}
+                  >
+                    {hits.map((hit, hitIndex) => (
+                      <CommandItem
+                        key={JSON.stringify([hit.sessionId, hit.messageId])}
+                        value={`result-${groupIndex}-${hitIndex}`}
+                        data-testid={TestId.session.searchResult}
+                        {...{ [AutomationAdjacentAttr.sessionId]: hit.sessionId }}
+                        className={cn(
+                          theme.palette.mode === 'dark'
+                            ? 'bg-slate-600 aria-selected:bg-slate-500'
+                            : 'bg-slate-50 aria-selected:bg-slate-200',
+                          'my-1 cursor-pointer bg-opacity-50'
+                        )}
+                        onSelect={() => selectHit(hit)}
+                      >
+                        <span className="mr-2 shrink-0 self-start rounded bg-chatbox-background-gray-secondary px-1.5 text-xs font-medium leading-5 text-chatbox-tint-secondary">
+                          {hit.role ? roleLabels[hit.role] : t('Title')}
+                        </span>
+                        <SearchPreview query={searchInput.trim()} preview={hit.preview} />
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
+                ))}
+              </CommandList>
             </>
           )}
         </Command>

@@ -2,8 +2,8 @@ import {
   collectToolCallSummaries,
   type ExportableThread,
   type ExportThreadSelection,
-  type SessionChatExport,
   getAttachmentNames,
+  type SessionChatExport,
   stringifyDataForExport,
   type ToolCallSummary,
 } from '@chatbox/core/utils/chat-export'
@@ -313,8 +313,7 @@ export async function formatChatAsInteractiveHtml(
       selectedIds += (selectedIds ? ',' : '') + serializeHtmlJson(row.messageId)
     threads +=
       (threads ? ',' : '') + `{"name":${serializeHtmlJson(source.threadName(thread))},"messages":[${selectedIds}]}`
-    for await (const row of source.allRows(thread)) {
-      const message = await source.message(row.messageId)
+    for await (const { row, message } of source.messagesWithRows(source.allRows(thread))) {
       messages +=
         (messages ? ',' : '') +
         serializeHtmlJson({

@@ -117,7 +117,9 @@ test('interactive HTML renders only the active path and restores nested branch s
   await repository.seedSession(applicationSession)
   const source = await openSessionChatExport(repository.rowStore, repository, applicationSession.id)
   if (!source) throw new Error('Export source missing')
+  const reads = vi.spyOn(repository.rowStore, 'readMessages')
   const html = await formatChatAsInteractiveHtml(source, false)
+  expect(reads.mock.calls.some(([req]) => req.messageIds.length > 1)).toBe(true)
   const dom = new JSDOM(html, { runScripts: 'dangerously' })
   const { document } = dom.window
   const pageText = () => document.getElementById('chatbox-export-root')?.textContent ?? ''

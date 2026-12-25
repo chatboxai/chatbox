@@ -33,6 +33,7 @@ const mocks = vi.hoisted(() => ({
 }))
 vi.mock('@/components/mcp/MCPConnectionSummary', () => ({ MCPConnectionSummary: () => null }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))
+vi.mock('@/platform', () => ({ default: { type: 'mobile' } }))
 vi.mock('@capacitor/core', () => ({
   Capacitor: {
     getPlatform: () => mocks.platform,

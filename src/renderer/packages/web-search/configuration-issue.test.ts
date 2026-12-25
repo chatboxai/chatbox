@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { getWebSearchConfigurationIssue, type WebSearchReadinessSettings } from './configuration-issue'
+
+vi.mock('@/platform', () => ({ default: { type: 'desktop' } }))
 
 function readiness(
   webSearch: WebSearchReadinessSettings['extension']['webSearch'],
@@ -21,6 +23,10 @@ describe('getWebSearchConfigurationIssue', () => {
     expect(getWebSearchConfigurationIssue(readiness({ provider: 'tavily' }))).toBe('tavily-api-key')
     expect(getWebSearchConfigurationIssue(readiness({ provider: 'bocha' }))).toBe('bocha-api-key')
     expect(getWebSearchConfigurationIssue(readiness({ provider: 'querit' }))).toBe('querit-api-key')
+    expect(getWebSearchConfigurationIssue(readiness({ provider: 'serpapi', serpapiApiKey: '  ' }))).toBe(
+      'serpapi-api-key'
+    )
+    expect(getWebSearchConfigurationIssue(readiness({ provider: 'serpapi', serpapiApiKey: 'serpapi-key' }))).toBeNull()
     expect(getWebSearchConfigurationIssue(readiness({ provider: 'searxng', searxngBaseUrl: '  ' }))).toBe(
       'searxng-instance'
     )

@@ -48,6 +48,7 @@ import { applyDevLaunchHashToUrl, buildDevLaunchHash, parseDevLaunchOptions } fr
 import type { FileEditRequest } from '../shared/file-edits'
 import { KNOWN_LOCAL_PARSER_ERROR_CODES } from '../shared/file-parse-errors'
 import { startChatboxAPIOriginProbing } from '../shared/request/chatboxai_pool'
+import { containsSerpApiSearchUrl } from '../shared/services/serpapi-endpoint'
 import { VIEW_IMAGE_MAX_READ_BYTES } from '../shared/tools/view-image'
 import { setErrorScopeTags } from '../shared/utils/sentry_policy'
 import { flushSentry, sentry } from './adapters/sentry'
@@ -553,7 +554,7 @@ async function createWindow() {
 
   if (IS_HARMONY_BUILD) {
     mainWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
-      if (level >= 2) {
+      if (level >= 2 && !containsSerpApiSearchUrl(sourceId) && !containsSerpApiSearchUrl(message)) {
         log.error(`[Harmony renderer] ${message} (${sourceId}:${line})`)
       }
     })

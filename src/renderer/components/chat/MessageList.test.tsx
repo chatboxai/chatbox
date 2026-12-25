@@ -2126,4 +2126,160 @@ describe('Virtuoso positioning', () => {
     expect(viewport.dataset.followOutput).toBe('auto')
     expect(h.scrollToIndex).toHaveBeenCalledWith({ index: 'LAST', align: 'end' })
   })
+
+  test('keeps output following paused when in-conversation search remounts a single-window conversation', async () => {
+    const singleWindowPage = (request: SessionTranscriptRequest): SessionTranscriptPage => {
+      const full = page({ ...request, origin: 'head', cursor: undefined, limit: 5 })
+      const messages = full.messages.slice(0, 5)
+      const anchor =
+        typeof request.origin === 'object' && 'messageId' in request.origin
+          ? { threadId: 't', messageId: request.origin.messageId }
+          : request.origin === 'head'
+            ? { threadId: 't', messageId: messages[0].messageId }
+            : { threadId: 't', messageId: messages[messages.length - 1].messageId }
+      return {
+        ...full,
+        messages,
+        anchor,
+        older: null,
+        newer: null,
+        threads: [
+          { ...full.threads[0], rootMessageId: messages[0].messageId, activeLeafMessageId: messages[4].messageId },
+        ],
+      }
+    }
+    h.read.mockImplementation(async (request) => singleWindowPage(request))
+
+    const view = render(<Host />)
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    expect(h.controller!.getSnapshot().hasNewer).toBe(false)
+    expect(typeof h.followOutput).toBe('function')
+
+    h.acknowledgeMeasurements = false
+    await act(async () => {
+      await h.navigation?.openSearch('m1')
+    })
+    expect(h.followOutput).toBe(false)
+    expect(h.scrollIntoViewOnChange).toBeUndefined()
+
+    act(() => h.atBottom?.(true))
+    expect(h.followOutput).toBe(false)
+    expect(h.scrollIntoViewOnChange).toBeUndefined()
+
+    act(() => h.itemsRendered?.([{ size: 80 }]))
+    await waitFor(() => expect(h.controller!.getSnapshot().layout).toBeNull())
+    act(() => h.atBottom?.(true))
+    expect(h.followOutput).toBe(false)
+    expect(h.scrollIntoViewOnChange).toBeUndefined()
+
+    const viewport = view.getByTestId('virtuoso')
+    viewport.scrollTop = 100
+    fireEvent.wheel(viewport, { deltaY: 80 })
+    viewport.scrollTop = 300
+    fireEvent.scroll(viewport)
+    act(() => h.atBottom?.(true))
+    expect(typeof h.followOutput).toBe('function')
+  })
+
+  test('keeps output following paused when opening directly to a search hit in a single-window conversation', async () => {
+    const singleWindowPage = (request: SessionTranscriptRequest): SessionTranscriptPage => {
+      const full = page({ ...request, origin: 'head', cursor: undefined, limit: 5 })
+      const messages = full.messages.slice(0, 5)
+      return {
+        ...full,
+        messages,
+        anchor: { threadId: 't', messageId: 'm1' },
+        older: null,
+        newer: null,
+        threads: [
+          { ...full.threads[0], rootMessageId: messages[0].messageId, activeLeafMessageId: messages[4].messageId },
+        ],
+      }
+    }
+    h.read.mockImplementation(async (request) => singleWindowPage(request))
+    h.acknowledgeMeasurements = false
+
+    render(<Host search="m1" />)
+    await waitFor(() => expect(h.controller!.getSnapshot().layout?.kind).toBe('anchor'))
+    act(() => h.atBottom?.(true))
+    expect(h.followOutput).toBe(false)
+    expect(h.scrollIntoViewOnChange).toBeUndefined()
+
+    act(() => h.itemsRendered?.([{ size: 80 }]))
+    await waitFor(() => expect(h.controller!.getSnapshot().layout).toBeNull())
+    act(() => h.atBottom?.(true))
+    expect(h.followOutput).toBe(false)
+    expect(h.scrollIntoViewOnChange).toBeUndefined()
+  })
+
+  test('keeps output following paused after scrollToTop in a single-window conversation', async () => {
+    const singleWindowPage = (request: SessionTranscriptRequest): SessionTranscriptPage => {
+      const full = page({ ...request, origin: 'head', cursor: undefined, limit: 5 })
+      const messages = full.messages.slice(0, 5)
+      return {
+        ...full,
+        messages,
+        anchor:
+          request.origin === 'head'
+            ? { threadId: 't', messageId: messages[0].messageId }
+            : { threadId: 't', messageId: messages[4].messageId },
+        older: null,
+        newer: null,
+        threads: [
+          { ...full.threads[0], rootMessageId: messages[0].messageId, activeLeafMessageId: messages[4].messageId },
+        ],
+      }
+    }
+    h.read.mockImplementation(async (request) => singleWindowPage(request))
+    const listRef = createRef<MessageListRef>()
+
+    render(<Host listRef={listRef} />)
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    expect(typeof h.followOutput).toBe('function')
+
+    act(() => listRef.current!.scrollToTop())
+    await waitFor(() => expect(h.controller!.getSnapshot().layout).toBeNull())
+    act(() => h.atBottom?.(true))
+    expect(h.followOutput).toBe(false)
+    expect(h.scrollIntoViewOnChange).toBeUndefined()
+  })
+
+  test('resumes output following when the End key scrolls to the bottom after a search jump', async () => {
+    const singleWindowPage = (request: SessionTranscriptRequest): SessionTranscriptPage => {
+      const full = page({ ...request, origin: 'head', cursor: undefined, limit: 5 })
+      const messages = full.messages.slice(0, 5)
+      const anchor =
+        typeof request.origin === 'object' && 'messageId' in request.origin
+          ? { threadId: 't', messageId: request.origin.messageId }
+          : { threadId: 't', messageId: messages[messages.length - 1].messageId }
+      return {
+        ...full,
+        messages,
+        anchor,
+        older: null,
+        newer: null,
+        threads: [
+          { ...full.threads[0], rootMessageId: messages[0].messageId, activeLeafMessageId: messages[4].messageId },
+        ],
+      }
+    }
+    h.read.mockImplementation(async (request) => singleWindowPage(request))
+
+    const view = render(<Host />)
+    await waitFor(() => expect(h.firstReady).toBe(true))
+
+    await act(async () => {
+      await h.navigation?.openSearch('m1')
+    })
+    await waitFor(() => expect(h.controller!.getSnapshot().layout).toBeNull())
+    expect(h.followOutput).toBe(false)
+
+    const viewport = view.getByTestId('virtuoso')
+    viewport.scrollTop = 100
+    fireEvent.keyDown(viewport, { key: 'End' })
+    viewport.scrollTop = 400
+    fireEvent.scroll(viewport)
+    act(() => h.atBottom?.(true))
+    expect(typeof h.followOutput).toBe('function')
+  })
 })

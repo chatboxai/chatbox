@@ -74,6 +74,11 @@ import { getTranscriptFirstItemIndex, getTranscriptItemLocation, withTopInset } 
 
 type Transcript = ReturnType<typeof useSessionTranscript>
 const followOutputToBottom = () => 'auto' as const
+function isNonTailExplicitLayout(
+  layout: Transcript['layout']
+): layout is Exclude<NonNullable<Transcript['layout']>, { kind: 'tail' | 'preserve' }> {
+  return layout !== null && layout.kind !== 'tail' && layout.kind !== 'preserve'
+}
 
 export interface MessageListRef {
   scrollToTop(): void
@@ -310,7 +315,10 @@ const MessageList = forwardRef<
   const sendFollowIntent = useMemo(createSendFollowIntent, [controller])
   const [followOutput, setFollowOutputState] = useState(false)
   const followOutputRef = useMemo(() => ({ current: false }), [controller])
-  const branchFollow = useMemo(() => ({ paused: false, operationId: 0, downwardScroll: false }), [controller])
+  const branchFollow = useMemo(
+    () => ({ paused: false, operationId: 0, nonTailLayoutRequestId: 0, downwardScroll: false }),
+    [controller]
+  )
   const branchCreation = useMemo(() => ({ active: true, cancel: null as (() => void) | null }), [controller, owner])
   const cancelBranchCreation = useCallback(() => branchCreation.cancel?.(), [branchCreation])
   useLayoutEffect(() => {
@@ -349,11 +357,27 @@ const MessageList = forwardRef<
     branchFollow.downwardScroll = false
     setFollowOutput(false)
   }, [atBottomRef, branchFollow, cancelBranchCreation, controller, sendFollowIntent, setFollowOutput])
+  const pauseTailFollow = useCallback(() => {
+    leaveTail()
+    branchFollow.paused = true
+    branchFollow.downwardScroll = false
+    observedScrollTop.current = scroller.current?.scrollTop ?? 0
+  }, [branchFollow, leaveTail, observedScrollTop])
   useLayoutEffect(() => {
     const synchronizeBranchFollow = () => {
       const state = controller.getSnapshot()
       const operation = state.operation
-      if (operation?.kind !== 'branch') return
+      if (operation?.kind !== 'branch') {
+        if (isNonTailExplicitLayout(state.layout) && branchFollow.nonTailLayoutRequestId !== state.layout.requestId) {
+          branchFollow.nonTailLayoutRequestId = state.layout.requestId
+          branchFollow.paused = true
+          branchFollow.downwardScroll = false
+          observedScrollTop.current = scroller.current?.scrollTop ?? 0
+          sendFollowIntent.leaveTail()
+          setFollowOutput(false)
+        }
+        return
+      }
       const operationId = operation.branchOperationId ?? operation.requestId
       if (branchFollow.operationId === operationId) return
       // Branch creation announces itself before replacing rows, so a shorter reply cannot turn history into tail intent.
@@ -377,7 +401,7 @@ const MessageList = forwardRef<
   const resumeTailAfterUserScroll = useCallback(() => {
     if (!branchFollow.paused || !branchFollow.downwardScroll || !atBottomRef.current) return
     const state = controller.getSnapshot()
-    if (state.hasNewer || state.operation) return
+    if (state.hasNewer || state.operation || state.layout) return
     branchFollow.paused = false
     branchFollow.downwardScroll = false
     setFollowOutput(true)
@@ -396,11 +420,11 @@ const MessageList = forwardRef<
         branchFollow.downwardScroll = false
         sendFollowIntent.requestTail()
         setFollowOutput(true)
-      } else leaveTail()
+      } else pauseTailFollow()
       if (typeof origin === 'object') setHighlight({ messageId: origin.messageId })
       return controller.navigate(origin)
     },
-    [branchFollow, cancelBranchCreation, controller, leaveTail, sendFollowIntent, setFollowOutput]
+    [branchFollow, cancelBranchCreation, controller, pauseTailFollow, sendFollowIntent, setFollowOutput]
   )
   const prepareBranchCreation = useCallback((): Promise<boolean> => {
     cancelBranchCreation()
@@ -535,18 +559,18 @@ const MessageList = forwardRef<
       sessionId: session.id,
       prepareBranchCreation,
       navigateMessage: async (messageId) => {
-        leaveTail()
+        pauseTailFollow()
         setHighlight({ messageId })
         return controller.navigate({ messageId })
       },
       openSearch: async (messageId) => {
-        leaveTail()
+        pauseTailFollow()
         const opened = await controller.openSearch(messageId)
         if (opened) setHighlight({ messageId })
         return opened
       },
       viewThread: async (threadId) => {
-        leaveTail()
+        pauseTailFollow()
         return controller.viewThread(threadId)
       },
       scrollToIndex: ({ index, align, behavior }) => {
@@ -562,7 +586,16 @@ const MessageList = forwardRef<
         uiStore.getState().setMessageListElement(null)
       }
     }
-  }, [owner, session.id, controller, cancelBranchCreation, leaveTail, navigate, prepareBranchCreation, scrollToItem])
+  }, [
+    owner,
+    session.id,
+    controller,
+    cancelBranchCreation,
+    navigate,
+    pauseTailFollow,
+    prepareBranchCreation,
+    scrollToItem,
+  ])
 
   const userInput = useCallback(() => {
     cancelBranchCreation()
@@ -912,6 +945,7 @@ const MessageList = forwardRef<
     followOutput &&
     followOutputRef.current &&
     !branchFollow.paused &&
+    !isNonTailExplicitLayout(transcript.layout) &&
     (transcript.operation?.kind !== 'branch' || transcript.operation.branchMode === 'create') &&
     !transcript.hasNewer
   // Followed content briefly leaves the physical bottom on every growth until Virtuoso scrolls it back.
@@ -986,11 +1020,11 @@ const MessageList = forwardRef<
           }}
           onKeyDownCapture={(event) => {
             synchronizeBrowseIntent()
-            if (['ArrowUp', 'PageUp', 'ArrowDown', 'PageDown'].includes(event.key)) {
+            if (['ArrowUp', 'PageUp', 'Home', 'ArrowDown', 'PageDown', 'End'].includes(event.key)) {
               observedScrollTop.current = scroller.current?.scrollTop ?? 0
               userInput()
               progress.current++
-              userDirection.current = event.key.endsWith('Up') ? 'older' : 'newer'
+              userDirection.current = event.key === 'Home' || event.key.endsWith('Up') ? 'older' : 'newer'
               if (userDirection.current === 'older') leaveTail()
             }
           }}
@@ -1083,6 +1117,7 @@ const MessageList = forwardRef<
                     else
                       setFollowOutput(
                         !state.hasNewer &&
+                          !isNonTailExplicitLayout(state.layout) &&
                           state.operation?.kind !== 'newer' &&
                           (state.operation?.kind !== 'branch' || state.operation.branchMode === 'create')
                       )

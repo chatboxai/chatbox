@@ -1,6 +1,12 @@
+import {
+  extractKbCitationsFromToolCallPart,
+  type KbCitationSnapshot,
+  parseKbToolResult,
+} from '@chatbox/core/knowledge-base/citations'
 import { isApprovalPauseReason } from '@chatbox/core/message-approval'
 import NiceModal from '@ebay/nice-modal-react'
 import { Alert, Box, Button, Code, Collapse, Group, Paper, Stack, Text, Tooltip, UnstyledButton } from '@mantine/core'
+import { TestId } from '@shared/automation/testids'
 import { BUILT_IN_BROWSER_TOOL_NAME, builtInBrowserCommandOf } from '@shared/built-in-browser'
 import { getAcceptedImageBackgroundTaskResult } from '@shared/image-background-task-result'
 import { workExecutionFeedback } from '@shared/mobile-work/execution-feedback'
@@ -68,6 +74,7 @@ import {
 import * as toastActions from '@/stores/toastActions'
 import { useUIStore } from '@/stores/uiStore'
 import { inlineSandboxHtmlAssets } from './html-artifact-assets'
+import { formatKbPageLabel } from './KnowledgeBaseCitationLink'
 import { getLocalFileName, localFilePathToUrl } from './local-file-url'
 import { MobileWorkArtifactsUI } from './MobileWorkArtifactsUI'
 import { ToolUnavailableCard } from './ToolUnavailableCard'
@@ -274,7 +281,12 @@ const browserCommandIconMap = {
   screenshot: IconPhoto,
 }
 
-const knowledgeBaseCommandIconMap = { search: IconDatabase, read: IconFile, list: IconFileSearch }
+const knowledgeBaseCommandIconMap = {
+  search: IconDatabase,
+  read: IconFile,
+  list: IconFileSearch,
+  outline: IconListSearch,
+}
 
 const getToolIcon = (toolName: string, args?: unknown) =>
   toolName === BUILT_IN_BROWSER_TOOL_NAME
@@ -1434,6 +1446,9 @@ const TimelineToolCallDetail: FC<{ part: MessageToolCallPart }> = ({ part }) => 
   if (part.toolName === 'web_search') {
     return <WebSearchDetails part={part} />
   }
+  if (part.toolName === KNOWLEDGE_BASE_TOOL_NAME) {
+    return <KnowledgeBaseToolDetails part={part} />
+  }
   if (isPageReadPart(part)) {
     return <ParseLinkDetails part={part} />
   }
@@ -1447,6 +1462,116 @@ const TimelineToolCallDetail: FC<{ part: MessageToolCallPart }> = ({ part }) => 
 }
 
 // ─── View Image ─────────────────────────────────────────────────────
+
+const KB_RESULT_CARD_WIDTH = 220
+
+const KnowledgeBaseCitationCard: FC<{ snapshot: KbCitationSnapshot; showKb?: boolean }> = ({ snapshot, showKb }) => {
+  const { t } = useTranslation()
+  const pageLabel = formatKbPageLabel(t, snapshot.pageStart, snapshot.pageEnd)
+  const metaParts = [showKb ? snapshot.kbName : undefined, snapshot.sectionPath, pageLabel].filter(Boolean)
+  const matchLabel =
+    snapshot.matchSource === 'hybrid'
+      ? t('Hybrid')
+      : snapshot.matchSource === 'keyword'
+        ? t('Keyword')
+        : snapshot.matchSource === 'semantic'
+          ? t('Semantic')
+          : undefined
+
+  return (
+    <Paper
+      radius="md"
+      p={8}
+      bg="var(--chatbox-background-gray-secondary)"
+      w={KB_RESULT_CARD_WIDTH}
+      maw={KB_RESULT_CARD_WIDTH}
+      role="button"
+      tabIndex={0}
+      data-testid={TestId.knowledgeBase.toolCitationCard}
+      className="shrink-0 cursor-pointer hover:opacity-80 transition-opacity"
+      style={{ minWidth: 0, overflow: 'hidden' }}
+      onClick={() => void NiceModal.show('kb-citation-viewer', { snapshot })}
+      onKeyDown={(event) => {
+        if (event.key !== 'Enter' && event.key !== ' ') return
+        event.preventDefault()
+        void NiceModal.show('kb-citation-viewer', { snapshot })
+      }}
+    >
+      <Group gap={4} justify="space-between" wrap="nowrap" style={{ minWidth: 0 }}>
+        <Group gap={4} wrap="nowrap" style={{ minWidth: 0, flex: 1 }}>
+          <IconFile size={12} className="shrink-0" color="var(--chatbox-tint-brand)" />
+          <Text size="xs" fw={600} truncate="end" m={0} lh={1.35} style={{ minWidth: 0 }}>
+            {snapshot.filename}
+          </Text>
+        </Group>
+        <Text size="10px" c="chatbox-tertiary" className="shrink-0" m={0}>
+          #{snapshot.chunkIndex}
+        </Text>
+      </Group>
+      {(metaParts.length > 0 || matchLabel) && (
+        <Text size="10px" truncate="end" c="chatbox-tertiary" m={0} mt={3} lh={1.25}>
+          {[...metaParts, matchLabel].filter(Boolean).join(' · ')}
+        </Text>
+      )}
+      <Text size="11px" lineClamp={2} c="chatbox-secondary" m={0} mt={4} lh={1.35} style={{ whiteSpace: 'pre-wrap' }}>
+        {snapshot.matchedSnippet || snapshot.text}
+      </Text>
+    </Paper>
+  )
+}
+
+const KnowledgeBaseToolDetails: FC<{ part: MessageToolCallPart }> = ({ part }) => {
+  const { t } = useTranslation()
+  const command = knowledgeBaseCommandOf(part.args)
+  const parsedResult = parseKbToolResult(part.result)
+  const resultRecord = parsedResult && !Array.isArray(parsedResult) ? parsedResult : null
+  if (
+    part.state !== 'result' ||
+    !parsedResult ||
+    (resultRecord && typeof resultRecord.error === 'string') ||
+    (command !== 'search' && command !== 'read')
+  ) {
+    return <GeneralToolCallDetails part={part} />
+  }
+
+  const snapshots = extractKbCitationsFromToolCallPart(part)
+  const showKb = Boolean(resultRecord?.multiKb)
+  const degradedToKeyword = Boolean(resultRecord?.degradedToKeyword)
+
+  if (snapshots.length === 0) {
+    return (
+      <Stack gap={4}>
+        <Text size="xs" c="chatbox-tertiary" m={0}>
+          {command === 'read' ? t('No content available') : t('No matching results found.')}
+        </Text>
+        {degradedToKeyword && (
+          <Text size="11px" c="chatbox-warning" m={0}>
+            {t('Semantic search is temporarily unavailable. Showing keyword search results.')}
+          </Text>
+        )}
+      </Stack>
+    )
+  }
+
+  return (
+    <Stack gap={6}>
+      {degradedToKeyword && (
+        <Text size="11px" c="chatbox-warning" m={0}>
+          {t('Semantic search is temporarily unavailable. Showing keyword search results.')}
+        </Text>
+      )}
+      <div className="flex min-w-0 max-w-full gap-2 overflow-x-auto" style={{ scrollbarWidth: 'thin' }}>
+        {snapshots.map((snapshot, index) => (
+          <KnowledgeBaseCitationCard
+            key={`${snapshot.kbId ?? 'kb'}-${snapshot.fileId}-${snapshot.chunkIndex}-${index}`}
+            snapshot={snapshot}
+            showKb={showKb}
+          />
+        ))}
+      </div>
+    </Stack>
+  )
+}
 
 const ViewImageDetails: FC<{ part: MessageToolCallPart }> = ({ part }) => {
   const setPictureShow = useUIStore((s) => s.setPictureShow)

@@ -7,6 +7,7 @@ import { AdaptiveModal } from '@/components/common/AdaptiveModal'
 export interface ConfirmModalProps {
   signal?: AbortSignal
   title: string
+  zIndex?: number
   message: ReactNode
   confirmText?: string
   cancelText?: string
@@ -37,6 +38,7 @@ const ConfirmModal = NiceModal.create(
     onConfirm,
     onAfterClose,
     signal,
+    zIndex,
   }: ConfirmModalProps) => {
     const modal = useModal()
     const { t } = useTranslation()
@@ -72,6 +74,7 @@ const ConfirmModal = NiceModal.create(
         onExitTransitionEnd={onAfterClose}
         centered
         title={title}
+        zIndex={zIndex}
       >
         <Text size="sm" c="chatbox-secondary" style={{ whiteSpace: 'pre-wrap' }}>
           {message}

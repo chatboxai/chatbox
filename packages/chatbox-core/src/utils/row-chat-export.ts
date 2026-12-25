@@ -1,14 +1,15 @@
-import { SessionRowConflictError } from '../ports/session-row-store'
-import type { SessionRowStorePort, SessionThreadPageCursor } from '../ports/session-row-store'
 import type { SessionKnownMessageMetadata, SessionMessageRelationsCursor } from '../ports/session-row-relations'
 import type {
   SessionForkOptionsPage,
   SessionForkOptionsRequest,
-  SessionRowRepositoryPort,
   SessionHeaderRead,
+  SessionRowRepositoryPort,
 } from '../ports/session-row-repository'
-import type { Message, SessionHeader } from '../types/session'
+import type { SessionRowStorePort, SessionThreadPageCursor } from '../ports/session-row-store'
+import { SessionRowConflictError } from '../ports/session-row-store'
 import type { ThreadRow } from '../session/session-tree/types'
+import type { Message, SessionHeader } from '../types/session'
+import { throwIfAborted } from './abort'
 
 /** The formatter consumes each message before requesting the next payload. */
 export interface ExportableThread {
@@ -34,13 +35,38 @@ export interface ExportFork {
   branches: AsyncIterable<Branch>
 }
 
+interface ExportOptions {
+  signal?: AbortSignal
+  onProgress?: (messages: number) => void
+}
+
 export class SessionChatExport {
+  private processed = 0
+  private readMs = 0
+
+  get readingTimeMs() {
+    return this.readMs
+  }
+
+  private async read<T>(load: () => Promise<T>): Promise<T> {
+    throwIfAborted(this.options.signal)
+    const start = performance.now()
+    try {
+      const result = await load()
+      throwIfAborted(this.options.signal)
+      return result
+    } finally {
+      this.readMs += performance.now() - start
+    }
+  }
+
   readonly header: SessionHeader
   readonly revision: number
   readonly activeThreadId: string
   private constructor(
     private readonly rows: ExportRows,
     private readonly sessions: ExportSessions,
+    private readonly options: ExportOptions,
     read: SessionHeaderRead
   ) {
     this.header = read.header
@@ -48,13 +74,20 @@ export class SessionChatExport {
     this.activeThreadId = read.activeThreadId
   }
 
-  static async open(rows: ExportRows, sessions: ExportSessions, sessionId: string): Promise<SessionChatExport | null> {
+  static async open(
+    rows: ExportRows,
+    sessions: ExportSessions,
+    sessionId: string,
+    options: ExportOptions = {}
+  ): Promise<SessionChatExport | null> {
+    throwIfAborted(options.signal)
     const read = await sessions.getSessionHeader(sessionId)
-    return read ? new SessionChatExport(rows, sessions, read) : null
+    throwIfAborted(options.signal)
+    return read ? new SessionChatExport(rows, sessions, options, read) : null
   }
 
   async assertCurrent(): Promise<void> {
-    const commit = await this.rows.readCommit(this.header.id)
+    const commit = await this.read(() => this.rows.readCommit(this.header.id))
     if (commit?.revision !== this.revision)
       throw new SessionRowConflictError(this.header.id, this.revision, commit?.revision ?? null)
   }
@@ -64,7 +97,9 @@ export class SessionChatExport {
     if (selection === true) {
       let cursor: SessionThreadPageCursor | undefined
       do {
-        const page = await this.rows.readThreadSummariesPage({ sessionId: this.header.id, limit: 100, cursor })
+        const page = await this.read(() =>
+          this.rows.readThreadSummariesPage({ sessionId: this.header.id, limit: 100, cursor })
+        )
         if (page?.revision !== this.revision)
           throw new SessionRowConflictError(this.header.id, this.revision, page?.revision ?? null)
         identities.push(...page.threads.map(({ threadId, threadOrder }) => ({ threadId, threadOrder })))
@@ -80,11 +115,13 @@ export class SessionChatExport {
       })
     }
     for (const { threadId } of identities) {
-      const read = await this.rows.readThreadState({
-        sessionId: this.header.id,
-        threadId,
-        expectedRevision: this.revision,
-      })
+      const read = await this.read(() =>
+        this.rows.readThreadState({
+          sessionId: this.header.id,
+          threadId,
+          expectedRevision: this.revision,
+        })
+      )
       if (!read || read.status !== 'ready') throw new Error('Export thread metadata is unavailable')
       yield read.thread
     }
@@ -101,14 +138,16 @@ export class SessionChatExport {
       let cursor: SessionMessageRelationsCursor | undefined
       let replaced = false
       do {
-        const page = await this.rows.readMessageRelationsPage({
-          sessionId: this.header.id,
-          threadId: thread.threadId,
-          selector: { kind: 'selected-path', messageId: origin },
-          expectedRevision: this.revision,
-          limit: 100,
-          cursor,
-        })
+        const page = await this.read(() =>
+          this.rows.readMessageRelationsPage({
+            sessionId: this.header.id,
+            threadId: thread.threadId,
+            selector: { kind: 'selected-path', messageId: origin },
+            expectedRevision: this.revision,
+            limit: 100,
+            cursor,
+          })
+        )
         if (!page || page.status !== 'ready') throw new Error('Export message path is unavailable')
         for (const row of page.rows) {
           yield row
@@ -126,46 +165,82 @@ export class SessionChatExport {
   }
 
   async *allRows(thread: ThreadRow): AsyncGenerator<SessionKnownMessageMetadata> {
-    if (thread.rootMessageId === null) return
+    const rootMessageId = thread.rootMessageId
+    if (rootMessageId === null) return
     let cursor: SessionMessageRelationsCursor | undefined
     do {
-      const page = await this.rows.readMessageRelationsPage({
-        sessionId: this.header.id,
-        threadId: thread.threadId,
-        selector: { kind: 'subtree', rootMessageId: thread.rootMessageId },
-        expectedRevision: this.revision,
-        limit: 100,
-        cursor,
-      })
+      const page = await this.read(() =>
+        this.rows.readMessageRelationsPage({
+          sessionId: this.header.id,
+          threadId: thread.threadId,
+          selector: { kind: 'subtree', rootMessageId },
+          expectedRevision: this.revision,
+          limit: 100,
+          cursor,
+        })
+      )
       if (!page || page.status !== 'ready') throw new Error('Export branch metadata is unavailable')
       yield* page.rows
       cursor = page.nextCursor ?? undefined
     } while (cursor)
   }
 
-  async message(messageId: string): Promise<Message> {
-    const read = await this.rows.readMessages({
-      sessionId: this.header.id,
-      messageIds: [messageId],
-      expectedRevision: this.revision,
-    })
-    const message = read?.messages[0]?.message
-    if (!message || message.id !== messageId) throw new Error('Export message payload is unavailable')
-    return message
+  private async *readBatch(rows: SessionKnownMessageMetadata[]) {
+    const read = await this.read(() =>
+      this.rows.readMessages({
+        sessionId: this.header.id,
+        messageIds: rows.map((row) => row.messageId),
+        expectedRevision: this.revision,
+      })
+    )
+    const messages = new Map(read?.messages.map(({ message }) => [message.id, message]))
+    for (const row of rows) {
+      throwIfAborted(this.options.signal)
+      const message = messages.get(row.messageId)
+      if (!message) throw new Error('Export message payload is unavailable')
+      yield { row, message }
+      this.processed++
+    }
+    this.options.onProgress?.(this.processed)
+    throwIfAborted(this.options.signal)
   }
 
-  async *messages(thread: ThreadRow, start = thread.rootMessageId, choices?: Choices): AsyncGenerator<Message> {
-    for await (const row of this.path(thread, start, choices)) yield await this.message(row.messageId)
+  async *messagesWithRows(rows: AsyncIterable<SessionKnownMessageMetadata>, limit: 1 | 100 = 100) {
+    let batch: SessionKnownMessageMetadata[] = []
+    for await (const row of rows) {
+      const large = row.facts.hasToolCall || row.facts.hasFiles || row.facts.imageStorageKeys.length > 0
+      if (large && batch.length) {
+        yield* this.readBatch(batch)
+        batch = []
+      }
+      batch.push(row)
+      if (large || batch.length === limit) {
+        yield* this.readBatch(batch)
+        batch = []
+      }
+    }
+    if (batch.length) yield* this.readBatch(batch)
+  }
+
+  async *messages(
+    thread: ThreadRow,
+    start = thread.rootMessageId,
+    choices?: Choices,
+    limit: 1 | 100 = 100
+  ): AsyncGenerator<Message> {
+    for await (const { message } of this.messagesWithRows(this.path(thread, start, choices), limit)) yield message
   }
 
   async fork(row: SessionKnownMessageMetadata): Promise<ExportFork | null> {
     if (!row.fork) return null
-    const read = await this.sessions.readSessionForkOptionsPage({
-      sessionId: this.header.id,
-      pivotId: row.messageId,
-      expectedRevision: this.revision,
-      limit: 100,
-    })
+    const read = await this.read(() =>
+      this.sessions.readSessionForkOptionsPage({
+        sessionId: this.header.id,
+        pivotId: row.messageId,
+        expectedRevision: this.revision,
+        limit: 100,
+      })
+    )
     if (!read) throw new Error('Export fork metadata is unavailable')
     const source = this
     return {
@@ -177,13 +252,15 @@ export class SessionChatExport {
         yield* read.branches
         let cursor: SessionForkOptionsRequest['cursor'] = read.nextCursor ?? undefined
         while (cursor) {
-          const page = await source.sessions.readSessionForkOptionsPage({
-            sessionId: source.header.id,
-            pivotId: row.messageId,
-            expectedRevision: source.revision,
-            limit: 100,
-            cursor,
-          })
+          const page = await source.read(() =>
+            source.sessions.readSessionForkOptionsPage({
+              sessionId: source.header.id,
+              pivotId: row.messageId,
+              expectedRevision: source.revision,
+              limit: 100,
+              cursor,
+            })
+          )
           if (!page) throw new Error('Export fork continuation is unavailable')
           yield* page.branches
           cursor = page.nextCursor ?? undefined
@@ -248,7 +325,7 @@ export async function formatSessionAsJson(source: SessionChatExport): Promise<st
   let forks = ''
   let compactionPoints = ''
   for await (const thread of source.threads(true)) {
-    const messages = await jsonMessages(source.messages(thread))
+    const messages = await jsonMessages(source.messages(thread, thread.rootMessageId, undefined, 1))
     if (thread.threadId === source.activeThreadId) {
       active = messages
       if (thread.compactionPoints.length)
@@ -270,7 +347,9 @@ export async function formatSessionAsJson(source: SessionChatExport): Promise<st
       if (!fork) continue
       let lists = ''
       for await (const branch of fork.branches) {
-        const messages = branch.selected ? '[]' : await jsonMessages(source.messages(thread, branch.firstMessageId))
+        const messages = branch.selected
+          ? '[]'
+          : await jsonMessages(source.messages(thread, branch.firstMessageId, undefined, 1))
         lists += (lists ? ',' : '') + `{"id":${JSON.stringify(branch.branchId)},"messages":${messages}}`
       }
       forks +=

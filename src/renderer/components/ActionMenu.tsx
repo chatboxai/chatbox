@@ -301,6 +301,8 @@ function EmphasizedTitle({ title, emphasis }: { title: string; emphasis?: string
   )
 }
 
+const mobileActionClass = 'w-full min-h-11 border-0 bg-transparent p-2.5 text-center'
+
 const MobileActionMenu: FC<ActionMenuProps> = ({
   children,
   items,
@@ -347,7 +349,7 @@ const MobileActionMenu: FC<ActionMenuProps> = ({
           onCloseAutoFocus={(event) => {
             // Returning focus to a trigger inside a long scrolled message would scroll it into view.
             event.preventDefault()
-            triggerRef.current?.focus({ preventScroll: true })
+            if (document.activeElement === document.body) triggerRef.current?.focus({ preventScroll: true })
           }}
           className="flex flex-col h-fit fixed bottom-0 left-0 right-0 rounded-t-lg bg-chatbox-background-primary outline-none select-none [-webkit-touch-callout:none]"
         >
@@ -383,7 +385,7 @@ const MobileActionMenu: FC<ActionMenuProps> = ({
                   data-testid={item.testId}
                   onClick={handleItemClick(item.onClick)}
                   disabled={item.disabled}
-                  className="border-0 bg-transparent p-2.5"
+                  className={mobileActionClass}
                 >
                   <Text span lineClamp={1} fw={600} c={item.color || 'chatbox-primary'}>
                     {item.text}
@@ -417,7 +419,7 @@ const MobileDoubleCheckMenuItem: FC<{
   return (
     <Drawer.NestedRoot noBodyStyles open={confirmOpen} onOpenChange={setConfirmOpen}>
       <Drawer.Trigger asChild>
-        <button className="border-0 bg-transparent p-2.5" disabled={item.disabled} data-testid={item.testId}>
+        <button className={mobileActionClass} disabled={item.disabled} data-testid={item.testId}>
           <Text
             span
             lineClamp={1}
@@ -451,7 +453,7 @@ const MobileDoubleCheckMenuItem: FC<{
                     setConfirming(false)
                   }
                 }}
-                className="border-0 bg-transparent p-2.5"
+                className={mobileActionClass}
               >
                 <Text span lineClamp={1} fw={600} c={doubleCheckColor}>
                   {doubleCheckText}
@@ -462,7 +464,7 @@ const MobileDoubleCheckMenuItem: FC<{
             <Divider className="my-2" />
 
             <Drawer.Close asChild>
-              <button className="border-0 bg-transparent p-2.5">
+              <button className={mobileActionClass}>
                 <Text c="chatbox-tertiary" span lineClamp={1} fw={600}>
                   {t('Cancel')}
                 </Text>

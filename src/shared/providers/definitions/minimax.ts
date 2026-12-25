@@ -30,6 +30,11 @@ function createMiniMaxProvider(config: {
           contextWindow: 1_000_000,
         },
         {
+          modelId: 'MiniMax-M4-Highspeed',
+          capabilities: ['vision', 'reasoning', 'tool_use'],
+          contextWindow: 1_000_000,
+        },
+        {
           modelId: 'MiniMax-M3.1-Flash',
           capabilities: ['vision', 'reasoning', 'tool_use'],
           contextWindow: 1_000_000,

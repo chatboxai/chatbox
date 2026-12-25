@@ -91,6 +91,149 @@ async function show() {
   )
 }
 
+async function exportFromSettings() {
+  await show()
+  fireEvent.click(screen.getByRole('button', { name: 'Export Data' }))
+  const dialog = within(screen.getByRole('dialog', { name: 'Export Data' }))
+  await dialog.findByRole('checkbox', { name: 'Alpha' })
+  fireEvent.click(dialog.getByRole('button', { name: 'Export Data' }))
+}
+
+async function prepareShare(
+  canShare: (data: { files: File[] }) => boolean,
+  share = vi.fn(),
+  createObjectURL = () => 'blob:backup'
+) {
+  const probe = vi.fn(canShare)
+  vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { canShare: probe, share }))
+  vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL: vi.fn() }))
+  const blob = new Blob(['backup'], { type: 'application/zip' })
+  backup.export.mockResolvedValue({
+    complete: { counts: { warning: 0 } },
+    pendingDownload: { filename: 'chatbox-backup.zip', blob },
+  })
+  await exportFromSettings()
+  await screen.findByRole('button', { name: 'Done' })
+  return { probe, share, blob }
+}
+
+it('shares the exact backup file only on a user click and keeps the download available', async () => {
+  const { probe, share, blob } = await prepareShare(() => true)
+  const button = screen.getByRole('button', { name: 'Save / Share' })
+  expect(share).not.toHaveBeenCalled()
+  expect(probe).toHaveBeenCalledWith({ files: [expect.any(File)] })
+  fireEvent.click(button)
+  const file = share.mock.calls[0][0].files[0]
+  expect(file).toBe(probe.mock.calls[0][0].files[0])
+  expect(file).toMatchObject({ name: 'chatbox-backup.zip', type: blob.type, size: blob.size })
+  expect(
+    await screen.findByText('The share sheet has closed. Check that you saved a copy of your backup.')
+  ).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Download' })).toBeTruthy()
+})
+
+it.each(['rejected', 'throws'])('keeps a working download when file sharing is %s', async (mode) => {
+  const { share } = await prepareShare(() => {
+    if (mode === 'throws') throw new TypeError('Unsupported files')
+    return false
+  })
+  expect(screen.queryByRole('button', { name: 'Save / Share' })).toBeNull()
+  expect(screen.getByRole('link', { name: 'Download' }).getAttribute('href')).toBe('blob:backup')
+  expect(share).not.toHaveBeenCalled()
+})
+
+it('allows retry after a cancellation or share error without regenerating the backup', async () => {
+  const share = vi
+    .fn()
+    .mockRejectedValueOnce(new DOMException('Cancelled', 'AbortError'))
+    .mockRejectedValueOnce(new DOMException('Denied', 'NotAllowedError'))
+    .mockResolvedValueOnce(undefined)
+  await prepareShare(() => true, share)
+  const button = screen.getByRole('button', { name: 'Save / Share' })
+  fireEvent.click(button)
+  expect(button).toHaveProperty('disabled', true)
+  await waitFor(() => expect(button).toHaveProperty('disabled', false))
+  expect(screen.queryByText('Share failed')).toBeNull()
+  fireEvent.click(button)
+  expect(await screen.findByText('Share failed')).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Download' })).toBeTruthy()
+  fireEvent.click(button)
+  await waitFor(() => expect(button).toHaveProperty('disabled', false))
+  expect(screen.queryByText('Share failed')).toBeNull()
+  expect(backup.export).toHaveBeenCalledOnce()
+})
+
+it('still offers system sharing if the browser cannot create a download URL', async () => {
+  const { share } = await prepareShare(
+    () => true,
+    vi.fn(),
+    () => {
+      throw new Error('URL unavailable')
+    }
+  )
+  expect(screen.queryByRole('link', { name: 'Download' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Save / Share' }))
+  expect(share).toHaveBeenCalledOnce()
+  await screen.findByText('The share sheet has closed. Check that you saved a copy of your backup.')
+})
+
+it('offers a fresh download click for an in-memory backup and releases its URL when dismissed', async () => {
+  const blob = new Blob(['backup'], { type: 'application/zip' })
+  const createObjectURL = vi.fn(() => 'blob:backup')
+  const revokeObjectURL = vi.fn()
+  vi.stubGlobal('URL', Object.assign(class extends URL {}, { createObjectURL, revokeObjectURL }))
+  backup.export.mockResolvedValue({
+    complete: { counts: { warning: 0 } },
+    pendingDownload: { filename: 'chatbox-backup.zip', blob },
+  })
+  await exportFromSettings()
+  const link = await screen.findByRole('link', { name: 'Download' })
+  expect(link.getAttribute('href')).toBe('blob:backup')
+  expect(link.getAttribute('download')).toBe('chatbox-backup.zip')
+  expect(screen.getByText('Backup ready to download')).toBeTruthy()
+  expect(createObjectURL).toHaveBeenCalledExactlyOnceWith(blob)
+  expect(revokeObjectURL).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+  expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:backup')
+})
+
+it('keeps the cleanup warning alongside a pending backup download', async () => {
+  vi.stubGlobal(
+    'URL',
+    Object.assign(class extends URL {}, { createObjectURL: () => 'blob:backup', revokeObjectURL: vi.fn() })
+  )
+  backup.export.mockResolvedValue({
+    complete: { counts: { warning: 0 } },
+    cleanupPending: true,
+    pendingDownload: { filename: 'backup.zip', blob: new Blob(['backup']) },
+  })
+  await exportFromSettings()
+  expect(await screen.findByText('Backup ready to download')).toBeTruthy()
+  expect(screen.getByText(/Temporary files will be cleaned up on the next start/)).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Download' })).toBeTruthy()
+})
+
+it('shows a closable export error when creating the download URL fails', async () => {
+  vi.stubGlobal(
+    'URL',
+    Object.assign(class extends URL {}, {
+      createObjectURL: () => {
+        throw new DOMException('Download URL unavailable', 'NotSupportedError')
+      },
+      revokeObjectURL: vi.fn(),
+    })
+  )
+  backup.export.mockResolvedValue({
+    complete: { counts: { warning: 0 } },
+    pendingDownload: { filename: 'backup.zip', blob: new Blob(['backup']) },
+  })
+  await exportFromSettings()
+  expect(await screen.findByText('Export failed')).toBeTruthy()
+  expect(screen.getByRole('alert').textContent).toContain('Download URL unavailable')
+  fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
 it('keeps all conversations selected across pages and search while excluding individual conversations', async () => {
   backup.listSessions.mockImplementation(async (cursor: number | null, query: string) => {
     const all = [

@@ -70,7 +70,7 @@ export default function Sidebar() {
   const hasOverlay = useAtomValue(overlayStackAtom).length > 0
   const setShowSidebar = useUIStore((s) => s.setShowSidebar)
   const setSidebarWidth = useUIStore((s) => s.setSidebarWidth)
-  const setOpenSearchDialog = useUIStore((s) => s.setOpenSearchDialog)
+  const setSearchDialogScope = useUIStore((s) => s.setSearchDialogScope)
 
   const sessionListViewportRef = useRef<HTMLDivElement>(null)
   const [isSessionListAtTop, setIsSessionListAtTop] = useState(true)
@@ -98,9 +98,9 @@ export default function Sidebar() {
   }, [isSmallScreen, setShowSidebar])
 
   const handleOpenSearch = useCallback(() => {
-    setOpenSearchDialog(true, !isSessionRoute)
+    setSearchDialogScope(isSessionRoute ? 'all' : 'global')
     closeOnSmallScreen()
-  }, [closeOnSmallScreen, isSessionRoute, setOpenSearchDialog])
+  }, [closeOnSmallScreen, isSessionRoute, setSearchDialogScope])
 
   const handleCreateNewSession = useCallback(() => {
     navigate({ to: `/` })

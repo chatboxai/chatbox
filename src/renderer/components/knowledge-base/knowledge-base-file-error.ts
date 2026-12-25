@@ -1,4 +1,7 @@
-import { CHATBOX_AI_PARSER_LICENSE_KEY_REQUIRED_ERROR } from '@shared/file-parse-errors'
+import {
+  CHATBOX_AI_PARSER_LICENSE_KEY_REQUIRED_ERROR,
+  LOCAL_PARSER_PDF_PASSWORD_PROTECTED_ERROR,
+} from '@shared/file-parse-errors'
 import {
   KNOWLEDGE_BASE_MAX_PARSED_CONTENT_SIZE_LABEL,
   KNOWLEDGE_BASE_PARSED_CONTENT_TOO_LARGE_ERROR,
@@ -7,8 +10,8 @@ import { ChatboxAIAPIError } from '@shared/models/errors'
 import type { KnowledgeBaseFile } from '@shared/types'
 import { getChatboxAIParserAccountError, getChatboxAIParserAccountErrorLabel } from '@/utils/file-parse-error'
 
-type KnowledgeBaseFileRetryState = Pick<KnowledgeBaseFile, 'error' | 'parsed_remotely'>
-type ErrorTranslationOptions = { limit: string }
+type KnowledgeBaseFileRetryState = Pick<KnowledgeBaseFile, 'error' | 'parsed_remotely' | 'failed_stage'>
+type ErrorTranslationOptions = { limit?: string; requestId?: string }
 type ErrorTranslator = (key: string, options?: ErrorTranslationOptions) => string
 
 export function isChatboxAIParserLicenseRequired(error: string | undefined): boolean {
@@ -29,6 +32,7 @@ export function getKnowledgeBaseFileErrorStatusLabel(
 
 export function canRetryKnowledgeBaseFileWithServer(file: KnowledgeBaseFileRetryState): boolean {
   return (
+    file.failed_stage !== 'embed' &&
     file.error !== KNOWLEDGE_BASE_PARSED_CONTENT_TOO_LARGE_ERROR &&
     (!file.parsed_remotely || isAccountStateFailure(file.error))
   )
@@ -40,6 +44,10 @@ function translateChatboxAIError(errorCode: string, t: ErrorTranslator): string 
 }
 
 export function getKnowledgeBaseFileErrorLabel(errorMessage: string, t: ErrorTranslator): string {
+  if (errorMessage === LOCAL_PARSER_PDF_PASSWORD_PROTECTED_ERROR) {
+    return t('This PDF is password-protected, so its content cannot be read. Remove the password and upload it again.')
+  }
+
   if (errorMessage === KNOWLEDGE_BASE_PARSED_CONTENT_TOO_LARGE_ERROR) {
     return t('Parsed document content must be {{limit}} or smaller.', {
       limit: KNOWLEDGE_BASE_MAX_PARSED_CONTENT_SIZE_LABEL,
@@ -73,6 +81,13 @@ export function getKnowledgeBaseFileErrorLabel(errorMessage: string, t: ErrorTra
 }
 
 /** Account failures show what to fix, matching their status label; others explain the failure. */
-export function getKnowledgeBaseFileErrorTooltip(error: string, t: ErrorTranslator): string {
-  return getKnowledgeBaseFileErrorStatusLabel(error, t) ?? getKnowledgeBaseFileErrorLabel(error, t)
+export function getKnowledgeBaseFileErrorTooltip(
+  error: string | undefined,
+  t: ErrorTranslator,
+  requestId?: string
+): string {
+  const label = error
+    ? (getKnowledgeBaseFileErrorStatusLabel(error, t) ?? getKnowledgeBaseFileErrorLabel(error, t))
+    : t('Processing failed')
+  return requestId ? `${label}\n\n${t('Request ID: {{requestId}}', { requestId })}` : label
 }

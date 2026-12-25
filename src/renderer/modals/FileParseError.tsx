@@ -1,11 +1,11 @@
 import NiceModal, { useModal } from '@ebay/nice-modal-react'
-import { Alert, Button, Stack, Text } from '@mantine/core'
+import { Alert, Button, CopyButton, Stack, Text } from '@mantine/core'
 import {
   LOCAL_PARSER_FILE_TOO_LARGE_ERROR,
   LOCAL_PARSER_MAX_PDF_FILE_SIZE_LABEL,
   LOCAL_PARSER_PDF_PASSWORD_PROTECTED_ERROR,
 } from '@shared/file-parse-errors'
-import { IconAlertCircle } from '@tabler/icons-react'
+import { IconAlertCircle, IconCheck, IconCopy } from '@tabler/icons-react'
 import { Trans, useTranslation } from 'react-i18next'
 import { resolveQuotaCardAction } from '@/components/chat/message-error-presentation'
 import { QuotaExhaustedCard } from '@/components/chat/QuotaExhaustedCard'
@@ -34,10 +34,12 @@ const SETTINGS_GUIDANCE_ANCHOR_CLASS = 'cursor-pointer underline font-semibold t
 
 interface FileParseErrorProps {
   errorCode: string
+  fallbackMessage?: string
   fileName?: string
+  requestId?: string
 }
 
-const FileParseError = NiceModal.create(({ errorCode, fileName }: FileParseErrorProps) => {
+const FileParseError = NiceModal.create(({ errorCode, fallbackMessage, fileName, requestId }: FileParseErrorProps) => {
   const modal = useModal()
   const { t } = useTranslation()
   const licensePlan = useSettingsStore((state) => state.licenseDetail?.plan)
@@ -126,7 +128,9 @@ const FileParseError = NiceModal.create(({ errorCode, fileName }: FileParseError
 
     if (!errorI18nKey) {
       // 未知错误
-      return <Text>{t('Failed to parse file. Please try again or use a different file format.')}</Text>
+      return (
+        <Text>{fallbackMessage ?? t('Failed to parse file. Please try again or use a different file format.')}</Text>
+      )
     }
 
     return (
@@ -207,6 +211,26 @@ const FileParseError = NiceModal.create(({ errorCode, fileName }: FileParseError
           <Alert icon={<ScalableIcon size={20} icon={IconAlertCircle} />} color="orange" variant="light">
             {renderErrorTips()}
           </Alert>
+        )}
+
+        {requestId && (
+          <Stack gap="xs" align="flex-start">
+            <Text size="sm" className="break-all select-text">
+              {t('Request ID: {{requestId}}', { requestId })}
+            </Text>
+            <CopyButton value={requestId}>
+              {({ copied, copy }) => (
+                <Button
+                  variant="light"
+                  size="xs"
+                  leftSection={<ScalableIcon icon={copied ? IconCheck : IconCopy} size={16} />}
+                  onClick={copy}
+                >
+                  {copied ? t('Copied') : t('Copy request ID')}
+                </Button>
+              )}
+            </CopyButton>
+          </Stack>
         )}
 
         <AdaptiveModal.Actions>

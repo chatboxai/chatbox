@@ -1,4 +1,18 @@
 const changelog = `
+## v1.25.2 - 2026.12.25
+1. Use multiple knowledge bases in the same chat on desktop
+2. Click a knowledge base citation in a reply to read the passage in context
+3. Knowledge base search now combines keyword and semantic matching to help find specific terms
+4. Change the embedding model for a knowledge base without importing your documents again
+5. Use Search in Conversation to jump to matching messages and see search terms highlighted
+6. Swipe right in a chat to open the sidebar on mobile
+7. Track chat export progress and get notified if an export fails
+8. Fixed an issue where chats could scroll back to the bottom after opening a search result
+9. Fixed an issue where deleting a branch in a long chat could open an error page
+10. Fixed an issue where browsers could block backup downloads in the web app
+11. Fixed an issue where the chat wallpaper moved as the keyboard opened or closed on iOS
+12. Restored thinking level controls for some Gemini 4 models when using Google
+
 ## v1.25.1 - 2026.12.18
 1. Turn on Conversation History Search to let the model find earlier messages in the current chat
 2. View token usage by model or provider under Token Usage in Settings

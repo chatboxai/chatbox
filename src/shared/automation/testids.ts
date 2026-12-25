@@ -219,6 +219,10 @@ export const TestId = {
     actionBarProgress: 'tool-call-action-bar-progress',
     actionBarCountdown: 'tool-call-action-bar-countdown',
   },
+  knowledgeBase: {
+    citationPill: 'kb-citation-pill',
+    toolCitationCard: 'kb-tool-citation-card',
+  },
   archive: {
     root: 'archive-page',
     list: 'archive-list',

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { SessionRowConflictError } from '../../ports/session-row-store'
 import { InMemorySessionRepository } from '../../testing/InMemorySessionRepository'
 import type { Message, Session } from '../../types'
-import { SessionSearchService, type SessionSearchPort } from './SessionSearchService'
+import { type SessionSearchPort, SessionSearchService } from './SessionSearchService'
 
 const message = (id: string, text: string, role: Message['role'] = 'user'): Message => ({
   id,
@@ -32,6 +32,25 @@ const many = () =>
   Array.from({ length: 105 }, (_, index) => message(`m${index}`, index === 1 ? 'older needle' : 'ordinary'))
 
 describe('SessionSearchService', () => {
+  it('keeps roles on provisional and rechecked message hits and leaves title hits unassigned', async () => {
+    const { search } = await harness([
+      session('needle', [
+        message('s', 'needle', 'system'),
+        message('u', 'needle'),
+        message('a', 'needle', 'assistant'),
+      ]),
+    ])
+    const progress = vi.fn()
+    const { hits } = await search.search('needle', { onProgress: progress })
+    expect(hits.map(({ messageId, role }) => [messageId, role])).toEqual([
+      [undefined, undefined],
+      ['a', 'assistant'],
+      ['u', 'user'],
+      ['s', 'system'],
+    ])
+    expect(progress.mock.calls[1][0].hits).toEqual(hits)
+  })
+
   it('does not read storage for empty input and treats regular-expression syntax literally', async () => {
     const { search, source } = await harness([session('a', [message('m', 'literal a+b [x]')])])
     expect((await search.search('  ')).hits).toEqual([])

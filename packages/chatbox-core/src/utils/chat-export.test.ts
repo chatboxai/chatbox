@@ -4,10 +4,10 @@ import { createMessage } from '../types'
 import type { Message, Session } from '../types/session'
 import {
   type ExportThreadSelection,
-  openSessionChatExport,
-  formatSessionAsJson,
   formatChatAsMarkdown,
   formatChatAsTxt,
+  formatSessionAsJson,
+  openSessionChatExport,
 } from './chat-export'
 
 async function source(session: Session) {
@@ -212,8 +212,11 @@ it('streams large paths with bounded metadata pages and preserves text formats',
   expect(await formatChatAsMarkdown(session.name, reader.formattedThreads(false))).toContain('text300')
   expect(await formatChatAsTxt(session.name, reader.formattedThreads(false))).toContain('▶ ASSISTANT')
   expect(metadata.mock.calls.every(([request]) => request.limit <= 100)).toBe(true)
-  expect(bodies.mock.calls.every(([request]) => request.messageIds.length === 1)).toBe(true)
-  expect(bodies).toHaveBeenCalledTimes(602)
+  expect(bodies.mock.calls.map(([request]) => request.messageIds.length)).toEqual([100, 100, 100, 1, 100, 100, 100, 1])
+  expect(bodies.mock.calls.every(([request]) => request.expectedRevision === reader.revision)).toBe(true)
+  expect(bodies.mock.calls.flatMap(([request]) => request.messageIds)).toEqual(
+    [...session.messages, ...session.messages].map((m) => m.id)
+  )
 })
 
 it('rejects a changed source instead of exporting a mixed revision', async () => {
@@ -249,4 +252,63 @@ it('keeps paged fork options and hidden pivots in the JSON output', async () => 
   expect(output.messageForksHash?.marker.lists).toHaveLength(102)
   expect(output.messageForksHash?.marker.position).toBe(101)
   expect(output.messageForksHash?.marker.lists[100].messages[0].id).toBe('answer-100')
+})
+
+it('exports batched messages in path order and rejects incomplete batches', async () => {
+  const session: Session = {
+    id: 'order',
+    name: 'Order',
+    messages: [message('q', 'user', 'first'), message('a', 'assistant', 'second')],
+  }
+  const { reader, repository } = await source(session)
+  const read = repository.rowStore.readMessages.bind(repository.rowStore)
+  const bodies = vi.spyOn(repository.rowStore, 'readMessages').mockImplementationOnce(async (request) => {
+    const page = await read(request)
+    return page && { ...page, messages: page.messages.reverse() }
+  })
+  const text = await formatChatAsTxt(session.name, reader.formattedThreads(false))
+  expect(text.indexOf('first')).toBeLessThan(text.indexOf('second'))
+  bodies.mockImplementationOnce(async (request) => {
+    const page = await read(request)
+    return page && { ...page, messages: page.messages.slice(0, 1) }
+  })
+  await expect(formatChatAsTxt(session.name, reader.formattedThreads(false))).rejects.toThrow('payload')
+})
+
+it('cancels at a batch boundary before reading any further messages', async () => {
+  const session: Session = {
+    id: 'cancel',
+    name: 'Cancel',
+    messages: Array.from({ length: 201 }, (_, i) => message(String(i), 'user', 'text')),
+  }
+  const { repository } = await source(session)
+  const reads = vi.spyOn(repository.rowStore, 'readMessages')
+  const controller = new AbortController()
+  const onProgress = vi.fn(() => controller.abort())
+  const reader = await openSessionChatExport(repository.rowStore, repository, session.id, {
+    signal: controller.signal,
+    onProgress,
+  })
+  if (!reader) throw new Error('Missing reader')
+  await expect(formatChatAsTxt(session.name, reader.formattedThreads(true))).rejects.toMatchObject({
+    name: 'AbortError',
+  })
+  expect(onProgress).toHaveBeenCalledWith(100)
+  expect(reads).toHaveBeenCalledTimes(1)
+})
+
+it('rejects a revision change between batches', async () => {
+  const session: Session = {
+    id: 'conflict',
+    name: 'Conflict',
+    messages: Array.from({ length: 101 }, (_, i) => message(String(i), 'user', 'x')),
+  }
+  const { reader, repository } = await source(session)
+  const read = repository.rowStore.readMessages.bind(repository.rowStore)
+  vi.spyOn(repository.rowStore, 'readMessages').mockImplementationOnce(async (req) => {
+    const result = await read(req)
+    await repository.seedSession({ ...session, name: 'updated' })
+    return result
+  })
+  await expect(formatChatAsTxt(session.name, reader.formattedThreads(false))).rejects.toThrow()
 })

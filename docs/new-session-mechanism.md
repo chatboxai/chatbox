@@ -17,19 +17,20 @@ const [session, setSession] = useState<Session>({
 })
 ```
 
-### 2. 临时状态管理：newSessionStateAtom
+### 2. 临时状态管理：newSessionState
 
-为了管理新会话的临时状态（如知识库选择、网页浏览模式等），系统使用了专门的 atom：
+为了管理新会话的临时状态（如知识库选择、网页浏览模式等），`uiStore` 提供了专门的 `newSessionState`：
 
 ```typescript
-// src/renderer/stores/atoms/uiAtoms.ts
-export const newSessionStateAtom = atom<{
-  knowledgeBase?: Pick<KnowledgeBase, 'id' | 'name'>
+// src/renderer/stores/uiStore.ts
+newSessionState: {} as {
+  knowledgeBases?: SessionKnowledgeBaseRef[]
   webBrowsing?: boolean
-}>({})
+  // ...Work Mode 相关的临时选择
+}
 ```
 
-这个 atom 专门存储用户在发送第一条消息前的各种选择和设置。
+它专门存储用户在发送第一条消息前的各种选择和设置。一个对话可以同时选择多个知识库，所以知识库选择是数组。
 
 ## 工作流程
 
@@ -37,33 +38,30 @@ export const newSessionStateAtom = atom<{
 
 当用户在首页进行以下操作时，状态都保存在临时存储中：
 
-- **选择知识库**：存储在 `newSessionStateAtom.knowledgeBase`
+- **选择知识库**：存储在 `newSessionState.knowledgeBases`
 - **选择模型**：存储在组件的 `session` state 中
 - **选择 Copilot**：同样存储在组件的 `session` state 中
 
 ### 2. InputBox 组件的智能处理
 
-InputBox 组件会根据 sessionId 智能选择存储位置：
+InputBox 通过 `useKnowledgeBase`（`src/renderer/hooks/useKnowledgeBase.ts`）根据 sessionId 选择存储位置：
 
 ```typescript
-const isNewSession = currentSessionId === 'new'
+const rawSelected = useUIStore((s) =>
+  isNewSession ? s.newSessionState.knowledgeBases : s.sessionKnowledgeBaseMap[sessionId]
+)
+const knowledgeBases = normalizeSessionKnowledgeBases(rawSelected)
 
-const knowledgeBase = isNewSession 
-  ? newSessionState.knowledgeBase 
-  : sessionKnowledgeBaseMap[currentSessionId]
-
-const setKnowledgeBase = useCallback((value) => {
+const toggleKnowledgeBase = (value: SessionKnowledgeBaseRef) => {
   if (isNewSession) {
-    setNewSessionState(prev => ({ ...prev, knowledgeBase: value }))
+    // 在 newSessionState.knowledgeBases 中加入或移除
   } else {
-    // 更新实际会话的知识库映射
-    setSessionKnowledgeBaseMap(prev => ({
-      ...prev,
-      [currentSessionId]: value
-    }))
+    toggleSessionKnowledgeBase(sessionId, value)
   }
-}, [currentSessionId, isNewSession])
+}
 ```
+
+`sessionKnowledgeBaseMap` 的值是 `SessionKnowledgeBaseRef[]`。为了兼容旧版本，`uiStore` 的 persist `version` 保持 `0`，在 `merge` 中把旧版保存的单个知识库对象规范化为单元素数组。
 
 ### 3. 会话创建和状态转移
 
@@ -82,14 +80,11 @@ const handleSubmit = async (payload: InputBoxPayload) => {
   })
 
   // 2. 转移临时状态到新会话
-  if (newSessionState.knowledgeBase) {
-    setSessionKnowledgeBaseMap({
-      ...sessionKnowledgeBaseMap,
-      [newSession.id]: newSessionState.knowledgeBase,
-    })
-    // 清空临时状态
-    setNewSessionState({})
+  if (newSessionState.knowledgeBases && newSessionState.knowledgeBases.length > 0) {
+    setSessionKnowledgeBases(newSession.id, newSessionState.knowledgeBases)
   }
+  // 清空临时状态
+  setNewSessionState({})
 
   // 3. 切换到新会话
   sessionActions.switchCurrentSession(newSession.id)
@@ -107,7 +102,7 @@ const handleSubmit = async (payload: InputBoxPayload) => {
 - 避免与真实的 UUID 冲突
 - 便于在代码中进行特殊处理
 
-### 2. 为什么需要 newSessionStateAtom？
+### 2. 为什么需要 newSessionState？
 
 - **职责分离**：临时状态和持久状态分开管理
 - **避免污染**：不会在 sessionKnowledgeBaseMap 中留下无效数据
@@ -123,18 +118,18 @@ const handleSubmit = async (payload: InputBoxPayload) => {
 ## 数据流图
 
 ```
-用户操作 → newSessionStateAtom (临时存储)
+用户操作 → newSessionState (临时存储)
     ↓
 发送消息 → 创建会话
     ↓
-状态转移 → sessionKnowledgeBaseMap[newSessionId] (持久存储)
+状态转移 → sessionKnowledgeBaseMap[newSessionId]: SessionKnowledgeBaseRef[] (持久存储)
     ↓
-清空临时状态 → newSessionStateAtom = {}
+清空临时状态 → newSessionState = {}
 ```
 
 ## 注意事项
 
-1. **内存管理**：newSessionStateAtom 在会话创建后会被清空，避免内存泄漏
+1. **内存管理**：newSessionState 在会话创建后会被清空，避免内存泄漏
 2. **并发安全**：状态转移是同步操作，避免了并发问题
 3. **用户体验**：整个过程对用户透明，选择的设置会无缝延续到新会话
 
@@ -142,5 +137,6 @@ const handleSubmit = async (payload: InputBoxPayload) => {
 
 - `/src/renderer/routes/index.tsx` - 首页组件
 - `/src/renderer/components/InputBox.tsx` - 输入框组件
-- `/src/renderer/stores/atoms/uiAtoms.ts` - UI 状态定义
+- `/src/renderer/stores/uiStore.ts` - `newSessionState` 与 `sessionKnowledgeBaseMap`
+- `/src/renderer/hooks/useKnowledgeBase.ts` - 会话知识库选择
 - `/src/renderer/stores/sessionActions.ts` - 会话相关操作

@@ -1,6 +1,7 @@
 import type { JSONSchema7 } from '@ai-sdk/provider'
 import { type ToolCallTarget, withCallRouting } from '@shared/models/tool-call-routing'
 import { asSchema, type JSONValue, type ModelMessage, type ToolSet } from 'ai'
+import { searchTerms } from '../search/search-terms'
 import { flattenMCPToolGroups, nameMCPTools } from './controller'
 import type { MCPToolGroup } from './types'
 import { validatedToolSchema } from './validated-tool-schema'
@@ -13,7 +14,6 @@ export const DEFERRED_MCP_MIN_TOKENS = 6000
 const NAME_LIST_TOKEN_BUDGET = 1500
 const SEARCH_LIMIT = 8
 const CJK = /[぀-ヿ㐀-鿿가-힯]/g
-const STOP_WORDS = new Set('a an and are as at be by for from in is it of on or that the this to with'.split(' '))
 
 interface Entry {
   /** The name shown to the model: the server's tool name, or the full name when servers share it. */
@@ -33,30 +33,6 @@ interface Entry {
 function estimateTokens(text: string): number {
   const cjk = text.match(CJK)?.length ?? 0
   return cjk + Math.ceil((text.length - cjk) / 4)
-}
-
-/**
- * Lowercased search terms: camelCase and separators split words in any script, CJK runs become overlapping bigrams.
- * shortcut: other scripts written without spaces (Thai, Lao, Khmer) stay whole runs; segment them if their servers
- * search poorly.
- */
-export function searchTerms(text: string): string[] {
-  const terms: string[] = []
-  const spaced = text
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
-    .toLowerCase()
-  for (const run of spaced.match(/[぀-ヿ㐀-鿿가-힯]+|(?:(?![぀-ヿ㐀-鿿가-힯])[\p{L}\p{M}\p{N}])+/gu) ?? []) {
-    if (!/^[぀-ヿ㐀-鿿가-힯]/.test(run)) {
-      if (run.length < 2 || STOP_WORDS.has(run)) continue
-      terms.push(run.length > 3 && run.endsWith('s') && !run.endsWith('ss') ? run.slice(0, -1) : run)
-    } else if (run.length === 1) {
-      terms.push(run)
-    } else {
-      for (let i = 0; i < run.length - 1; i++) terms.push(run.slice(i, i + 2))
-    }
-  }
-  return terms
 }
 
 function schemaText(schema: unknown, parts: string[]): void {

@@ -514,7 +514,8 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
       ),
     })
 
-    const { knowledgeBase, setKnowledgeBase } = useKnowledgeBase({ isNewSession, sessionId })
+    const { knowledgeBases, toggleKnowledgeBase, clearKnowledgeBases } = useKnowledgeBase({ isNewSession, sessionId })
+    const selectedKnowledgeBaseIds = useMemo(() => knowledgeBases.map((kb) => kb.id), [knowledgeBases])
 
     // Agent mode value for conditional toolbar rendering
     const agentModeEntry = useSessionAgentMode(currentSessionId || 'new')
@@ -1757,18 +1758,21 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
       }
     }, [quote])
 
-    const handleKnowledgeBaseSelect = useCallback(
-      (kb: KnowledgeBase | null) => {
-        if (!kb || kb.id === knowledgeBase?.id) {
-          setKnowledgeBase(undefined)
-          trackEvent('knowledge_base_disabled')
-        } else {
-          setKnowledgeBase(pick(kb, 'id', 'name'))
-          trackEvent('knowledge_base_enabled')
-        }
+    const handleKnowledgeBaseToggle = useCallback(
+      (kb: KnowledgeBase) => {
+        const wasSelected = knowledgeBases.some((item) => item.id === kb.id)
+        toggleKnowledgeBase(pick(kb, 'id', 'name'))
+        trackEvent(wasSelected ? 'knowledge_base_disabled' : 'knowledge_base_enabled')
       },
-      [knowledgeBase, setKnowledgeBase]
+      [knowledgeBases, toggleKnowledgeBase]
     )
+
+    const handleKnowledgeBaseClear = useCallback(() => {
+      if (knowledgeBases.length > 0) {
+        clearKnowledgeBases()
+        trackEvent('knowledge_base_disabled')
+      }
+    }, [clearKnowledgeBases, knowledgeBases.length])
 
     // Show deprecated notice for legacy picture sessions
     if (sessionType === 'picture') {
@@ -2240,8 +2244,9 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
                     setWebBrowsingMode(v)
                     dom.focusMessageInput()
                   }}
-                  currentKnowledgeBaseId={knowledgeBase?.id}
-                  onKnowledgeBaseSelect={handleKnowledgeBaseSelect}
+                  selectedKnowledgeBaseIds={selectedKnowledgeBaseIds}
+                  onKnowledgeBaseToggle={handleKnowledgeBaseToggle}
+                  onKnowledgeBaseClear={handleKnowledgeBaseClear}
                   onSkillSelect={insertSkillCommand}
                   draftCopilotId={draftCopilotId}
                   draftCopilotName={draftCopilotName}

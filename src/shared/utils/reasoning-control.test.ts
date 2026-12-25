@@ -481,8 +481,10 @@ describe('reasoning-control', () => {
     [ModelProviderEnum.ChatboxAI, 'gemini-4-hydrogen'],
     [ModelProviderEnum.ChatboxAI, 'gemini-4-carbon'],
     [ModelProviderEnum.ChatboxAI, 'gemini-4-argon'],
+    [ModelProviderEnum.ChatboxAI, 'gemini-helium'],
     ['custom-provider', 'google/gemini-3.8-flash'],
     ['custom-provider', 'models/gemini-4-argon'],
+    ['custom-provider', 'models/gemini-helium'],
   ] as const)('supports Gemini effort over OpenAI through %s with %s', (provider, modelId) => {
     const info = model(modelId, 'openai')
     expect(getReasoningControlCapabilities(provider, info)).toEqual({ supported: true, kind: 'openai-effort' })
@@ -535,6 +537,9 @@ describe('reasoning-control', () => {
     ['gemini-4-hydrogen', 'xhigh', true, 'high'],
     ['gemini-4-carbon', 'xhigh', false, 'default'],
     ['gemini-4-argon', 'none', false, 'default'],
+    ['gemini-helium', 'minimal', true, 'low'],
+    ['gemini-helium', 'xhigh', true, 'high'],
+    ['gemini-helium', 'none', false, 'default'],
   ] as const)('validates and reads back %s effort %s', (modelId, reasoningEffort, supported, level) => {
     expect(isOpenAIReasoningEffortSupported(modelId, reasoningEffort)).toBe(supported)
     expect(
@@ -1500,29 +1505,33 @@ describe('reasoning-control', () => {
   })
 })
 
-describe('Gemini 4 over Google', () => {
-  it.each(['gemini-4-hydrogen', 'gemini-4-carbon', 'gemini-4-neon', 'models/gemini-4-hydrogen'])(
-    'round-trips the selected thinking level for %s',
-    (modelId) => {
-      const info: ProviderModelInfo = { modelId, apiStyle: 'google', capabilities: ['reasoning'] }
-      const provider = ModelProviderEnum.ChatboxAI
-      expect(getReasoningControlOptions(provider, info).map((option) => option.level)).toEqual([
-        'default',
-        'low',
-        'medium',
-        'high',
-      ])
-      for (const level of ['low', 'medium', 'high'] as const) {
-        const options = getReasoningProviderOptions(provider, info, level)
-        expect(normalizeGoogleThinkingConfig(modelId, options?.google?.thinkingConfig)).toEqual({
-          thinkingLevel: level,
-          includeThoughts: true,
-        })
-        expect(getReasoningControlLevel(provider, info, options)).toBe(level)
-        expect(getReasoningProviderOptions(provider, info, 'default', options)).toBeUndefined()
-      }
+describe('Gemini level-mode models over Google', () => {
+  it.each([
+    'gemini-4-hydrogen',
+    'gemini-4-carbon',
+    'gemini-4-neon',
+    'models/gemini-4-hydrogen',
+    'gemini-helium',
+    'models/gemini-helium',
+  ])('round-trips the selected thinking level for %s', (modelId) => {
+    const info: ProviderModelInfo = { modelId, apiStyle: 'google', capabilities: ['reasoning'] }
+    const provider = ModelProviderEnum.ChatboxAI
+    expect(getReasoningControlOptions(provider, info).map((option) => option.level)).toEqual([
+      'default',
+      'low',
+      'medium',
+      'high',
+    ])
+    for (const level of ['low', 'medium', 'high'] as const) {
+      const options = getReasoningProviderOptions(provider, info, level)
+      expect(normalizeGoogleThinkingConfig(modelId, options?.google?.thinkingConfig)).toEqual({
+        thinkingLevel: level,
+        includeThoughts: true,
+      })
+      expect(getReasoningControlLevel(provider, info, options)).toBe(level)
+      expect(getReasoningProviderOptions(provider, info, 'default', options)).toBeUndefined()
     }
-  )
+  })
 
   it.each(['gemini-4-hydrogen-image', 'gemini-4-neon-tts', 'gemini-4-carbon-audio', 'gemini-4-unknown'])(
     'keeps unsupported Google models unchanged for %s',

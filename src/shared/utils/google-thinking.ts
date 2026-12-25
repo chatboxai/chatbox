@@ -7,10 +7,10 @@ export interface GoogleThinkingConfig {
   includeThoughts?: boolean
 }
 
-const GEMINI_4_LEVEL_MODEL = /^gemini-4-(?:carbon|hydrogen|neon)$/i
+const GEMINI_LEVEL_MODEL = /^(?:gemini-4-(?:carbon|hydrogen|neon)|gemini-helium)$/i
 
 const GOOGLE_THINKING_LEVELS_BY_MODEL: Array<[RegExp, GoogleThinkingLevel[]]> = [
-  [GEMINI_4_LEVEL_MODEL, ['low', 'medium', 'high']],
+  [GEMINI_LEVEL_MODEL, ['low', 'medium', 'high']],
   // https://ai.google.dev/gemini-api/docs/generate-content/thinking
   // Only documented model families opt into minimal; other matched models start at low.
   [/^gemini-3\.?\d*-pro(?!-image)/i, ['low', 'medium', 'high']],
@@ -27,7 +27,7 @@ export function getGoogleThinkingMode(modelId: string): GoogleThinkingMode {
     return 'none'
   }
 
-  if (id.startsWith('gemini-3') || GEMINI_4_LEVEL_MODEL.test(id)) {
+  if (id.startsWith('gemini-3') || GEMINI_LEVEL_MODEL.test(id)) {
     return 'level'
   }
 
@@ -40,7 +40,7 @@ export function getGoogleThinkingMode(modelId: string): GoogleThinkingMode {
 
 // Gemini 2.5 Pro enforces a minimum thinking budget (128): thinkingBudget: 0 is
 // rejected upstream, so thinking cannot be explicitly disabled for these models.
-const GOOGLE_NO_DISABLE_MODELS = [GEMINI_4_LEVEL_MODEL, /(?:^|\/)gemini-2\.5[\w.-]*-pro/i]
+const GOOGLE_NO_DISABLE_MODELS = [GEMINI_LEVEL_MODEL, /(?:^|\/)gemini-2\.5[\w.-]*-pro/i]
 
 export function canDisableGoogleThinking(modelId: string): boolean {
   const normalizedModelId = modelId.split('/').at(-1) || modelId
@@ -64,13 +64,13 @@ export function getGoogleOpenAIReasoningEfforts(modelId: string): Array<GoogleTh
   if (getGoogleThinkingMode(id) === 'budget') {
     return [...(canDisableGoogleThinking(id) ? ['none' as const] : []), 'minimal', 'low', 'medium', 'high']
   }
-  if (/^gemini-4(?:[.-]|$)/.test(id)) {
+  if (/^gemini-4(?:[.-]|$)/.test(id) || id === 'gemini-helium') {
     return [
       'minimal',
       'low',
       'medium',
       'high',
-      ...(/^gemini-4-(?:neon|hydrogen)(?:-|$)/.test(id) ? ['xhigh' as const] : []),
+      ...(/^(?:gemini-4-(?:neon|hydrogen)|gemini-helium)(?:-|$)/.test(id) ? ['xhigh' as const] : []),
     ]
   }
   if (/^gemini-3-pro(?:-|$)/.test(id)) return ['low', 'high']

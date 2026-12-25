@@ -16,6 +16,8 @@ const PREVIEW_FILE_COUNT = 50
 const LIST_PAGE_SIZE = 50
 const DEFAULT_READ_CHUNKS = 5
 const MAX_READ_CHUNKS = 20
+const CITATION_GUIDANCE = `Use list and outline to locate sources. If you do not already have a Citation link for the exact passage, call read or search to get its Citation link before citing it. Cite supporting passages inline by copying the returned Citation link verbatim.
+If a knowledge base citation does not open its excerpt, call read or search again and use the returned Citation link. If no link is returned, say so. Never invent or alter a kb: link. Never substitute a local path, a file:// link, or an ordinary URL for a knowledge base citation.`
 
 export interface KnowledgeBaseRef {
   id: number
@@ -255,13 +257,13 @@ function formatOutline(output: KnowledgeBaseOutlineOutput): string {
     return `${header}\nNo chunks available yet.`
   }
   if (output.sections.length === 0) {
-    return `${header}\nNo section headings detected. Use read from chunk 0 to browse.`
+    return `${header}\nNo section headings detected. Use read from chunk 0 to browse and get Citation links.`
   }
   const lines = output.sections.map(formatOutlineSection)
   const omitted = output.omittedSections
     ? `\n\n[Output limit reached: ${output.omittedSections} more sections were omitted.]`
     : ''
-  return `${header}\nSections:\n${lines.join('\n')}${omitted}`
+  return `${header}\nSections:\n${lines.join('\n')}${omitted}\n\nCall read on the relevant chunk to get its Citation link before citing it.`
 }
 
 function formatOutput(command: KnowledgeBaseCommand | undefined, output: unknown): string {
@@ -619,7 +621,8 @@ Commands:
 - read: consecutive chunks of fileId from chunkIndex (default 0), count chunks at a time (default ${DEFAULT_READ_CHUNKS}). Use it for the text around a search hit or to read a file in order.
 - outline: section headings and chunk ranges of fileId, useful for navigating long structured documents. Optionally pass kbId.
 - list: files with their IDs, ${LIST_PAGE_SIZE} per page.
-Search when the user's question relates to these documents; answer greetings, small talk and unrelated questions directly. For follow-ups on the same topic, reuse earlier results, and search again when the topic shifts or they no longer cover the question. When your answer relies on facts from retrieved chunks, cite them inline by copying the exact Citation link verbatim (e.g. [filename](kb:...)); never invent or alter kb: links.`
+Search when the user's question relates to these documents; answer greetings, small talk and unrelated questions directly. For follow-ups on the same topic, reuse earlier results, and search again when the topic shifts or they no longer cover the question.
+${CITATION_GUIDANCE}`
   }
 
   const perKbPreview = Math.max(5, Math.floor(PREVIEW_FILE_COUNT / knowledgeBases.length))
@@ -643,7 +646,8 @@ Commands:
 - read: consecutive chunks of fileId from chunkIndex (default 0), count chunks at a time (default ${DEFAULT_READ_CHUNKS}). Optionally pass kbId.
 - outline: section headings and chunk ranges of fileId, useful for navigating long structured documents. Optionally pass kbId.
 - list: files with their IDs across attached knowledge bases (or a specific kbId), ${LIST_PAGE_SIZE} per page.
-Search when the user's question relates to these documents; answer greetings, small talk and unrelated questions directly. For follow-ups on the same topic, reuse earlier results, and search again when the topic shifts or they no longer cover the question. When your answer relies on facts from retrieved chunks, cite them inline by copying the exact Citation link verbatim (e.g. [filename](kb:...)); never invent or alter kb: links.`
+Search when the user's question relates to these documents; answer greetings, small talk and unrelated questions directly. For follow-ups on the same topic, reuse earlier results, and search again when the topic shifts or they no longer cover the question.
+${CITATION_GUIDANCE}`
 }
 
 async function resolveActiveKnowledgeBases(input: KnowledgeBaseRef[]): Promise<KnowledgeBaseRef[]> {

@@ -51,6 +51,9 @@ describe('knowledge_base tool', () => {
     expect(tool.description).toContain('"Product Docs"')
     expect(tool.description).toContain('- "manual.pdf"')
     expect(tool.description).not.toContain('draft.md')
+    expect(tool.description).toContain('Use list and outline to locate sources.')
+    expect(tool.description).toContain('call read or search to get its Citation link before citing it')
+    expect(tool.description).toContain('Never substitute a local path, a file:// link, or an ordinary URL')
     expect(controller.listFilesPaginated).toHaveBeenCalledWith(3, 0, 50)
   })
 
@@ -308,6 +311,8 @@ describe('knowledge_base tool', () => {
     expect(text).toContain('File: manual.pdf (ID 7, 12 chunks, 0–11)')
     expect(text).toContain('- Getting Started (chunks 0–2, Pages 1-2)')
     expect(text).toContain('- Billing > Refunds (chunk 3, Page 3)')
+    expect(text).toContain('Call read on the relevant chunk to get its Citation link before citing it.')
+    expect(text).not.toContain('](kb:')
   })
 
   test('list prefers block_count over child chunk_count when available', async () => {
@@ -330,6 +335,9 @@ describe('knowledge_base tool', () => {
     expect(tool.description).toContain('2 knowledge bases attached')
     expect(tool.description).toContain('"Product Docs" (KB ID 3)')
     expect(tool.description).toContain('"Ops Runbooks" (KB ID 5)')
+    expect(tool.description).toContain(
+      'If a knowledge base citation does not open its excerpt, call read or search again'
+    )
 
     const unauthorized = (await tool.execute({ command: 'search', query: 'secret', kbIds: [3, 99] }, {})) as {
       error?: string

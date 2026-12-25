@@ -12,6 +12,7 @@ import platform from '@/platform'
 import { KnowledgeBaseFileErrorButton } from './KnowledgeBaseFileErrorButton'
 import {
   canRetryKnowledgeBaseFileWithServer,
+  getKnowledgeBaseFileErrorLabel,
   getKnowledgeBaseFileErrorStatusLabel,
   getKnowledgeBaseFileErrorTooltip,
 } from './knowledge-base-file-error'
@@ -114,17 +115,22 @@ export function RemoteRetryModal({ opened, onClose, failedFiles, onSuccess }: Re
                     {/* Error info tooltip */}
                     {file.error && (
                       <Tooltip
-                        label={getKnowledgeBaseFileErrorTooltip(file.error, t)}
+                        label={getKnowledgeBaseFileErrorTooltip(file.error, t, file.errorRequestId)}
                         multiline
+                        className="whitespace-pre-line break-words"
                         w={300}
                         withArrow
                         position="top"
                       >
-                        {actionLabel ? (
+                        {actionLabel || file.errorRequestId ? (
                           <KnowledgeBaseFileErrorButton
                             errorCode={file.error}
                             fileName={file.filename}
-                            label={actionLabel}
+                            label={actionLabel ?? t('View error details')}
+                            requestId={file.errorRequestId}
+                            fallbackMessage={
+                              file.errorRequestId ? getKnowledgeBaseFileErrorLabel(file.error, t) : undefined
+                            }
                           >
                             <IconInfoCircle size={14} color="var(--mantine-color-red-6)" />
                           </KnowledgeBaseFileErrorButton>

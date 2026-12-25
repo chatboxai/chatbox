@@ -58,6 +58,7 @@ import { trackEvent } from '@/utils/track'
 import ChunksPreviewModal from './ChunksPreviewModal'
 import { KnowledgeBaseFileErrorButton } from './KnowledgeBaseFileErrorButton'
 import {
+  getKnowledgeBaseFileErrorLabel,
   getKnowledgeBaseFileErrorStatusLabel,
   getKnowledgeBaseFileErrorTooltip,
   isChatboxAIParserLicenseRequired,
@@ -654,13 +655,14 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({
     }
   }
 
-  const getStatusIcon = (
-    status: string,
-    error?: string,
-    parserType?: string,
-    fileName?: string,
-    failedStage?: KnowledgeBaseFile['failed_stage']
-  ) => {
+  const getStatusIcon = ({
+    status,
+    error,
+    errorRequestId,
+    parser_type: parserType,
+    filename: fileName,
+    failed_stage: failedStage,
+  }: KnowledgeBaseFile) => {
     switch (status) {
       case 'completed':
       case 'done':
@@ -693,29 +695,48 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({
               return t('Local parse failed')
           }
         }
-        const errorLabel = error ? getKnowledgeBaseFileErrorTooltip(error, t) : t('Processing failed')
+        const errorLabel = getKnowledgeBaseFileErrorTooltip(error, t, errorRequestId)
+        const statusLabel = actionLabel ?? getFailureLabel()
         const isRemoteParser = parserType === 'mineru' || parserType === 'chatbox-ai'
         const statusPill = (
           <Pill
             size="xs"
             c={isEmbeddingFailure ? 'chatbox-error' : isRemoteParser ? 'chatbox-warning' : 'chatbox-gray'}
-            className="cursor-help"
+            className={actionLabel || errorRequestId ? 'cursor-pointer' : 'cursor-help'}
           >
-            {actionLabel ?? getFailureLabel()}
+            {errorRequestId ? (
+              <span className="inline-flex items-center gap-1">
+                {statusLabel}
+                <IconChevronRight size={12} aria-hidden />
+              </span>
+            ) : (
+              statusLabel
+            )}
           </Pill>
         )
         return (
-          <Flex gap={4} align="center">
-            <Tooltip label={errorLabel} multiline w={300} withArrow position="top">
-              {actionLabel && error && fileName ? (
-                <KnowledgeBaseFileErrorButton errorCode={error} fileName={fileName} label={actionLabel}>
-                  {statusPill}
-                </KnowledgeBaseFileErrorButton>
-              ) : (
-                statusPill
-              )}
-            </Tooltip>
-          </Flex>
+          <Tooltip
+            label={errorLabel}
+            multiline
+            className="whitespace-pre-line break-words"
+            w={300}
+            withArrow
+            position="top"
+          >
+            {(actionLabel || errorRequestId) && error && fileName ? (
+              <KnowledgeBaseFileErrorButton
+                errorCode={error}
+                fileName={fileName}
+                label={statusLabel}
+                requestId={errorRequestId}
+                fallbackMessage={errorRequestId ? getKnowledgeBaseFileErrorLabel(error, t) : undefined}
+              >
+                {statusPill}
+              </KnowledgeBaseFileErrorButton>
+            ) : (
+              statusPill
+            )}
+          </Tooltip>
         )
       }
       default:
@@ -1148,10 +1169,10 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({
 
                           <Group gap="sm" align="center">
                             {doc.status === 'failed' ? (
-                              getStatusIcon(doc.status, doc.error, doc.parser_type, doc.filename, doc.failed_stage)
+                              getStatusIcon(doc)
                             ) : (
                               <Center w={20} h={20}>
-                                {getStatusIcon(doc.status, doc.error, doc.parser_type, doc.filename, doc.failed_stage)}
+                                {getStatusIcon(doc)}
                               </Center>
                             )}
                             {doc.status === 'done' && (

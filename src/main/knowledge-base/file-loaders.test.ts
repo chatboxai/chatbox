@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
+import { ChatboxAIAPIError } from '../../shared/models/errors'
 
 const {
   testDir,
@@ -72,11 +73,11 @@ vi.mock('../../shared/models/rerank', () => ({
   rerank: mockRerank,
 }))
 
-vi.mock('./parsers', () => ({
-  getEffectiveParserConfig: vi.fn(() => ({ type: 'local' })),
+vi.mock('./remote-file-parser', () => ({ parseFileRemotely: vi.fn() }))
+
+vi.mock('./parsers', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./parsers')>()),
   parseFileWithRouter: mockParseFileWithRouter,
-  MineruParser: vi.fn(),
-  testMineruConnection: vi.fn(),
 }))
 
 let kbDb: typeof import('./db')
@@ -142,6 +143,50 @@ afterAll(() => {
 })
 
 describe('knowledge base file processing regressions', () => {
+  test('records the cloud parser, server error, and request ID when a retry fails', async () => {
+    const { fileId } = await createTestKbAndFile('protected.pdf')
+    const db = kbDb.getDatabase()
+    mockParseFileWithRouter.mockRejectedValueOnce(new Error('pdf_password_protected'))
+    await fileLoaders.processPendingFiles()
+
+    await db.execute('UPDATE kb_file SET status = ?, use_remote_parsing = 1 WHERE id = ?', ['pending', fileId])
+    mockParseFileWithRouter.mockRejectedValueOnce(
+      ChatboxAIAPIError.fromCodeName(
+        '{"error":{"code":"system_error","status":500,"title":"Server Error","detail":"Server error. Try again later."}}',
+        'system_error',
+        'kb-request-123'
+      )
+    )
+    await fileLoaders.processPendingFiles()
+
+    const { rows } = await db.execute(
+      'SELECT status, failed_stage, parser_type, parsed_remotely, error FROM kb_file WHERE id = ?',
+      [fileId]
+    )
+    expect(rows[0]).toMatchObject({
+      status: 'failed',
+      failed_stage: 'parse',
+      parser_type: 'chatbox-ai',
+      parsed_remotely: 1,
+      error: '{"error":{"code":"system_error","request_id":"kb-request-123"}}',
+    })
+  })
+
+  test('records local parsing for a text file with cloud parsing configured', async () => {
+    const { fileId, kbId } = await createTestKbAndFile('notes.txt')
+    const db = kbDb.getDatabase()
+    await db.execute('UPDATE knowledge_base SET document_parser = ? WHERE id = ?', ['{"type":"chatbox-ai"}', kbId])
+    mockParseFileWithRouter.mockRejectedValueOnce(new Error('File is unreadable'))
+    await fileLoaders.processPendingFiles()
+
+    const { rows } = await db.execute('SELECT status, parser_type, parsed_remotely FROM kb_file WHERE id = ?', [fileId])
+    expect(rows[0]).toMatchObject({
+      status: 'failed',
+      parser_type: 'local',
+      parsed_remotely: 0,
+    })
+  })
+
   test('records failed_stage as parse when parsing fails and embed when embedding fails', async () => {
     const { fileId: parseFailFileId } = await createTestKbAndFile('broken.pdf')
     mockParseFileWithRouter.mockRejectedValueOnce(new Error('PDF corrupt'))

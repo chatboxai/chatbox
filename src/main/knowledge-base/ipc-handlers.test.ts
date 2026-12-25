@@ -121,6 +121,34 @@ describe('knowledge base ipc handlers', () => {
     expect(rows).toHaveLength(0)
   })
 
+  test.each(['kb:file:list', 'kb:file:list-paginated'])(
+    '%s returns the request ID with the error code',
+    async (channel) => {
+      const db = kbDb.getDatabase()
+      const kb = await db.execute('INSERT INTO knowledge_base (name, embedding_model) VALUES (?, ?)', [
+        'Request ID KB',
+        'openai:text-embedding-3-small',
+      ])
+      const kbId = Number(kb.lastInsertRowid)
+      await db.execute(
+        'INSERT INTO kb_file (kb_id, filename, filepath, mime_type, status, error) VALUES (?, ?, ?, ?, ?, ?)',
+        [
+          kbId,
+          'doc.pdf',
+          '/tmp/doc.pdf',
+          'application/pdf',
+          'failed',
+          '{"error":{"code":"token_quota_exhausted","request_id":"kb-request-123"}}',
+        ]
+      )
+      const list = ipcHandlers.get(channel)
+
+      expect(await list?.({}, kbId)).toEqual([
+        expect.objectContaining({ error: 'token_quota_exhausted', errorRequestId: 'kb-request-123' }),
+      ])
+    }
+  )
+
   test('kb:file:retry clears existing vectors and failed_stage before re-queuing', async () => {
     const createHandler = ipcHandlers.get('kb:create')
     const retryHandler = ipcHandlers.get('kb:file:retry')

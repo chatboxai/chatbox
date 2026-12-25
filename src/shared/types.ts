@@ -377,6 +377,7 @@ export interface KnowledgeBaseFile {
   index_version?: number
   status: string
   error: string
+  errorRequestId?: string
   failed_stage?: KnowledgeBaseFileFailedStage | null
   createdAt: number
   parsed_remotely: number

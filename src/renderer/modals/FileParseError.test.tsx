@@ -63,7 +63,9 @@ vi.mock('react-i18next', () => ({
     )
   },
   initReactI18next: { type: '3rdParty', init: vi.fn() },
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({
+    t: (key: string, options?: { requestId?: string }) => key.replace('{{requestId}}', options?.requestId ?? ''),
+  }),
 }))
 
 vi.mock('@/hooks/useScreenChange', () => ({
@@ -117,14 +119,14 @@ import FileParseError from './FileParseError'
 const modalId = 'file-parse-error-test'
 NiceModal.register(modalId, FileParseError)
 
-function showFileParseError(errorCode: string, fileName?: string) {
+function showFileParseError(errorCode: string, fileName?: string, requestId?: string, fallbackMessage?: string) {
   render(
     <MantineProvider>
       <NiceModal.Provider />
     </MantineProvider>
   )
   act(() => {
-    void NiceModal.show(modalId, { errorCode, fileName })
+    void NiceModal.show(modalId, { errorCode, fileName, requestId, fallbackMessage })
   })
 }
 
@@ -135,6 +137,28 @@ describe('FileParseError', () => {
     mockPlatform.type = 'desktop'
     mockPlatform.isDesktopLike = true
     mockSettingsState.licenseDetail = undefined
+  })
+
+  test('shows and copies the request ID from the error details', async () => {
+    const writeText = vi.fn(async () => undefined)
+    const previousClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    try {
+      showFileParseError('Custom parser failure', 'lecture.pdf', 'kb-request-123', 'The parser timed out.')
+
+      expect(await screen.findByText('The parser timed out.')).toBeTruthy()
+      expect(screen.getByText('Request ID: kb-request-123')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Copy request ID' }))
+
+      expect(writeText).toHaveBeenCalledWith('kb-request-123')
+      expect(await screen.findByRole('button', { name: 'Copied' })).toBeTruthy()
+    } finally {
+      if (previousClipboard) {
+        Object.defineProperty(navigator, 'clipboard', previousClipboard)
+      } else {
+        Reflect.deleteProperty(navigator, 'clipboard')
+      }
+    }
   })
 
   test.each([
@@ -164,6 +188,7 @@ describe('FileParseError', () => {
     expect(
       await screen.findByText('Your license has expired. Please check your subscription or purchase a new one.')
     ).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Copy request ID' })).toBeNull()
     fireEvent.click(screen.getByText('View More Plans'))
 
     expect(mockOpenLink).toHaveBeenCalledWith(expect.stringContaining('/redirect_app/view_more_plans/en'))

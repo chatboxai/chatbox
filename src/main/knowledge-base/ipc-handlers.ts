@@ -24,6 +24,7 @@ import {
   withTransaction,
 } from './db'
 import { isExpectedKnowledgeBaseFileStateError } from './error-reporting'
+import { getKnowledgeBaseFileErrorFields } from './file-error'
 import { deleteFileVectors, readChunks, searchKnowledgeBase, searchKnowledgeBases } from './file-loaders'
 import { clearKnowledgeBaseModelCache, validateEmbeddingModel } from './model-providers'
 import { MineruParser, testMineruConnection } from './parsers'
@@ -358,7 +359,7 @@ export function registerKnowledgeBaseHandlers() {
           block_count: blockCount,
           index_version: Number(row.index_version ?? 1),
           status: row.status,
-          error: row.error,
+          ...getKnowledgeBaseFileErrorFields(row.error as string | null),
           failed_stage: (row.failed_stage as KnowledgeBaseFileFailedStage | null) || undefined,
           createdAt: parseSQLiteTimestamp(row.created_at as string),
           parsed_remotely: row.parsed_remotely || 0,
@@ -434,7 +435,7 @@ export function registerKnowledgeBaseHandlers() {
           block_count: blockCount,
           index_version: Number(row.index_version ?? 1),
           status: row.status,
-          error: row.error,
+          ...getKnowledgeBaseFileErrorFields(row.error as string | null),
           failed_stage: (row.failed_stage as KnowledgeBaseFileFailedStage | null) || undefined,
           createdAt: parseSQLiteTimestamp(row.created_at as string),
           parsed_remotely: row.parsed_remotely || 0,

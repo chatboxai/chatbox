@@ -60,8 +60,28 @@ describe('knowledge base file error policy', () => {
     )
   })
 
+  test('explains a password-protected PDF using the local parser error', () => {
+    expect(getKnowledgeBaseFileErrorTooltip('pdf_password_protected', (key) => key)).toBe(
+      'This PDF is password-protected, so its content cannot be read. Remove the password and upload it again.'
+    )
+  })
+
+  test('shows the generic server error when cloud parsing only returns system_error', () => {
+    expect(getKnowledgeBaseFileErrorTooltip('system_error', (key) => key)).toBe(
+      'An error occurred while processing your request. Please try again later. If this error continues, please send an email to hi@chatboxai.com for support.'
+    )
+  })
+
+  test('appends the request ID to the error tooltip when available', () => {
+    const t = (key: string, options?: { requestId?: string }) => key.replace('{{requestId}}', options?.requestId ?? '')
+
+    expect(getKnowledgeBaseFileErrorTooltip('Unsupported file type', t, 'kb-request-123')).toBe(
+      'Unsupported file type\n\nRequest ID: kb-request-123'
+    )
+  })
+
   test('formats parsed-content limits instead of exposing the internal error code', () => {
-    const t = vi.fn((key: string, options?: { limit: string }) => (options?.limit ? `${key} ${options.limit}` : key))
+    const t = vi.fn((key: string, options?: { limit?: string }) => (options?.limit ? `${key} ${options.limit}` : key))
 
     expect(getKnowledgeBaseFileErrorLabel('knowledge_base_parsed_content_too_large', t)).toBe(
       'Parsed document content must be {{limit}} or smaller. 20 MB'

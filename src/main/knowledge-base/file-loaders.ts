@@ -5,6 +5,7 @@ import {
   KNOWLEDGE_BASE_MAX_PARSED_CONTENT_SIZE,
   KNOWLEDGE_BASE_PARSED_CONTENT_TOO_LARGE_ERROR,
 } from '../../shared/knowledge-base'
+import { BaseError } from '../../shared/models/errors'
 import { rerank } from '../../shared/models/rerank'
 import { EMBEDDING_QUERY_PROVIDER_OPTIONS } from '../../shared/on-device-embedding'
 import type {
@@ -43,7 +44,7 @@ import {
   searchBlocksFts,
 } from './db'
 import { isExpectedKnowledgeBaseRerankError } from './error-reporting'
-import { normalizeKnowledgeBaseFileError } from './file-error'
+import { serializeKnowledgeBaseFileError } from './file-error'
 import {
   createEmbeddingProviderFromModelString,
   createRerankProviderFromModelString,
@@ -52,7 +53,7 @@ import {
   resolveEffectiveEmbeddingModelString,
   resolveEffectiveRerankModelString,
 } from './model-providers'
-import { getEffectiveParserConfig, type ParserFileMeta, parseFileWithRouter } from './parsers'
+import { getEffectiveParserConfig, getFileParserType, type ParserFileMeta, parseFileWithRouter } from './parsers'
 import { isKnowledgeBaseRebuilding } from './rebuild'
 
 const log = getLogger('knowledge-base:file-loaders')
@@ -111,7 +112,7 @@ async function parseFileContentWithRouter(
   fileMeta: ParserFileMeta,
   kbId: number,
   parserConfig: DocumentParserConfig
-): Promise<{ content: string; parserUsed: string }> {
+): Promise<string> {
   log.info(`[FILE] Parsing ${fileMeta.filename} with ${parserConfig.type} parser`)
 
   const result = await parseFileWithRouter(filePath, fileMeta, parserConfig, kbId)
@@ -126,7 +127,7 @@ async function parseFileContentWithRouter(
     throw new Error(KNOWLEDGE_BASE_PARSED_CONTENT_TOO_LARGE_ERROR)
   }
 
-  return { content: result.content, parserUsed: result.parserUsed }
+  return result.content
 }
 
 export async function processFileWithMastra(
@@ -182,8 +183,13 @@ export async function processFileWithMastra(
         ])
       }
 
-      const parseResult = await parseFileContentWithRouter(filePath, fileMeta, kbId, parserConfig)
-      const parserUsed = parseResult.parserUsed
+      const parserType = getFileParserType(filePath, parserConfig.type)
+      await executeSerializedWrite('UPDATE kb_file SET parser_type = ?, parsed_remotely = ? WHERE id = ?', [
+        parserType,
+        parserType === 'local' ? 0 : 1,
+        fileMeta.fileId,
+      ])
+      const content = await parseFileContentWithRouter(filePath, fileMeta, kbId, parserConfig)
 
       const stateAfterParse = await getFileProcessingState(fileMeta.fileId)
       if (stateAfterParse === 'deleted') {
@@ -195,13 +201,7 @@ export async function processFileWithMastra(
         return
       }
 
-      await executeSerializedWrite('UPDATE kb_file SET parser_type = ?, parsed_remotely = ? WHERE id = ?', [
-        parserUsed,
-        parserUsed === 'local' ? 0 : 1,
-        fileMeta.fileId,
-      ])
-
-      const { parents, children } = await buildAttachmentChunks(parseResult.content, fileMeta.filename)
+      const { parents, children } = await buildAttachmentChunks(content, fileMeta.filename)
       if (parents.length === 0 || children.length === 0) {
         if (parserConfig.type === 'chatbox-ai' || parserConfig.type === 'mineru') {
           await executeSerializedWrite(
@@ -569,7 +569,11 @@ export async function processPendingFiles() {
             : rawCause instanceof Error
               ? rawCause.message
               : String(rawCause)
-        const errorMessage = normalizeKnowledgeBaseFileError(rawErrorMessage)
+        const requestId =
+          failedStage === 'parse' && effectiveParserConfig.type === 'chatbox-ai' && rawCause instanceof BaseError
+            ? rawCause.requestId
+            : undefined
+        const errorMessage = serializeKnowledgeBaseFileError(rawErrorMessage, requestId)
         const currentState = await getFileProcessingState(Number(file.id))
         if (currentState !== 'deleted') {
           await executeSerializedWrite(

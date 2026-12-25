@@ -315,6 +315,16 @@ function Markdown(props: {
                 </a>
               )
             },
+            p: ({ node, ...props }) => <p {...props} dir="auto" />,
+            h1: ({ node, ...props }) => <h1 {...props} dir="auto" />,
+            h2: ({ node, ...props }) => <h2 {...props} dir="auto" />,
+            h3: ({ node, ...props }) => <h3 {...props} dir="auto" />,
+            h4: ({ node, ...props }) => <h4 {...props} dir="auto" />,
+            h5: ({ node, ...props }) => <h5 {...props} dir="auto" />,
+            h6: ({ node, ...props }) => <h6 {...props} dir="auto" />,
+            ul: ({ node, ...props }) => <ul {...props} dir="auto" />,
+            ol: ({ node, ...props }) => <ol {...props} dir="auto" />,
+            blockquote: ({ node, ...props }) => <blockquote {...props} dir="auto" />,
             img: ({ node, ...props }) => <MarkdownImage {...props} />,
             // Wide tables scroll inside their own box so the surrounding reply keeps its width.
             table: ({ node, ...props }) => (

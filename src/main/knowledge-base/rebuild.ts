@@ -443,6 +443,14 @@ async function embedAndStoreFilePlans(params: {
   return { createdTable, vectorDimension }
 }
 
+async function replaceVectorTable(kbId: number, activeTable: string, stagingTable: string | null) {
+  await dropVectorTable(activeTable)
+  if (stagingTable) {
+    const defaultTable = resolveVectorTableName(kbId)
+    await getDatabase().execute(`ALTER TABLE "${stagingTable}" RENAME TO "${defaultTable}"`)
+  }
+}
+
 export async function startChangeEmbeddingModel(
   kbId: number,
   newEmbeddingModel: string
@@ -562,7 +570,6 @@ export async function startChangeEmbeddingModel(
           throw new Error('Rebuild cancelled by user')
         }
 
-        let oldTableToDrop: string | null = null
         await withTransaction(async () => {
           const db = getDatabase()
           const kbCheck = await db.execute({
@@ -572,10 +579,11 @@ export async function startChangeEmbeddingModel(
           if (!kbCheck.rows[0]) {
             throw new Error(`Knowledge base ${kbId} was deleted during rebuild`)
           }
-          oldTableToDrop = resolveVectorTableName(kbId, kbCheck.rows[0].vector_table)
+          const activeTable = resolveVectorTableName(kbId, kbCheck.rows[0].vector_table)
+          await replaceVectorTable(kbId, activeTable, createdTable ? stagingTable : null)
           await db.execute({
-            sql: 'UPDATE knowledge_base SET embedding_model = ?, vector_table = ? WHERE id = ?',
-            args: [trimmedModel, createdTable ? stagingTable : null, kbId],
+            sql: 'UPDATE knowledge_base SET embedding_model = ?, vector_table = NULL WHERE id = ?',
+            args: [trimmedModel, kbId],
           })
           for (const plan of plans) {
             await db.execute({
@@ -591,15 +599,9 @@ export async function startChangeEmbeddingModel(
         swapped = true
         clearKnowledgeBaseModelCache(kbId)
 
-        if (oldTableToDrop && oldTableToDrop !== stagingTable) {
-          await dropVectorTable(oldTableToDrop).catch((error) => {
-            log.warn(`[REBUILD] Failed to drop previous vector table ${oldTableToDrop}:`, error)
-          })
-        }
-
         job.state.status = 'completed'
         job.state.finishedAt = Date.now()
-        log.info(`[REBUILD] Switched embedding model for kbId=${kbId} to ${trimmedModel} (${stagingTable})`)
+        log.info(`[REBUILD] Switched embedding model for kbId=${kbId} to ${trimmedModel}`)
       } catch (error) {
         if (!swapped) {
           await dropVectorTable(stagingTable).catch((dropError) => {
@@ -812,7 +814,6 @@ export async function startUpgradeLegacyIndex(kbId: number): Promise<KnowledgeBa
           throw new Error('Rebuild cancelled by user')
         }
 
-        let oldTableToDrop: string | null = null
         await withTransaction(async () => {
           const db = getDatabase()
           const kbCheck = await db.execute({
@@ -822,8 +823,7 @@ export async function startUpgradeLegacyIndex(kbId: number): Promise<KnowledgeBa
           if (!kbCheck.rows[0]) {
             throw new Error(`Knowledge base ${kbId} was deleted during upgrade`)
           }
-          oldTableToDrop = resolveVectorTableName(kbId, kbCheck.rows[0].vector_table)
-          const nextTable = createdTable ? stagingTable : oldTableToDrop
+          const activeTable = resolveVectorTableName(kbId, kbCheck.rows[0].vector_table)
           for (const plan of upgradePlans) {
             await replaceFileBlocks(kbId, plan.file.id, plan.parents, plan.file.filename)
             await db.execute({
@@ -832,9 +832,10 @@ export async function startUpgradeLegacyIndex(kbId: number): Promise<KnowledgeBa
             })
           }
           if (createdTable) {
+            await replaceVectorTable(kbId, activeTable, stagingTable)
             await db.execute({
-              sql: 'UPDATE knowledge_base SET vector_table = ? WHERE id = ?',
-              args: [nextTable, kbId],
+              sql: 'UPDATE knowledge_base SET vector_table = NULL WHERE id = ?',
+              args: [kbId],
             })
             await db.execute({
               sql: `UPDATE kb_file SET chunk_count = 0, total_chunks = 0 WHERE kb_id = ? AND status != 'done'`,
@@ -843,12 +844,12 @@ export async function startUpgradeLegacyIndex(kbId: number): Promise<KnowledgeBa
           } else {
             const oldTableExists = await db.execute({
               sql: `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`,
-              args: [oldTableToDrop],
+              args: [activeTable],
             })
             if (oldTableExists.rows.length > 0) {
               for (const plan of upgradePlans) {
                 await db.execute({
-                  sql: `DELETE FROM "${oldTableToDrop}" WHERE json_extract(metadata, '$.fileId') = ?`,
+                  sql: `DELETE FROM "${activeTable}" WHERE json_extract(metadata, '$.fileId') = ?`,
                   args: [plan.file.id],
                 })
               }
@@ -857,15 +858,9 @@ export async function startUpgradeLegacyIndex(kbId: number): Promise<KnowledgeBa
         })
         swapped = true
 
-        if (createdTable && oldTableToDrop && oldTableToDrop !== stagingTable) {
-          await dropVectorTable(oldTableToDrop).catch((error) => {
-            log.warn(`[REBUILD] Failed to drop previous vector table ${oldTableToDrop}:`, error)
-          })
-        }
-
         job.state.status = 'completed'
         job.state.finishedAt = Date.now()
-        log.info(`[REBUILD] Upgraded ${legacyFiles.length} legacy file(s) for kbId=${kbId} (${stagingTable})`)
+        log.info(`[REBUILD] Upgraded ${legacyFiles.length} legacy file(s) for kbId=${kbId}`)
       } catch (error) {
         if (!swapped) {
           await dropVectorTable(stagingTable).catch((dropError) => {

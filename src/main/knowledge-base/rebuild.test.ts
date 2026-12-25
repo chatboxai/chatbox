@@ -185,7 +185,7 @@ describe('knowledge base blue-green rebuild and upgrade', () => {
     return { kbId, fileId }
   }
 
-  test('switches embedding model across dimensions with atomic cutover and drops previous table', async () => {
+  test('switches embedding model across dimensions while keeping the default vector table name', async () => {
     const { kbId } = await seedKnowledgeBase({ embeddingModel: 'on-device:e5-small', dim: 3 })
 
     mockEmbedMany.mockImplementation(async ({ values }: { values: string[] }) => ({
@@ -211,14 +211,53 @@ describe('knowledge base blue-green rebuild and upgrade', () => {
       })
     ).rows[0]
     expect(kbRow.embedding_model).toBe('openai:text-embedding-3-small')
-    expect(String(kbRow.vector_table)).toMatch(new RegExp(`^kb_${kbId}_g\\d+$`))
-
-    const tables = await listVectorTables()
-    expect(tables).toEqual([String(kbRow.vector_table)])
+    expect(kbRow.vector_table).toBeNull()
+    expect(await listVectorTables()).toEqual([`kb_${kbId}`])
 
     const searchResult = await searchKnowledgeBases([kbId], 'blue green rebuild', { mode: 'semantic' })
     expect(searchResult.results).toHaveLength(1)
     expect(searchResult.results[0].filename).toBe('guide.md')
+  })
+
+  test('restores the previous table if the model update fails during cutover', async () => {
+    const { kbId } = await seedKnowledgeBase()
+    const db = getDatabase()
+    mockEmbedMany.mockImplementation(async ({ values }: { values: string[] }) => ({
+      embeddings: values.map(() => [0, 1, 0, 0]),
+    }))
+    await db.execute(`CREATE TRIGGER reject_change BEFORE UPDATE OF embedding_model ON knowledge_base
+      BEGIN SELECT RAISE(ABORT, 'model update rejected'); END`)
+    try {
+      await startChangeEmbeddingModel(kbId, 'openai:model-b')
+      expect((await waitForRebuildTerminal(kbId)).status).toBe('failed')
+      expect(await listVectorTables()).toEqual([`kb_${kbId}`])
+      const hits = await getVectorStore().query({ indexName: `kb_${kbId}`, queryVector: [1, 0, 0], topK: 1 })
+      expect(hits[0].score).toBeCloseTo(1)
+    } finally {
+      await db.execute('DROP TRIGGER reject_change')
+    }
+  })
+
+  test('never queries the replacement index with an in-flight vector from the previous model', async () => {
+    const { kbId } = await seedKnowledgeBase()
+    mockEmbedMany.mockImplementation(async ({ values }: { values: string[] }) => ({
+      embeddings: values.map(() => [0, 1, 0]),
+    }))
+    mockEmbedMany.mockImplementationOnce(async () => {
+      await startChangeEmbeddingModel(kbId, 'openai:model-b')
+      await waitForRebuildTerminal(kbId)
+      return { embeddings: [[1, 0, 0]] }
+    })
+    const query = vi.spyOn(getVectorStore(), 'query')
+    try {
+      const response = await searchKnowledgeBases([kbId], 'blue green')
+      expect(getKnowledgeBaseRebuildStatus(kbId).status).toBe('completed')
+      expect(query).not.toHaveBeenCalled()
+      expect(response.degradedToKeyword).toBe(true)
+      expect(response.results[0].filename).toBe('guide.md')
+    } finally {
+      query.mockRestore()
+    }
   })
 
   test('keeps old index searchable during rebuild and rolls back cleanly on cancel', async () => {
@@ -367,6 +406,8 @@ describe('knowledge base blue-green rebuild and upgrade', () => {
     expect(upgradedBlocks.some((b) => b.sectionPath?.includes('Chapter 1'))).toBe(true)
 
     const activeTable = await getKnowledgeBaseVectorTable(kbId)
+    expect(activeTable).toBe(`kb_${kbId}`)
+    expect(await listVectorTables()).toEqual([activeTable])
     const v2Vectors = await db.execute({
       sql: `SELECT COUNT(*) AS count FROM "${activeTable}" WHERE json_extract(metadata, '$.fileId') = ?`,
       args: [v2FileId],

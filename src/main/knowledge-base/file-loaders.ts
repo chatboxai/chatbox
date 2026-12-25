@@ -790,7 +790,7 @@ export async function searchKnowledgeBases(
       }
 
       for (const [modelKey, groupKbs] of groupsByModel.entries()) {
-        let queryVector: number[] | undefined
+        let queryVector: number[]
         try {
           const embeddingInstance =
             !modelKey.startsWith('__kb_') && typeof createEmbeddingProviderFromModelString === 'function'
@@ -829,19 +829,23 @@ export async function searchKnowledgeBases(
         for (const kb of groupKbs) {
           vectorKbsAttempted += 1
           try {
-            const tableName = kb.vectorTable
-            const tableExists = await vectorClient.execute({
-              sql: `SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`,
-              args: [tableName],
-            })
-            if (tableExists.rows.length === 0) {
-              continue
-            }
-            const rawHits = await vectorStore.query({
-              indexName: tableName,
-              queryVector,
-              topK: VECTOR_RECALL_TOP_K,
-              ...(fileIds && fileIds.length > 0 ? { filter: { fileId: { $in: fileIds } } } : {}),
+            const rawHits = await runSerializedWrite(async () => {
+              const current = await vectorClient.execute({
+                sql: `SELECT embedding_model FROM knowledge_base WHERE id = ?
+                      AND EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)`,
+                args: [kb.id, kb.vectorTable],
+              })
+              if (!current.rows.length) return []
+              const model = resolveEffectiveEmbeddingModelString(String(current.rows[0].embedding_model ?? ''))
+              if (model !== kb.embeddingModel) {
+                throw new Error('Embedding model changed during knowledge base search')
+              }
+              return vectorStore.query({
+                indexName: kb.vectorTable,
+                queryVector,
+                topK: VECTOR_RECALL_TOP_K,
+                ...(fileIds && fileIds.length > 0 ? { filter: { fileId: { $in: fileIds } } } : {}),
+              })
             })
 
             for (const hit of rawHits) {

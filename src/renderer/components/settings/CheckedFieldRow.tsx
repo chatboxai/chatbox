@@ -21,6 +21,7 @@ export function CheckedFieldRow({
   failureMessage,
   getKeyUrl,
   getKeyLabel,
+  allowEmptyCheck = false,
 }: {
   settingId: string
   label: string
@@ -34,6 +35,7 @@ export function CheckedFieldRow({
   failureMessage: string | ((error: unknown) => string)
   getKeyUrl?: string
   getKeyLabel?: string
+  allowEmptyCheck?: boolean
 }) {
   const { t } = useTranslation()
   const [checking, setChecking] = useState(false)
@@ -88,7 +90,7 @@ export function CheckedFieldRow({
               variant="default"
               size="sm"
               loading={checking}
-              disabled={!value?.trim()}
+              disabled={!allowEmptyCheck && !value?.trim()}
               onClick={async () => {
                 const current = ++run.current
                 setChecking(true)

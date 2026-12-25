@@ -160,6 +160,7 @@ export function RouteComponent() {
             settingId="ateve-api-key"
             label={t('Ateve API Key')}
             secret
+            allowEmptyCheck
             value={webSearch.ateveApiKey}
             onChange={(ateveApiKey) => updateWebSearch({ ateveApiKey })}
             check={async (apiKey) => {

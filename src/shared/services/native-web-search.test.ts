@@ -332,12 +332,55 @@ describe('Ateve web search', () => {
     )
   })
 
-  it('rejects missing credentials locally and does not retry failed authorization', async () => {
-    const fetchFn = mockFetchResponse({}, false, 401)
-    await expect(searchNativeWeb('q', { provider: 'ateve', fetchFn })).rejects.toThrow('API key')
-    expect(fetchFn).not.toHaveBeenCalled()
-    await expect(searchNativeWeb('q', { provider: 'ateve', apiKey: 'fixture', fetchFn })).rejects.toThrow('401')
-    expect(fetchFn).toHaveBeenCalledTimes(1)
+  it('falls back to keyless hosted MCP when no API key is configured and does not retry failed authorization', async () => {
+    const mcpFetch = mockFetchResponse({
+      jsonrpc: '2.0',
+      id: 1,
+      result: {
+        content: [
+          {
+            type: 'text',
+            text: [
+              'Title: Ateve Docs',
+              'URL: https://docs.ateve.ai/get-started/mcp',
+              'Published: 2026-12-24',
+              'Snippet: Keyless hosted MCP endpoint for AI agents.',
+              '',
+              '---',
+              '',
+              'Title: Unsafe',
+              'URL: file:///etc/passwd',
+              'Snippet: should be filtered',
+            ].join('\n'),
+          },
+        ],
+      },
+    })
+    const items = await searchNativeWeb('ateve mcp', { provider: 'ateve', maxResults: 2, fetchFn: mcpFetch })
+    expect(items).toEqual([
+      {
+        title: 'Ateve Docs',
+        link: 'https://docs.ateve.ai/get-started/mcp',
+        snippet: 'Keyless hosted MCP endpoint for AI agents.',
+      },
+    ])
+    expect(mcpFetch).toHaveBeenCalledWith(
+      'https://mcp.ateve.ai/mcp?client=chatbox',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          Accept: 'application/json, text/event-stream',
+          'Content-Type': 'application/json',
+          'X-Ateve-Client': 'ateve-chatbox/0.2.0',
+        }),
+      })
+    )
+
+    const authFailFetch = mockFetchResponse({}, false, 401)
+    await expect(searchNativeWeb('q', { provider: 'ateve', apiKey: 'fixture', fetchFn: authFailFetch })).rejects.toThrow(
+      '401'
+    )
+    expect(authFailFetch).toHaveBeenCalledTimes(1)
   })
 
   it('returns an empty list on a successful lookup with no matches', async () => {

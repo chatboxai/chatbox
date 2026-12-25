@@ -227,7 +227,7 @@ describe('model rig slot tests', () => {
     expect(result.error).toMatch(/not activated/i)
   })
 
-  test('web search flags a blank Ateve key before testing the connection', async () => {
+  test('web search allows a blank Ateve key to test keyless MCP connection', async () => {
     const result = await runSlotTest('search', {
       settings: settings({
         extension: { webSearch: { provider: 'ateve', ateveApiKey: '  ' }, documentParser: { type: 'local' } },
@@ -237,11 +237,10 @@ describe('model rig slot tests', () => {
       isDesktopLike: true,
       pingChat: () => Promise.resolve(),
       testMineru: () => Promise.resolve(true),
-      searchWeb: () => Promise.reject(new Error('should not search')),
+      searchWeb: () => Promise.resolve(),
       getSystemSpeechStatus: () => Promise.resolve(UNSUPPORTED_SYSTEM_SPEECH),
     })
-    expect(result.error).toBe('Ateve API key is missing')
-    expect(result.fix).toBe('Add an Ateve API key in Web Search settings.')
+    expect(result.status).toBe('ok')
   })
 
   test('local document parser passes without a network call', async () => {

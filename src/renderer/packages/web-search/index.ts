@@ -65,10 +65,7 @@ function getSearchProviders() {
       selectedProviders.push(new BochaSearch(settings.webSearch.bochaApiKey))
       break
     case 'ateve': {
-      const apiKey = settings.webSearch.ateveApiKey?.trim()
-      if (!apiKey) {
-        throw ChatboxAIAPIError.fromCodeName('ateve_api_key_required', 'ateve_api_key_required')
-      }
+      const apiKey = settings.webSearch.ateveApiKey?.trim() ?? ''
       selectedProviders.push(new AteveSearch(apiKey))
       break
     }

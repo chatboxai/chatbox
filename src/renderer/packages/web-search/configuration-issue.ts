@@ -25,6 +25,7 @@ export function getWebSearchConfigurationIssue(
     case 'searxng':
       return settings.extension.webSearch.searxngBaseUrl?.trim() ? null : 'searxng-instance'
     case 'bing':
+    case 'ateve':
       return null
     default:
       return resolveNativeWebSearchApiKey(settings, provider).trim() ? null : (`${provider}-api-key` as const)

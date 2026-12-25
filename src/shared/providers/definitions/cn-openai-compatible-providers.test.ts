@@ -4,6 +4,7 @@ import { getModelsDevProviderId } from '../../model-registry/provider-mapping'
 import type { ProviderModelRegistry } from '../../model-registry/types'
 import { getProviderDefinition, getSystemProviders } from '../index'
 import { longCatProvider } from './longcat'
+import { sinoGateProvider } from './sinogate'
 import { tencentHunyuanProvider } from './tencent-hunyuan'
 import { xiaomiMiMoProvider } from './xiaomi-mimo'
 import { zhipuGLMCodingPlanProvider } from './zhipu-glm-coding-plan'
@@ -28,6 +29,13 @@ describe('Tencent Hunyuan / Xiaomi MiMo / LongCat / GLM Coding Plan definitions'
     expect(longCatProvider.id).toBe('longcat')
     expect(longCatProvider.defaultSettings?.apiHost).toBe('https://api.longcat.chat/openai/v1')
     expect(longCatProvider.defaultSettings?.models?.map((m) => m.modelId)).toContain('LongCat-2.0')
+  })
+
+  it('registers SinoGate provider with correct default settings', () => {
+    expect(getProviderDefinition('sinogate')).toBeDefined()
+    expect(sinoGateProvider.id).toBe('sinogate')
+    expect(sinoGateProvider.defaultSettings?.apiHost).toBe('https://api.sinogate.ai/v1')
+    expect(sinoGateProvider.defaultSettings?.models?.map((m) => m.modelId)).toContain('deepseek-v4-1-flash-261017')
   })
 
   it('registers Zhipu GLM Coding Plan provider with correct default settings', () => {
@@ -57,6 +65,7 @@ describe('Tencent Hunyuan / Xiaomi MiMo / LongCat / GLM Coding Plan definitions'
     expect(systemProviderIds).toContain('tencent-hunyuan')
     expect(systemProviderIds).toContain('xiaomi-mimo')
     expect(systemProviderIds).toContain('longcat')
+    expect(systemProviderIds).toContain('sinogate')
     expect(systemProviderIds).toContain('zhipu-glm-coding-plan')
   })
 })

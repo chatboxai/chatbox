@@ -31,6 +31,7 @@ export const aiProviderNameHash: Record<ModelProviderEnum, string> = {
   [ModelProviderEnum.TencentHunyuan]: 'Tencent Hunyuan API',
   [ModelProviderEnum.XiaomiMiMo]: 'Xiaomi MiMo API',
   [ModelProviderEnum.LongCat]: 'LongCat API',
+  [ModelProviderEnum.SinoGate]: 'SinoGate API',
   [ModelProviderEnum.ZhipuGLMCodingPlan]: 'GLM Coding Plan',
   [ModelProviderEnum.FishAudio]: 'Fish Audio',
   [ModelProviderEnum.Custom]: 'Custom Provider',

@@ -30,6 +30,8 @@ const h = vi.hoisted(() => ({
   navigation: null as TranscriptNavigation | null,
   firstReady: false,
   measuredHeight: 1000,
+  scrollerClientWidth: 1000,
+  notifyScrollerResize: null as ((borderWidth: number, contentWidth: number) => void) | null,
   overlayInset: 95,
   currentScroller: null as HTMLDivElement | null,
   itemsRendered: null as ((items: Array<{ size: number }>) => void) | null,
@@ -42,6 +44,7 @@ const h = vi.hoisted(() => ({
   agentMode: 'off' as 'off' | 'on',
   renderMenu: vi.fn(),
   smallScreen: false,
+  widthFull: true,
   platformType: 'desktop' as 'desktop' | 'mobile',
   activity: 'idle' as 'idle' | 'generating',
   atTop: null as ((value: boolean) => void) | null,
@@ -124,7 +127,9 @@ vi.mock('@/stores/settingsStore', () => ({
 }))
 vi.mock('@/stores/uiStore', () => {
   const state = {
-    widthFull: true,
+    get widthFull() {
+      return h.widthFull
+    },
     setMessageListElement: vi.fn(),
     setMessageScrollingAtBottom: vi.fn(),
     setMessageScrollingAtTop: vi.fn(),
@@ -256,7 +261,9 @@ vi.mock('react-virtuoso', async () => {
           isScrolling(value: boolean): void
           style?: React.CSSProperties
           className?: string
-          components?: Record<'Header' | 'Footer', React.ComponentType<{ context: unknown }>>
+          components?: Record<'Header' | 'Footer', React.ComponentType<{ context: unknown }>> & {
+            List: React.ComponentType<{ context: unknown; className: string; children: ReactNode }>
+          }
           context?: unknown
         },
         ref
@@ -275,6 +282,8 @@ vi.mock('react-virtuoso', async () => {
           if (element.current) {
             Object.defineProperties(element.current, {
               clientHeight: { value: 600, configurable: true },
+              offsetWidth: { value: 1000, configurable: true },
+              clientWidth: { get: () => h.scrollerClientWidth, configurable: true },
               scrollHeight: { get: () => h.measuredHeight, configurable: true },
             })
           }
@@ -297,6 +306,9 @@ vi.mock('react-virtuoso', async () => {
         h.followOutput = props.followOutput
         h.scrollIntoViewOnChange = props.scrollIntoViewOnChange
         h.starts.push(props.startReached)
+        const items = renderedItems.current.map((item, index) => (
+          <div key={item.key}>{props.itemContent(props.firstItemIndex + index, item)}</div>
+        ))
         return (
           <div
             ref={element}
@@ -310,9 +322,13 @@ vi.mock('react-virtuoso', async () => {
             onScroll={props.onScroll}
           >
             {props.components && <props.components.Header context={props.context} />}
-            {renderedItems.current.map((item, index) => (
-              <div key={item.key}>{props.itemContent(props.firstItemIndex + index, item)}</div>
-            ))}
+            {props.components ? (
+              <props.components.List context={props.context} className="virtuoso-list">
+                {items}
+              </props.components.List>
+            ) : (
+              items
+            )}
             {props.components && <props.components.Footer context={props.context} />}
           </div>
         )
@@ -420,11 +436,13 @@ const source: {
 const bridge = { registerWindow: h.registerWindow } as unknown as Parameters<typeof useSessionTranscript>[0]['bridge']
 function Host({
   listRef,
+  onScrollbarWidthChange,
   search,
   read = header,
   readSource = source,
 }: {
   listRef?: React.Ref<MessageListRef>
+  onScrollbarWidthChange?: (width: number) => void
   search?: string
   read?: SessionHeaderRead
   readSource?: typeof source
@@ -440,7 +458,12 @@ function Host({
   h.firstReady = transcript.firstWindowReady
   return (
     <MantineProvider>
-      <MessageList ref={listRef} headerRead={read} transcript={transcript} />
+      <MessageList
+        ref={listRef}
+        headerRead={read}
+        transcript={transcript}
+        onScrollbarWidthChange={onScrollbarWidthChange}
+      />
     </MantineProvider>
   )
 }
@@ -449,6 +472,8 @@ beforeEach(() => {
   h.navigation = null
   h.firstReady = false
   h.measuredHeight = 1000
+  h.scrollerClientWidth = 1000
+  h.notifyScrollerResize = null
   h.overlayInset = 95
   h.currentScroller = null
   h.itemsRendered = null
@@ -461,6 +486,7 @@ beforeEach(() => {
   h.agentMode = 'off'
   h.renderMenu.mockClear()
   h.smallScreen = false
+  h.widthFull = true
   h.platformType = 'desktop'
   getDefaultStore().set(platformTypeAtom, 'win32')
   h.activity = 'idle'
@@ -487,7 +513,24 @@ beforeEach(() => {
   vi.stubGlobal(
     'ResizeObserver',
     class {
-      observe() {}
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        if (target.getAttribute('data-testid') !== 'virtuoso') return
+        h.notifyScrollerResize = (borderWidth, contentWidth) => {
+          this.callback(
+            [
+              {
+                target,
+                borderBoxSize: [{ inlineSize: borderWidth, blockSize: 600 }],
+                contentBoxSize: [{ inlineSize: contentWidth, blockSize: 600 }],
+                devicePixelContentBoxSize: [],
+                contentRect: new DOMRect(0, 0, contentWidth, 600),
+              },
+            ],
+            this
+          )
+        }
+      }
       unobserve() {}
       disconnect() {}
     }
@@ -622,19 +665,55 @@ describe('row transcript host', () => {
     expect(h.read).toHaveBeenCalledTimes(1)
   })
 
-  test.each([false, true])('uses the existing navigation controls on smallScreen=%s', async (smallScreen) => {
+  test.each([
+    { layout: 'desktop standard width', smallScreen: false, widthFull: false, scrollbarWidth: 15 },
+    { layout: 'desktop full width', smallScreen: false, widthFull: true, scrollbarWidth: 15 },
+    { layout: 'desktop with overlay scrollbars', smallScreen: false, widthFull: true, scrollbarWidth: 0 },
+    { layout: 'small screen', smallScreen: true, widthFull: true, scrollbarWidth: 15 },
+  ])('configures controls and gutter on $layout', async ({ smallScreen, widthFull, scrollbarWidth }) => {
     h.smallScreen = smallScreen
-    const view = render(<Host search="m0" />)
+    h.widthFull = widthFull
+    h.scrollerClientWidth = 1000 - scrollbarWidth
+    const onScrollbarWidthChange = vi.fn()
+    const view = render(<Host search="m0" onScrollbarWidthChange={onScrollbarWidthChange} />)
     await waitFor(() => expect(h.firstReady).toBe(true))
+    expect(onScrollbarWidthChange.mock.calls).toEqual(smallScreen ? [] : [[scrollbarWidth]])
     expect(view.queryByTestId('desktop-navigation') !== null).toBe(!smallScreen)
     expect(view.queryByTestId('mobile-tail') !== null).toBe(smallScreen)
     expect(view.queryByRole('button', { name: 'Generating...' })).toBeNull()
-    expect(view.getByTestId('virtuoso').style.scrollbarGutter).toBe(smallScreen ? 'auto' : 'stable both-edges')
-    expect(view.getByTestId('virtuoso').classList.contains('scrollbar-custom')).toBe(true)
+    const scroller = view.getByTestId('virtuoso')
+    expect(scroller.style.scrollbarGutter).toBe(smallScreen ? 'auto' : 'stable')
+    expect(scroller.style.getPropertyValue('--chatbox-transcript-scrollbar-width')).toBe(
+      smallScreen ? '' : `${scrollbarWidth}px`
+    )
+    expect(scroller.classList.contains('scrollbar-custom')).toBe(true)
+    const list = scroller.querySelector('.virtuoso-list')
+    expect(list?.classList.contains('ps-[var(--chatbox-transcript-scrollbar-width,0px)]')).toBe(true)
     fireEvent.click(view.getByTestId(smallScreen ? 'mobile-tail' : 'desktop-navigation'))
     await waitFor(() => expect(h.controller?.getSnapshot().rows.at(-1)?.messageId).toBe('m219'))
     expect(h.read.mock.calls.at(-1)?.[0]).toMatchObject({ origin: 'tail', limit: 100 })
   })
+  test('reports scrollbar changes without clearing the composer width when the list unmounts', async () => {
+    h.scrollerClientWidth = 985
+    const onScrollbarWidthChange = vi.fn()
+    const view = render(<Host search="m0" onScrollbarWidthChange={onScrollbarWidthChange} />)
+    await waitFor(() => expect(onScrollbarWidthChange).toHaveBeenCalledWith(15))
+
+    act(() => h.notifyScrollerResize?.(900, 885))
+    expect(onScrollbarWidthChange).toHaveBeenCalledTimes(1)
+
+    act(() => h.notifyScrollerResize?.(900.5, 888.25))
+    expect(onScrollbarWidthChange).toHaveBeenLastCalledWith(12.25)
+    expect(view.getByTestId('virtuoso').style.getPropertyValue('--chatbox-transcript-scrollbar-width')).toBe('12.25px')
+
+    act(() => h.notifyScrollerResize?.(900, 900.25))
+    expect(onScrollbarWidthChange).toHaveBeenLastCalledWith(0)
+    expect(onScrollbarWidthChange).toHaveBeenCalledTimes(3)
+
+    view.unmount()
+    expect(onScrollbarWidthChange).toHaveBeenCalledTimes(3)
+  })
+
   test.each([false, true])('shows the generating return-to-tail control on smallScreen=%s', async (smallScreen) => {
     h.smallScreen = smallScreen
     h.activity = 'generating'

@@ -40,7 +40,13 @@ import {
   useState,
 } from 'react'
 import { useTranslation } from 'react-i18next'
-import { type ContextProp, type FlatScrollIntoViewLocation, Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
+import {
+  type ContextProp,
+  type FlatScrollIntoViewLocation,
+  type ListProps,
+  Virtuoso,
+  type VirtuosoHandle,
+} from 'react-virtuoso'
 import { rendererApplication } from '@/app/renderer-application'
 import { contentColumnClassName, paddedContentColumnClassName } from '@/components/layout/contentColumn'
 import { useMyCopilots } from '@/hooks/useCopilots'
@@ -101,8 +107,13 @@ export interface MessageListRef {
 
 const MessageList = forwardRef<
   MessageListRef,
-  { headerRead: SessionHeaderRead; transcript: Transcript; className?: string }
->(({ headerRead, transcript, className }, ref) => {
+  {
+    headerRead: SessionHeaderRead
+    transcript: Transcript
+    className?: string
+    onScrollbarWidthChange?: (width: number) => void
+  }
+>(({ headerRead, transcript, className, onScrollbarWidthChange }, ref) => {
   const { t } = useTranslation()
   const session = headerRead.header
   const controller = transcript.controller
@@ -124,6 +135,7 @@ const MessageList = forwardRef<
   const hideSystemPrompt = hideSystemPromptSetting || !isActionAvailableInMode('session-system-prompt', sessionMode)
   const container = useRef<HTMLDivElement>(null)
   const scroller = useRef<HTMLElement | null>(null)
+  const [scrollerElement, setScrollerElement] = useState<HTMLElement | null>(null)
   const virtuoso = useRef<VirtuosoHandle>(null)
   const owner = useMemo(() => Symbol(session.id), [session.id])
   const { threads: sessionThreads, hasNextPage: moreSessionThreads } =
@@ -953,11 +965,41 @@ const MessageList = forwardRef<
   const layoutOnScrollerAttach = useCallback(
     (element: HTMLElement | Window | null) => {
       scroller.current = element instanceof HTMLElement ? element : null
+      setScrollerElement(scroller.current)
       setViewportHeight(scroller.current?.clientHeight ?? 0)
       if (scroller.current) applyLayout()
     },
     [applyLayout]
   )
+  useLayoutEffect(() => {
+    if (!scrollerElement || isSmallScreen) return
+
+    let scrollbarWidth: number | undefined
+    const updateScrollbarWidth = (width: number) => {
+      const nextWidth = Math.max(0, width)
+      if (nextWidth === scrollbarWidth) return
+      scrollbarWidth = nextWidth
+      scrollerElement.style.setProperty('--chatbox-transcript-scrollbar-width', `${nextWidth}px`)
+      onScrollbarWidthChange?.(nextWidth)
+    }
+
+    updateScrollbarWidth(scrollerElement.offsetWidth - scrollerElement.clientWidth)
+    const observer = new ResizeObserver(([entry]) => {
+      const borderBox = entry?.borderBoxSize[0]
+      const contentBox = entry?.contentBoxSize[0]
+      updateScrollbarWidth(
+        borderBox && contentBox
+          ? borderBox.inlineSize - contentBox.inlineSize
+          : scrollerElement.offsetWidth - scrollerElement.clientWidth
+      )
+    })
+    observer.observe(scrollerElement)
+    return () => {
+      observer.disconnect()
+      scrollerElement.style.removeProperty('--chatbox-transcript-scrollbar-width')
+    }
+  }, [isSmallScreen, onScrollbarWidthChange, scrollerElement])
+
   const listContext = useMemo<TranscriptListContext>(
     () => ({
       topInset: isSmallScreen,
@@ -997,12 +1039,12 @@ const MessageList = forwardRef<
     <div className={cn('w-full h-full min-h-0 mx-auto flex flex-col', className)}>
       <BlockCodeCollapsedStateProvider defaultCollapsed={!!settingsStore.getState().autoCollapseCodeBlock}>
         {preparationNotice && (
-          <div className={cn('shrink-0 py-2', !isSmallScreen && 'px-[28px]')}>
+          <div className={cn('shrink-0 py-2', !isSmallScreen && 'px-[var(--chatbox-transcript-inline-inset,28px)]')}>
             <div className={paddedContentColumnClassName(widthFull)}>{preparationNotice}</div>
           </div>
         )}
         {transcriptErrorAt === 'navigate' && (
-          <div className={cn('shrink-0 py-2', !isSmallScreen && 'px-[28px]')}>
+          <div className={cn('shrink-0 py-2', !isSmallScreen && 'px-[var(--chatbox-transcript-inline-inset,28px)]')}>
             <div className={paddedContentColumnClassName(widthFull)}>{transcriptErrorNotice}</div>
           </div>
         )}
@@ -1016,7 +1058,10 @@ const MessageList = forwardRef<
           data-transcript-first-message-id={transcript.rows[0]?.messageId}
           data-transcript-last-message-id={transcript.rows.at(-1)?.messageId}
           data-transcript-window-epoch={transcript.windowEpoch}
-          className={cn('overflow-hidden relative min-h-0 flex-1', !isSmallScreen && 'px-[28px]')}
+          className={cn(
+            'overflow-hidden relative min-h-0 flex-1',
+            !isSmallScreen && 'px-[var(--chatbox-transcript-inline-inset,28px)]'
+          )}
           aria-busy={!!transcript.operation && transcript.operation.phase !== 'error'}
           onPointerDownCapture={(event) => {
             synchronizeBrowseIntent()
@@ -1121,7 +1166,7 @@ const MessageList = forwardRef<
               <Virtuoso
                 key={`${session.id}:${transcript.windowEpoch}`}
                 style={{
-                  scrollbarGutter: isSmallScreen ? 'auto' : 'stable both-edges',
+                  scrollbarGutter: isSmallScreen ? 'auto' : 'stable',
                   visibility: transcript.firstWindowReady ? undefined : 'hidden',
                   opacity: transcript.firstWindowReady ? undefined : 0,
                 }}
@@ -1297,24 +1342,35 @@ function TranscriptEdgeLoading({ hasMore }: { hasMore: boolean }) {
 }
 const transcriptItemKey = (_index: number, item: MessageRenderItem) => item.key
 
+const TRANSCRIPT_GUTTER_CLASS_NAME = 'ps-[var(--chatbox-transcript-scrollbar-width,0px)]'
+
 const transcriptListComponents = {
+  List: forwardRef<HTMLDivElement, ListProps & ContextProp<TranscriptListContext> & { className?: string }>(
+    function TranscriptItems({ context: _context, ...props }, ref) {
+      return <div {...props} ref={ref} className={cn(props.className, TRANSCRIPT_GUTTER_CLASS_NAME)} />
+    }
+  ),
   Header: ({ context }: ContextProp<TranscriptListContext>) => (
-    <>
+    <div className={TRANSCRIPT_GUTTER_CLASS_NAME}>
       {context.topInset && <div aria-hidden="true" style={{ height: TITLE_BAR_OVERLAY_HEIGHT }} />}
       {context.olderNotice ? (
         <div className={cn(context.columnClassName, 'pt-4')}>{context.olderNotice}</div>
       ) : (
         <TranscriptEdgeLoading hasMore={context.hasOlder} />
       )}
-    </>
+    </div>
   ),
   Footer: ({ context }: ContextProp<TranscriptListContext>) =>
     context.newerNotice ? (
-      <div className={cn(context.columnClassName, 'pb-4')}>{context.newerNotice}</div>
+      <div className={TRANSCRIPT_GUTTER_CLASS_NAME}>
+        <div className={cn(context.columnClassName, 'pb-4')}>{context.newerNotice}</div>
+      </div>
     ) : (
       // Keep the last message clear of the 12px bottom fade, including windows that need no pagination indicator.
-      <div className="min-h-3">
-        <TranscriptEdgeLoading hasMore={context.hasNewer} />
+      <div className={TRANSCRIPT_GUTTER_CLASS_NAME}>
+        <div className="min-h-3">
+          <TranscriptEdgeLoading hasMore={context.hasNewer} />
+        </div>
       </div>
     ),
 }

@@ -66,7 +66,7 @@ import MessageMinimapRail from './MessageMinimapRail'
 import MessageNavigation, { FLOATING_BUTTON_GLASS_PROPS, ScrollToBottomButton } from './MessageNavigation'
 import { getSessionAssistantName } from './message-header'
 import { areMinimapAnchorsEqual, buildMessageMinimapAnchors } from './message-navigation-utils'
-import { buildTranscriptRenderItems, type MessageRenderItem } from './message-render-items'
+import { buildTranscriptRenderItems, type MessageRenderItem, type MessageRenderRow } from './message-render-items'
 import { SessionPreparationStatus } from './SessionPreparationStatus'
 import SummaryMessage from './SummaryMessage'
 import { createSendFollowIntent, sendFromHistoryFollowsTail } from './send-follow-intent'
@@ -707,7 +707,7 @@ const MessageList = forwardRef<
   const previousRowCount = useRef(transcript.rows.length)
   useLayoutEffect(() => {
     if (!transcript.layout && isNewMessage && transcript.rows.length > previousRowCount.current) {
-      const index = items.findIndex((item) => item.messages[0]?.id === headerRead.summary.lastUserMessageId)
+      const index = items.findIndex((item) => item.rows[0]?.messageId === headerRead.summary.lastUserMessageId)
       if (index >= 0) {
         setFollowOutput(false)
         if (virtuoso.current && scroller.current) scrollToItem(index)
@@ -741,9 +741,7 @@ const MessageList = forwardRef<
       const candidates = direction === 'older' ? state.rows.slice(0, current).reverse() : state.rows.slice(current + 1)
       const target = candidates.find((row) => row.message.role === 'user' && !row.message.isSummary)
       if (!target) return
-      const index = live.current.items.findIndex((item) =>
-        item.messages.some((message) => message.id === target.messageId)
-      )
+      const index = live.current.items.findIndex((item) => item.rows.some((row) => row.messageId === target.messageId))
       if (index < 0) return
       leaveTail()
       userDirection.current = null
@@ -768,8 +766,8 @@ const MessageList = forwardRef<
       }),
     [session.id, session.settings?.maxContextMessageCount, sessionMode, globalMaxContextMessageCount]
   )
-  const renderMessage = (message: SessionMessage, first: boolean, last: boolean) => {
-    const row = rowsById.get(message.id)!
+  const renderMessage = (row: MessageRenderRow, first: boolean, last: boolean) => {
+    const { message } = row
     const thread = threadById.get(row.threadId)
     const showThread = showThreadLabels && row.messageId === thread?.rootMessageId
     const hidden = message.role === 'system' && (hideSystemPrompt || (message.contentParts.length === 0 && !!row.fork))
@@ -1153,12 +1151,11 @@ const MessageList = forwardRef<
                           : undefined
                       }
                     >
-                      {item.messages.map((message, messageIndex) =>
+                      {item.rows.map((row, messageIndex) =>
                         renderMessage(
-                          message,
+                          row,
                           index === position.firstItemIndex && messageIndex === 0,
-                          index === position.firstItemIndex + items.length - 1 &&
-                            messageIndex === item.messages.length - 1
+                          index === position.firstItemIndex + items.length - 1 && messageIndex === item.rows.length - 1
                         )
                       )}
                     </Stack>

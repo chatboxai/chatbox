@@ -52,6 +52,7 @@ const h = vi.hoisted(() => ({
     | undefined
     | ((params: { totalCount: number }) => import('react-virtuoso').FlatScrollIntoViewLocation),
   acknowledgeMeasurements: true,
+  holdVirtuosoItems: false,
   starts: [] as Array<() => void>,
   minimapProps: null as MessageMinimapRailProps | null,
   bodyModes: [] as Array<{ id: string; readOnly: boolean | undefined }>,
@@ -261,6 +262,8 @@ vi.mock('react-virtuoso', async () => {
         ref
       ) => {
         const element = React.useRef<HTMLDivElement>(null)
+        const renderedItems = React.useRef(props.data)
+        if (!h.holdVirtuosoItems) renderedItems.current = props.data
         React.useImperativeHandle(ref, () => ({
           scrollTo: h.scrollTo,
           scrollToIndex: h.scrollToIndex,
@@ -307,7 +310,7 @@ vi.mock('react-virtuoso', async () => {
             onScroll={props.onScroll}
           >
             {props.components && <props.components.Header context={props.context} />}
-            {props.data.map((item, index) => (
+            {renderedItems.current.map((item, index) => (
               <div key={item.key}>{props.itemContent(props.firstItemIndex + index, item)}</div>
             ))}
             {props.components && <props.components.Footer context={props.context} />}
@@ -467,6 +470,7 @@ beforeEach(() => {
   h.followOutput = false
   h.scrollIntoViewOnChange = undefined
   h.acknowledgeMeasurements = true
+  h.holdVirtuosoItems = false
   h.starts.length = 0
   h.minimapProps = null
   h.bodyModes.length = 0
@@ -499,6 +503,31 @@ afterEach(() => {
 })
 
 describe('row transcript host', () => {
+  test('keeps rendering a retained virtual item until Virtuoso replaces it after a deletion', async () => {
+    let messageCount = 4
+    h.read.mockImplementation(async (request: SessionTranscriptRequest) => {
+      const result = page(request)
+      return { ...result, messages: result.messages.slice(0, messageCount), newer: null }
+    })
+    const view = render(<Host search="m0" />)
+    await view.findByTestId('message-m3')
+
+    h.holdVirtuosoItems = true
+    messageCount = 2
+    await act(async () => {
+      expect(await h.controller?.refresh(['m2', 'm3'])).toBe(true)
+    })
+    expect(h.controller?.getSnapshot().rows.map((row) => row.messageId)).toEqual(['m0', 'm1'])
+    expect(view.queryByTestId('message-m2')).not.toBeNull()
+    expect(view.queryByTestId('message-m3')).not.toBeNull()
+
+    h.holdVirtuosoItems = false
+    view.rerender(<Host search="m0" />)
+    expect(view.queryByTestId('message-m2')).toBeNull()
+    expect(view.queryByTestId('message-m3')).toBeNull()
+    expect(view.queryByTestId('message-m1')).not.toBeNull()
+  })
+
   test.each(['off', 'on'] as const)('hides the sole thread heading and menu in agent mode %s', async (mode) => {
     h.agentMode = mode
     const view = render(<Host search="m0" />)

@@ -1,3 +1,5 @@
+import { NODE_ENV } from '@/variables'
+
 const SHOW_GUIDE_DEV_BUTTONS_KEY = 'dev-tools:show-guide-dev-buttons'
 const FORCE_SHOW_NEW_USER_SCENARIO_CARDS_KEY = 'dev-tools:force-show-new-user-scenario-cards'
 const SHOW_KB_SEARCH_PLAYGROUND_KEY = 'dev-tools:show-kb-search-playground'

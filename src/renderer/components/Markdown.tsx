@@ -197,6 +197,20 @@ function rehypeWrapStreamingSegments(options: StreamingTextSegment[]) {
   }
 }
 
+// HTML dir=auto skips descendants with their own dir, including loose-list paragraphs.
+function containerDirection(node?: import('hast').Element): 'rtl' | 'ltr' | 'auto' {
+  for (const child of node?.children ?? []) {
+    if (child.type === 'element' && child.tagName !== 'pre') {
+      const direction = containerDirection(child)
+      if (direction !== 'auto') return direction
+    } else if (child.type === 'text') {
+      const first = child.value.match(/[\p{L}\u200e\u200f]/u)?.[0]
+      if (first) return /[\u0590-\u08ff\u200f\ufb1d-\ufdff\ufe70-\ufefc]/u.test(first) ? 'rtl' : 'ltr'
+    }
+  }
+  return 'auto'
+}
+
 function Markdown(props: {
   children: string
   uniqueId?: string
@@ -322,10 +336,10 @@ function Markdown(props: {
             h4: ({ node, ...props }) => <h4 {...props} dir="auto" />,
             h5: ({ node, ...props }) => <h5 {...props} dir="auto" />,
             h6: ({ node, ...props }) => <h6 {...props} dir="auto" />,
-            ul: ({ node, ...props }) => <ul {...props} dir="auto" />,
-            ol: ({ node, ...props }) => <ol {...props} dir="auto" />,
-            li: ({ node, ...props }) => <li {...props} dir="auto" />,
-            blockquote: ({ node, ...props }) => <blockquote {...props} dir="auto" />,
+            ul: ({ node, ...props }) => <ul {...props} dir={containerDirection(node)} />,
+            ol: ({ node, ...props }) => <ol {...props} dir={containerDirection(node)} />,
+            li: ({ node, ...props }) => <li {...props} dir={containerDirection(node)} />,
+            blockquote: ({ node, ...props }) => <blockquote {...props} dir={containerDirection(node)} />,
             img: ({ node, ...props }) => <MarkdownImage {...props} />,
             // Wide tables scroll inside their own box so the surrounding reply keeps its width.
             table: ({ node, ...props }) => (

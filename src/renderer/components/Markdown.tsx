@@ -324,6 +324,7 @@ function Markdown(props: {
             h6: ({ node, ...props }) => <h6 {...props} dir="auto" />,
             ul: ({ node, ...props }) => <ul {...props} dir="auto" />,
             ol: ({ node, ...props }) => <ol {...props} dir="auto" />,
+            li: ({ node, ...props }) => <li {...props} dir="auto" />,
             blockquote: ({ node, ...props }) => <blockquote {...props} dir="auto" />,
             img: ({ node, ...props }) => <MarkdownImage {...props} />,
             // Wide tables scroll inside their own box so the surrounding reply keeps its width.
@@ -966,6 +967,7 @@ const BlockCode = memo(
     return (
       <Stack
         gap={0}
+        dir="ltr"
         className="code-block-container w-full max-w-full min-w-0 bg-chatbox-background-primary rounded-md overflow-hidden"
         data-wrap-code={wrapCode}
       >

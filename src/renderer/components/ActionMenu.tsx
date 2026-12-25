@@ -16,7 +16,6 @@ export type ActionMenuItemProps =
       confirmTestId?: string
       confirmPanelTestId?: string
       icon?: React.ElementType<IconProps>
-      reserveIconSpace?: boolean
       color?: MenuItemProps['color']
       disabled?: boolean
       onClick?: MouseEventHandler<HTMLButtonElement>
@@ -106,13 +105,7 @@ const DesktopActionMenu: FC<ActionMenuProps> = ({
           ) : (
             <Menu.Item
               key={`${item.text}${index}`}
-              leftSection={
-                item.icon ? (
-                  <ScalableIcon icon={item.icon} size={14} />
-                ) : item.reserveIconSpace ? (
-                  <span aria-hidden style={{ width: 14 * theme.scale }} />
-                ) : undefined
-              }
+              leftSection={item.icon ? <ScalableIcon icon={item.icon} size={14} /> : undefined}
               color={item.color || 'chatbox-primary'}
               disabled={item.disabled}
               data-testid={item.testId}

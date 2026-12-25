@@ -5,13 +5,13 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { render } from '@/test-utils'
 import { SessionMenu } from './Toolbar'
 
-const mocks = vi.hoisted(() => ({ small: true, setSearchDialogScope: vi.fn() }))
+const mocks = vi.hoisted(() => ({ small: true, large: false, setSearchDialogScope: vi.fn() }))
 vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({ t: (key: string) => key }),
 }))
 vi.mock('@/hooks/useScreenChange', () => ({
-  useIsLargeScreen: () => !mocks.small,
+  useIsLargeScreen: () => mocks.large,
   useIsSmallScreen: () => mocks.small,
 }))
 vi.mock('@/stores/uiStore', () => ({
@@ -33,12 +33,17 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-test.each([true, false])('opens only current conversation search from the menu on small screen = %s', async (small) => {
+test.each([
+  [true, false],
+  [false, false],
+  [false, true],
+])('shows search in the menu only on wider screens (small = %s, large = %s)', async (small, large) => {
   vi.stubGlobal(
     'matchMedia',
     vi.fn(() => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }))
   )
   mocks.small = small
+  mocks.large = large
   mocks.setSearchDialogScope.mockClear()
   render(
     <MantineProvider>
@@ -49,20 +54,16 @@ test.each([true, false])('opens only current conversation search from the menu o
   )
   expect(screen.queryByText('Search in Conversation')).toBeNull()
   fireEvent.click(screen.getByText('Open menu'))
-  const item = await screen.findByText('Search in Conversation')
-  const button = item.closest('button')
-  expect(button).toBeTruthy()
-  expect(button?.querySelector('svg')).toBeNull()
   if (small) {
-    for (const label of [
-      'Conversation Settings',
-      'Search in Conversation',
-      'Thread History',
-      'Delete Current Session',
-    ]) {
+    await screen.findByText('Conversation Settings')
+    expect(screen.queryByText('Search in Conversation')).toBeNull()
+    for (const label of ['Conversation Settings', 'Thread History', 'Delete Current Session']) {
       expect(screen.getByText(label).closest('button')?.classList.contains('text-center')).toBe(true)
     }
+    return
   }
+  const item = await screen.findByText('Search in Conversation')
+  expect(item.closest('button')?.querySelector('svg')).toBeTruthy()
   fireEvent.click(item)
   expect(mocks.setSearchDialogScope).toHaveBeenCalledExactlyOnceWith('current-session')
 })

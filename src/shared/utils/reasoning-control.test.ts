@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { isDeepSeekReasoningModel } from '../models/utils/deepseek'
+import { normalizeGoogleThinkingConfig } from './google-thinking'
 import '../providers/definitions/ollama'
 import { ModelProviderEnum, type ProviderModelInfo } from '../types'
 import {
@@ -1497,4 +1498,37 @@ describe('reasoning-control', () => {
       expect(replay.conversion.preserveReasoning).toBe('all-turns')
     })
   })
+})
+
+describe('Gemini 4 over Google', () => {
+  it.each(['gemini-4-hydrogen', 'gemini-4-carbon', 'gemini-4-neon', 'models/gemini-4-hydrogen'])(
+    'round-trips the selected thinking level for %s',
+    (modelId) => {
+      const info: ProviderModelInfo = { modelId, apiStyle: 'google', capabilities: ['reasoning'] }
+      const provider = ModelProviderEnum.ChatboxAI
+      expect(getReasoningControlOptions(provider, info).map((option) => option.level)).toEqual([
+        'default',
+        'low',
+        'medium',
+        'high',
+      ])
+      for (const level of ['low', 'medium', 'high'] as const) {
+        const options = getReasoningProviderOptions(provider, info, level)
+        expect(normalizeGoogleThinkingConfig(modelId, options?.google?.thinkingConfig)).toEqual({
+          thinkingLevel: level,
+          includeThoughts: true,
+        })
+        expect(getReasoningControlLevel(provider, info, options)).toBe(level)
+        expect(getReasoningProviderOptions(provider, info, 'default', options)).toBeUndefined()
+      }
+    }
+  )
+
+  it.each(['gemini-4-hydrogen-image', 'gemini-4-neon-tts', 'gemini-4-carbon-audio', 'gemini-4-unknown'])(
+    'keeps unsupported Google models unchanged for %s',
+    (modelId) => {
+      expect(getReasoningControlOptions(ModelProviderEnum.ChatboxAI, { modelId, apiStyle: 'google' })).toEqual([])
+      expect(normalizeGoogleThinkingConfig(modelId, { thinkingLevel: 'high' })).toBeUndefined()
+    }
+  )
 })

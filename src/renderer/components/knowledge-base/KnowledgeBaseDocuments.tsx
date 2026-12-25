@@ -1,3 +1,4 @@
+import NiceModal from '@ebay/nice-modal-react'
 import {
   ActionIcon,
   Alert,
@@ -20,7 +21,7 @@ import {
   KNOWLEDGE_BASE_MAX_FILE_SIZE_LABEL,
   KNOWLEDGE_BASE_PARSED_CONTENT_TOO_LARGE_ERROR,
 } from '@shared/knowledge-base'
-import type { FileMeta, KnowledgeBase } from '@shared/types'
+import type { FileMeta, KnowledgeBase, KnowledgeBaseFile, KnowledgeBaseSearchResult } from '@shared/types'
 import { formatFileSize } from '@shared/utils'
 import {
   IconCheck,
@@ -34,6 +35,8 @@ import {
   IconPlayerPlay,
   IconPlus,
   IconRefresh,
+  IconSearch,
+  IconSparkles,
   IconTrash,
   IconUpload,
 } from '@tabler/icons-react'
@@ -45,6 +48,7 @@ import { trackJkClickEvent } from '@/analytics/jk'
 import { JK_EVENTS, JK_PAGE_NAMES } from '@/analytics/jk-events'
 import { bucketPlausibleCount } from '@/analytics/plausible'
 import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
+import { getShowKbSearchPlaygroundFlag } from '@/dev/devToolsFlags'
 import { useKnowledgeBaseFiles, useKnowledgeBaseFilesActions, useKnowledgeBaseFilesCount } from '@/hooks/knowledge-base'
 import { useChunksPreview } from '@/hooks/useChunksPreview'
 import { toastError } from '@/packages/toast'
@@ -58,10 +62,14 @@ import {
   getKnowledgeBaseFileErrorTooltip,
   isChatboxAIParserLicenseRequired,
 } from './knowledge-base-file-error'
+import { KnowledgeBaseSearchPlayground } from './KnowledgeBaseSearchPlayground'
 import { RemoteRetryModal } from './RemoteRetryModal'
 
 interface KnowledgeBaseDocumentsProps {
   knowledgeBase: KnowledgeBase | null
+  isRebuilding?: boolean
+  onUpgradeLegacy?: () => void
+  onFilesMutated?: () => void
 }
 
 interface RejectedFile {
@@ -69,16 +77,26 @@ interface RejectedFile {
   size: number
 }
 
-const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowledgeBase }) => {
+const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({
+  knowledgeBase,
+  isRebuilding = false,
+  onUpgradeLegacy,
+  onFilesMutated,
+}) => {
   const { t } = useTranslation()
   const [isExpanded, setIsExpanded] = useState(false)
   const [showScrollIndicator, setShowScrollIndicator] = useState(true)
   const [isDragOver, setIsDragOver] = useState(false)
   const [showUploadArea, setShowUploadArea] = useState(false)
+  const [showSearchPlayground, setShowSearchPlayground] = useState(false)
   const [showRemoteRetryModal, setShowRemoteRetryModal] = useState(false)
   const [sizeRejectedFiles, setSizeRejectedFiles] = useState<RejectedFile[]>([])
+  const [reindexingFileId, setReindexingFileId] = useState<number | null>(null)
 
   const scrollAreaRef = useRef<HTMLDivElement>(null)
+  const isRebuildingRef = useRef(isRebuilding)
+  isRebuildingRef.current = isRebuilding
+  const hadProcessingFilesRef = useRef(false)
   const globalDocumentParserType = useSettingsStore((state) => state.extension?.documentParser?.type)
 
   // Chunks preview hook
@@ -121,23 +139,44 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowled
     return () => clearInterval(pollInterval)
   }, [knowledgeBase?.id, allFiles, refetch, refetchCount])
 
-  // Failed files for remote retry feature
-  const failedFiles = useMemo(() => allFiles.filter((file) => file.status === 'failed'), [allFiles])
+  useEffect(() => {
+    if (!knowledgeBase?.id) return
+    const hasProcessingFiles = allFiles.some(
+      (file) => file.status === 'pending' || file.status === 'processing' || file.status === 'paused'
+    )
+    if (hadProcessingFilesRef.current && !hasProcessingFiles) {
+      onFilesMutated?.()
+    }
+    hadProcessingFilesRef.current = hasProcessingFiles
+  }, [allFiles, knowledgeBase?.id, onFilesMutated])
 
-  // Parser types that should NOT show the "use Chatbox AI" suggestion when they fail
+  const failedFiles = useMemo(() => allFiles.filter((file) => file.status === 'failed'), [allFiles])
+  const parseFailedFiles = useMemo(() => failedFiles.filter((file) => file.failed_stage !== 'embed'), [failedFiles])
+
   const PARSER_NO_SUGGESTION_LIST: string[] = ['mineru', 'chatbox-ai']
 
-  // Check if we should show the Chatbox AI suggestion for failed files
-  // Show suggestion only if there are failed files that are NOT in the exception list
-  const shouldShowChatboxAISuggestion = useMemo(() => {
-    if (failedFiles.length === 0) return false
-    // Check if any failed file used a parser that should show the suggestion
-    return failedFiles.some(
+  const serverRetrySuggestedFiles = useMemo(() => {
+    return parseFailedFiles.filter(
       (file) =>
         file.error !== KNOWLEDGE_BASE_PARSED_CONTENT_TOO_LARGE_ERROR &&
         !PARSER_NO_SUGGESTION_LIST.includes(file.parser_type || 'local')
     )
-  }, [failedFiles])
+  }, [parseFailedFiles])
+
+  const isSearchPlaygroundEnabled = getShowKbSearchPlaygroundFlag()
+  const shouldShowChatboxAISuggestion = serverRetrySuggestedFiles.length > 0
+  const legacyFilesCount = useMemo(() => {
+    if (typeof knowledgeBase?.legacyFileCount === 'number') {
+      return knowledgeBase.legacyFileCount
+    }
+    return allFiles.filter((file) => file.status === 'done' && (file.index_version ?? 1) < 2).length
+  }, [allFiles, knowledgeBase?.legacyFileCount])
+
+  useEffect(() => {
+    if (isRebuilding) {
+      setShowUploadArea(false)
+    }
+  }, [isRebuilding])
 
   // MIME type correction for Windows compatibility
   const correctMimeType = useCallback((file: File): FileMeta => {
@@ -254,7 +293,7 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowled
   // Handle file upload (shared logic)
   const uploadFiles = useCallback(
     async (files: FileList) => {
-      if (!knowledgeBase?.id || !files.length) return
+      if (!knowledgeBase?.id || !files.length || isRebuildingRef.current) return
 
       try {
         const knowledgeBaseController = platform.getKnowledgeBaseController()
@@ -359,7 +398,7 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowled
         )
       }
     },
-    [knowledgeBase?.id, correctMimeType, refetch, refetchCount, invalidateFiles, isExpanded, t]
+    [knowledgeBase?.id, isRebuilding, correctMimeType, refetch, refetchCount, invalidateFiles, isExpanded, t]
   )
 
   // Validate file type against supported types
@@ -414,6 +453,7 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowled
       e.preventDefault()
       e.stopPropagation()
       setIsDragOver(false)
+      if (isRebuilding) return
 
       const files = e.dataTransfer.files
       if (files.length === 0) {
@@ -457,7 +497,7 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowled
         await uploadFiles(fileListLike)
       }
     },
-    [uploadFiles, validateFileType, getSupportedFileTypes, t]
+    [isRebuilding, uploadFiles, validateFileType, getSupportedFileTypes, t]
   )
 
   // Handle file deletion
@@ -468,12 +508,13 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowled
         await knowledgeBaseController.deleteFile(fileId)
         if (knowledgeBase?.id) {
           invalidateFiles(knowledgeBase.id)
+          onFilesMutated?.()
         }
       } catch (error) {
         console.error('Failed to delete file:', error)
       }
     },
-    [knowledgeBase?.id, invalidateFiles]
+    [knowledgeBase?.id, invalidateFiles, onFilesMutated]
   )
 
   // Handle file retry
@@ -521,7 +562,6 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowled
         const knowledgeBaseController = platform.getKnowledgeBaseController()
         await knowledgeBaseController.resumeFile(fileId)
         if (knowledgeBase?.id) {
-          // Refresh data to show updated status
           refetch()
           refetchCount()
           invalidateFiles(knowledgeBase.id)
@@ -531,6 +571,28 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowled
       }
     },
     [knowledgeBase?.id, refetch, refetchCount, invalidateFiles]
+  )
+
+  const handleReindexFile = useCallback(
+    async (fileId: number) => {
+      if (isRebuilding || reindexingFileId !== null) return
+      setReindexingFileId(fileId)
+      try {
+        const knowledgeBaseController = platform.getKnowledgeBaseController()
+        await knowledgeBaseController.reindexFile(fileId)
+        if (knowledgeBase?.id) {
+          refetch()
+          refetchCount()
+          invalidateFiles(knowledgeBase.id)
+          onFilesMutated?.()
+        }
+      } catch (error) {
+        toastError(error instanceof Error ? error.message : String(error))
+      } finally {
+        setReindexingFileId(null)
+      }
+    },
+    [invalidateFiles, isRebuilding, knowledgeBase?.id, onFilesMutated, refetch, refetchCount, reindexingFileId]
   )
 
   // Format date
@@ -592,7 +654,13 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowled
     }
   }
 
-  const getStatusIcon = (status: string, error?: string, parserType?: string, fileName?: string) => {
+  const getStatusIcon = (
+    status: string,
+    error?: string,
+    parserType?: string,
+    fileName?: string,
+    failedStage?: KnowledgeBaseFile['failed_stage']
+  ) => {
     switch (status) {
       case 'completed':
       case 'done':
@@ -607,9 +675,12 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowled
         return <IconPlayerPause size={16} color="var(--chatbox-tint-warning)" />
       case 'failed': {
         const isParsedContentTooLarge = error === KNOWLEDGE_BASE_PARSED_CONTENT_TOO_LARGE_ERROR
+        const isEmbeddingFailure = failedStage === 'embed'
         const actionLabel = getKnowledgeBaseFileErrorStatusLabel(error, t)
-        // Determine label based on actual parser type used
-        const getParserLabel = () => {
+        const getFailureLabel = () => {
+          if (isEmbeddingFailure) {
+            return t('Embedding failed')
+          }
           if (isParsedContentTooLarge) {
             return t('Too much text')
           }
@@ -625,8 +696,12 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowled
         const errorLabel = error ? getKnowledgeBaseFileErrorTooltip(error, t) : t('Processing failed')
         const isRemoteParser = parserType === 'mineru' || parserType === 'chatbox-ai'
         const statusPill = (
-          <Pill size="xs" c={isRemoteParser ? 'orange' : 'gray'} className="cursor-help">
-            {actionLabel ?? getParserLabel()}
+          <Pill
+            size="xs"
+            c={isEmbeddingFailure ? 'chatbox-error' : isRemoteParser ? 'chatbox-warning' : 'chatbox-gray'}
+            className="cursor-help"
+          >
+            {actionLabel ?? getFailureLabel()}
           </Pill>
         )
         return (
@@ -656,18 +731,16 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowled
 
   // Handle file upload via button
   const handleAddFile = useCallback(() => {
-    if (!knowledgeBase?.id) return
+    if (!knowledgeBase?.id || isRebuilding) return
 
-    // Toggle upload area visibility
     setShowUploadArea(!showUploadArea)
     if (!showUploadArea) {
       setIsExpanded(true)
     }
-  }, [knowledgeBase?.id, showUploadArea])
+  }, [isRebuilding, knowledgeBase?.id, showUploadArea])
 
-  // Handle file selection via file dialog
   const handleFileDialog = useCallback(() => {
-    if (!knowledgeBase?.id) return
+    if (!knowledgeBase?.id || isRebuildingRef.current) return
 
     try {
       const input = document.createElement('input')
@@ -678,12 +751,11 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowled
 
       input.onchange = async (e) => {
         const files = (e.target as HTMLInputElement).files
-        if (!files || !files.length) return
+        if (!files || !files.length || isRebuildingRef.current) return
 
         await uploadFiles(files)
       }
 
-      // Add a small delay for better Windows compatibility
       setTimeout(() => {
         input.click()
       }, 10)
@@ -695,7 +767,40 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowled
         })
       )
     }
-  }, [knowledgeBase?.id, getSupportedFileTypes, uploadFiles, t])
+  }, [knowledgeBase?.id, isRebuilding, getSupportedFileTypes, uploadFiles, t])
+
+  const handleToggleSearchPlayground = useCallback(() => {
+    if (!knowledgeBase?.id) return
+    const next = !showSearchPlayground
+    setShowSearchPlayground(next)
+    if (next) {
+      setIsExpanded(true)
+    }
+  }, [knowledgeBase?.id, showSearchPlayground])
+
+  const handleSelectSearchHit = useCallback(
+    (hit: KnowledgeBaseSearchResult, query?: string) => {
+      if (!knowledgeBase?.id) return
+      void NiceModal.show('kb-citation-viewer', {
+        snapshot: {
+          kbId: hit.kbId ?? knowledgeBase.id,
+          kbName: hit.kbName ?? knowledgeBase.name,
+          fileId: hit.fileId,
+          filename: hit.filename,
+          chunkIndex: hit.chunkIndex,
+          text: hit.text,
+          sectionPath: hit.sectionPath,
+          pageStart: hit.pageStart,
+          pageEnd: hit.pageEnd,
+          matchSource: hit.matchSource,
+          matchedSnippet: hit.matchedSnippet,
+          score: hit.score,
+          ...(query ? { query } : {}),
+        },
+      })
+    },
+    [knowledgeBase?.id, knowledgeBase?.name]
+  )
 
   const supportedTypes = getSupportedFileTypes()
 
@@ -747,22 +852,71 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowled
                 {filesCount}
               </Pill>
             </Group>
-            <Button
-              variant="subtle"
-              color="var(--chatbox-tint-primary)"
-              size="xs"
-              fw={600}
-              leftSection={showUploadArea ? <IconCheck size={14} /> : <IconPlus size={14} />}
-              onClick={(e) => {
-                e.stopPropagation()
-                handleAddFile()
-              }}
-            >
-              {showUploadArea ? t('Done') : t('Add File')}
-            </Button>
+            <Group gap="xs">
+              {isSearchPlaygroundEnabled && filesCount > 0 && (
+                <Button
+                  variant={showSearchPlayground ? 'light' : 'subtle'}
+                  color="var(--chatbox-tint-primary)"
+                  size="xs"
+                  fw={600}
+                  leftSection={<IconSearch size={14} />}
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    handleToggleSearchPlayground()
+                  }}
+                >
+                  {t('Test Search')}
+                </Button>
+              )}
+              <Button
+                variant="subtle"
+                color="var(--chatbox-tint-primary)"
+                size="xs"
+                fw={600}
+                disabled={isRebuilding}
+                leftSection={showUploadArea ? <IconCheck size={14} /> : <IconPlus size={14} />}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  handleAddFile()
+                }}
+              >
+                {showUploadArea ? t('Done') : t('Add File')}
+              </Button>
+            </Group>
           </Group>
 
+          {filesCount > 0 && legacyFilesCount > 0 && !isRebuilding && onUpgradeLegacy && (
+            <Alert variant="light" color="chatbox-brand" p="sm" radius={0}>
+              <Group justify="space-between" align="center" gap="sm" wrap="nowrap">
+                <Group align="flex-start" gap="xs" wrap="nowrap" style={{ minWidth: 0 }}>
+                  <IconSparkles
+                    size={16}
+                    color="var(--chatbox-tint-brand)"
+                    className="shrink-0"
+                    style={{ marginTop: 2 }}
+                  />
+                  <Stack gap={2} style={{ minWidth: 0 }}>
+                    <Text size="xs" fw={600}>
+                      {t('Recommended: Upgrade index for {{count}} document(s)', { count: legacyFilesCount })}
+                    </Text>
+                    <Text size="xs" c="chatbox-secondary">
+                      {t(
+                        'Preserves headings, PDF page numbers, tables, and code blocks for more accurate search, section navigation, and clickable citations. Runs safely in the background without interrupting search.'
+                      )}
+                    </Text>
+                  </Stack>
+                </Group>
+                <Button size="compact-xs" variant="filled" className="shrink-0" onClick={onUpgradeLegacy}>
+                  {t('Upgrade now')}
+                </Button>
+              </Group>
+            </Alert>
+          )}
+
           <Collapse in={isExpanded}>
+            {isSearchPlaygroundEnabled && showSearchPlayground && knowledgeBase?.id && (
+              <KnowledgeBaseSearchPlayground knowledgeBaseId={knowledgeBase.id} onSelectHit={handleSelectSearchHit} />
+            )}
             {/* Drag and Drop Upload Area */}
             {showUploadArea && (
               <Box
@@ -855,10 +1009,17 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowled
               <Alert variant="light" color="yellow" p="sm">
                 <Flex gap="xs" align="center" justify="space-between">
                   <Flex gap="xs" align="center" style={{ flex: 1 }}>
-                    <Text size="sm">{t('{{count}} file(s) failed to parse', { count: failedFiles.length })}</Text>
+                    <Text size="sm">
+                      {t('{{count}} file(s) failed to parse', { count: serverRetrySuggestedFiles.length })}
+                    </Text>
                   </Flex>
                   <Stack gap={4} align="flex-end" className="flex-shrink-0">
-                    <Button size="xs" variant="light" onClick={() => setShowRemoteRetryModal(true)}>
+                    <Button
+                      size="xs"
+                      variant="light"
+                      disabled={isRebuilding}
+                      onClick={() => setShowRemoteRetryModal(true)}
+                    >
                       {t('Use server parsing')}
                     </Button>
                     <Tooltip
@@ -943,7 +1104,7 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowled
                                         chunksPreview.openPreview(doc)
                                       }}
                                     >
-                                      {doc.chunk_count} {t('chunks')}
+                                      {doc.block_count ?? doc.chunk_count} {t('chunks')}
                                     </Text>
                                     {doc.parser_type && (
                                       <Pill size="xs" c="dimmed">
@@ -987,22 +1148,43 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowled
 
                           <Group gap="sm" align="center">
                             {doc.status === 'failed' ? (
-                              getStatusIcon(doc.status, doc.error, doc.parser_type, doc.filename)
+                              getStatusIcon(doc.status, doc.error, doc.parser_type, doc.filename, doc.failed_stage)
                             ) : (
                               <Center w={20} h={20}>
-                                {getStatusIcon(doc.status, doc.error, doc.parser_type, doc.filename)}
+                                {getStatusIcon(doc.status, doc.error, doc.parser_type, doc.filename, doc.failed_stage)}
                               </Center>
+                            )}
+                            {doc.status === 'done' && (
+                              <ActionIcon
+                                variant="subtle"
+                                color="chatbox-brand"
+                                size="sm"
+                                loading={reindexingFileId === doc.id}
+                                disabled={isRebuilding || (reindexingFileId !== null && reindexingFileId !== doc.id)}
+                                onClick={() => void handleReindexFile(doc.id)}
+                                title={t('Re-read and re-index file')}
+                              >
+                                <IconRefresh size={14} />
+                              </ActionIcon>
                             )}
                             {doc.status === 'failed' && doc.error !== KNOWLEDGE_BASE_PARSED_CONTENT_TOO_LARGE_ERROR && (
                               <ActionIcon
                                 variant="subtle"
                                 color="blue"
                                 size="sm"
-                                onClick={() => handleRetryFile(doc.id, isChatboxAIParserLicenseRequired(doc.error))}
+                                disabled={isRebuilding}
+                                onClick={() =>
+                                  handleRetryFile(
+                                    doc.id,
+                                    doc.failed_stage !== 'embed' && isChatboxAIParserLicenseRequired(doc.error)
+                                  )
+                                }
                                 title={
-                                  isChatboxAIParserLicenseRequired(doc.error)
-                                    ? t('Retry with server parsing')
-                                    : t('Retry locally')
+                                  doc.failed_stage === 'embed'
+                                    ? t('Retry')
+                                    : isChatboxAIParserLicenseRequired(doc.error)
+                                      ? t('Retry with server parsing')
+                                      : t('Retry locally')
                                 }
                               >
                                 <IconRefresh size={14} />
@@ -1013,6 +1195,7 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowled
                                 variant="subtle"
                                 color="orange"
                                 size="sm"
+                                disabled={isRebuilding}
                                 onClick={() => handlePauseFile(doc.id)}
                                 title={t('Pause')}
                               >
@@ -1024,6 +1207,7 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowled
                                 variant="subtle"
                                 color="green"
                                 size="sm"
+                                disabled={isRebuilding}
                                 onClick={() => handleResumeFile(doc.id)}
                                 title={t('Resume')}
                               >
@@ -1035,7 +1219,7 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowled
                               color="red"
                               size="sm"
                               onClick={() => handleDeleteFile(doc.id)}
-                              disabled={doc.status === 'processing'}
+                              disabled={isRebuilding || doc.status === 'processing'}
                               title={t('Delete')}
                             >
                               <IconTrash size={14} />
@@ -1100,13 +1284,14 @@ const KnowledgeBaseDocuments: React.FC<KnowledgeBaseDocumentsProps> = ({ knowled
         onClose={chunksPreview.closePreview}
         file={chunksPreview.selectedFile}
         knowledgeBaseId={knowledgeBase?.id}
+        initialChunkIndex={chunksPreview.initialChunkIndex}
       />
 
       {/* Remote Retry Modal */}
       <RemoteRetryModal
         opened={showRemoteRetryModal}
         onClose={() => setShowRemoteRetryModal(false)}
-        failedFiles={failedFiles}
+        failedFiles={parseFailedFiles}
         onSuccess={() => {
           refetch()
           refetchCount()

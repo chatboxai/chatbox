@@ -6,6 +6,7 @@ const controller = vi.hoisted(() => ({
   getFilesMeta: vi.fn(),
   readFileChunks: vi.fn(),
   listFilesPaginated: vi.fn(),
+  getFileOutline: vi.fn(),
 }))
 
 vi.mock('@/platform', () => ({
@@ -28,8 +29,8 @@ function fileMeta(id: number, filename: string, chunkCount: number, status = 'do
   return { id, filename, chunkCount, totalChunks, status }
 }
 
-async function loadTool() {
-  const { tools } = await getToolSet(3, 'Product Docs')
+async function loadTool(kbs = [{ id: 3, name: 'Product Docs' }]) {
+  const { tools } = await getToolSet(kbs)
   return tools.knowledge_base as unknown as TestTool
 }
 
@@ -71,7 +72,7 @@ describe('knowledge_base tool', () => {
 
     expect(controller.search).toHaveBeenCalledWith(3, 'refund policy')
     expect(text).toBe(
-      'Result 1\nSource: manual.pdf\nFile ID: 7\nChunk: 3 (file has 12 chunks, 0–11)\nScore: 0.923\nText:\nHit.'
+      'Result 1\nSource: manual.pdf\nFile ID: 7\nChunk: 3 (file has 12 chunks, 0–11)\nScore: 0.923\nCitation: [manual.pdf](kb:3/7/3)\nText:\nHit.'
     )
   })
 
@@ -163,7 +164,7 @@ describe('knowledge_base tool', () => {
       { fileId: 7, chunkIndex: 5 },
     ])
     expect(text).toBe(
-      'File: manual.pdf (ID 7, 12 chunks, 0–11)\nShowing chunks 4–5\n\n[Chunk 4]\nFour.\n\n[Chunk 5]\nFive.\n\n[Next chunk: 6]'
+      'File: manual.pdf (ID 7, 12 chunks, 0–11)\nShowing chunks 4–5\n\n[Chunk 4] Citation: [manual.pdf](kb:3/7/4)\nFour.\n\n[Chunk 5] Citation: [manual.pdf](kb:3/7/5)\nFive.\n\n[Next chunk: 6]'
     )
   })
 
@@ -226,7 +227,7 @@ describe('knowledge_base tool', () => {
     const { value } = tool.toModelOutput({ toolCallId: 'call-1', input, output }) as { value: string }
 
     expect(output).toMatchObject({
-      chunks: [{ chunkIndex: 4, text: 'a'.repeat(1_000 - '[Chunk 4]\n'.length) }],
+      chunks: [{ chunkIndex: 4, text: 'a'.repeat(1_000 - '[Chunk 4] Citation: [manual.pdf](kb:3/7/4)\n'.length) }],
       shortened: true,
     })
     expect(value).toContain(
@@ -288,5 +289,90 @@ describe('knowledge_base tool', () => {
     expect(controller.listFilesPaginated).toHaveBeenLastCalledWith(3, 100, 50)
     expect(text).toContain('- ID 100: doc-0.md (1 chunks)')
     expect(text).toMatch(/More files: list page 3\.$/)
+  })
+
+  test('outline returns section hierarchy with chunk ranges and pages', async () => {
+    controller.getFileOutline.mockResolvedValue({
+      kbId: 3,
+      fileId: 7,
+      filename: 'manual.pdf',
+      totalBlocks: 12,
+      sections: [
+        { sectionPath: 'Getting Started', startBlock: 0, endBlock: 2, pageStart: 1, pageEnd: 2 },
+        { sectionPath: 'Billing > Refunds', startBlock: 3, endBlock: 3, pageStart: 3, pageEnd: 3 },
+      ],
+    })
+
+    const { text } = await run({ command: 'outline', fileId: 7 })
+    expect(controller.getFileOutline).toHaveBeenCalledWith(3, 7)
+    expect(text).toContain('File: manual.pdf (ID 7, 12 chunks, 0–11)')
+    expect(text).toContain('- Getting Started (chunks 0–2, Pages 1-2)')
+    expect(text).toContain('- Billing > Refunds (chunk 3, Page 3)')
+  })
+
+  test('list prefers block_count over child chunk_count when available', async () => {
+    controller.listFilesPaginated.mockResolvedValue([
+      { id: 10, filename: 'v2.md', chunk_count: 42, block_count: 11, status: 'done' },
+    ])
+    const { text } = await run({ command: 'list', page: 0 })
+    expect(text).toBe('- ID 10: v2.md (11 chunks)')
+  })
+
+  test('supports multiple knowledge bases in one tool, scopes kbIds, and resolves file owners on read', async () => {
+    controller.listFilesPaginated.mockImplementation(async (kbId: number) =>
+      kbId === 3 ? [kbFile(7, 'manual.pdf', 12)] : [kbFile(9, 'runbook.md', 6)]
+    )
+    const tool = await loadTool([
+      { id: 3, name: 'Product Docs' },
+      { id: 5, name: 'Ops Runbooks' },
+    ])
+
+    expect(tool.description).toContain('2 knowledge bases attached')
+    expect(tool.description).toContain('"Product Docs" (KB ID 3)')
+    expect(tool.description).toContain('"Ops Runbooks" (KB ID 5)')
+
+    const unauthorized = (await tool.execute({ command: 'search', query: 'secret', kbIds: [3, 99] }, {})) as {
+      error?: string
+    }
+    expect(unauthorized.error).toContain('99')
+
+    controller.search.mockResolvedValue([])
+    await tool.execute({ command: 'search', query: 'empty filter', fileIds: [] }, {})
+    expect(controller.search).toHaveBeenCalledWith(3, 'empty filter', { fileIds: [] })
+
+    controller.getFilesMeta.mockImplementation(async (kbId: number, fileIds: number[]) =>
+      kbId === 5 && fileIds.includes(9) ? [fileMeta(9, 'runbook.md', 6)] : []
+    )
+    controller.readFileChunks.mockResolvedValue([
+      { fileId: 9, filename: 'runbook.md', chunkIndex: 1, text: 'Restart.' },
+    ])
+
+    const readOutput = await tool.execute({ command: 'read', fileId: 9, chunkIndex: 1, count: 1 }, {})
+    expect(controller.readFileChunks).toHaveBeenCalledWith(5, [{ fileId: 9, chunkIndex: 1 }])
+    expect(readOutput).toMatchObject({ kbId: 5, kbName: 'Ops Runbooks', fileId: 9 })
+  })
+
+  test('includes verbatim kb citation links in search and read model outputs', async () => {
+    controller.search.mockResolvedValue([
+      {
+        kbId: 3,
+        kbName: 'Product Docs',
+        fileId: 7,
+        filename: 'manual.pdf',
+        chunkIndex: 4,
+        text: 'Press and hold reset for 10s.',
+        score: 0.92,
+      },
+    ])
+    controller.getFilesMeta.mockResolvedValue([fileMeta(7, 'manual.pdf', 12)])
+    controller.readFileChunks.mockResolvedValue([
+      { fileId: 7, filename: 'manual.pdf', chunkIndex: 5, text: 'Wait for green LED.' },
+    ])
+
+    const searchResult = await run({ command: 'search', query: 'reset' })
+    expect(searchResult.text).toContain('Citation: [manual.pdf](kb:3/7/4)')
+
+    const readResult = await run({ command: 'read', fileId: 7, chunkIndex: 5, count: 1 })
+    expect(readResult.text).toContain('Citation: [manual.pdf](kb:3/7/5)')
   })
 })

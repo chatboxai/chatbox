@@ -1,7 +1,7 @@
 /** The knowledge base is one tool whose `command` selects the operation. */
 export const KNOWLEDGE_BASE_TOOL_NAME = 'knowledge_base'
 
-export const KNOWLEDGE_BASE_COMMANDS = ['search', 'read', 'list'] as const
+export const KNOWLEDGE_BASE_COMMANDS = ['search', 'read', 'list', 'outline'] as const
 
 export type KnowledgeBaseCommand = (typeof KNOWLEDGE_BASE_COMMANDS)[number]
 

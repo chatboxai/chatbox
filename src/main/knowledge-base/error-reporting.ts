@@ -67,6 +67,9 @@ export function isExpectedKnowledgeBaseFileStateError(error: unknown): boolean {
     message === 'file not found' ||
     message === 'only failed files can be retried' ||
     message === 'only processing files can be paused' ||
-    message === 'only paused files can be resumed'
+    message === 'only paused files can be resumed' ||
+    message === 'file is currently being processed' ||
+    message === 'original file could not be found on disk.' ||
+    message === 'knowledge base is currently rebuilding its index. please wait or cancel the rebuild first.'
   )
 }

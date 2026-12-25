@@ -101,7 +101,7 @@ const panel = (props: Partial<ComponentProps<typeof MobileAgentModePanel>> = {})
       webBrowsingMode={false}
       onWebBrowsingChange={vi.fn()}
       onClose={mocks.close}
-      onKnowledgeBaseSelect={vi.fn()}
+      onKnowledgeBaseToggle={vi.fn()}
       onSkillSelect={vi.fn()}
       {...props}
     />

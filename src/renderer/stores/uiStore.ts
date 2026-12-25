@@ -131,6 +131,71 @@ function transitionBrowserFullscreen(
 
 // UI store for managing UI-related state
 // 不能使用immer middleware，会导致RefObject出问题
+export type SessionKnowledgeBaseRef = Pick<KnowledgeBase, 'id' | 'name'>
+
+function parsePositiveIntId(raw: unknown): number | null {
+  if (typeof raw === 'number') {
+    return Number.isInteger(raw) && raw > 0 ? raw : null
+  }
+  if (typeof raw === 'string' && /^[1-9]\d*$/.test(raw)) {
+    const parsed = Number.parseInt(raw, 10)
+    return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
+  }
+  return null
+}
+
+export function normalizeSessionKnowledgeBases(value: unknown): SessionKnowledgeBaseRef[] {
+  if (!value) {
+    return []
+  }
+  const items = Array.isArray(value) ? value : [value]
+  const seen = new Set<number>()
+  const normalized: SessionKnowledgeBaseRef[] = []
+  for (const item of items) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      continue
+    }
+    const record = item as { id?: unknown; name?: unknown }
+    const id = parsePositiveIntId(record.id)
+    const name = typeof record.name === 'string' ? record.name : ''
+    if (id === null || seen.has(id)) {
+      continue
+    }
+    seen.add(id)
+    normalized.push({ id, name })
+  }
+  return normalized
+}
+
+export function normalizeSessionKnowledgeBaseMap(
+  rawMap: unknown
+): Record<string, SessionKnowledgeBaseRef[] | undefined> {
+  if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) {
+    return {}
+  }
+  const result: Record<string, SessionKnowledgeBaseRef[] | undefined> = {}
+  for (const [sessionId, value] of Object.entries(rawMap as Record<string, unknown>)) {
+    const normalized = normalizeSessionKnowledgeBases(value)
+    if (normalized.length > 0) {
+      result[sessionId] = normalized
+    }
+  }
+  return result
+}
+
+function serializeLegacySingleKnowledgeBaseMap(
+  map: Record<string, SessionKnowledgeBaseRef[] | undefined>
+): Record<string, SessionKnowledgeBaseRef | undefined> {
+  const legacy: Record<string, SessionKnowledgeBaseRef | undefined> = {}
+  for (const [sessionId, list] of Object.entries(map)) {
+    const first = list?.[0]
+    if (first) {
+      legacy[sessionId] = { id: first.id, name: first.name }
+    }
+  }
+  return legacy
+}
+
 export const uiStore = createStore(
   persist(
     combine(
@@ -152,9 +217,9 @@ export const uiStore = createStore(
         newSessionWebBrowsingDefault: undefined as boolean | undefined,
         // Cache for current session's computed web browsing state (for keyboard shortcut)
         currentWebBrowsingDisplay: { sessionId: '', value: false } as { sessionId: string; value: boolean },
-        sessionKnowledgeBaseMap: {} as Record<string, Pick<KnowledgeBase, 'id' | 'name'> | undefined>,
+        sessionKnowledgeBaseMap: {} as Record<string, SessionKnowledgeBaseRef[] | undefined>,
         newSessionState: {} as {
-          knowledgeBase?: Pick<KnowledgeBase, 'id' | 'name'>
+          knowledgeBases?: SessionKnowledgeBaseRef[]
           webBrowsing?: boolean
           localWorkCapabilities?: LocalWorkCapabilityId[]
           // Working directories bound before the session is persisted; transferred into the
@@ -419,19 +484,96 @@ export const uiStore = createStore(
           set({ messageScrollingAtBottom })
         },
 
-        addSessionKnowledgeBase: (sessionId: string, knowledgeBase: Pick<KnowledgeBase, 'id' | 'name'>) => {
-          set((state) => ({
-            sessionKnowledgeBaseMap: {
-              ...state.sessionKnowledgeBaseMap,
-              [sessionId]: knowledgeBase,
-            },
-          }))
-        },
-
-        removeSessionKnowledgeBase: (sessionId: string) => {
+        setSessionKnowledgeBases: (sessionId: string, knowledgeBases: SessionKnowledgeBaseRef[]) => {
+          const normalized = normalizeSessionKnowledgeBases(knowledgeBases)
           set((state) => {
             const newMap = { ...state.sessionKnowledgeBaseMap }
-            delete newMap[sessionId]
+            if (normalized.length === 0) {
+              delete newMap[sessionId]
+            } else {
+              newMap[sessionId] = normalized
+            }
+            return { sessionKnowledgeBaseMap: newMap }
+          })
+        },
+
+        toggleSessionKnowledgeBase: (sessionId: string, knowledgeBase: SessionKnowledgeBaseRef) => {
+          const id = parsePositiveIntId(knowledgeBase.id)
+          if (id === null) {
+            return
+          }
+          set((state) => {
+            const existing = normalizeSessionKnowledgeBases(state.sessionKnowledgeBaseMap[sessionId])
+            const exists = existing.some((item) => item.id === id)
+            const next = exists
+              ? existing.filter((item) => item.id !== id)
+              : [...existing, { id, name: knowledgeBase.name }]
+            const newMap = { ...state.sessionKnowledgeBaseMap }
+            if (next.length === 0) {
+              delete newMap[sessionId]
+            } else {
+              newMap[sessionId] = next
+            }
+            return { sessionKnowledgeBaseMap: newMap }
+          })
+        },
+
+        addSessionKnowledgeBase: (sessionId: string, knowledgeBase: SessionKnowledgeBaseRef) => {
+          const id = parsePositiveIntId(knowledgeBase.id)
+          if (id === null) {
+            return
+          }
+          set((state) => {
+            const existing = normalizeSessionKnowledgeBases(state.sessionKnowledgeBaseMap[sessionId])
+            const filtered = existing.filter((item) => item.id !== id)
+            return {
+              sessionKnowledgeBaseMap: {
+                ...state.sessionKnowledgeBaseMap,
+                [sessionId]: [...filtered, { id, name: knowledgeBase.name }],
+              },
+            }
+          })
+        },
+
+        pruneDeletedKnowledgeBase: (knowledgeBaseId: number) => {
+          const id = parsePositiveIntId(knowledgeBaseId)
+          if (id === null) {
+            return
+          }
+          set((state) => {
+            const nextMap: Record<string, SessionKnowledgeBaseRef[] | undefined> = {}
+            for (const [sessionId, list] of Object.entries(state.sessionKnowledgeBaseMap)) {
+              const filtered = normalizeSessionKnowledgeBases(list).filter((item) => item.id !== id)
+              if (filtered.length > 0) {
+                nextMap[sessionId] = filtered
+              }
+            }
+            const nextDraftKbs = normalizeSessionKnowledgeBases(state.newSessionState.knowledgeBases).filter(
+              (item) => item.id !== id
+            )
+            return {
+              sessionKnowledgeBaseMap: nextMap,
+              newSessionState: {
+                ...state.newSessionState,
+                knowledgeBases: nextDraftKbs.length > 0 ? nextDraftKbs : undefined,
+              },
+            }
+          })
+        },
+
+        removeSessionKnowledgeBase: (sessionId: string, knowledgeBaseId?: number) => {
+          set((state) => {
+            const newMap = { ...state.sessionKnowledgeBaseMap }
+            if (knowledgeBaseId === undefined) {
+              delete newMap[sessionId]
+              return { sessionKnowledgeBaseMap: newMap }
+            }
+            const next = normalizeSessionKnowledgeBases(newMap[sessionId]).filter((item) => item.id !== knowledgeBaseId)
+            if (next.length === 0) {
+              delete newMap[sessionId]
+            } else {
+              newMap[sessionId] = next
+            }
             return { sessionKnowledgeBaseMap: newMap }
           })
         },
@@ -566,12 +708,32 @@ export const uiStore = createStore(
         newSessionCommandApprovalModeDefault: state.newSessionCommandApprovalModeDefault,
         newSessionWorkingDirectoriesDefault: state.newSessionWorkingDirectoriesDefault,
         sessionWebBrowsingMap: state.sessionWebBrowsingMap,
-        sessionKnowledgeBaseMap: state.sessionKnowledgeBaseMap,
+        sessionKnowledgeBaseMap: serializeLegacySingleKnowledgeBaseMap(state.sessionKnowledgeBaseMap),
+        sessionKnowledgeBasesMap: state.sessionKnowledgeBaseMap,
         promptCacheBreakConfirmDismissed: state.promptCacheBreakConfirmDismissed,
         lowQuotaReminderDismissedPeriod: state.lowQuotaReminderDismissedPeriod,
         sessionPanelWidth: state.sessionPanelWidth,
         codeBlockWrap: state.codeBlockWrap,
       }),
+      merge: (persistedState, currentState) => {
+        const persisted =
+          persistedState && typeof persistedState === 'object' && !Array.isArray(persistedState)
+            ? (persistedState as Partial<typeof currentState> & {
+                sessionKnowledgeBaseMap?: unknown
+                sessionKnowledgeBasesMap?: unknown
+              })
+            : {}
+        const rawKbMap =
+          persisted.sessionKnowledgeBasesMap !== undefined
+            ? persisted.sessionKnowledgeBasesMap
+            : persisted.sessionKnowledgeBaseMap
+        const { sessionKnowledgeBasesMap: _ignored, ...restPersisted } = persisted
+        return {
+          ...currentState,
+          ...restPersisted,
+          sessionKnowledgeBaseMap: normalizeSessionKnowledgeBaseMap(rawKbMap),
+        }
+      },
       storage: safeStorage,
     }
   )

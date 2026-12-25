@@ -1,4 +1,10 @@
 import { sanitizeUrl } from '@braintree/sanitize-url'
+import {
+  isKbCitationHref,
+  type KbCitationSnapshot,
+  lookupKbCitation,
+  parseKbCitationHref,
+} from '@chatbox/core/knowledge-base/citations'
 import katex from 'katex'
 import type { Code, Root } from 'mdast'
 import type { Math as MathNode } from 'mdast-util-math'
@@ -82,6 +88,7 @@ import { ImageViewer, ImageViewerItem } from './ImageViewer'
 import IconDart from './icons/Dart'
 import IconJava from './icons/Java'
 import { MessageMermaid, SVGPreview } from './Mermaid'
+import { KnowledgeBaseCitationLink } from './message-parts/KnowledgeBaseCitationLink'
 import { SandboxFileLink } from './message-parts/SandboxFileLink'
 import { parseSandboxLinkHref } from './message-parts/sandbox-link'
 import { type StreamingTextSegment, useStreamingTextSegments, wrapStreamingSegmentsInHast } from './streaming-text-fade'
@@ -197,6 +204,18 @@ function rehypeWrapStreamingSegments(options: StreamingTextSegment[]) {
   }
 }
 
+const KbCitationsContext = createContext<ReadonlyMap<string, KbCitationSnapshot> | undefined>(undefined)
+
+function MarkdownKbCitation({ href, children }: { href?: string; children: ReactNode }) {
+  const kbCitations = useContext(KbCitationsContext)
+  const kbTarget = parseKbCitationHref(href)
+  const snapshot = kbTarget ? lookupKbCitation(kbCitations, kbTarget) : undefined
+  if (!snapshot) {
+    return <span>{children}</span>
+  }
+  return <KnowledgeBaseCitationLink snapshot={snapshot}>{children}</KnowledgeBaseCitationLink>
+}
+
 function Markdown(props: {
   children: string
   uniqueId?: string
@@ -297,6 +316,9 @@ function Markdown(props: {
                   </SandboxFileLink>
                 )
               }
+              if (isKbCitationHref(href)) {
+                return <MarkdownKbCitation href={href}>{linkChildren}</MarkdownKbCitation>
+              }
               return (
                 <a
                   {...props}
@@ -342,7 +364,20 @@ function Markdown(props: {
   )
 }
 
-export default memo(Markdown)
+const MemoizedMarkdown = memo(Markdown)
+
+function MarkdownWithKbCitations({
+  kbCitations,
+  ...props
+}: ComponentProps<typeof Markdown> & { kbCitations?: ReadonlyMap<string, KbCitationSnapshot> }) {
+  return (
+    <KbCitationsContext.Provider value={kbCitations}>
+      <MemoizedMarkdown {...props} />
+    </KbCitationsContext.Provider>
+  )
+}
+
+export default memo(MarkdownWithKbCitations)
 
 function scrollToNearestFragmentTarget(link: HTMLElement, fragment: string) {
   const id = decodeFragment(fragment)

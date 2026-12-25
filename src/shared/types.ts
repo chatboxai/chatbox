@@ -350,6 +350,7 @@ export function copyThreads(source?: SessionThread[], idMapping?: Map<string, st
 
 // RAG related types
 export type KnowledgeBaseProviderMode = 'chatbox-ai' | 'custom'
+export type KnowledgeBaseFileFailedStage = 'parse' | 'embed'
 
 export interface KnowledgeBase {
   id: number
@@ -359,6 +360,7 @@ export interface KnowledgeBase {
   visionModel?: string
   providerMode?: KnowledgeBaseProviderMode
   documentParser?: DocumentParserConfig
+  legacyFileCount?: number
   createdAt: number
 }
 
@@ -371,21 +373,87 @@ export interface KnowledgeBaseFile {
   file_size: number
   chunk_count: number
   total_chunks: number
+  block_count?: number
+  index_version?: number
   status: string
   error: string
+  failed_stage?: KnowledgeBaseFileFailedStage | null
   createdAt: number
   parsed_remotely: number
   parser_type?: DocumentParserType
 }
 
+export type KnowledgeBaseSearchMode = 'hybrid' | 'semantic' | 'keyword'
+export type KnowledgeBaseMatchSource = 'hybrid' | 'semantic' | 'keyword'
+
 export interface KnowledgeBaseSearchResult {
-  id: number
+  id: number | string
   score: number
   text: string
   fileId: number
   filename: string
   mimeType: string
   chunkIndex: number
+  kbId?: number
+  kbName?: string
+  sectionPath?: string
+  pageStart?: number
+  pageEnd?: number
+  matchSource?: KnowledgeBaseMatchSource
+  matchedSnippet?: string
+}
+
+export interface KnowledgeBaseSearchResponse {
+  results: KnowledgeBaseSearchResult[]
+  degradedToKeyword?: boolean
+}
+
+export interface KnowledgeBaseFileOutlineSection {
+  sectionPath: string
+  startBlock: number
+  endBlock: number
+  pageStart?: number
+  pageEnd?: number
+}
+
+export interface KnowledgeBaseFileOutline {
+  kbId: number
+  fileId: number
+  filename: string
+  totalBlocks: number
+  sections: KnowledgeBaseFileOutlineSection[]
+}
+
+export interface KnowledgeBaseOpenSourceResult {
+  success: boolean
+  reason?: 'not-found' | 'missing' | 'open-failed'
+  error?: string
+}
+
+export type KnowledgeBaseRebuildMode = 'change-embedding' | 'upgrade-legacy'
+export type KnowledgeBaseRebuildStatus = 'idle' | 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled'
+
+export interface KnowledgeBaseRebuildEstimate {
+  kbId: number
+  fileCount: number
+  blockCount: number
+  estimatedTokens: number
+  legacyFileCount: number
+  processingFileCount: number
+}
+
+export interface KnowledgeBaseRebuildState {
+  kbId: number
+  mode?: KnowledgeBaseRebuildMode
+  status: KnowledgeBaseRebuildStatus
+  targetEmbeddingModel?: string
+  processedFiles: number
+  totalFiles: number
+  processedChunks: number
+  totalChunks: number
+  error?: string
+  startedAt?: number
+  finishedAt?: number
 }
 
 export type SessionAttachmentAvailability = 'allowed' | 'blocked'

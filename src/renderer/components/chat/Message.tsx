@@ -1,4 +1,10 @@
 import { findLastRetryableToolCallPart } from '@chatbox/core/generation'
+import {
+  EMPTY_KB_CITATIONS,
+  extractKbCitationsFromMessage,
+  type KbCitationSnapshot,
+  stripKbCitationLinks,
+} from '@chatbox/core/knowledge-base/citations'
 import type { MessageRemovalScope } from '@chatbox/core/ports'
 import {
   getSessionActionGate,
@@ -202,6 +208,7 @@ interface Props {
   /** The message follows every summary of the active conversation, so it can take a new compaction point. */
   compactHereAvailable?: boolean
   atForkPoint?: boolean
+  kbCitations?: ReadonlyMap<string, KbCitationSnapshot>
 }
 
 const BackgroundTaskNotificationUI: FC<{ task: MessageBackgroundTask; className?: string }> = ({ task, className }) => {
@@ -476,7 +483,7 @@ const _Message: FC<Props> = (props) => {
   )
 
   const onCopyMsg = useCallback(() => {
-    copyToClipboard(getMessageText(msg, true, false))
+    copyToClipboard(stripKbCitationLinks(getMessageText(msg, true, false)))
     toastActions.add(t('copied to clipboard'), 2000)
   }, [msg, t])
 
@@ -766,6 +773,14 @@ const _Message: FC<Props> = (props) => {
 
   // Renders an intermediate text block inside the step timeline, reusing the same
   // markdown settings as the main answer text.
+  const messageKbCitations = useMemo(() => {
+    if (props.kbCitations !== undefined) {
+      return props.kbCitations
+    }
+    const extracted = extractKbCitationsFromMessage(msg)
+    return extracted.size > 0 ? extracted : EMPTY_KB_CITATIONS
+  }, [msg, props.kbCitations])
+
   const renderTimelineText = useCallback(
     (part: MessageTextPart, index: number): React.ReactNode =>
       enableMarkdownRendering ? (
@@ -775,6 +790,7 @@ const _Message: FC<Props> = (props) => {
           enableLaTeXRendering={enableLaTeXRendering}
           enableMermaidRendering={enableMermaidRendering}
           generating={msg.generating}
+          kbCitations={messageKbCitations.size > 0 ? messageKbCitations : undefined}
           onCodeCopy={onCodeCopy}
           onPreviewWebpage={onPreviewWebpage}
         >
@@ -787,6 +803,7 @@ const _Message: FC<Props> = (props) => {
       enableMarkdownRendering,
       enableLaTeXRendering,
       enableMermaidRendering,
+      messageKbCitations,
       msg.generating,
       msg.id,
       onCodeCopy,
@@ -1051,6 +1068,7 @@ const _Message: FC<Props> = (props) => {
                           enableLaTeXRendering={enableLaTeXRendering}
                           enableMermaidRendering={enableMermaidRendering}
                           generating={msg.generating}
+                          kbCitations={messageKbCitations.size > 0 ? messageKbCitations : undefined}
                           onCodeCopy={onCodeCopy}
                           onPreviewWebpage={onPreviewWebpage}
                         >

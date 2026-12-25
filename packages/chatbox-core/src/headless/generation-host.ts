@@ -133,7 +133,7 @@ export async function generateTerminalSession(options: {
     capabilities: { supports: (capability) => capability === 'agent-mode' },
     host: {
       getConfig: async () => ({ uuid: header.id }),
-      getKnowledgeBase: () => undefined,
+      getKnowledgeBases: () => [],
       getWebBrowsing: () => false,
       getAgentModeEntry: () => ({ value: 'on', locked: true }),
       setAgentMode: () => undefined,

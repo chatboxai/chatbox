@@ -1,3 +1,8 @@
+import {
+  EMPTY_KB_CITATIONS,
+  extractKbCitationsByMessage,
+  type KbCitationSnapshot,
+} from '@chatbox/core/knowledge-base/citations'
 import type { SessionHeaderRead } from '@chatbox/core/ports'
 import { getSessionActionGate } from '@chatbox/core/session/action-gates'
 import { isActionAvailableInMode, resolveSessionMode, type SessionMode } from '@chatbox/core/session/mode-policy'
@@ -188,6 +193,45 @@ const MessageList = forwardRef<
     () => new Map(transcript.threads.map((thread) => [thread.threadId, thread])),
     [transcript.threads]
   )
+  const kbCitationsCacheRef = useRef<{
+    signature: Array<{ id: string; result: unknown }>
+    byKbMessageId: ReadonlyMap<string, ReadonlyMap<string, KbCitationSnapshot>>
+  }>({ signature: [], byKbMessageId: new Map() })
+  const kbCitationsByMessageId = useMemo(() => {
+    const signature: Array<{ id: string; result: unknown }> = []
+    for (const row of transcript.rows) {
+      const parts = row.message.contentParts
+      if (!parts?.length) continue
+      for (const part of parts) {
+        if (
+          part.type === 'tool-call' &&
+          part.state === 'result' &&
+          (part.toolName === 'knowledge_base' || part.toolName === 'query_knowledge_base')
+        ) {
+          signature.push({ id: part.toolCallId, result: part.result })
+        }
+      }
+    }
+    const prev = kbCitationsCacheRef.current
+    const unchanged =
+      prev.signature.length === signature.length &&
+      prev.signature.every(
+        (entry, idx) => entry.id === signature[idx].id && Object.is(entry.result, signature[idx].result)
+      )
+    const byKbMessageId = unchanged
+      ? prev.byKbMessageId
+      : extractKbCitationsByMessage(transcript.rows.map((row) => row.message))
+    if (!unchanged) {
+      kbCitationsCacheRef.current = { signature, byKbMessageId }
+    }
+    const byMessageId = new Map<string, ReadonlyMap<string, KbCitationSnapshot>>()
+    let available: ReadonlyMap<string, KbCitationSnapshot> = EMPTY_KB_CITATIONS
+    for (const row of transcript.rows) {
+      available = byKbMessageId.get(row.message.id) ?? available
+      byMessageId.set(row.message.id, available)
+    }
+    return byMessageId
+  }, [transcript.rows])
   const [highlight, setHighlight] = useState<{ messageId: string } | null>(null)
   const [isNewMessage, setIsNewMessage] = useState(false)
   const [viewportHeight, setViewportHeight] = useState(0)
@@ -804,6 +848,7 @@ const MessageList = forwardRef<
         forkSwitcher={forkSwitcher}
         compactHereAvailable={compactHereIds.has(message.id)}
         atForkPoint={Boolean(headFork) || (row.fork?.count ?? 0) > 1}
+        kbCitations={kbCitationsByMessageId.get(message.id) ?? EMPTY_KB_CITATIONS}
       />
     )
     // Small screens let each message own the 20px gap above it; wide layouts add space around user turns here.

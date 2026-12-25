@@ -3,6 +3,7 @@ import {
   ActionIcon,
   Badge,
   Button,
+  Checkbox,
   Divider,
   Flex,
   Group,
@@ -120,8 +121,9 @@ export interface AgentModePanelProps {
   modelSupportsAgentMode?: boolean
   webBrowsingMode: boolean
   onWebBrowsingChange: (enabled: boolean) => void
-  currentKnowledgeBaseId?: number
-  onKnowledgeBaseSelect: (kb: KnowledgeBase | null) => void
+  selectedKnowledgeBaseIds?: number[]
+  onKnowledgeBaseToggle: (kb: KnowledgeBase) => void
+  onKnowledgeBaseClear?: () => void
   onSkillSelect: (skillName: string) => void
   onClose: () => void
   /** Copilot picked on the new-chat page, where the draft session is not persisted yet. */
@@ -175,8 +177,9 @@ const AgentModePanel = forwardRef<AgentModePanelHandle, AgentModePanelProps>(fun
     modelSupportsAgentMode = true,
     webBrowsingMode,
     onWebBrowsingChange,
-    currentKnowledgeBaseId,
-    onKnowledgeBaseSelect,
+    selectedKnowledgeBaseIds = [],
+    onKnowledgeBaseToggle,
+    onKnowledgeBaseClear,
     onSkillSelect,
     onClose,
     draftCopilotId,
@@ -364,9 +367,10 @@ const AgentModePanel = forwardRef<AgentModePanelHandle, AgentModePanelProps>(fun
     removeWorkingDirectory: handleRemoveWorkingDirectory,
   } = useWorkingDirectoriesState(sessionId)
 
-  const selectedKB = useMemo(
-    () => knowledgeBases?.find((kb) => kb.id === currentKnowledgeBaseId),
-    [knowledgeBases, currentKnowledgeBaseId]
+  const selectedKBIdSet = useMemo(() => new Set(selectedKnowledgeBaseIds), [selectedKnowledgeBaseIds])
+  const selectedKBs = useMemo(
+    () => (knowledgeBases ?? []).filter((kb) => selectedKBIdSet.has(kb.id)),
+    [knowledgeBases, selectedKBIdSet]
   )
 
   // Hover handlers for sub-panel with delay to prevent flicker
@@ -941,28 +945,59 @@ const AgentModePanel = forwardRef<AgentModePanelHandle, AgentModePanelProps>(fun
           <SubPanelHeader title={t('Knowledge Base')} settingsPath="/knowledge-base" />
           <Divider my={4} />
           {knowledgeBases && knowledgeBases.length > 0 ? (
-            knowledgeBases.map((kb) => (
-              <Flex
-                key={kb.id}
-                justify="space-between"
-                align="center"
-                px="sm"
-                py={6}
-                className="rounded cursor-pointer hover:bg-[var(--mantine-color-gray-0)] dark:hover:bg-[var(--mantine-color-dark-5)]"
-                onClick={() => {
-                  onKnowledgeBaseSelect(kb.id === currentKnowledgeBaseId ? null : kb)
-                  onClose()
-                }}
-              >
-                <Flex gap="xs" align="center">
-                  <IconFile size={14} />
-                  <Text size="sm" c={kb.id === currentKnowledgeBaseId ? 'chatbox-brand' : ''}>
-                    {kb.name}
-                  </Text>
-                </Flex>
-                {kb.id === currentKnowledgeBaseId && <IconCheck size={14} color="var(--chatbox-tint-brand)" />}
-              </Flex>
-            ))
+            <>
+              {knowledgeBases.map((kb) => {
+                const isSelected = selectedKBIdSet.has(kb.id)
+                return (
+                  <Flex
+                    key={kb.id}
+                    role="checkbox"
+                    aria-checked={isSelected}
+                    tabIndex={0}
+                    justify="space-between"
+                    align="center"
+                    px="sm"
+                    py={6}
+                    gap="xs"
+                    className="rounded cursor-pointer hover:bg-[var(--chatbox-background-gray-secondary)]"
+                    onClick={() => {
+                      onKnowledgeBaseToggle(kb)
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Enter' || event.key === ' ') {
+                        event.preventDefault()
+                        onKnowledgeBaseToggle(kb)
+                      }
+                    }}
+                  >
+                    <Flex gap="xs" align="center" style={{ minWidth: 0, flex: 1 }}>
+                      <Checkbox
+                        size="xs"
+                        checked={isSelected}
+                        readOnly
+                        tabIndex={-1}
+                        aria-hidden="true"
+                        style={{ pointerEvents: 'none' }}
+                      />
+                      <IconFile size={14} className="shrink-0" />
+                      <Text size="sm" lineClamp={1} c={isSelected ? 'chatbox-brand' : ''}>
+                        {kb.name}
+                      </Text>
+                    </Flex>
+                  </Flex>
+                )
+              })}
+              {selectedKBs.length > 0 && onKnowledgeBaseClear && (
+                <>
+                  <Divider my={4} />
+                  <Group justify="flex-end" px="sm" py={2}>
+                    <Button size="compact-xs" variant="subtle" color="chatbox-gray" onClick={onKnowledgeBaseClear}>
+                      {t('Clear')}
+                    </Button>
+                  </Group>
+                </>
+              )}
+            </>
           ) : (
             <Group justify="center" py="md">
               <Link to="/settings/knowledge-base">
@@ -1257,7 +1292,8 @@ const AgentModePanel = forwardRef<AgentModePanelHandle, AgentModePanelProps>(fun
               <ExtensionRow
                 icon={<IconVocabulary size={16} className="text-[var(--chatbox-tint-secondary)]" />}
                 label={t('Knowledge Base')}
-                subtitle={selectedKB?.name}
+                subtitle={selectedKBs.length === 1 ? selectedKBs[0].name : undefined}
+                badge={selectedKBs.length > 1 ? selectedKBs.length : undefined}
                 active={page === 'knowledge-base'}
                 page="knowledge-base"
               />

@@ -1,23 +1,79 @@
-import { ipcMain } from 'electron'
-import type { FileMeta } from 'src/shared/types'
+import fs from 'node:fs'
+import path from 'node:path'
+import { ipcMain, shell } from 'electron'
+import type {
+  FileMeta,
+  KnowledgeBaseFileFailedStage,
+  KnowledgeBaseRebuildMode,
+  KnowledgeBaseSearchMode,
+} from 'src/shared/types'
 import { KNOWLEDGE_BASE_MAX_FILE_SIZE } from '../../shared/knowledge-base'
 import { sentry } from '../adapters/sentry'
 import { getLogger } from '../util'
-import { getDatabase, getVectorStore, parseSQLiteTimestamp, withTransaction } from './db'
+import {
+  countFileBlocksMap,
+  deleteFileBlocks,
+  deleteKbBlocks,
+  dropAllVectorTablesForKb,
+  executeSerializedWrite,
+  getDatabase,
+  getFileOutline,
+  getKnowledgeBaseVectorTable,
+  parseSQLiteTimestamp,
+  runSerializedWrite,
+  withTransaction,
+} from './db'
 import { isExpectedKnowledgeBaseFileStateError } from './error-reporting'
-import { readChunks, searchKnowledgeBase } from './file-loaders'
+import { deleteFileVectors, readChunks, searchKnowledgeBase, searchKnowledgeBases } from './file-loaders'
+import { clearKnowledgeBaseModelCache, validateEmbeddingModel } from './model-providers'
 import { MineruParser, testMineruConnection } from './parsers'
+import {
+  acquireKnowledgeBaseDeleteGuard,
+  cancelKnowledgeBaseRebuild,
+  clearRebuildJob,
+  estimateKnowledgeBaseRebuild,
+  getKnowledgeBaseRebuildStatus,
+  isKnowledgeBaseRebuilding,
+  releaseKnowledgeBaseDeleteGuard,
+  startChangeEmbeddingModel,
+  startUpgradeLegacyIndex,
+  waitForKnowledgeBaseRebuildToStop,
+} from './rebuild'
 
 const log = getLogger('knowledge-base:ipc-handlers')
 
-interface VectorStoreWithTurso {
-  turso: {
-    execute(params: { sql: string; args: unknown[] }): Promise<{
-      rows: Array<Record<string, unknown>>
-      rowsAffected?: number
-    }>
-  }
-}
+const EXECUTABLE_OR_SCRIPT_EXTENSIONS = new Set([
+  '.exe',
+  '.bat',
+  '.cmd',
+  '.com',
+  '.msi',
+  '.ps1',
+  '.vbs',
+  '.vbe',
+  '.js',
+  '.jse',
+  '.mjs',
+  '.cjs',
+  '.wsf',
+  '.wsh',
+  '.scr',
+  '.pif',
+  '.lnk',
+  '.hta',
+  '.jar',
+  '.command',
+  '.app',
+  '.dmg',
+  '.pkg',
+  '.sh',
+  '.bash',
+  '.zsh',
+  '.py',
+  '.rb',
+  '.pl',
+  '.php',
+])
 
 function reportKnowledgeBaseFileActionError(
   error: unknown,
@@ -51,7 +107,19 @@ export function registerKnowledgeBaseHandlers() {
     try {
       log.debug('ipcMain: kb:list')
       const db = getDatabase()
-      const rs = await db.execute('SELECT * FROM knowledge_base')
+      const [rs, legacyRs] = await Promise.all([
+        db.execute('SELECT * FROM knowledge_base'),
+        db.execute(
+          `SELECT kb_id, COUNT(*) AS legacy_count
+           FROM kb_file
+           WHERE status = 'done' AND COALESCE(index_version, 1) < 2
+           GROUP BY kb_id`
+        ),
+      ])
+      const legacyCountByKb = new Map<number, number>()
+      for (const row of legacyRs.rows) {
+        legacyCountByKb.set(Number(row.kb_id), Number(row.legacy_count ?? 0))
+      }
       return rs.rows.map((row) => ({
         id: row.id,
         name: row.name,
@@ -60,6 +128,7 @@ export function registerKnowledgeBaseHandlers() {
         visionModel: row.vision_model,
         providerMode: row.provider_mode || undefined,
         documentParser: row.document_parser ? JSON.parse(row.document_parser as string) : undefined,
+        legacyFileCount: legacyCountByKb.get(Number(row.id)) ?? 0,
         createdAt: row.created_at,
       }))
     } catch (error: unknown) {
@@ -98,7 +167,6 @@ export function registerKnowledgeBaseHandlers() {
           `ipcMain: kb:create, name=${name}, embeddingModel=${embeddingModel}, rerankModel=${rerankModel}, visionModel=${visionModel}, documentParser=${documentParser?.type || 'default'}, providerMode=${providerMode || 'not specified'}`
         )
 
-        // Validate required fields
         if (!name || !name.trim()) {
           throw new Error('Knowledge base name is required')
         }
@@ -106,19 +174,20 @@ export function registerKnowledgeBaseHandlers() {
           throw new Error('Embedding model is required')
         }
 
-        const db = getDatabase()
+        await validateEmbeddingModel(embeddingModel)
+
         const documentParserJson = documentParser ? JSON.stringify(documentParser) : null
-        const rs = await db.execute({
-          sql: 'INSERT INTO knowledge_base (name, embedding_model, rerank_model, vision_model, document_parser, provider_mode) VALUES (?, ?, ?, ?, ?, ?)',
-          args: [
+        const rs = await executeSerializedWrite(
+          'INSERT INTO knowledge_base (name, embedding_model, rerank_model, vision_model, document_parser, provider_mode) VALUES (?, ?, ?, ?, ?, ?)',
+          [
             name.trim(),
             embeddingModel,
             rerankModel || null,
             visionModel || null,
             documentParserJson,
             providerMode || null,
-          ],
-        })
+          ]
+        )
         const id = rs.lastInsertRowid
 
         if (!id) {
@@ -185,7 +254,8 @@ export function registerKnowledgeBaseHandlers() {
         sql += ' WHERE id = ?'
         args.push(id)
 
-        const rs = await db.execute(sql, args)
+        const rs = await executeSerializedWrite(sql, args)
+        clearKnowledgeBaseModelCache(id)
         log.info(`[IPC] Knowledge base updated: id=${id}, affected rows=${rs.rowsAffected ?? 'unknown'}`)
         return rs.rowsAffected
       } catch (error: unknown) {
@@ -212,34 +282,39 @@ export function registerKnowledgeBaseHandlers() {
         throw new Error('Invalid knowledge base ID')
       }
 
-      await withTransaction(async () => {
-        const db = getDatabase()
-        const vectorStore = getVectorStore()
+      acquireKnowledgeBaseDeleteGuard(kbId)
+      try {
+        await waitForKnowledgeBaseRebuildToStop(kbId)
 
-        // Verify knowledge base exists before deletion
-        const kbExists = await db.execute('SELECT id FROM knowledge_base WHERE id = ?', [kbId])
-        if (!kbExists.rows[0]) {
-          throw new Error(`Knowledge base ${kbId} not found`)
-        }
+        await withTransaction(async () => {
+          const db = getDatabase()
 
-        // 1. Delete associated files from kb_file
-        await db.execute({
-          sql: 'DELETE FROM kb_file WHERE kb_id = ?',
-          args: [kbId],
+          const kbExists = await db.execute('SELECT id FROM knowledge_base WHERE id = ?', [kbId])
+          if (!kbExists.rows[0]) {
+            throw new Error(`Knowledge base ${kbId} not found`)
+          }
+
+          await deleteKbBlocks(kbId)
+
+          await db.execute({
+            sql: 'DELETE FROM kb_file WHERE kb_id = ?',
+            args: [kbId],
+          })
+          log.info(`[IPC] Deleted file records for kbId=${kbId}`)
+
+          await dropAllVectorTablesForKb(kbId)
+
+          await db.execute({
+            sql: 'DELETE FROM knowledge_base WHERE id = ?',
+            args: [kbId],
+          })
+          log.info(`[IPC] Deleted knowledge base record for kbId=${kbId}`)
         })
-        log.info(`[IPC] Deleted file records for kbId=${kbId}`)
-
-        // 2. Delete the knowledge base entry
-        await db.execute({
-          sql: 'DELETE FROM knowledge_base WHERE id = ?',
-          args: [kbId],
-        })
-        log.info(`[IPC] Deleted knowledge base record for kbId=${kbId}`)
-
-        // 3. Delete vector index
-        await vectorStore.deleteIndex({ indexName: `kb_${kbId}` })
-        log.info(`[IPC] Deleted vector index for kbId=${kbId}`)
-      })
+        clearRebuildJob(kbId)
+        clearKnowledgeBaseModelCache(kbId)
+      } finally {
+        releaseKnowledgeBaseDeleteGuard(kbId)
+      }
 
       return { success: true }
     } catch (error: unknown) {
@@ -268,21 +343,28 @@ export function registerKnowledgeBaseHandlers() {
         sql: 'SELECT * FROM kb_file WHERE kb_id = ?',
         args: [kbId],
       })
-      return rs.rows.map((row) => ({
-        id: row.id,
-        kb_id: row.kb_id,
-        filename: row.filename,
-        filepath: row.filepath,
-        mime_type: row.mime_type,
-        file_size: row.file_size || 0,
-        chunk_count: row.chunk_count || 0,
-        total_chunks: row.total_chunks || 0,
-        status: row.status,
-        error: row.error,
-        createdAt: parseSQLiteTimestamp(row.created_at as string),
-        parsed_remotely: row.parsed_remotely || 0,
-        parser_type: row.parser_type || 'local',
-      }))
+      const blockCounts = await countFileBlocksMap(rs.rows.map((row) => Number(row.id)))
+      return rs.rows.map((row) => {
+        const blockCount = blockCounts.get(Number(row.id))
+        return {
+          id: row.id,
+          kb_id: row.kb_id,
+          filename: row.filename,
+          filepath: row.filepath,
+          mime_type: row.mime_type,
+          file_size: row.file_size || 0,
+          chunk_count: row.chunk_count || 0,
+          total_chunks: row.total_chunks || 0,
+          block_count: blockCount,
+          index_version: Number(row.index_version ?? 1),
+          status: row.status,
+          error: row.error,
+          failed_stage: (row.failed_stage as KnowledgeBaseFileFailedStage | null) || undefined,
+          createdAt: parseSQLiteTimestamp(row.created_at as string),
+          parsed_remotely: row.parsed_remotely || 0,
+          parser_type: row.parser_type || 'local',
+        }
+      })
     } catch (error: unknown) {
       log.error(`ipcMain: kb:file:list failed for kbId=${kbId}`, error)
       sentry.withScope((scope) => {
@@ -337,21 +419,28 @@ export function registerKnowledgeBaseHandlers() {
         sql: 'SELECT * FROM kb_file WHERE kb_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?',
         args: [kbId, limit, offset],
       })
-      return rs.rows.map((row) => ({
-        id: row.id,
-        kb_id: row.kb_id,
-        filename: row.filename,
-        filepath: row.filepath,
-        mime_type: row.mime_type,
-        file_size: row.file_size || 0,
-        chunk_count: row.chunk_count || 0,
-        total_chunks: row.total_chunks || 0,
-        status: row.status,
-        error: row.error,
-        createdAt: parseSQLiteTimestamp(row.created_at as string),
-        parsed_remotely: row.parsed_remotely || 0,
-        parser_type: row.parser_type || 'local',
-      }))
+      const blockCounts = await countFileBlocksMap(rs.rows.map((row) => Number(row.id)))
+      return rs.rows.map((row) => {
+        const blockCount = blockCounts.get(Number(row.id))
+        return {
+          id: row.id,
+          kb_id: row.kb_id,
+          filename: row.filename,
+          filepath: row.filepath,
+          mime_type: row.mime_type,
+          file_size: row.file_size || 0,
+          chunk_count: row.chunk_count || 0,
+          total_chunks: row.total_chunks || 0,
+          block_count: blockCount,
+          index_version: Number(row.index_version ?? 1),
+          status: row.status,
+          error: row.error,
+          failed_stage: (row.failed_stage as KnowledgeBaseFileFailedStage | null) || undefined,
+          createdAt: parseSQLiteTimestamp(row.created_at as string),
+          parsed_remotely: row.parsed_remotely || 0,
+          parser_type: row.parser_type || 'local',
+        }
+      })
     } catch (error: unknown) {
       log.error(`ipcMain: kb:file:list-paginated failed for kbId=${kbId}`, error)
       sentry.withScope((scope) => {
@@ -387,17 +476,34 @@ export function registerKnowledgeBaseHandlers() {
         sql,
         args: [kbId, ...fileIds],
       })
-      return rs.rows.map((row) => ({
-        id: row.id,
-        kbId: row.kb_id,
-        filename: row.filename,
-        mimeType: row.mime_type,
-        fileSize: row.file_size || 0,
-        chunkCount: row.chunk_count || 0,
-        totalChunks: row.total_chunks || 0,
-        status: row.status,
-        createdAt: parseSQLiteTimestamp(row.created_at as string),
-      }))
+      const blockCounts = await countFileBlocksMap(rs.rows.map((row) => Number(row.id)))
+      return rs.rows.map((row) => {
+        const blockCount = blockCounts.get(Number(row.id))
+        const rawChunkCount = Number(row.chunk_count || 0)
+        const rawTotalChunks = Number(row.total_chunks || 0)
+        const isDone = row.status === 'done'
+        const hasBlocks = blockCount !== undefined && blockCount > 0
+        const chunkCount = hasBlocks
+          ? isDone
+            ? blockCount
+            : rawTotalChunks > 0
+              ? Math.min(blockCount, Math.floor((rawChunkCount / rawTotalChunks) * blockCount))
+              : 0
+          : rawChunkCount
+        const totalChunks = hasBlocks ? blockCount : rawTotalChunks
+        return {
+          id: row.id,
+          kbId: row.kb_id,
+          filename: row.filename,
+          mimeType: row.mime_type,
+          fileSize: row.file_size || 0,
+          chunkCount,
+          totalChunks,
+          ...(hasBlocks ? { readableBlocks: blockCount } : {}),
+          status: row.status,
+          createdAt: parseSQLiteTimestamp(row.created_at as string),
+        }
+      })
     } catch (error: unknown) {
       log.error(`ipcMain: kb:file:get-metas failed for kbId=${kbId}`, error)
       sentry.withScope((scope) => {
@@ -450,6 +556,9 @@ export function registerKnowledgeBaseHandlers() {
       if (!kbId || kbId <= 0) {
         throw new Error('Invalid knowledge base ID')
       }
+      if (isKnowledgeBaseRebuilding(kbId)) {
+        throw new Error('Knowledge base is currently rebuilding its index. Please wait or cancel the rebuild first.')
+      }
       if (!file || !file.name || !file.path || !file.type) {
         throw new Error('Invalid file metadata')
       }
@@ -458,20 +567,21 @@ export function registerKnowledgeBaseHandlers() {
       }
 
       const db = getDatabase()
-
-      // Verify knowledge base exists
-      const kbExists = await db.execute('SELECT id FROM knowledge_base WHERE id = ?', [kbId])
-      if (!kbExists.rows[0]) {
-        throw new Error(`Knowledge base ${kbId} not found`)
-      }
-
-      // 1. Create file record in database (status: pending)
       log.info(
         `[IPC] Creating file record: kbId=${kbId}, filename=${file.name}, filepath=${file.path}, mimeType=${file.type}, size=${file.size}`
       )
-      const rs = await db.execute({
-        sql: 'INSERT INTO kb_file (kb_id, filename, filepath, mime_type, file_size) VALUES (?, ?, ?, ?, ?)',
-        args: [kbId, file.name, file.path, file.type, file.size],
+      const rs = await runSerializedWrite(async () => {
+        if (isKnowledgeBaseRebuilding(kbId)) {
+          throw new Error('Knowledge base is currently rebuilding its index. Please wait or cancel the rebuild first.')
+        }
+        const kbExists = await db.execute('SELECT id FROM knowledge_base WHERE id = ?', [kbId])
+        if (!kbExists.rows[0]) {
+          throw new Error(`Knowledge base ${kbId} not found`)
+        }
+        return await db.execute({
+          sql: 'INSERT INTO kb_file (kb_id, filename, filepath, mime_type, file_size) VALUES (?, ?, ?, ?, ?)',
+          args: [kbId, file.name, file.path, file.type, file.size],
+        })
       })
       const id = rs.lastInsertRowid
       if (!id) {
@@ -497,32 +607,147 @@ export function registerKnowledgeBaseHandlers() {
     }
   })
 
-  // Search interface, embeddingProvider parameter is required
-  ipcMain.handle('kb:search', async (_event, kbId: number, query: string) => {
+  ipcMain.handle(
+    'kb:search',
+    async (
+      _event,
+      kbId: number,
+      query: string,
+      options?: { fileIds?: number[]; mode?: KnowledgeBaseSearchMode; limit?: number }
+    ) => {
+      try {
+        log.debug(`ipcMain: kb:search, kbId=${kbId}, query=${query}`)
+
+        if (!kbId || kbId <= 0) {
+          throw new Error('Invalid knowledge base ID')
+        }
+        if (!query || !query.trim()) {
+          throw new Error('Search query is required')
+        }
+        if (query.length > 1000) {
+          throw new Error('Search query too long (max 1000 characters)')
+        }
+
+        return await searchKnowledgeBase(kbId, query.trim(), options)
+      } catch (error: unknown) {
+        log.error(`ipcMain: kb:search failed for kbId=${kbId}, query=${query}`, error)
+        sentry.withScope((scope) => {
+          scope.setTag('component', 'knowledge-base-ipc')
+          scope.setTag('operation', 'search')
+          scope.setExtra('kbId', kbId)
+          scope.setExtra('queryLength', query?.length || 0)
+          sentry.captureException(error)
+        })
+        throw error
+      }
+    }
+  )
+
+  ipcMain.handle(
+    'kb:search-multi',
+    async (
+      _event,
+      kbIds: number[],
+      query: string,
+      options?: { fileIds?: number[]; mode?: KnowledgeBaseSearchMode; limit?: number }
+    ) => {
+      try {
+        log.debug(`ipcMain: kb:search-multi, kbIds=${kbIds?.join(',')}, query=${query}`)
+
+        if (!Array.isArray(kbIds) || kbIds.length === 0) {
+          return { results: [] }
+        }
+        if (!query || !query.trim()) {
+          throw new Error('Search query is required')
+        }
+        if (query.length > 1000) {
+          throw new Error('Search query too long (max 1000 characters)')
+        }
+
+        return await searchKnowledgeBases(kbIds, query.trim(), options)
+      } catch (error: unknown) {
+        log.error(`ipcMain: kb:search-multi failed for kbIds=${kbIds?.join(',')}`, error)
+        sentry.withScope((scope) => {
+          scope.setTag('component', 'knowledge-base-ipc')
+          scope.setTag('operation', 'search_multi')
+          scope.setExtra('kbIds', kbIds?.join(',') || '')
+          scope.setExtra('queryLength', query?.length || 0)
+          sentry.captureException(error)
+        })
+        throw error
+      }
+    }
+  )
+
+  ipcMain.handle('kb:file:outline', async (_event, kbId: number, fileId: number) => {
     try {
-      log.debug(`ipcMain: kb:search, kbId=${kbId}, query=${query}`)
-
-      if (!kbId || kbId <= 0) {
-        throw new Error('Invalid knowledge base ID')
+      if (!kbId || kbId <= 0 || !fileId || fileId <= 0) {
+        throw new Error('Invalid knowledge base or file ID')
       }
-      if (!query || !query.trim()) {
-        throw new Error('Search query is required')
-      }
-      if (query.length > 1000) {
-        throw new Error('Search query too long (max 1000 characters)')
-      }
-
-      return await searchKnowledgeBase(kbId, query.trim())
+      return await getFileOutline(kbId, fileId)
     } catch (error: unknown) {
-      log.error(`ipcMain: kb:search failed for kbId=${kbId}, query=${query}`, error)
+      log.error(`ipcMain: kb:file:outline failed for kbId=${kbId}, fileId=${fileId}`, error)
       sentry.withScope((scope) => {
         scope.setTag('component', 'knowledge-base-ipc')
-        scope.setTag('operation', 'search')
+        scope.setTag('operation', 'file_outline')
         scope.setExtra('kbId', kbId)
-        scope.setExtra('queryLength', query?.length || 0)
+        scope.setExtra('fileId', fileId)
         sentry.captureException(error)
       })
       throw error
+    }
+  })
+
+  ipcMain.handle('kb:file:open-source', async (_event, kbId: number, fileId: number) => {
+    try {
+      if (!Number.isSafeInteger(kbId) || kbId <= 0 || !Number.isSafeInteger(fileId) || fileId <= 0) {
+        return { success: false, reason: 'not-found' as const }
+      }
+      const db = getDatabase()
+      const rs = await db.execute({
+        sql: 'SELECT filepath FROM kb_file WHERE id = ? AND kb_id = ?',
+        args: [fileId, kbId],
+      })
+      if (rs.rows.length === 0) {
+        return { success: false, reason: 'not-found' as const }
+      }
+      const filepath = typeof rs.rows[0].filepath === 'string' ? rs.rows[0].filepath : ''
+      if (!filepath.trim() || !path.isAbsolute(filepath)) {
+        return { success: false, reason: 'missing' as const }
+      }
+      try {
+        const stat = await fs.promises.stat(filepath)
+        if (!stat.isFile()) {
+          return { success: false, reason: 'missing' as const }
+        }
+      } catch (statError: unknown) {
+        const code = (statError as NodeJS.ErrnoException)?.code
+        if (code === 'ENOENT' || code === 'ENOTDIR') {
+          return { success: false, reason: 'missing' as const }
+        }
+        return {
+          success: false,
+          reason: 'open-failed' as const,
+          error: statError instanceof Error ? statError.message : String(statError),
+        }
+      }
+      const ext = path.extname(filepath).toLowerCase()
+      if (EXECUTABLE_OR_SCRIPT_EXTENSIONS.has(ext)) {
+        shell.showItemInFolder(filepath)
+        return { success: true }
+      }
+      const errorMessage = await shell.openPath(filepath)
+      if (errorMessage) {
+        return { success: false, reason: 'open-failed' as const, error: errorMessage }
+      }
+      return { success: true }
+    } catch (error: unknown) {
+      log.error(`ipcMain: kb:file:open-source failed for kbId=${kbId}, fileId=${fileId}`, error)
+      return {
+        success: false,
+        reason: 'open-failed' as const,
+        error: error instanceof Error ? error.message : String(error),
+      }
     }
   })
 
@@ -535,28 +760,46 @@ export function registerKnowledgeBaseHandlers() {
         throw new Error('Invalid file ID')
       }
 
-      const db = getDatabase()
-      // Check if file exists and is in failed state
-      const rs = await db.execute({
-        sql: 'SELECT * FROM kb_file WHERE id = ?',
-        args: [fileId],
-      })
-      const file = rs.rows[0]
-      if (!file) {
-        throw new Error('File not found')
-      }
-      if (file.status !== 'failed') {
-        throw new Error('Only failed files can be retried')
-      }
+      await withTransaction(
+        async () => {
+          const db = getDatabase()
+          const rs = await db.execute({
+            sql: 'SELECT * FROM kb_file WHERE id = ?',
+            args: [fileId],
+          })
+          const file = rs.rows[0]
+          if (!file) {
+            throw new Error('File not found')
+          }
+          if (isKnowledgeBaseRebuilding(Number(file.kb_id))) {
+            throw new Error(
+              'Knowledge base is currently rebuilding its index. Please wait or cancel the rebuild first.'
+            )
+          }
+          if (file.status !== 'failed') {
+            throw new Error('Only failed files can be retried')
+          }
 
-      // Reset file status to pending for reprocessing, also set use_remote_parsing flag
-      await db.execute({
-        sql: 'UPDATE kb_file SET status = ?, error = NULL, chunk_count = 0, total_chunks = 0, processing_started_at = NULL, use_remote_parsing = ? WHERE id = ?',
-        args: ['pending', useRemoteParsing ? 1 : 0, fileId],
-      })
+          await deleteFileVectors(Number(file.kb_id), fileId)
+          if (useRemoteParsing || file.failed_stage !== 'embed') {
+            await deleteFileBlocks(fileId)
+          }
 
-      log.info(
-        `[IPC] File retry request created: ${file.filename} (id=${fileId}, useRemoteParsing=${useRemoteParsing})`
+          const updated = await db.execute({
+            sql: 'UPDATE kb_file SET status = ?, error = NULL, failed_stage = NULL, chunk_count = 0, total_chunks = 0, processing_started_at = NULL, use_remote_parsing = ? WHERE id = ? AND status = ?',
+            args: ['pending', useRemoteParsing ? 1 : 0, fileId, 'failed'],
+          })
+          if ((updated.rowsAffected || 0) === 0) {
+            throw new Error('Only failed files can be retried')
+          }
+
+          log.info(
+            `[IPC] File retry request created: ${file.filename} (id=${fileId}, useRemoteParsing=${useRemoteParsing})`
+          )
+        },
+        {
+          shouldReportError: (error) => !isExpectedKnowledgeBaseFileStateError(error),
+        }
       )
       return { success: true }
     } catch (error: unknown) {
@@ -593,11 +836,13 @@ export function registerKnowledgeBaseHandlers() {
         throw new Error('Only processing files can be paused')
       }
 
-      // Set file status to paused
-      await db.execute({
-        sql: 'UPDATE kb_file SET status = ?, processing_started_at = NULL WHERE id = ?',
-        args: ['paused', fileId],
-      })
+      const updated = await executeSerializedWrite(
+        'UPDATE kb_file SET status = ?, processing_started_at = NULL WHERE id = ? AND status = ?',
+        ['paused', fileId, 'processing']
+      )
+      if ((updated.rowsAffected || 0) === 0) {
+        throw new Error('Only processing files can be paused')
+      }
 
       log.info(`[IPC] File paused: ${file.filename} (id=${fileId})`)
       return { success: true }
@@ -621,23 +866,29 @@ export function registerKnowledgeBaseHandlers() {
       }
 
       const db = getDatabase()
-      // Check if file exists and is paused
-      const rs = await db.execute({
-        sql: 'SELECT * FROM kb_file WHERE id = ?',
-        args: [fileId],
-      })
-      const file = rs.rows[0]
-      if (!file) {
-        throw new Error('File not found')
-      }
-      if (file.status !== 'paused') {
-        throw new Error('Only paused files can be resumed')
-      }
-
-      // Set file status to pending for processing
-      await db.execute({
-        sql: 'UPDATE kb_file SET status = ?, error = NULL WHERE id = ?',
-        args: ['pending', fileId],
+      const file = await runSerializedWrite(async () => {
+        const rs = await db.execute({
+          sql: 'SELECT * FROM kb_file WHERE id = ?',
+          args: [fileId],
+        })
+        const row = rs.rows[0]
+        if (!row) {
+          throw new Error('File not found')
+        }
+        if (isKnowledgeBaseRebuilding(Number(row.kb_id))) {
+          throw new Error('Knowledge base is currently rebuilding its index. Please wait or cancel the rebuild first.')
+        }
+        if (row.status !== 'paused') {
+          throw new Error('Only paused files can be resumed')
+        }
+        const updated = await db.execute({
+          sql: 'UPDATE kb_file SET status = ?, error = NULL WHERE id = ? AND status = ?',
+          args: ['pending', fileId, 'paused'],
+        })
+        if ((updated.rowsAffected || 0) === 0) {
+          throw new Error('Only paused files can be resumed')
+        }
+        return row
       })
 
       log.info(`[IPC] File resume request created: ${file.filename} (id=${fileId})`)
@@ -664,9 +915,7 @@ export function registerKnowledgeBaseHandlers() {
       return await withTransaction(
         async () => {
           const db = getDatabase()
-          const vectorStore = getVectorStore()
 
-          // Find file information
           const rs = await db.execute({
             sql: 'SELECT * FROM kb_file WHERE id = ?',
             args: [fileId],
@@ -675,36 +924,20 @@ export function registerKnowledgeBaseHandlers() {
           if (!file) {
             throw new Error('File not found')
           }
+          if (isKnowledgeBaseRebuilding(Number(file.kb_id))) {
+            throw new Error(
+              'Knowledge base is currently rebuilding its index. Please wait or cancel the rebuild first.'
+            )
+          }
 
-          const indexName = `kb_${file.kb_id}`
-
-          // Delete embedding data - use vectorStore.turso for direct operation
+          const indexName = await getKnowledgeBaseVectorTable(Number(file.kb_id))
           log.info(`[IPC] Deleting vectors: fileId=${fileId}, indexName=${indexName}`)
-          const vectorDb = (vectorStore as unknown as VectorStoreWithTurso).turso
 
           try {
-            // First query the number of vectors to delete
-            const countResult = await vectorDb.execute({
-              sql: `SELECT COUNT(*) as count FROM ${indexName} WHERE json_extract(metadata, '$.fileId') = ?`,
-              args: [fileId],
-            })
-            const vectorCount = Number(countResult.rows[0]?.count || 0)
-            log.info(`[IPC] Found ${vectorCount} vectors to delete`)
-
-            if (vectorCount > 0) {
-              // Delete vector data
-              const deleteResult = await vectorDb.execute({
-                sql: `DELETE FROM ${indexName} WHERE json_extract(metadata, '$.fileId') = ?`,
-                args: [fileId],
-              })
-              const rowsDeleted = Number(deleteResult.rowsAffected || 0)
-              log.info(`[IPC] Deleted ${rowsDeleted} vectors`)
-            } else {
-              log.info(`[IPC] No vectors to delete`)
-            }
+            const rowsDeleted = await deleteFileVectors(Number(file.kb_id), fileId)
+            log.info(`[IPC] Deleted ${rowsDeleted} vectors`)
           } catch (vectorDeleteErr: unknown) {
             log.error(`[IPC] Failed to delete vectors: fileId=${fileId}`, vectorDeleteErr)
-            // Continue with file record deletion even if vector deletion fails
             sentry.withScope((scope) => {
               scope.setTag('component', 'knowledge-base-ipc')
               scope.setTag('operation', 'file_delete_vectors')
@@ -714,7 +947,8 @@ export function registerKnowledgeBaseHandlers() {
             })
           }
 
-          // Delete file record
+          await deleteFileBlocks(fileId)
+
           const res = await db.execute({
             sql: 'DELETE FROM kb_file WHERE id = ?',
             args: [fileId],
@@ -843,6 +1077,119 @@ export function registerKnowledgeBaseHandlers() {
     } catch (error: unknown) {
       log.error('ipcMain: parser:cancel-mineru-parse failed', error)
       return { success: false, error: error instanceof Error ? error.message : String(error) }
+    }
+  })
+
+  ipcMain.handle('kb:rebuild-estimate', async (_event, kbId: number, mode?: KnowledgeBaseRebuildMode) => {
+    if (!Number.isSafeInteger(kbId) || kbId <= 0) {
+      throw new Error('Invalid knowledge base ID')
+    }
+    return await estimateKnowledgeBaseRebuild(kbId, mode ?? 'change-embedding')
+  })
+
+  ipcMain.handle('kb:change-embedding-model', async (_event, kbId: number, embeddingModel: string) => {
+    if (!Number.isSafeInteger(kbId) || kbId <= 0) {
+      throw new Error('Invalid knowledge base ID')
+    }
+    if (typeof embeddingModel !== 'string' || !embeddingModel.trim()) {
+      throw new Error('Embedding model is required')
+    }
+    return await startChangeEmbeddingModel(kbId, embeddingModel)
+  })
+
+  ipcMain.handle('kb:upgrade-legacy', async (_event, kbId: number) => {
+    if (!Number.isSafeInteger(kbId) || kbId <= 0) {
+      throw new Error('Invalid knowledge base ID')
+    }
+    return await startUpgradeLegacyIndex(kbId)
+  })
+
+  ipcMain.handle('kb:rebuild-status', async (_event, kbId: number) => {
+    if (!Number.isSafeInteger(kbId) || kbId <= 0) {
+      throw new Error('Invalid knowledge base ID')
+    }
+    return getKnowledgeBaseRebuildStatus(kbId)
+  })
+
+  ipcMain.handle('kb:rebuild-cancel', async (_event, kbId: number) => {
+    if (!Number.isSafeInteger(kbId) || kbId <= 0) {
+      throw new Error('Invalid knowledge base ID')
+    }
+    return cancelKnowledgeBaseRebuild(kbId)
+  })
+
+  ipcMain.handle('kb:file:reindex', async (_event, fileId: number) => {
+    try {
+      if (!Number.isSafeInteger(fileId) || fileId <= 0) {
+        throw new Error('Invalid file ID')
+      }
+      const db = getDatabase()
+      const rs = await db.execute({
+        sql: 'SELECT * FROM kb_file WHERE id = ?',
+        args: [fileId],
+      })
+      const file = rs.rows[0]
+      if (!file) {
+        throw new Error('File not found')
+      }
+      const kbId = Number(file.kb_id)
+      if (isKnowledgeBaseRebuilding(kbId)) {
+        throw new Error('Knowledge base is currently rebuilding its index. Please wait or cancel the rebuild first.')
+      }
+      if (file.status === 'processing') {
+        throw new Error('File is currently being processed')
+      }
+      const filepath = typeof file.filepath === 'string' ? file.filepath : ''
+      if (!filepath.trim() || !path.isAbsolute(filepath)) {
+        throw new Error('Original file could not be found on disk.')
+      }
+      try {
+        const stat = await fs.promises.stat(filepath)
+        if (!stat.isFile()) {
+          throw new Error('Original file could not be found on disk.')
+        }
+      } catch {
+        throw new Error('Original file could not be found on disk.')
+      }
+
+      await withTransaction(
+        async () => {
+          const checkRs = await db.execute({
+            sql: 'SELECT id, kb_id, status FROM kb_file WHERE id = ?',
+            args: [fileId],
+          })
+          const current = checkRs.rows[0]
+          if (!current) {
+            throw new Error('File not found')
+          }
+          if (isKnowledgeBaseRebuilding(Number(current.kb_id))) {
+            throw new Error(
+              'Knowledge base is currently rebuilding its index. Please wait or cancel the rebuild first.'
+            )
+          }
+          if (current.status === 'processing') {
+            throw new Error('File is currently being processed')
+          }
+          await deleteFileVectors(Number(current.kb_id), fileId)
+          await deleteFileBlocks(fileId)
+          await db.execute({
+            sql: 'UPDATE kb_file SET status = ?, error = NULL, failed_stage = NULL, chunk_count = 0, total_chunks = 0, processing_started_at = NULL WHERE id = ?',
+            args: ['pending', fileId],
+          })
+        },
+        {
+          shouldReportError: (error) => !isExpectedKnowledgeBaseFileStateError(error),
+        }
+      )
+
+      return { success: true }
+    } catch (error: unknown) {
+      reportKnowledgeBaseFileActionError(error, {
+        logMessage: `ipcMain: kb:file:reindex failed for fileId=${fileId}`,
+        operation: 'file_reindex',
+        fileId,
+      })
+      throw error
     }
   })
 }

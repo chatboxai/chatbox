@@ -1,3 +1,4 @@
+import { stripKbCitationLinks } from '@chatbox/core/knowledge-base/citations'
 import {
   collectToolCallSummaries,
   type ExportableThread,
@@ -64,7 +65,7 @@ async function renderMessageHtml(message: Message): Promise<string> {
           <BlockCodeCollapsedStateProvider defaultCollapsed={false}>
             {/* 导出页面没有 theme，代码块应该总是使用 dark 否则 color scheme 看不清 */}
             <Markdown hiddenCodeActions forceColorScheme="dark">
-              {part.text}
+              {stripKbCitationLinks(part.text)}
             </Markdown>
           </BlockCodeCollapsedStateProvider>
         </MantineProvider>

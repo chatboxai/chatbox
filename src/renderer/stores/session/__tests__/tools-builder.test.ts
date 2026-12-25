@@ -621,7 +621,7 @@ describe('buildToolsForSession', () => {
     const model = createMockModel()
     const result = await buildToolsForSession(model, {
       webBrowsing: false,
-      knowledgeBase: { id: 1, name: 'Product Docs' },
+      knowledgeBases: [{ id: 1, name: 'Product Docs' }],
       messages: [],
       agentMode: 'off',
     })
@@ -639,7 +639,7 @@ describe('buildToolsForSession', () => {
     const model = createMockModel()
     const result = await buildToolsForSession(model, {
       webBrowsing: true,
-      knowledgeBase: { id: 1, name: 'Product Docs' },
+      knowledgeBases: [{ id: 1, name: 'Product Docs' }],
       messages: [],
       agentMode: 'off',
     })
@@ -831,7 +831,7 @@ describe('buildToolsForSession', () => {
     const model = createMockModel()
     const result = await buildToolsForSession(model, {
       webBrowsing: false,
-      knowledgeBase: { id: 1, name: 'Product Docs' },
+      knowledgeBases: [{ id: 1, name: 'Product Docs' }],
       messages: [],
       agentMode: 'on',
     })

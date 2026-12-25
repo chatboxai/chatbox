@@ -56,9 +56,9 @@ export const AgentModePanelStates: StoryObj = {
             sessionId="storybook-agent-auto"
             modelSupportsAgentMode
             webBrowsingMode
-            currentKnowledgeBaseId={1}
+            selectedKnowledgeBaseIds={[1]}
             onWebBrowsingChange={() => undefined}
-            onKnowledgeBaseSelect={() => undefined}
+            onKnowledgeBaseToggle={() => undefined}
             onSkillSelect={() => undefined}
             onClose={() => undefined}
           />
@@ -69,7 +69,7 @@ export const AgentModePanelStates: StoryObj = {
             modelSupportsAgentMode={false}
             webBrowsingMode={false}
             onWebBrowsingChange={() => undefined}
-            onKnowledgeBaseSelect={() => undefined}
+            onKnowledgeBaseToggle={() => undefined}
             onSkillSelect={() => undefined}
             onClose={() => undefined}
           />
@@ -411,7 +411,7 @@ function AgentModeTouchMenuDemoFixture() {
               compact
               webBrowsingMode={webBrowsing}
               onWebBrowsingChange={setWebBrowsing}
-              onKnowledgeBaseSelect={() => undefined}
+              onKnowledgeBaseToggle={() => undefined}
               onSkillSelect={() => undefined}
             />
             <Text size="xs" c="dimmed">
@@ -449,8 +449,8 @@ function AgentModeButtonFixture() {
               sessionId="storybook-agent-auto"
               webBrowsingMode={webBrowsing}
               onWebBrowsingChange={setWebBrowsing}
-              currentKnowledgeBaseId={1}
-              onKnowledgeBaseSelect={() => undefined}
+              selectedKnowledgeBaseIds={[1]}
+              onKnowledgeBaseToggle={() => undefined}
               onSkillSelect={() => undefined}
             />
           </div>
@@ -464,7 +464,7 @@ function AgentModeButtonFixture() {
             modelSupportsAgentMode={false}
             webBrowsingMode={false}
             onWebBrowsingChange={() => undefined}
-            onKnowledgeBaseSelect={() => undefined}
+            onKnowledgeBaseToggle={() => undefined}
             onSkillSelect={() => undefined}
           />
         </Paper>

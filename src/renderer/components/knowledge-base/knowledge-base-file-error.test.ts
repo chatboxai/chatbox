@@ -19,6 +19,16 @@ describe('knowledge base file error policy', () => {
     expect(canRetryKnowledgeBaseFileWithServer({ error: 'chatbox_ai_parser_failed', parsed_remotely: 1 })).toBe(false)
   })
 
+  test('does not offer server retry when the failure happened during embedding', () => {
+    expect(
+      canRetryKnowledgeBaseFileWithServer({
+        error: 'Provider does not support embeddings',
+        parsed_remotely: 0,
+        failed_stage: 'embed',
+      })
+    ).toBe(false)
+  })
+
   test.each(['token_quota_exhausted', 'expired_license'])(
     'keeps server retry available after %s so the user can retry once the account is fixed',
     (error) => {

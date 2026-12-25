@@ -83,7 +83,7 @@ subscribeSkillsChanged(resetSkillsCache)
 export interface BuildToolsOptions {
   sessionId?: string
   webBrowsing: boolean
-  knowledgeBase?: Pick<KnowledgeBase, 'id' | 'name'>
+  knowledgeBases?: Pick<KnowledgeBase, 'id' | 'name'>[]
   messages: Message[]
   /** Known file messages before model-context trimming. */
   fileMessages?: Message[]
@@ -342,7 +342,7 @@ export async function buildToolsForSession(
   model: ModelInterface,
   options: BuildToolsOptions
 ): Promise<BuildToolsResult> {
-  const { webBrowsing, knowledgeBase, messages, agentMode, codeExecution, commandExecution } = options
+  const { webBrowsing, knowledgeBases, messages, agentMode, codeExecution, commandExecution } = options
   const agentToolContractVersion = options.agentToolContractVersion ?? 1
   const legacyCommandTools = agentToolContractVersion === 1
   const commandApprovalMode = resolveCommandApprovalMode(options.sessionSettings ?? {})
@@ -366,15 +366,16 @@ export async function buildToolsForSession(
     (hasInlineFileOrLink || hasStoredToolResults || options.fileResourceKeys?.length) &&
     model.isSupportToolUse('read-file')
   const needSessionAttachmentRagToolSet = sessionAttachmentIds.length > 0 && model.isSupportToolUse('read-file')
-  const kbSupported = Boolean(knowledgeBase) && model.isSupportToolUse('knowledge-base')
+  const activeKnowledgeBases = knowledgeBases ?? []
+  const kbSupported = activeKnowledgeBases.length > 0 && model.isSupportToolUse('knowledge-base')
   const webSupported = webBrowsing && model.isSupportToolUse('web-browsing')
   const searchProvider = settingActions.getExtensionSettings().webSearch.provider
   const includeParseLinkTool = webSupported && PROVIDERS_WITH_PARSE_LINK.has(searchProvider)
 
   let kbToolSet: Awaited<ReturnType<typeof getKBToolSet>> | null = null
-  if (knowledgeBase && kbSupported) {
+  if (activeKnowledgeBases.length > 0 && kbSupported) {
     try {
-      kbToolSet = await getKBToolSet(knowledgeBase.id, knowledgeBase.name)
+      kbToolSet = await getKBToolSet(activeKnowledgeBases)
     } catch (err) {
       console.error('Failed to load knowledge base toolset:', err)
     }

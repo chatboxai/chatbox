@@ -7,7 +7,7 @@ import { ChatboxAIAPIError } from '@shared/models/errors'
 import type { KnowledgeBaseFile } from '@shared/types'
 import { getChatboxAIParserAccountError, getChatboxAIParserAccountErrorLabel } from '@/utils/file-parse-error'
 
-type KnowledgeBaseFileRetryState = Pick<KnowledgeBaseFile, 'error' | 'parsed_remotely'>
+type KnowledgeBaseFileRetryState = Pick<KnowledgeBaseFile, 'error' | 'parsed_remotely' | 'failed_stage'>
 type ErrorTranslationOptions = { limit: string }
 type ErrorTranslator = (key: string, options?: ErrorTranslationOptions) => string
 
@@ -29,6 +29,7 @@ export function getKnowledgeBaseFileErrorStatusLabel(
 
 export function canRetryKnowledgeBaseFileWithServer(file: KnowledgeBaseFileRetryState): boolean {
   return (
+    file.failed_stage !== 'embed' &&
     file.error !== KNOWLEDGE_BASE_PARSED_CONTENT_TOO_LARGE_ERROR &&
     (!file.parsed_remotely || isAccountStateFailure(file.error))
   )

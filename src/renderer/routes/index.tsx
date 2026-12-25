@@ -79,7 +79,7 @@ function Index() {
 
   const newSessionState = useUIStore((s) => s.newSessionState)
   const setNewSessionState = useUIStore((s) => s.setNewSessionState)
-  const addSessionKnowledgeBase = useUIStore((s) => s.addSessionKnowledgeBase)
+  const setSessionKnowledgeBases = useUIStore((s) => s.setSessionKnowledgeBases)
   const showCopilotsInNewSession = useUIStore((s) => s.showCopilotsInNewSession)
   const widthFull = useUIStore((s) => s.widthFull)
   const sessionWebBrowsingMap = useUIStore((s) => s.sessionWebBrowsingMap)
@@ -297,12 +297,12 @@ function Index() {
       // session, then clear it so nothing bleeds into the next new chat. (workingDirectories
       // and the command approval policy are already baked into the created session's settings above;
       // this only clears them.)
-      if (newSessionState.knowledgeBase) {
-        addSessionKnowledgeBase(newSession.id, newSessionState.knowledgeBase)
+      if (newSessionState.knowledgeBases && newSessionState.knowledgeBases.length > 0) {
+        setSessionKnowledgeBases(newSession.id, newSessionState.knowledgeBases)
       }
       if (
         newSessionState.localWorkCapabilities !== undefined ||
-        newSessionState.knowledgeBase ||
+        (newSessionState.knowledgeBases && newSessionState.knowledgeBases.length > 0) ||
         newSessionState.workingDirectories !== undefined ||
         newSessionState.agentFullAccess ||
         newSessionState.commandApprovalMode
@@ -333,9 +333,9 @@ function Index() {
       selectedCopilot,
       systemPrompt,
       folderId,
-      addSessionKnowledgeBase,
+      setSessionKnowledgeBases,
       newSessionState.localWorkCapabilities,
-      newSessionState.knowledgeBase,
+      newSessionState.knowledgeBases,
       newSessionState.workingDirectories,
       newSessionState.agentFullAccess,
       newSessionState.commandApprovalMode,

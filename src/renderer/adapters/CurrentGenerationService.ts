@@ -59,7 +59,7 @@ import {
 } from '@/stores/session/utils'
 import { markSessionReplyCompleted, markSessionReplyFailed } from '@/stores/sessionActivityStore'
 import * as settingActions from '@/stores/settingActions'
-import { uiStore } from '@/stores/uiStore'
+import { normalizeSessionKnowledgeBases, uiStore } from '@/stores/uiStore'
 import { trackEvent } from '@/utils/track'
 import { CurrentAttachmentAdapter } from './CurrentAttachmentAdapter'
 import { CurrentBlobStorage } from './CurrentBlobStorage'
@@ -179,7 +179,7 @@ async function buildToolsForPausedToolCall(
     language: rendererApplication.settings.getSettings().language,
   })
 
-  const knowledgeBase = uiStore.getState().sessionKnowledgeBaseMap[session.id]
+  const knowledgeBases = normalizeSessionKnowledgeBases(uiStore.getState().sessionKnowledgeBaseMap[session.id])
   const webBrowsing = getSessionWebBrowsing(session.id, settings.provider)
   const fileResources = sessionFileResources(source.resources, source.beforeTarget)
   const codeExecution =
@@ -190,7 +190,7 @@ async function buildToolsForPausedToolCall(
   const { tools } = await buildToolsForSession(model, {
     sessionId: session.id,
     webBrowsing,
-    knowledgeBase,
+    knowledgeBases,
     messages: promptMessages,
     fileMessages: messagesForPrompt,
     fileResourceKeys: fileResources.keys,
@@ -276,7 +276,7 @@ const dependencies: GenerationServiceDependencies<ModelDependencies> = {
         model: request.model,
         dependencies: request.modelContext,
         attachmentResolver: request.attachments,
-        knowledgeBase: request.knowledgeBase,
+        knowledgeBases: request.knowledgeBases,
         webBrowsing: request.webBrowsing,
         agentModeValue: request.agentModeValue,
         agentModeLocked: request.agentModeLocked,
@@ -359,7 +359,8 @@ const dependencies: GenerationServiceDependencies<ModelDependencies> = {
   capabilities: new CurrentPlatformCapabilities(),
   host: {
     getConfig: () => platform.getConfig(),
-    getKnowledgeBase: (sessionId) => uiStore.getState().sessionKnowledgeBaseMap[sessionId],
+    getKnowledgeBases: (sessionId) =>
+      normalizeSessionKnowledgeBases(uiStore.getState().sessionKnowledgeBaseMap[sessionId]),
     getWebBrowsing: (sessionId, provider) => getSessionWebBrowsing(sessionId, provider),
     getAgentModeEntry: (sessionId, session) => getSessionAgentModeEntry(sessionId, session),
     async setAgentMode(sessionId, value) {

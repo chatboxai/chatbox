@@ -26,6 +26,20 @@ export function compatibleImageApiHeaders(apiHost: string): Record<string, strin
   return undefined
 }
 
+/** Older and compatible image models need explicit base64 output on multipart edits. */
+export function createOpenAIImageFetch(fetch: typeof globalThis.fetch = globalThis.fetch): typeof globalThis.fetch {
+  return (url, init) => {
+    if (url.toString().includes('/images/edits') && init?.body instanceof FormData) {
+      const model = init.body.get('model')
+      const modelName = typeof model === 'string' ? model.split('/').at(-1) : undefined
+      if (modelName && !/^(gpt-image-|chatgpt-image-)/i.test(modelName) && !init.body.has('response_format')) {
+        init.body.set('response_format', 'b64_json')
+      }
+    }
+    return fetch(url, init)
+  }
+}
+
 export function createOpenAICompatibleImageModel(options: {
   apiKey: string
   apiHost: string
@@ -36,7 +50,7 @@ export function createOpenAICompatibleImageModel(options: {
   const provider = createOpenAI({
     apiKey: options.apiKey,
     baseURL: options.apiHost,
-    fetch: options.fetch,
+    fetch: createOpenAIImageFetch(options.fetch),
     headers: options.headers ?? compatibleImageApiHeaders(options.apiHost),
   })
   return provider.image(options.modelId)

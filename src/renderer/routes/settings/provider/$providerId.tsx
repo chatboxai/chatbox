@@ -24,8 +24,10 @@ import {
   customProviderApiTypes,
   customProviderEndpointTypes,
 } from '@shared/providers/api-style'
+import { fetchImageModelCatalog } from '@shared/providers/definitions/models/image-model-catalog-api'
 import {
   applyModelEdit,
+  applyReportedModelFacts,
   type ModelEditValues,
   NEW_MODEL_EDIT_VALUES,
   withConfirmedCapabilities,
@@ -80,6 +82,7 @@ import platform from '@/platform'
 import { settingsStore, useLanguage, useProviderSettings, useSettingsStore } from '@/stores/settingsStore'
 import { add as addToast } from '@/stores/toastActions'
 import { type ModelTestState, testModelCapabilities } from '@/utils/model-tester'
+import { fetchModelCatalogs, hasImageCatalogExtension, prepareFetchedModel } from './-fetchModels'
 import { showsNetworkCompatibility } from './-networkCompatibility'
 
 export const Route = createFileRoute('/settings/provider/$providerId')({
@@ -427,19 +430,45 @@ function ProviderSettings({ providerId }: { providerId: string }) {
       setFetchingModels(true)
       const providerDefinition = getProviderDefinition(baseInfo.id)
       if (providerDefinition?.modelsDevProviderId) {
-        await forceRefreshRegistry()
+        try {
+          await forceRefreshRegistry()
+        } catch (error) {
+          console.error('Failed to refresh model registry', error)
+        }
       }
       const modelConfig = getModelSettingUtil(baseInfo.id, baseInfo.isCustom ? baseInfo.type : undefined)
-      const modelList = await modelConfig.getMergeOptionGroups({
+      const mergedSettings = {
         ...baseInfo?.defaultSettings,
         ...providerSettings,
-      })
+      }
+      const { models: modelList, errors } = await fetchModelCatalogs(
+        () => modelConfig.getMergeOptionGroups(mergedSettings),
+        async () => {
+          if (!hasImageCatalogExtension(baseInfo.type) || isOAuthActive) return []
+          return fetchImageModelCatalog(
+            {
+              ...mergedSettings,
+              apiHost: normalizeAPIHost(mergedSettings, baseInfo.type).apiHost,
+              mode: baseInfo.type,
+            },
+            await createModelDependencies()
+          )
+        },
+        displayModels
+      )
+      for (const { catalog, error } of errors) {
+        console.error(`Failed to fetch ${catalog} model catalog`, error)
+        addToast(`${t('Failed to fetch models')} (${catalog === 'images' ? '/images/models' : '/models'})`)
+      }
 
       if (modelList.length) {
         const savedModels = providerSettings?.models
         if (savedModels) {
           const fetchedById = new Map(modelList.map((model) => [model.modelId, model]))
-          const refreshedModels = savedModels.map((model) => fetchedById.get(model.modelId) ?? model)
+          const refreshedModels = savedModels.map((model) => {
+            const fetched = fetchedById.get(model.modelId)
+            return fetched ? applyReportedModelFacts(model, fetched) : model
+          })
           if (!isEqual(refreshedModels, savedModels)) {
             setProviderSettings({ models: refreshedModels })
           }
@@ -448,10 +477,11 @@ function ProviderSettings({ providerId }: { providerId: string }) {
       } else {
         addToast(t('Failed to fetch models'))
       }
-      setFetchingModels(false)
     } catch (error) {
       console.error('Failed to fetch models', error)
+      addToast(t('Failed to fetch models'))
       setFetchedModels(undefined)
+    } finally {
       setFetchingModels(false)
     }
   }
@@ -1167,12 +1197,16 @@ function ProviderSettings({ providerId }: { providerId: string }) {
       >
         <ModelList
           models={fetchedDisplayModels}
+          showImageModeTags={false}
           showActions={true}
           showSearch={true}
           displayedModelIds={displayModels.map((m) => m.modelId)}
           onAddModel={(model) =>
             setProviderSettings({
-              models: [...rawModels, fetchedModels?.find((m) => m.modelId === model.modelId) ?? model],
+              models: [
+                ...rawModels,
+                prepareFetchedModel(fetchedModels?.find((m) => m.modelId === model.modelId) ?? model),
+              ],
             })
           }
           onRemoveModel={(modelId) => setProviderSettings({ models: rawModels.filter((m) => m.modelId !== modelId) })}

@@ -13,6 +13,7 @@ import {
   createOpenAICompatibleImageModel,
   getOpenAIImageGenerationOptions,
 } from './openai-compatible-image'
+import { type ImagePaintParams, paintWithOpenAIResponses, usesOpenAIImagesAPI } from './openai-responses-image'
 
 interface Options {
   apiKey: string
@@ -113,6 +114,19 @@ export default class CustomOpenAIResponses extends AbstractAISDKModel {
       fetch: createFetchWithProxy(this.options.useProxy, this.dependencies),
       headers: compatibleImageApiHeaders(this.options.apiHost),
     })
+  }
+
+  public override paint(
+    params: ImagePaintParams,
+    signal?: AbortSignal,
+    callback?: (data: string) => void | Promise<void>
+  ) {
+    if (usesOpenAIImagesAPI(this.options.model.modelId)) return super.paint(params, signal, callback)
+    const { apiHost, apiPath } = this.options
+    const provider = this.getProvider({}, (_input, init) =>
+      createFetchWithProxy(this.options.useProxy, this.dependencies)(`${apiHost}${apiPath}`, init)
+    )
+    return paintWithOpenAIResponses(provider, this.options.model.modelId, params, signal, callback)
   }
 
   protected override getImageGenerationOptions(aspectRatio?: string) {

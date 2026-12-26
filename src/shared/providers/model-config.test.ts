@@ -217,6 +217,23 @@ describe('user overrides', () => {
 })
 
 describe('applyModelEdit', () => {
+  test('persists an explicit image editing choice alongside the selected API style', () => {
+    const saved: ProviderModelInfo = { modelId: 'image', type: 'image', apiStyle: 'google' }
+    expect(
+      applyModelEdit(saved, saved, {
+        ...saved,
+        apiStyle: 'openai',
+        imageGeneration: true,
+        imageEditing: false,
+      })
+    ).toEqual({
+      ...saved,
+      apiStyle: 'openai',
+      imageGeneration: true,
+      imageEditing: false,
+    })
+  })
+
   const saved: ProviderModelInfo = { modelId: 'model', type: 'chat', capabilities: ['tool_use'], contextWindow: 8192 }
   const shown = { modelId: 'model', type: 'chat' as const, capabilities: ['tool_use' as const], contextWindow: 32000 }
 

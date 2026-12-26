@@ -7,7 +7,7 @@ import { type ReactNode, Suspense } from 'react'
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@/test-utils'
 
-const state = vi.hoisted(() => ({ record: null as unknown }))
+const state = vi.hoisted(() => ({ record: null as ImageGeneration | null }))
 
 vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => key, i18n: { language: 'en' } }),
@@ -27,7 +27,7 @@ vi.mock('@/stores/imageGenerationActions', () => ({
   deleteRecord: vi.fn(),
   retryGeneration: vi.fn(),
   useCurrentGeneratingId: () => null,
-  useImageGenerationHistory: () => ({ data: undefined }),
+  useImageGenerationConversationRecords: () => ({ data: undefined }),
   useImageGenerationRecord: () => ({ data: state.record }),
 }))
 vi.mock('@/stores/imageGenerationStore', () => ({
@@ -58,7 +58,7 @@ vi.mock('./-components/PromptDisplay', () => ({ PromptDisplay: () => <div>prompt
 vi.mock('./-components/ReferenceImagesPreview', () => ({ ReferenceImagesPreview: () => null }))
 vi.mock('./-components/Shimmer', () => ({ LoadingShimmer: () => <div>shimmer</div> }))
 vi.mock('./-hooks/useReferenceImageDraft', () => ({
-  useReferenceImageDraft: () => ({ referenceImages: [] }),
+  useReferenceImageDraft: () => ({ images: [] }),
 }))
 
 import { Route } from './index'
@@ -112,18 +112,22 @@ beforeEach(() => {
     }
   )
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+})
 
 it.each<[string, Partial<ImageGeneration>]>([
   ['a resumable task', { taskId: 'task' }],
   ['a task the provider finished', { taskId: 'task', taskFinished: true }],
   ['a request without a task ID', { errorCode: undefined, error: 'Image generation was cancelled.' }],
-])('shows the failure illustration above the error and prompt cards for %s', async (_name, overrides) => {
+])('shows the failure illustration between the prompt and error cards for %s', async (_name, overrides) => {
   const illustration = await renderPage({ ...failedRecord, ...overrides })
 
   expect(illustration).not.toBeNull()
   expect(isBefore(illustration as Element, screen.getByText('error card'))).toBe(true)
-  expect(isBefore(screen.getByText('error card'), screen.getByText('prompt card'))).toBe(true)
+  expect(isBefore(screen.getByText('prompt card'), illustration as Element)).toBe(true)
 })
 
 it('shows the images instead of the failure illustration when a failed record kept some', async () => {

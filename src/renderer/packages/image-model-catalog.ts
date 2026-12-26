@@ -30,6 +30,8 @@ export interface AvailableImageModel {
   modelId: string
   nickname: string
   capabilities?: ImageModelCapabilities
+  imageGeneration?: boolean
+  imageEditing?: boolean
 }
 
 export { manualImageModelToOption, mergeImageModels } from '@chatbox/core/application/image-generation'
@@ -139,6 +141,7 @@ export async function getAvailableImageModels(
         ModelProviderEnum.ChatboxAI,
         ModelProviderEnum.Gemini,
         ModelProviderEnum.OpenAI,
+        ModelProviderEnum.OpenAIResponses,
         ModelProviderEnum.OpenRouter,
       ].map((id) => ({ id, name: id })),
       ...(settings.customProviders ?? []),
@@ -172,6 +175,8 @@ export async function getAvailableImageModels(
       modelId: model.modelId,
       nickname: model.displayName,
       ...(model.capabilities ? { capabilities: model.capabilities } : {}),
+      ...(model.imageGeneration !== undefined ? { imageGeneration: model.imageGeneration } : {}),
+      ...(model.imageEditing !== undefined ? { imageEditing: model.imageEditing } : {}),
     }))
   )
 }

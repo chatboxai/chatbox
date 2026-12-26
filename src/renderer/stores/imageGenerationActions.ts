@@ -143,6 +143,10 @@ export function useImageGenerationHistory(pageSize = 20) {
   return useInfiniteQuery(getImageGenerationQueries().historyOptions(pageSize))
 }
 
+export function useImageGenerationConversationRecords() {
+  return useQuery(getImageGenerationQueries().conversationRecordsOptions())
+}
+
 export function useImageGenerationRecord(id: string | null) {
   return useQuery(getImageGenerationQueries().recordOptions(id))
 }
@@ -162,8 +166,11 @@ export async function startImageGeneration(
   params: GenerateImageParams,
   options: StartImageGenerationOptions = {}
 ): Promise<ImageGenerationHandle> {
+  const selectionRevision = imageGenerationStore.getState().selectionRevision
   const handle = await getImageGenerationService().start(params, { interactive: true, ...options })
-  imageGenerationStore.getState().setCurrentRecordId(handle.recordId)
+  if (imageGenerationStore.getState().selectionRevision === selectionRevision) {
+    imageGenerationStore.getState().setCurrentRecordId(handle.recordId)
+  }
   return handle
 }
 

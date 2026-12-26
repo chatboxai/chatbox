@@ -10,7 +10,7 @@ import type { ProviderModelInfo } from '../../../types'
 import type { ModelDependencies } from '../../../types/adapters'
 import { normalizeOpenAIApiHostAndPath } from '../../../utils/llm_utils'
 import { normalizeOpenAIReasoningOptions } from '../../../utils/reasoning-control'
-import { getOpenAIImageGenerationOptions } from './openai-compatible-image'
+import { createOpenAIImageFetch, getOpenAIImageGenerationOptions } from './openai-compatible-image'
 
 interface Options {
   apiKey: string
@@ -75,7 +75,7 @@ export default class OpenAI extends AbstractAISDKModel {
     return createOpenAI({
       apiKey: this.options.apiKey,
       baseURL: this.options.apiHost,
-      fetch: createOpenAIChatCompletionSseFetch(fetch),
+      fetch: createOpenAIChatCompletionSseFetch(createOpenAIImageFetch(fetch)),
       headers: this.getRequestHeaders(options),
     })
   }

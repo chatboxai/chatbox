@@ -21,12 +21,14 @@
     margin: 0.3rem 0 0.2rem 0;
   }
 
-  .msg-content ol {
+  .msg-content :is(ol, ul) {
     padding-inline-start: 25px;
-  }
 
-  .msg-content ul {
-    padding-inline-start: 25px;
+    /* Outside markers follow each item's direction, which can differ from the list. */
+    &:dir(ltr):has(> li:dir(rtl)),
+    &:dir(rtl):has(> li:dir(ltr)) {
+      padding-inline-end: 25px;
+    }
   }
   .msg-content img {
     width: 100%;

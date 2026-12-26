@@ -133,6 +133,12 @@ const useIsGenerationRuntimeActive = (sessionId: string, messageId: string) =>
 // huge prompts out of that line's layout — the CSS ellipsis marks the cut.
 const COLLAPSED_PREVIEW_MAX_LENGTH = 600
 
+// Resolve direction per paragraph, not on the entire timeline (which also contains tool UI).
+const MARKDOWN_TEXT_CLASS =
+  'w-full [&_:is(p,li,h1,h2,h3,h4,h5,h6)]:text-start [&_:is(p,li,h1,h2,h3,h4,h5,h6)]:[unicode-bidi:plaintext]'
+const PLAIN_TEXT_CLASS =
+  'w-full break-words [overflow-wrap:anywhere] whitespace-pre-line text-start [unicode-bidi:plaintext]'
+
 const THUMB_GLYPH_SCALE = 0.8
 const THUMB_UP_TRANSFORM = `translate(-0.7 -1.9) scale(${THUMB_GLYPH_SCALE})`
 const THUMB_DOWN_TRANSFORM = `translate(24.7 6.4) scale(${-THUMB_GLYPH_SCALE} ${THUMB_GLYPH_SCALE})`
@@ -785,6 +791,7 @@ const _Message: FC<Props> = (props) => {
     (part: MessageTextPart, index: number): React.ReactNode =>
       enableMarkdownRendering ? (
         <Markdown
+          className={MARKDOWN_TEXT_CLASS}
           uniqueId={`${msg.id}-step-${index}`}
           sessionId={sessionId}
           enableLaTeXRendering={enableLaTeXRendering}
@@ -797,7 +804,7 @@ const _Message: FC<Props> = (props) => {
           {part.text || ''}
         </Markdown>
       ) : (
-        <div className="break-words [overflow-wrap:anywhere] whitespace-pre-line">{part.text}</div>
+        <div className={PLAIN_TEXT_CLASS}>{part.text}</div>
       ),
     [
       enableMarkdownRendering,
@@ -1010,7 +1017,8 @@ const _Message: FC<Props> = (props) => {
                 role: conversationRole,
                 isSmallScreen,
                 errorOnly: isErrorOnlyMessage(msg),
-                spansColumn: rowLayout.spansColumn,
+                // Short RTL paragraphs need room to reach the end of the assistant column.
+                spansColumn: rowLayout.spansColumn || conversationRole === 'assistant',
               })
             : `inline-block max-w-full min-w-0 bg-chatbox-background-secondary px-4 rounded-lg ${GLASS_FILL_CLASS}`
         }
@@ -1063,6 +1071,7 @@ const _Message: FC<Props> = (props) => {
                     <div key={`text-${msg.id}-${index}`}>
                       {enableMarkdownRendering ? (
                         <Markdown
+                          className={MARKDOWN_TEXT_CLASS}
                           uniqueId={`${msg.id}-${index}`}
                           sessionId={sessionId}
                           enableLaTeXRendering={enableLaTeXRendering}
@@ -1079,7 +1088,7 @@ const _Message: FC<Props> = (props) => {
                           text={item.text}
                           streamKey={`${msg.id}-${index}`}
                           generating={msg.role === 'assistant' && msg.generating === true}
-                          className="break-words [overflow-wrap:anywhere] whitespace-pre-line"
+                          className={PLAIN_TEXT_CLASS}
                         />
                       )}
                     </div>

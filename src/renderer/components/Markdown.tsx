@@ -204,6 +204,20 @@ function rehypeWrapStreamingSegments(options: StreamingTextSegment[]) {
   }
 }
 
+// HTML dir=auto skips descendants with their own dir, including loose-list paragraphs.
+function containerDirection(node?: import('hast').Element): 'rtl' | 'ltr' | 'auto' {
+  for (const child of node?.children ?? []) {
+    if (child.type === 'element' && child.tagName !== 'pre') {
+      const direction = containerDirection(child)
+      if (direction !== 'auto') return direction
+    } else if (child.type === 'text') {
+      const first = child.value.match(/[\p{L}\u200e\u200f]/u)?.[0]
+      if (first) return /[\u0590-\u08ff\u200f\ufb1d-\ufdff\ufe70-\ufefc]/u.test(first) ? 'rtl' : 'ltr'
+    }
+  }
+  return 'auto'
+}
+
 const KbCitationsContext = createContext<ReadonlyMap<string, KbCitationSnapshot> | undefined>(undefined)
 
 function MarkdownKbCitation({ href, children }: { href?: string; children: ReactNode }) {
@@ -337,6 +351,17 @@ function Markdown(props: {
                 </a>
               )
             },
+            p: ({ node, ...props }) => <p {...props} dir="auto" />,
+            h1: ({ node, ...props }) => <h1 {...props} dir="auto" />,
+            h2: ({ node, ...props }) => <h2 {...props} dir="auto" />,
+            h3: ({ node, ...props }) => <h3 {...props} dir="auto" />,
+            h4: ({ node, ...props }) => <h4 {...props} dir="auto" />,
+            h5: ({ node, ...props }) => <h5 {...props} dir="auto" />,
+            h6: ({ node, ...props }) => <h6 {...props} dir="auto" />,
+            ul: ({ node, ...props }) => <ul {...props} dir={containerDirection(node)} />,
+            ol: ({ node, ...props }) => <ol {...props} dir={containerDirection(node)} />,
+            li: ({ node, ...props }) => <li {...props} dir={containerDirection(node)} />,
+            blockquote: ({ node, ...props }) => <blockquote {...props} dir={containerDirection(node)} />,
             img: ({ node, ...props }) => <MarkdownImage {...props} />,
             // Wide tables scroll inside their own box so the surrounding reply keeps its width.
             table: ({ node, ...props }) => (
@@ -991,6 +1016,7 @@ const BlockCode = memo(
     return (
       <Stack
         gap={0}
+        dir="ltr"
         className="code-block-container w-full max-w-full min-w-0 bg-chatbox-background-primary rounded-md overflow-hidden"
         data-wrap-code={wrapCode}
       >

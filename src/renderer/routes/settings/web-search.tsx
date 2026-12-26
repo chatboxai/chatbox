@@ -1,4 +1,4 @@
-import { Flex, Select, Text, UnstyledButton } from '@mantine/core'
+import { Flex, Select, Text, TextInput, UnstyledButton } from '@mantine/core'
 import type { Settings } from '@shared/types'
 import { IconCheck, IconX } from '@tabler/icons-react'
 import { createFileRoute } from '@tanstack/react-router'
@@ -16,6 +16,7 @@ import { BochaSearch } from '@/packages/web-search/bocha'
 import { WEB_SEARCH_PROVIDERS, type WebSearchProviderValue } from '@/packages/web-search/constants'
 import { QUERIT_SEARCH_URL } from '@/packages/web-search/querit'
 import { SearxngSearch } from '@/packages/web-search/searxng'
+import { normalizeSerpApiEngine, SerpApiSearch } from '@/packages/web-search/serpapi'
 import platform from '@/platform'
 import { useSettingsStore } from '@/stores/settingsStore'
 
@@ -77,6 +78,7 @@ export function RouteComponent() {
   const licenseKey = useSettingsStore((state) => state.licenseKey)
   const webSearch = extension.webSearch
   const provider = webSearch.provider
+  const supportsSerpApi = platform.type === 'desktop'
 
   const updateWebSearch = (patch: Partial<WebSearchSettings>) =>
     setSettings({ extension: { ...extension, webSearch: { ...webSearch, ...patch } } })
@@ -86,7 +88,9 @@ export function RouteComponent() {
       ? t('Chatbox Search is a paid feature with advanced capabilities and better performance.')
       : provider === 'bing'
         ? t('Bing Search is provided for free use, but it may have limitations and is subject to change by Microsoft.')
-        : undefined
+        : provider === 'serpapi' && !supportsSerpApi
+          ? t('SerpApi is available in the desktop app.')
+          : undefined
 
   return (
     <SettingsPage title={t('Web Search')} description={t('The search service used when a model searches the web.')}>
@@ -102,7 +106,11 @@ export function RouteComponent() {
               id={fieldId}
               comboboxProps={{ withinPortal: true, withArrow: true }}
               aria-label={t('Search Provider') ?? undefined}
-              data={WEB_SEARCH_PROVIDERS.map((p) => ({ value: p.value, label: p.label }))}
+              data={WEB_SEARCH_PROVIDERS.map((p) => ({
+                value: p.value,
+                label: p.label,
+                disabled: p.value === 'serpapi' && !supportsSerpApi,
+              }))}
               value={provider}
               onChange={(value) => value && updateWebSearch({ provider: value as WebSearchProviderValue })}
             />
@@ -123,6 +131,34 @@ export function RouteComponent() {
             }}
             failureMessage={t('Connection failed!')}
           />
+        )}
+        {provider === 'serpapi' && supportsSerpApi && (
+          <>
+            <CheckedFieldRow
+              key={normalizeSerpApiEngine(webSearch.serpapiEngine)}
+              settingId="serpapi-api-key"
+              label={t('SerpApi API Key')}
+              secret
+              value={webSearch.serpapiApiKey}
+              onChange={(serpapiApiKey) => updateWebSearch({ serpapiApiKey })}
+              check={(apiKey) => new SerpApiSearch(apiKey, webSearch.serpapiEngine).search('Chatbox')}
+              failureMessage={t('Connection failed!')}
+              getKeyUrl="https://serpapi.com/manage-api-key"
+            />
+            <SettingRow
+              settingId="serpapi-engine"
+              label={t('SerpApi Engine')}
+              controlLayout="block"
+              control={(fieldId) => (
+                <TextInput
+                  id={fieldId}
+                  value={webSearch.serpapiEngine ?? ''}
+                  onChange={(event) => updateWebSearch({ serpapiEngine: event.currentTarget.value })}
+                  placeholder="google"
+                />
+              )}
+            />
+          </>
         )}
         {provider === 'tavily' && (
           <CheckedFieldRow

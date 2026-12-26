@@ -299,6 +299,11 @@ export class ChatboxAIAPIError extends BaseError {
       i18nKey:
         'You have selected Tavily as the search provider, but an API key has not been entered yet. Please <OpenExtensionSettingButton>click here to open Settings</OpenExtensionSettingButton> and enter your API key, or choose a different search provider.',
     },
+    serpapi_api_key_required: {
+      name: 'serpapi_api_key_required',
+      code: 20053,
+      i18nKey: 'Add a SerpApi API key in Web Search settings.',
+    },
     model_not_support_tool_use: {
       name: 'model_not_support_tool_use',
       code: 20026,

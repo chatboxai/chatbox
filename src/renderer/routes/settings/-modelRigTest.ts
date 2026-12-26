@@ -194,6 +194,14 @@ async function testSearchSlot(deps: ModelRigTestDeps): Promise<SlotTestResult> {
   if (provider === 'searxng' && !deps.settings.extension?.webSearch?.searxngBaseUrl?.trim()) {
     return fail('SearXNG URL is missing', 'Add a SearXNG instance URL in Web Search settings.')
   }
+  if (provider === 'serpapi') {
+    if (!deps.isDesktopLike) {
+      return fail('SerpApi is available in the desktop app.', 'Activate Chatbox AI, or pick another search provider.')
+    }
+    if (!deps.settings.extension?.webSearch?.serpapiApiKey?.trim()) {
+      return fail('SerpApi API key is missing', 'Add a SerpApi API key in Web Search settings.')
+    }
+  }
   const { latencyMs } = await timed(() => deps.searchWeb())
   return ok(latencyMs)
 }

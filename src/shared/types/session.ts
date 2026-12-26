@@ -381,6 +381,11 @@ const MessageUsageSchema = z.object({
   The number of cached input tokens.
      */
   cachedInputTokens: z.number().optional().catch(undefined),
+  /**
+  Exact cost in USD as reported by the provider's usage accounting (OpenRouter).
+  Present only when the provider reported it; otherwise the UI estimates.
+     */
+  costUsd: z.number().optional().catch(undefined),
 })
 
 export const MessageSchema = z.object({
@@ -493,6 +498,8 @@ export const SessionHeaderSchema = z.object({
   backgroundImage: ImageSourceSchema.optional(),
   settings: SessionSettingsSchema.optional(),
   threadName: z.string().optional(),
+  /** Running total (USD) of message costs in this conversation; maintained incrementally. */
+  totalCostUsd: z.number().optional(),
 })
 
 export const SessionSchema = SessionHeaderSchema.extend({

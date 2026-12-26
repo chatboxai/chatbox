@@ -1,4 +1,5 @@
 import { type AttachmentPolicy, withRequestAttachmentState } from '@shared/context/attachments'
+import { estimateMessageCost } from '@shared/models/message-cost'
 import { resolveToolCall } from '@shared/models/tool-call-routing'
 import type { ChatStreamOptions, ModelInterface, ModelStreamPart } from '@shared/models/types'
 import { getTokenizerType } from '@shared/token-estimation/tokenizer'
@@ -42,10 +43,10 @@ import type {
   SessionContextSource,
 } from '../ports/session-context-source'
 import type { SessionMessagesSource } from '../ports/session-message-source'
-import type { SessionHeader } from '../types/session'
 import { type SessionMessagesRequest, SessionRowConflictError } from '../ports/session-row-store'
 import { contextPathFacts } from '../session/context-path-facts'
 import type { SessionResourceLibraryView } from '../session/resource-library'
+import type { SessionHeader } from '../types/session'
 import { throwIfAborted } from '../utils/abort'
 import {
   AGENT_MODE_SUGGESTION_PROMPT,
@@ -375,6 +376,17 @@ export interface GenerationServiceDependencies<TContext> {
   host: GenerationHostPort
   analytics: GenerationAnalyticsPort
   logger: LoggerPort
+}
+
+/**
+ * Fills in an estimated `usage.costUsd` when the provider reported tokens but no
+ * exact cost. Providers with usage accounting (OpenRouter) already carry the
+ * exact cost and are returned unchanged.
+ */
+function withUsageCost(usage: Message['usage'], settings: SessionSettings): Message['usage'] {
+  if (!usage || usage.costUsd !== undefined) return usage
+  const estimated = estimateMessageCost(settings.provider, settings.modelId, usage)
+  return estimated === undefined ? usage : { ...usage, costUsd: estimated }
 }
 
 export class GenerationService<TContext> {
@@ -1151,7 +1163,7 @@ export class GenerationService<TContext> {
           contentParts: [...infoParts, ...processorState.contentParts],
           status: [],
           finishReason: 'tool-call-paused',
-          usage: processorState.usage,
+          usage: withUsageCost(processorState.usage, settings),
         }
         await sessions.persistStreamingMessage(sessionId, targetMessage, { refreshCounting: true })
         this.dependencies.runtime.setPhase(sessionId, generationMessageId, 'paused', runtimeState)
@@ -1169,7 +1181,7 @@ export class GenerationService<TContext> {
         contentParts: [...infoParts, ...processorState.contentParts],
         status: [],
         finishReason: processorState.finishReason,
-        usage: processorState.usage,
+        usage: withUsageCost(processorState.usage, settings),
         generationDuration: host.now() - segmentStartedAt,
       }
       await sessions.persistStreamingMessage(sessionId, targetMessage, { refreshCounting: true })
@@ -1190,7 +1202,7 @@ export class GenerationService<TContext> {
           ],
           status: [],
           finishReason: 'tool-call-paused',
-          usage: processorState.usage,
+          usage: withUsageCost(processorState.usage, settings),
         }
         await sessions.persistStreamingMessage(sessionId, targetMessage, { refreshCounting: true })
         this.dependencies.runtime.setPhase(sessionId, generationMessageId, 'paused', runtimeState)

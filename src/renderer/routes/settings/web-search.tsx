@@ -1,4 +1,5 @@
 import { Flex, Select, Text, UnstyledButton } from '@mantine/core'
+import { AteveHttpError } from '@shared/services/native-web-search'
 import type { Settings } from '@shared/types'
 import { IconCheck, IconX } from '@tabler/icons-react'
 import { createFileRoute } from '@tanstack/react-router'
@@ -12,6 +13,7 @@ import { DeepSeekProviderKeyRow } from '@/components/settings/DeepSeekProviderKe
 import { SettingRow, SettingsPage, SettingsSection } from '@/components/settings/SettingsLayout'
 import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
 import { PROVIDERS_WITH_PARSE_LINK } from '@/packages/web-search'
+import { AteveSearch } from '@/packages/web-search/ateve'
 import { BochaSearch } from '@/packages/web-search/bocha'
 import { WEB_SEARCH_PROVIDERS, type WebSearchProviderValue } from '@/packages/web-search/constants'
 import { QUERIT_SEARCH_URL } from '@/packages/web-search/querit'
@@ -150,6 +152,24 @@ export function RouteComponent() {
             }}
             failureMessage={t('API key invalid!')}
             getKeyUrl="https://open.bochaai.com"
+          />
+        )}
+        {provider === 'ateve' && (
+          <CheckedFieldRow
+            key="ateve"
+            settingId="ateve-api-key"
+            label={t('Ateve API Key')}
+            secret
+            allowEmptyCheck
+            value={webSearch.ateveApiKey}
+            onChange={(ateveApiKey) => updateWebSearch({ ateveApiKey })}
+            check={async (apiKey) => {
+              await new AteveSearch(apiKey).search('Chatbox')
+            }}
+            failureMessage={(error) =>
+              error instanceof AteveHttpError && error.status === 401 ? t('API key invalid!') : t('Connection failed')
+            }
+            getKeyUrl="https://ateve.ai/keys"
           />
         )}
         {provider === 'querit' && (

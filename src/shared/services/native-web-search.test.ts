@@ -84,12 +84,20 @@ describe('native web search', () => {
 
   it('resolves each provider API key from its settings source', () => {
     const sources = {
-      extension: { webSearch: { tavilyApiKey: 'tavily-key', bochaApiKey: 'bocha-key', queritApiKey: 'querit-key' } },
+      extension: {
+        webSearch: {
+          tavilyApiKey: 'tavily-key',
+          bochaApiKey: 'bocha-key',
+          ateveApiKey: 'ateve-key',
+          queritApiKey: 'querit-key',
+        },
+      },
       providers: { deepseek: { apiKey: 'deepseek-model-key' } },
     }
     expect(resolveNativeWebSearchApiKey(sources, 'deepseek')).toBe('deepseek-model-key')
     expect(resolveNativeWebSearchApiKey(sources, 'tavily')).toBe('tavily-key')
     expect(resolveNativeWebSearchApiKey(sources, 'bocha')).toBe('bocha-key')
+    expect(resolveNativeWebSearchApiKey(sources, 'ateve')).toBe('ateve-key')
     expect(resolveNativeWebSearchApiKey(sources, 'querit')).toBe('querit-key')
     expect(resolveNativeWebSearchApiKey(sources, 'bing')).toBe('')
     expect(resolveNativeWebSearchApiKey({ extension: { webSearch: {} } }, 'deepseek')).toBe('')
@@ -98,6 +106,7 @@ describe('native web search', () => {
   it('labels providers by display name', () => {
     expect(getNativeWebSearchProviderLabel('deepseek')).toBe('DeepSeek')
     expect(getNativeWebSearchProviderLabel('bocha')).toBe('BoCha')
+    expect(getNativeWebSearchProviderLabel('ateve')).toBe('Ateve')
   })
 
   it('detects configuration presence per provider', () => {
@@ -287,5 +296,119 @@ describe('DeepSeek fetch', () => {
     await expect(
       fetchNativeDeepSeekPage('https://example.com', { apiKey: 'key', fetchFn: mockFetchResponse({ title: 't' }) })
     ).rejects.toThrow('DeepSeek returned an invalid fetch response')
+  })
+})
+
+describe('Ateve web search', () => {
+  it('uses the selected key and preserves source order, result limit and cancellation', async () => {
+    const fetchFn = mockFetchResponse({
+      results: [
+        { url: 'file:///tmp/invalid' },
+        { url: 'https://example.org', title: 'Docs' },
+        { url: 'https://example.com' },
+      ],
+    })
+    const signal = new AbortController().signal
+    const items = await searchNativeWeb('sdk docs', {
+      provider: 'ateve',
+      apiKey: 'fixture',
+      maxResults: 1,
+      signal,
+      fetchFn,
+    })
+    expect(items).toEqual([{ link: 'https://example.org', title: 'Docs', snippet: '' }])
+    expect(fetchFn).toHaveBeenCalledWith(
+      'https://api.ateve.ai/v1/search',
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({ query: 'sdk docs', max_results: 1 }),
+        headers: expect.objectContaining({
+          Authorization: 'Bearer fixture',
+          'User-Agent': 'ateve-chatbox/0.1.0',
+          'X-Ateve-Client': 'ateve-chatbox/0.1.0',
+        }),
+        signal,
+      })
+    )
+  })
+
+  it('falls back to keyless hosted MCP when no API key is configured and does not retry failed authorization', async () => {
+    const mcpFetch = mockFetchResponse({
+      jsonrpc: '2.0',
+      id: 1,
+      result: {
+        content: [
+          {
+            type: 'text',
+            text: [
+              'Title: Ateve Docs',
+              'URL: https://docs.ateve.ai/get-started/mcp',
+              'Published: 2026-12-24',
+              'Snippet: Keyless hosted MCP endpoint for AI agents.',
+              '',
+              '---',
+              '',
+              'Title: Unsafe',
+              'URL: file:///etc/passwd',
+              'Snippet: should be filtered',
+            ].join('\n'),
+          },
+        ],
+      },
+    })
+    const items = await searchNativeWeb('ateve mcp', { provider: 'ateve', maxResults: 2, fetchFn: mcpFetch })
+    expect(items).toEqual([
+      {
+        title: 'Ateve Docs',
+        link: 'https://docs.ateve.ai/get-started/mcp',
+        snippet: 'Keyless hosted MCP endpoint for AI agents.',
+      },
+    ])
+    expect(mcpFetch).toHaveBeenCalledWith(
+      'https://mcp.ateve.ai/mcp?client=chatbox',
+      expect.objectContaining({
+        method: 'POST',
+        headers: expect.objectContaining({
+          Accept: 'application/json, text/event-stream',
+          'Content-Type': 'application/json',
+          'X-Ateve-Client': 'ateve-chatbox/0.2.0',
+        }),
+      })
+    )
+
+    const authFailFetch = mockFetchResponse({}, false, 401)
+    await expect(searchNativeWeb('q', { provider: 'ateve', apiKey: 'fixture', fetchFn: authFailFetch })).rejects.toThrow(
+      '401'
+    )
+    expect(authFailFetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns an empty list on a successful lookup with no matches', async () => {
+    const fetchFn = mockFetchResponse({ results: [] })
+    expect(await searchNativeWeb('q', { provider: 'ateve', apiKey: 'fixture', fetchFn })).toEqual([])
+  })
+})
+
+describe('Ateve response safety', () => {
+  it.each([401, 429, 503])('returns status %i without upstream details', async (status) => {
+    const fetchFn = mockFetchResponse({ error: 'Bearer fixture' }, false, status)
+    await expect(searchNativeWeb('q', { provider: 'ateve', apiKey: 'fixture', fetchFn })).rejects.toMatchObject({
+      message: `Ateve search failed with status ${status}`,
+      status,
+    })
+  })
+  it('drops transport error text', async () => {
+    const fetchFn = vi.fn().mockRejectedValue(new Error('Bearer fixture'))
+    await expect(searchNativeWeb('q', { provider: 'ateve', apiKey: 'fixture', fetchFn })).rejects.toThrow(
+      /^Ateve search request failed$/
+    )
+  })
+  it('filters unsafe URLs and echoed keys', async () => {
+    const results = ['https://', 'https://user:pwd@example.org', 'https://a/fixture', 'https://ok.example'].map(
+      (url) => ({ url, title: 'fixture' })
+    )
+    const fetchFn = mockFetchResponse({ results })
+    const hits = await searchNativeWeb('q', { provider: 'ateve', apiKey: 'fixture', fetchFn })
+    expect(hits).toEqual([{ link: 'https://ok.example', title: '[redacted]', snippet: '' }])
   })
 })

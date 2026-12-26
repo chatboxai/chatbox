@@ -227,6 +227,22 @@ describe('model rig slot tests', () => {
     expect(result.error).toMatch(/not activated/i)
   })
 
+  test('web search allows a blank Ateve key to test keyless MCP connection', async () => {
+    const result = await runSlotTest('search', {
+      settings: settings({
+        extension: { webSearch: { provider: 'ateve', ateveApiKey: '  ' }, documentParser: { type: 'local' } },
+      }),
+      configuredProviderIds: new Set(),
+      hasLicense: false,
+      isDesktopLike: true,
+      pingChat: () => Promise.resolve(),
+      testMineru: () => Promise.resolve(true),
+      searchWeb: () => Promise.resolve(),
+      getSystemSpeechStatus: () => Promise.resolve(UNSUPPORTED_SYSTEM_SPEECH),
+    })
+    expect(result.status).toBe('ok')
+  })
+
   test('local document parser passes without a network call', async () => {
     const result = await runSlotTest('parser', {
       settings: settings({

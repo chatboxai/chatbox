@@ -6,6 +6,7 @@ import platform from '@/platform'
 import { getExtensionSettings, getLanguage, getLicenseKey } from '@/stores/settingActions'
 import { settingsStore } from '@/stores/settingsStore'
 import { ChatboxAIAPIError } from '../../../shared/models/errors'
+import { AteveSearch } from './ateve'
 import type WebSearch from './base'
 import { BingSearch } from './bing'
 import { BingNewsSearch } from './bing-news'
@@ -63,6 +64,11 @@ function getSearchProviders() {
       }
       selectedProviders.push(new BochaSearch(settings.webSearch.bochaApiKey))
       break
+    case 'ateve': {
+      const apiKey = settings.webSearch.ateveApiKey?.trim() ?? ''
+      selectedProviders.push(new AteveSearch(apiKey))
+      break
+    }
     case 'querit':
       if (!settings.webSearch.queritApiKey) {
         throw ChatboxAIAPIError.fromCodeName('querit_api_key_required', 'querit_api_key_required')
@@ -105,6 +111,7 @@ async function _searchRelatedResults(query: string, signal?: AbortSignal) {
     })
   )
 
+  signal?.throwIfAborted()
   const successfulResults = results.flatMap((entry) => (entry.result ? [entry.result] : []))
   if (successfulResults.length === 0) {
     throw results[0]?.error ?? new Error('Web search failed')

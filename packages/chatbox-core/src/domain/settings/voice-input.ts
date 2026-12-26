@@ -43,6 +43,7 @@ export function resolveVoiceInputLanguage(language: string | undefined, interfac
     'pt-PT': 'pt-PT',
     es: 'es-ES',
     ar: 'ar-SA',
+    id: 'id-ID',
     'it-IT': 'it-IT',
     sv: 'sv-SE',
     'nb-NO': 'nb-NO',

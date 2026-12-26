@@ -1,5 +1,68 @@
 // 完全参考了： https://github.com/danny-avila/LibreChat/blob/main/client/src/utils/latex.ts
 
+import remarkParse from 'remark-parse'
+import { unified } from 'unified'
+import { visit } from 'unist-util-visit'
+
+const markdownParser = unified().use(remarkParse)
+
+/**
+ * remark-math treats text after an opening flow fence as metadata and needs a closing fence on
+ * its own line. Accept complete multiline $$ expressions with attached closing delimiters at
+ * unindented top-level openings, while leaving standard fences and inline math alone.
+ */
+function normalizeDisplayMathMatch(match: string, offset: number, source: string): string {
+  if (match.startsWith('$$$')) return match
+
+  const tex = match.slice(2, -2)
+  const firstBreak = tex.indexOf('\n')
+  if (firstBreak === -1 || tex.slice(tex.lastIndexOf('\n') + 1).trim() === '') return match
+  if (tex.endsWith('\\')) return match
+
+  // Restrict the compatibility rewrite to column-zero openings and line-ending closers.
+  if (offset !== 0 && source[offset - 1] !== '\n') return match
+  const end = offset + match.length
+  const nextBreak = source.indexOf('\n', end)
+  const suffix = source.slice(end, nextBreak === -1 ? source.length : nextBreak)
+  if (!/^[ \t]*\r?$/.test(suffix)) return match
+
+  const newline = tex[firstBreak - 1] === '\r' ? '\r\n' : '\n'
+  const openingBreak = tex.slice(0, firstBreak).trim() !== '' ? newline : ''
+  return `$$${openingBreak}${tex}${newline}$$`
+}
+
+function normalizeDisplayMath(content: string): string {
+  // Only a candidate with a line-start opener and a content-bearing closing line needs an
+  // extra Markdown parse. Use real code node positions instead of guessing fence nesting.
+  if (!/^\$\$(?!\$)[^\r\n]*\r?$/m.test(content) || !/^[^$\r\n][^\r\n]*\$\$[ \t]*\r?$/m.test(content)) {
+    return content
+  }
+
+  const codeRanges: { start: number; end: number }[] = []
+  visit(markdownParser.parse(content), (node) => {
+    if (node.type === 'code' || node.type === 'inlineCode' || node.type === 'html') {
+      const start = node.position?.start.offset
+      const end = node.position?.end.offset
+      if (start !== undefined && end !== undefined) codeRanges.push({ start, end })
+    }
+  })
+
+  // Match pairs independently between syntax nodes that must remain literal. An unmatched
+  // delimiter inside a code block cannot consume a later real math opener.
+  let cursor = 0
+  let normalized = ''
+  const normalizeSegment = (end: number) =>
+    content
+      .slice(cursor, end)
+      .replace(/\$\$[\s\S]*?\$\$/g, (match, offset) => normalizeDisplayMathMatch(match, cursor + offset, content))
+  for (const range of codeRanges) {
+    normalized += normalizeSegment(range.start)
+    normalized += content.slice(range.start, range.end)
+    cursor = range.end
+  }
+  return normalized + normalizeSegment(content.length)
+}
+
 /**
  * Preprocesses LaTeX content by replacing delimiters and escaping certain characters.
  *
@@ -7,6 +70,8 @@
  * @returns The processed string with replaced delimiters and escaped characters.
  */
 export function processLaTeX(content: string): string {
+  content = normalizeDisplayMath(content)
+
   // Step 1: Protect code blocks
   const codeBlocks: string[] = []
   content = content.replace(/(```[\s\S]*?```|`[^`\n]+`)/g, (_, code) => {

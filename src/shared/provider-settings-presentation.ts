@@ -39,7 +39,8 @@ export function isSettingsProviderActivated(
   return Boolean(
     (provider.isCustom ||
       provider.id === ModelProviderEnum.Ollama ||
-      provider.id === ModelProviderEnum.LMStudio) &&
+      provider.id === ModelProviderEnum.LMStudio ||
+      provider.id === ModelProviderEnum.RapidMLX) &&
       config?.models?.length
   )
 }

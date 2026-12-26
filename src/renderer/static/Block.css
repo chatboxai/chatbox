@@ -50,6 +50,13 @@
   }
 }
 
+/* Reserve both marker gutters when the browser cannot detect mixed directions. */
+@supports not selector(:dir(ltr):has(> li:dir(rtl))) {
+  .msg-block .msg-content :is(ol, ul) {
+    padding-inline: 25px;
+  }
+}
+
 /* Keep transient vertical overflow from changing the message width. */
 .msg-block .msg-content::-webkit-scrollbar:vertical {
   width: 0;

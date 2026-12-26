@@ -350,6 +350,12 @@ const ExtensionSettingsSchema = z.object({
     fallbackProvider: z
       .enum(['none', 'build-in', 'bing', 'deepseek', 'kimi', 'glm', 'tavily', 'bocha', 'querit', 'searxng'])
       .optional(),
+    /**
+     * When on, models speaking OpenAI Responses receive the native server-side
+     * `web_search` tool instead of the client-side search function tool (Kimi
+     * Coding Plan / GPT native search via a gateway or relay).
+     */
+    nativeResponsesSearch: z.boolean().optional().catch(false),
     tavilyApiKey: z.string().optional(),
     bochaApiKey: z.string().optional(),
     queritApiKey: z.string().optional(),

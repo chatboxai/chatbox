@@ -504,7 +504,7 @@ function collectRecentToolResultImagePositions(
 }
 
 async function emitAssistantMessages(
-  contentParts: MessageContentParts,
+  rawContentParts: MessageContentParts,
   resolveImage: ModelImageResolver,
   output: ModelMessage[],
   options?: {
@@ -518,6 +518,15 @@ async function emitAssistantMessages(
     allowUnmarkedTail?: boolean
   }
 ): Promise<void> {
+  // Server-side Responses `web_search` (providerExecuted) already ran upstream. AI
+  // SDK's OpenAI Responses serializer omits providerExecuted tool calls when
+  // `store:false`, so replaying its result in a role:"tool" message would emit an
+  // orphan `function_call_output` (`tool_call_id is not found`). Exclude those
+  // server-executed search parts from replay; the assistant's answer text already
+  // carries the synthesized result.
+  const contentParts = rawContentParts.filter(
+    (part) => !(part.type === 'tool-call' && part.providerExecuted === true && part.toolName === 'web_search')
+  )
   let cursor = 0
   while (cursor < contentParts.length) {
     const tcIdx = contentParts.findIndex((part, index) => index >= cursor && isCompletedToolCall(part))

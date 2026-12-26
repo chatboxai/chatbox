@@ -1,4 +1,9 @@
 import type { PausedMemoryContext } from '@chatbox/core/application/memory'
+import {
+  createNativeResponsesWebSearchTool,
+  NATIVE_RESPONSES_SEARCH_INSTRUCTIONS,
+  shouldUseNativeResponsesWebSearch,
+} from '@shared/models/native-web-search-tool'
 import type { ModelInterface } from '@shared/models/types'
 import type { SandboxSeedAttachment } from '@shared/sandbox/attachment-path'
 import type { SandboxProvider } from '@shared/sandbox-provider'
@@ -441,8 +446,19 @@ When you create a Git commit that includes code changes, append this exact trail
     tools = { ...mcpController.getAvailableTools() }
   }
 
-  // Web search: works independently of agent mode
-  if (webBrowsing && webSupported) {
+  // Web search: works independently of agent mode.
+  // Native server-side search (OpenAI Responses `web_search`) is executed by the
+  // upstream model provider itself, so it neither needs `tool_use` client-capability
+  // nor a configured client-side search engine, and `parse_link` is unnecessary.
+  const nativeResponsesSearch = shouldUseNativeResponsesWebSearch(
+    model.apiStyle,
+    webBrowsing,
+    settingActions.getExtensionSettings().webSearch.nativeResponsesSearch === true
+  )
+  if (nativeResponsesSearch) {
+    tools.web_search = createNativeResponsesWebSearchTool()
+    instructions += NATIVE_RESPONSES_SEARCH_INSTRUCTIONS
+  } else if (webBrowsing && webSupported) {
     tools.web_search = webSearchTool
     // Inject parse_link based on the selected provider's declared capability.
     // Validation (Pro for build-in, API key for third parties) happens at execution time.

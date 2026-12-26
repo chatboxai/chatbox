@@ -70,6 +70,7 @@ import { inlineSandboxHtmlAssets } from './html-artifact-assets'
 import { getLocalFileName, localFilePathToUrl } from './local-file-url'
 import { MobileWorkArtifactsUI } from './MobileWorkArtifactsUI'
 import { ToolUnavailableCard } from './ToolUnavailableCard'
+import { extractSearchQueries, extractSearchResults, isWebSearchEmptyResult } from './web-search-extract'
 import {
   InlineToolIcon,
   TIMELINE_APPROVAL_BORDER,
@@ -369,21 +370,6 @@ const ToolCallPill: FC<{
 
 // ─── Web Search ─────────────────────────────────────────────────────
 
-function extractSearchResults(part: MessageToolCallPart): SearchResultItem[] {
-  const result = part.result as Record<string, unknown> | undefined
-  if (!result || typeof result !== 'object') return []
-  const items = result.searchResults
-  if (!Array.isArray(items)) return []
-  return items.filter(
-    (item): item is SearchResultItem =>
-      typeof item === 'object' &&
-      item !== null &&
-      typeof item.title === 'string' &&
-      typeof item.link === 'string' &&
-      typeof item.snippet === 'string'
-  )
-}
-
 const getSafeExternalHref = (raw: string): string | null => {
   const trimmed = raw.trim()
   if (!trimmed) return null
@@ -470,18 +456,6 @@ const SearchResultList: FC<{ results: SearchResultItem[] }> = ({ results }) => (
   </div>
 )
 
-function extractSearchQueries(parts: MessageToolCallPart[]): string[] {
-  const queries: string[] = []
-  for (const part of parts) {
-    const args = part.args as Record<string, unknown> | undefined
-    const query = args?.query
-    if (typeof query === 'string' && query.trim()) {
-      queries.push(query.trim())
-    }
-  }
-  return queries
-}
-
 export const WebSearchGroupUI: FC<{ parts: MessageToolCallPart[] }> = ({ parts }) => {
   const { t } = useTranslation()
   const allResults = parts.flatMap((part) => extractSearchResults(part))
@@ -490,7 +464,7 @@ export const WebSearchGroupUI: FC<{ parts: MessageToolCallPart[] }> = ({ parts }
   const hasError = parts.some((p) => p.state === 'error') && !hasLoading
   const allDone = parts.every((p) => p.state === 'result' || p.state === 'error')
   const resultCount = allResults.length
-  const noResults = allDone && !hasError && resultCount === 0
+  const noResults = isWebSearchEmptyResult(parts)
   const summary =
     resultCount > 0 ? t('{{count}} results', { count: resultCount }) : noResults ? t('Search unsuccessful') : undefined
 
@@ -1423,6 +1397,10 @@ const WebSearchDetails: FC<{ part: MessageToolCallPart }> = ({ part }) => {
       )}
       {results.length > 0 ? (
         <SearchResultList results={results} />
+      ) : !isWebSearchEmptyResult([part]) ? (
+        <Text size="sm" c="chatbox-tertiary">
+          {t('Completed')}
+        </Text>
       ) : (
         <Text size="sm" c="chatbox-tertiary">
           {t('Search unsuccessful')}

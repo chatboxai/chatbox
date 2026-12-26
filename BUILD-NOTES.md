@@ -345,3 +345,30 @@ cd android; .\gradlew.bat assembleDebug
 **实测**（MuMu + deepseek-flash，工作模式）：「Use python to plot sin(x) and save it as output/chart.png…」→ 助手气泡内**完整渲染出 y=sin(x) 曲线图**（坐标轴、图例、网格、虚线零参考线都在）。修复前同一会话只显示破图。
 
 **测试**：`workspace-image.test.ts`（11 例，路径识别/归一化/mime/大小/缓存 TTL）+ `WorkspaceImage.test.tsx`（8 例，内联渲染、路径归一化、失败降级、超大降级、桌面放行、无 session 放行、同路径只读一次、**文件稍后出现能自动恢复**）。
+## 16. 原生服务端搜索（OpenAI Responses `web_search`，支持中转站 / Kimi Coding Plan）
+
+### 16.1 背景与原理
+- 用户的本机中转站是 **New API**（`https://cf.a0x7fff.site/ai/v1` 或 `/v1`），上游接 **Kimi Coding Plan**（`api.kimi.com/coding`）的 `k3.2-flash`。
+- Kimi Coding Plan **自带服务端搜索**，但只在 **Responses 协议（`tools: [{"type":"web_search"}]`）** 或 Anthropic 协议下开放；Chat Completions 的旧 `$web_search` 已废弃（400）。
+- 原版 Chatbox 的 Responses 适配器**从不下发** `{"type":"web_search"}`，只发客户端 function 工具——所以即使用 Responses 协议，模型也不知道自己能搜（只会写 Python 抓 RSS，而 Pyodide 沙箱无外网）。
+
+### 16.2 Kimi Coding Plan Responses 搜索的关键怪癖（真机 + 直连对照实验结论）
+- **混用函数工具完全没问题**：`web_search` 与 `code_execution` 等 function 工具同时下发时，`web_search` 依然正常触发（先前会话里"不能混用"的结论是错的，真正干扰项见下）。
+- **真正的坑是 `input` 里消息 `content` 的形状**：如果写成纯字符串 `content: "..."`（字符串数组消息），Kimi Coding Plan 的 Responses 解析器会**静默忽略 `web_search`**（直连官方也复现，`ws=0`）；必须写成标准 Responses typed parts `content: [{"type":"input_text","text":"..."}]`（AI SDK `@ai-sdk/openai` 的默认序列化恰好就是这种格式，因此原生兼容）。
+- 必需/建议参数：`store: false`（Kimi 不支持 `store: true`）、`max_output_tokens` 不要太小（搜索+思考吃预算，建议 ≥2048）、`include: ["web_search_call.action.sources"]`（AI SDK 自动加）可让响应带上 `action.sources` 来源列表。
+
+### 16.3 实现（fork 改动）
+- 设置：`extension.webSearch.nativeResponsesSearch`（boolean，默认 `false`，不影响普通 Responses 用户）。入口：**设置 → 联网搜索 → 顶部「服务端原生搜索」→「模型原生 web_search（OpenAI Responses）」**。
+- 开关打开后：凡 `model.apiStyle === 'openai-responses'` 且会话打开了「联网搜索」的对话（**对话模式与工作模式都支持**）：
+  - `tools-builder.ts` 与 `mobile-work-mode/runtime.ts` 通过 `src/shared/models/native-web-search-tool.ts` 注入 `openai.tools.webSearch()`（ToolSet 键名 `web_search`），替代客户端 `web_search`/`parse_link` 函数工具；不再要求模型勾选 `tool_use`，也不依赖 Bing/Tavily 等客户端搜索源。
+  - 附加 `NATIVE_RESPONSES_SEARCH_INSTRUCTIONS`：明确告诉模型搜索在服务端执行、**禁止用 `code_execution` 抓网页/RSS 或发占位工具调用**（否则模型会被 Python 工具带偏反复空跑，一次新闻问答能卡十几分钟）。
+  - `agent-harness.ts` 在原生模式下关闭 `applyLegacyToolFallback` 的客户端提示词搜索兜底，避免额外调客户端搜索引擎。
+- **多轮历史回放修复**（`src/shared/services/model-message-converter.ts` `emitAssistantMessages`）：服务端 `web_search` 的 part 带 `providerExecuted: true`。AI SDK 在 `store: false` 时会跳过 `providerExecuted` 的 tool-call 序列化，而 Chatbox 原先仍把结果放进 `role: 'tool'` 消息，导致发出孤立的 `function_call_output`（`call_id` 为 `ws_...`），Kimi 报 `400 tool_call_id is not found`。现在回放历史时统一过滤 `providerExecuted && toolName === 'web_search'` 的片段（保留同批次其他客户端工具的 call/result），下一轮由模型按需重新搜索。
+- **搜索卡片 UI**（`web-search-extract.ts` + `ToolCallPartUI.tsx`）：兼容原生 `{ action: { query, sources: [{url,title}] } }` 结构——提取搜索词显示，来源映射成可点卡片；原生搜索完成但网关未返回 sources 时显示「已完成」，不再误报「Search unsuccessful」。
+
+### 16.4 真机验证（MuMu + 用户自建 New API 中转站 + `k3.2-flash`）
+- 配置：自定义提供方 `type: openai-responses`，API 域名 `https://cf.a0x7fff.site/ai/v1`、API 路径 `/responses`，打开 `nativeResponsesSearch` 与会话联网开关。
+- 工作模式天气问题：约 38s 完成，回答含精确时刻气温（凌晨 2:41 7℃）、预报、空气质量，附 AccuWeather / Met Office / AQI.in 三个来源链接；存档库确认请求 `tools[0]` 为原生 `{"type":"web_search"}`。
+- 对话模式首轮：15.7s 完成，工具步骤显示「联网搜索 已完成」，无多余 Python 调用，中文给出 6～7℃ / 体感 3℃ 及三个来源链接。
+- 对话模式第二轮追问「明天早上呢？」：修复前报 `tool_call_id is not found`；修复后直接在同一报错会话点「重试」通过，11.8s 重新搜索返回次日预报和日出时间。
+- 测试：新增 `native-web-search-tool.test.ts`、`web-search-extract.test.ts`、`model-message-converter-native-search.test.ts`；相关域 150+ 测试全绿，`tsc` 0 错误。

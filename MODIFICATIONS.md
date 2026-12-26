@@ -341,4 +341,15 @@ affiliated with or endorsed by Chatbox.- The chat error card no longer shows the
   image. Failed lookups expire after 2 s and the component retries twice, so an image that
   is referenced before the run commits it still appears; genuinely missing or oversized
   files degrade to a small chip instead of a broken-image glyph. Desktop and web keep the
-  previous plain `<img>` behaviour.
+  previous plain `<img>` behaviour.- Native server-side `web_search` for OpenAI Responses providers (opt-in toggle in
+  Settings -> Web Search -> Server-side Search, stored in
+  `extension.webSearch.nativeResponsesSearch`, default false): when enabled and a
+  session's Web Search toggle is on, OpenAI Responses models (including custom
+  gateways/relays forwarding to Kimi Coding Plan or OpenAI) receive the native
+  `{"type":"web_search"}` built-in tool (`src/shared/models/native-web-search-tool.ts`)
+  in both Chat and Work Mode instead of Chatbox's client-side search function, plus
+  instructions steering the model away from offline Python fetch attempts. History
+  replay skips `providerExecuted` web_search tool parts so `store:false` requests never
+  emit orphan `function_call_output` items (`model-message-converter.ts`), and the
+  search step UI renders native `action.query`/`action.sources`
+  (`web-search-extract.ts`, `ToolCallPartUI.tsx`).

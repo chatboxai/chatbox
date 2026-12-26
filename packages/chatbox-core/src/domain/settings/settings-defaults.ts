@@ -79,6 +79,7 @@ export function createDefaultSettings(): Settings {
       webSearch: {
         provider: 'build-in',
         fallbackProvider: 'deepseek',
+        nativeResponsesSearch: false,
         tavilyApiKey: '',
         bochaApiKey: '',
         queritApiKey: '',

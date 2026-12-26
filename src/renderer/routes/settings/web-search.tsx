@@ -12,7 +12,7 @@ import { CheckedFieldRow } from '@/components/settings/CheckedFieldRow'
 import { DeepSeekProviderKeyRow } from '@/components/settings/DeepSeekProviderKeyRow'
 import { GlmProviderKeyRow } from '@/components/settings/GlmProviderKeyRow'
 import { KimiProviderKeyRow } from '@/components/settings/KimiProviderKeyRow'
-import { SettingRow, SettingsPage, SettingsSection } from '@/components/settings/SettingsLayout'
+import { SettingRow, SettingSwitchRow, SettingsPage, SettingsSection } from '@/components/settings/SettingsLayout'
 import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
 import { PROVIDERS_WITH_PARSE_LINK } from '@/packages/web-search'
 import { BochaSearch } from '@/packages/web-search/bocha'
@@ -93,6 +93,18 @@ export function RouteComponent() {
 
   return (
     <SettingsPage title={t('Web Search')} description={t('The search service used when a model searches the web.')}>
+      <SettingsSection title={t('Server-side Search')}>
+        <SettingSwitchRow
+          id="native-responses-search"
+          label={t('Native web_search (OpenAI Responses)')}
+          description={t(
+            'Use the model server\'s built-in web search instead of a client-side search engine. Applies to OpenAI Responses models only (e.g. Kimi Coding Plan via a relay); other models still use the search provider below. Turn on Web Search in the conversation to use it.'
+          )}
+          checked={webSearch.nativeResponsesSearch ?? false}
+          onChange={(checked) => updateWebSearch({ nativeResponsesSearch: checked })}
+        />
+      </SettingsSection>
+
       <SettingsSection title={t('Search Provider')}>
         <SettingRow
           id="search-provider"

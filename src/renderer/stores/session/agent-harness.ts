@@ -5,6 +5,7 @@ import { buildContext, flattenToolCallPartsToText, selectMessagesBeforeTarget } 
 import type { AttachmentPolicy } from '@shared/context/attachments'
 import type { AttachmentResolver } from '@shared/context/types'
 import { ChatboxAIAPIError, OCRError } from '@shared/models/errors'
+import { shouldUseNativeResponsesWebSearch } from '@shared/models/native-web-search-tool'
 import type { ChatStreamOptions, ModelInterface } from '@shared/models/types'
 import { extractStreamErrorMessage } from '@shared/models/utils/stream-error-message'
 import { toSandboxSeedAttachment } from '@shared/sandbox/attachment-path'
@@ -313,12 +314,20 @@ export async function prepareAgentGenerationHarness(
     })
   }
 
+  // When native server-side Responses search will be attached, do not run the
+  // legacy prompt-engineering fallback (which requires a configured client-side
+  // search engine and only fires for models without client `tool_use`).
+  const nativeResponsesSearch = shouldUseNativeResponsesWebSearch(
+    model.apiStyle,
+    webBrowsing,
+    globalSettings.extension?.webSearch?.nativeResponsesSearch === true
+  )
   const { promptMsgs: updatedMsgs, fallbackToolCallPart } = await applyLegacyToolFallback({
     sessionId: session.id,
     model,
     promptMsgs,
     knowledgeBase,
-    webBrowsing,
+    webBrowsing: nativeResponsesSearch ? false : webBrowsing,
     signal,
   })
   promptMsgs = updatedMsgs

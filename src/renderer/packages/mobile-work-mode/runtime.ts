@@ -8,6 +8,11 @@ import { LocalWorkMode, WORK_INSTRUCTIONS } from '@shared/mobile-work/LocalWorkM
 import { workModelDisclosure } from '@shared/mobile-work/model-disclosure'
 import { buildLocalViewImage } from '@shared/mobile-work/view-image'
 import { workspaceInputPath } from '@shared/mobile-work/workspace-inputs'
+import {
+  createNativeResponsesWebSearchTool,
+  NATIVE_RESPONSES_SEARCH_INSTRUCTIONS,
+  shouldUseNativeResponsesWebSearch,
+} from '@shared/models/native-web-search-tool'
 import type { ModelInterface } from '@shared/models/types'
 import { supportsToolResultImages } from '@shared/tools/view-image'
 import type { ModelDependencies } from '@shared/types/adapters'
@@ -60,6 +65,16 @@ export const capacitorWorkMode = new LocalWorkMode(
 
 export function buildMobileWebTools(model: ModelInterface, enabled: boolean) {
   const tools: ToolSet = {}
+  if (
+    shouldUseNativeResponsesWebSearch(
+      model.apiStyle,
+      enabled,
+      settingActions.getExtensionSettings().webSearch.nativeResponsesSearch === true
+    )
+  ) {
+    tools.web_search = createNativeResponsesWebSearchTool()
+    return { tools }
+  }
   if (!enabled || !model.isSupportToolUse('web-browsing')) return { tools }
   const includeParseLink = PROVIDERS_WITH_PARSE_LINK.has(settingActions.getExtensionSettings().webSearch.provider)
   tools.web_search = webSearchTool
@@ -115,7 +130,7 @@ export async function prepareCapacitorWorkMode(
     prepareTools: async () => ({
       ...memory,
       tools,
-      instructions: `${memory.instructions ?? ''}${WORK_INSTRUCTIONS}${mcp.unavailable.length ? '\nSome enabled MCP services are unavailable. Do not claim to have used their tools.' : ''}`,
+      instructions: `${memory.instructions ?? ''}${WORK_INSTRUCTIONS}${mcp.unavailable.length ? '\nSome enabled MCP services are unavailable. Do not claim to have used their tools.' : ''}${web.tools.web_search && (web.tools.web_search as { type?: string }).type === 'provider' ? NATIVE_RESPONSES_SEARCH_INSTRUCTIONS : ''}`,
     }),
   }).prepare(request)
   return {

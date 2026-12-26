@@ -101,18 +101,26 @@ export default class OpenRouter extends AbstractAISDKModel {
     return typeof mediaType === 'string' && mediaType.startsWith('image/') ? mediaType : defaultMediaType
   }
 
+  // The SDK provider names this textEmbeddingModel, so the base lookup of embeddingModel finds nothing.
+  protected override getTextEmbeddingModel() {
+    return this.getProvider().textEmbeddingModel(this.options.model.modelId)
+  }
+
   public listModels(): Promise<ProviderModelInfo[]> {
-    return fetchRemoteModels(
-      {
-        apiHost: 'https://openrouter.ai/api/v1',
-        apiKey: this.options.apiKey,
-        useProxy: false,
-      },
-      this.dependencies
-    ).catch((err) => {
-      console.error(err)
-      return []
-    })
+    const params = { apiHost: 'https://openrouter.ai/api/v1', apiKey: this.options.apiKey, useProxy: false }
+    return Promise.all([
+      fetchRemoteModels(params, this.dependencies),
+      // /models lists no embedding models; they have their own catalog at /embeddings/models.
+      fetchRemoteModels({ ...params, apiHost: `${params.apiHost}/embeddings` }, this.dependencies).then(
+        (models) => models.map((model) => ({ ...model, type: 'embedding' as const })),
+        () => []
+      ),
+    ])
+      .then(([models, embeddingModels]) => [...models, ...embeddingModels])
+      .catch((err) => {
+        console.error(err)
+        return []
+      })
   }
 }
 

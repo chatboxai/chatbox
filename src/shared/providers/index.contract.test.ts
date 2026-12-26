@@ -39,6 +39,7 @@ describe('provider control-plane contracts', () => {
       'longcat',
       'zhipu-glm-coding-plan',
       'fish-audio',
+      'inference-net',
     ])
   })
 

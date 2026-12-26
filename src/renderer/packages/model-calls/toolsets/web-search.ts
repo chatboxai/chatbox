@@ -78,7 +78,7 @@ export const parseLinkTool: ToolSet[string] = {
 
     const searchProvider = settingActions.getExtensionSettings().webSearch.provider
 
-    // Chatbox AI (build-in) path: licensed users use the authenticated parser; BYOK users fall back to free parser.
+    // Chatbox AI (built-in) path: licensed users use the authenticated parser; BYOK users fall back to free parser.
     if (searchProvider === 'build-in') {
       const licenseKey = settingActions.getLicenseKey()
       if (licenseKey) {

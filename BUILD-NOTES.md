@@ -372,3 +372,31 @@ cd android; .\gradlew.bat assembleDebug
 - 对话模式首轮：15.7s 完成，工具步骤显示「联网搜索 已完成」，无多余 Python 调用，中文给出 6～7℃ / 体感 3℃ 及三个来源链接。
 - 对话模式第二轮追问「明天早上呢？」：修复前报 `tool_call_id is not found`；修复后直接在同一报错会话点「重试」通过，11.8s 重新搜索返回次日预报和日出时间。
 - 测试：新增 `native-web-search-tool.test.ts`、`web-search-extract.test.ts`、`model-message-converter-native-search.test.ts`；相关域 150+ 测试全绿，`tsc` 0 错误。
+## 17. 开箱默认全开（只填 API 即用）+ 去推广与新手引导
+
+### 17.1 功能默认全开（新装或清空数据后，只需填 API 域名 / Key / 模型）
+- **原生服务端搜索**：`nativeResponsesSearch` 默认 `true`（`settings-defaults.ts`，schema `.catch(true)`，读取处统一用 `!== false` 兼容旧配置缺字段）。
+- **客户端搜索源默认免 key**：`webSearch.provider` 默认从 `build-in`（付费会员项）改为 **`bing`**（免费免 key），`fallbackProvider` 默认 `'none'`（schema `.catch('bing')` 同步）。
+- **会话「联网搜索」默认开启**：`resolveWebBrowsingMode`（`src/renderer/stores/session/web-browsing.ts`）在未手动设置时对所有 provider 返回 `true`（原先非 ChatboxAI 默认 `false`）。UI 开关与生成请求共用此函数，保持一致；用户手动关过仍尊重其选择。
+- **Python / 工具调用能力默认开**：
+  - 新建/编辑模型的弹窗（`ModelEdit.tsx`）在模型未显式设置 `capabilities` 时默认 `['tool_use']`（显示扳手图标）。
+  - `getModelConfig`（`src/shared/providers/index.ts`）对自定义服务商下没有显式 `capabilities` 的模型默认补 `['tool_use']`（运行时保证 Python 与工具可用）。
+  - `fetchRemoteModels`（`openai-compatible.ts`）获取列表时默认给非嵌入/重排/音频/绘图模型加 `tool_use`（OpenRouter 明确 `supported_parameters` 不含 tools 的除外）。
+  - 对话模式下只要模型支持 `tool_use` 就自动挂载 Python `code_execution`（既有 `chat-python-tool` 逻辑），无需开工作模式。
+- **关掉「建议使用工作模式」打断卡片（Smart Switching）**：`uiStore.ts` 的 `agentModeSmartSwitchingDefault` 默认从 `true` 改为 `false`，新会话默认 `'off'`（对话模式）——直接运行 Python/搜索，不再先弹一张「继续对话模式 / 使用工作模式」确认卡。
+- **本地文档解析器默认开启**：`getDefaultDocumentParser` 与 `createDefaultSettings()` 统一为 `{ type: 'local' }`（原先移动端默认 `'chatbox-ai'` 云端解析，没登录官方账号解析附件会失败）；迁移 4 中移动端 `'none'` 也改为迁移到 `'local'`。
+
+### 17.2 去推广服务与新手引导
+- `open-build.ts` 新增 `ONBOARDING_ENABLED = false`（沿用 `CHATBOX_AI_ENABLED = false`）：
+  - 根路由 `__root.tsx` 启动时直接 `markCompleted()` 跳过 `/guide` 引导向导（首次安装不再跳引导页）。
+  - 新用户场景卡片（`routes/index.tsx` 的 `NewUserScenarioGrid`）在 `CHATBOX_AI_ENABLED=false` 下不显示。
+  - 首屏「欢迎来到 Chatbox！登录 Chatbox AI」推广卡：在 `src/renderer/utils/homeWelcomeCard.ts` wrapper 统一让 `getHomeWelcomeCardMode` 返回 `'none'`（覆盖首页、会话页、画图页三处）。
+  - 设置导航 `Account → Chatbox AI` 分组（`settingsNav.tsx`）与侧边栏低额度推广提醒（`Sidebar.tsx` 的 `SidebarLowQuotaReminder`）关闭。
+  - Chatbox AI 登录/账户页路由 `/settings/chatbox-ai` 与 `/settings/provider/chatbox-ai` 在关闭时自动重定向回 `/settings` / `/settings/provider`（含设置弹窗复用同一组件的情况）。
+
+### 17.3 真机验证（MuMu，`pm clear` 全新安装后只注入 API 配置）
+- 未改任何搜索/工具/模式开关：首屏干净（无引导页、无登录推广卡），默认模型即 API 模型。
+- 新装默认数据库实测：`webSearch = { provider: 'bing', nativeResponsesSearch: true, ... }`、`documentParser = { type: 'local' }`。
+- 发天气问题 → 直接走原生 `web_search`（`联网搜索 2 次`）返回广州实时 5℃ 及来源链接。
+- 发 Python 计算 `123456*7890`（模型条目未手填 capabilities）→ 不弹工作模式确认卡，直接执行 `代码执行 print(123456*7890)` 返回精确结果 `974067840`。
+- 测试：`tsc` 0 错误，相关域 510+ 测试通过，新增 `src/shared/open-build-defaults.test.ts` 锁定上述默认值。

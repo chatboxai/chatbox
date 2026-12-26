@@ -12,3 +12,6 @@ export const CHATBOX_AI_ENABLED = false
 
 /** Builtin MCP servers that are proxied by Chatbox AI and need a license key. */
 export const CHATBOX_AI_MCP_PROXY_ENABLED = false
+
+/** Conversational onboarding wizard (/guide), new-user promo cards and login upsells. */
+export const ONBOARDING_ENABLED = false

@@ -1,5 +1,6 @@
 import NiceModal from '@ebay/nice-modal-react'
 import { ActionIcon, Avatar, Box, Divider, Flex, ScrollArea, Space, Stack, Text } from '@mantine/core'
+import { CHATBOX_AI_ENABLED } from '@shared/open-build'
 import {
   type AgentModeEntry,
   type CopilotDetail,
@@ -428,7 +429,9 @@ function Index() {
   }, [session, systemPrompt])
 
   const showNewUserScenarios =
-    (forceShowNewUserScenarioCards || (hasCompletedFirstSuccessfulChat === false && isLoggedIn)) && !session.copilotId
+    CHATBOX_AI_ENABLED &&
+    (forceShowNewUserScenarioCards || (hasCompletedFirstSuccessfulChat === false && isLoggedIn)) &&
+    !session.copilotId
 
   return (
     <Page title="">

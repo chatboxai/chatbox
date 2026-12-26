@@ -453,7 +453,7 @@ When you create a Git commit that includes code changes, append this exact trail
   const nativeResponsesSearch = shouldUseNativeResponsesWebSearch(
     model.apiStyle,
     webBrowsing,
-    settingActions.getExtensionSettings().webSearch.nativeResponsesSearch === true
+    settingActions.getExtensionSettings().webSearch.nativeResponsesSearch !== false
   )
   if (nativeResponsesSearch) {
     tools.web_search = createNativeResponsesWebSearchTool()

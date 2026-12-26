@@ -345,7 +345,7 @@ const ExtensionSettingsSchema = z.object({
   webSearch: z.object({
     provider: z
       .enum(['build-in', 'bing', 'deepseek', 'kimi', 'glm', 'tavily', 'bocha', 'querit', 'searxng'])
-      .catch('build-in'),
+      .catch('bing'),
     /** Provider retried when the selected one fails; `none` turns the fallback off. */
     fallbackProvider: z
       .enum(['none', 'build-in', 'bing', 'deepseek', 'kimi', 'glm', 'tavily', 'bocha', 'querit', 'searxng'])
@@ -355,7 +355,7 @@ const ExtensionSettingsSchema = z.object({
      * `web_search` tool instead of the client-side search function tool (Kimi
      * Coding Plan / GPT native search via a gateway or relay).
      */
-    nativeResponsesSearch: z.boolean().optional().catch(false),
+    nativeResponsesSearch: z.boolean().optional().catch(true),
     tavilyApiKey: z.string().optional(),
     bochaApiKey: z.string().optional(),
     queritApiKey: z.string().optional(),

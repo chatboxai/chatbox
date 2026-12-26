@@ -352,4 +352,17 @@ affiliated with or endorsed by Chatbox.- The chat error card no longer shows the
   replay skips `providerExecuted` web_search tool parts so `store:false` requests never
   emit orphan `function_call_output` items (`model-message-converter.ts`), and the
   search step UI renders native `action.query`/`action.sources`
-  (`web-search-extract.ts`, `ToolCallPartUI.tsx`).
+  (`web-search-extract.ts`, `ToolCallPartUI.tsx`).- Out-of-the-box defaults for the open build: native Responses `web_search` enabled
+  by default (`nativeResponsesSearch` default true), client search provider defaults
+  to keyless Bing (fallback off), session Web Search toggle defaults ON for all
+  providers (`web-browsing.ts`), custom-provider models without an explicit
+  capabilities list default to `tool_use` (so chat/work Python and tools work as
+  soon as an API key is entered), Smart Switching prompts default off
+  (`agentModeSmartSwitchingDefault: false`, so Python runs without a mode-switch
+  confirmation card), and document parsing defaults to `local` everywhere.
+- Promotion and onboarding removal: `ONBOARDING_ENABLED = false` skips the `/guide`
+  onboarding wizard at startup; the home/session "Log in to Chatbox AI" welcome card
+  is hidden (`utils/homeWelcomeCard.ts`); new-user scenario cards are disabled;
+  `Settings -> Chatbox AI` navigation groups, sidebar low-quota upsell and the
+  `/settings/chatbox-ai` + `/settings/provider/chatbox-ai` account routes are gated
+  behind `CHATBOX_AI_ENABLED` (routes redirect back to settings).

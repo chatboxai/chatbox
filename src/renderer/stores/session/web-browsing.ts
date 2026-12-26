@@ -1,8 +1,6 @@
-import { ModelProviderEnum } from '@shared/types'
-
 export function resolveWebBrowsingMode(
   sessionId: string,
-  provider: string | undefined,
+  _provider: string | undefined,
   sessionWebBrowsingMap: Record<string, boolean | undefined>,
   newSessionWebBrowsingDefault: boolean | undefined
 ): boolean {
@@ -13,5 +11,8 @@ export function resolveWebBrowsingMode(
   if (sessionId === 'new' && newSessionWebBrowsingDefault !== undefined) {
     return newSessionWebBrowsingDefault
   }
-  return provider === ModelProviderEnum.ChatboxAI
+  // Open build default: Web Search is ON for every provider out of the box so users
+  // never have to find the per-session toggle before asking a question. Explicitly
+  // turning it off (in the session map or the remembered new-chat default) is kept.
+  return true
 }

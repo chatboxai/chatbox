@@ -320,7 +320,7 @@ export async function prepareAgentGenerationHarness(
   const nativeResponsesSearch = shouldUseNativeResponsesWebSearch(
     model.apiStyle,
     webBrowsing,
-    globalSettings.extension?.webSearch?.nativeResponsesSearch === true
+    globalSettings.extension?.webSearch?.nativeResponsesSearch !== false
   )
   const { promptMsgs: updatedMsgs, fallbackToolCallPart } = await applyLegacyToolFallback({
     sessionId: session.id,

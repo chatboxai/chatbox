@@ -11,6 +11,7 @@ import { Box, Grid } from '@mui/material'
 import CssBaseline from '@mui/material/CssBaseline'
 import { ThemeProvider } from '@mui/material/styles'
 import { shouldNavigateToStartPage, shouldSkipOnboardingGuide, splitLaunchPath } from '@shared/dev-launch'
+import { CHATBOX_AI_ENABLED, ONBOARDING_ENABLED } from '@shared/open-build'
 import { type RemoteConfig, Theme } from '@shared/types'
 import { useQuery } from '@tanstack/react-query'
 import { createRootRoute, Outlet, useLocation } from '@tanstack/react-router'
@@ -182,7 +183,7 @@ function Root() {
       }
 
       const launchOptions = getRendererDevLaunchOptions()
-      const skipOnboarding = shouldSkipOnboardingGuide(launchOptions)
+      const skipOnboarding = shouldSkipOnboardingGuide(launchOptions) || !ONBOARDING_ENABLED
       if (skipOnboarding) {
         onboardingStore.getState().markCompleted()
         initialized.current = true

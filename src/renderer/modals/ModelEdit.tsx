@@ -19,7 +19,8 @@ const ModelEdit = NiceModal.create((props: { model?: ProviderModelInfo; provider
   const isNew = !props.model
   const [modelId, setModelId] = useState(props.model?.modelId || '')
   const [nickname, setNickname] = useState(props.model?.nickname || '')
-  const [capabilities, setCapabilities] = useState(props.model?.capabilities || [])
+  // Default tool_use on so new chat models can use Python, web search and tools without extra setup.
+  const [capabilities, setCapabilities] = useState(props.model?.capabilities ?? ['tool_use'])
   const [type, setType] = useState<ProviderModelInfo['type']>(props.model?.type || 'chat')
   const [contextWindow, setContextWindow] = useState<number | undefined>(props.model?.contextWindow)
   const [maxOutput, setMaxOutput] = useState<number | undefined>(props.model?.maxOutput)
@@ -37,7 +38,7 @@ const ModelEdit = NiceModal.create((props: { model?: ProviderModelInfo; provider
   useEffect(() => {
     setModelId(props.model?.modelId || '')
     setNickname(props.model?.nickname || '')
-    setCapabilities(props.model?.capabilities || [])
+    setCapabilities(props.model?.capabilities ?? ['tool_use'])
     setType(props.model?.type || 'chat')
     setContextWindow(props.model?.contextWindow)
     setMaxOutput(props.model?.maxOutput)

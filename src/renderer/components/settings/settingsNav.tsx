@@ -1,5 +1,6 @@
 import { DEFAULT_COMPACTION_THRESHOLD } from '@chatbox/core/application/token-estimation/math'
 import { TestId } from '@shared/automation/testids'
+import { CHATBOX_AI_ENABLED } from '@shared/open-build'
 import { Theme } from '@shared/types'
 import { MAX_TOOL_CALLS_BEFORE_CONFIRMATION } from '@shared/utils/tool-call-limit-pause'
 import {
@@ -84,7 +85,9 @@ export function getSettingsNavGroups(): SettingsNavGroup[] {
   ]
 
   return [
-    { title: 'Account', items: [{ key: 'chatbox-ai', label: 'Chatbox AI', noTranslate: true, icon: IconSparkles }] },
+    ...(CHATBOX_AI_ENABLED
+      ? [{ title: 'Account', items: [{ key: 'chatbox-ai' as const, label: 'Chatbox AI', noTranslate: true, icon: IconSparkles }] }]
+      : []),
     {
       title: 'Models',
       items: [

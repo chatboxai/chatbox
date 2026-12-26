@@ -99,6 +99,15 @@ function getModelConfig(settings: SessionSettings, globalSettings: Settings, pro
       modelId: settings.modelId ?? '',
     }
   }
+  // Custom provider models that have no explicit capability list (e.g. added from
+  // the fetched /models list) default to supporting tool calls so Python and web
+  // search work without manually editing every model.
+  if (
+    model.capabilities === undefined &&
+    globalSettings.customProviders?.some((providerInfo) => providerInfo.id === provider)
+  ) {
+    model = { ...model, capabilities: ['tool_use'] }
+  }
 
   // Enrich with registry metadata (capabilities, contextWindow, maxOutput)
   // so model instances have accurate data for capability checks.

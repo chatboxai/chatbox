@@ -208,6 +208,17 @@ export async function fetchRemoteModels(
       }
     }
 
+    // Default tool_use on for fetched chat models (enables Python/web search/tools out of
+    // the box); respect OpenRouter's explicit supported_parameters when it omits tools.
+    const isNonChatModel = /embed|rerank|whisper|tts|dall-e|bge-/i.test(modelInfo.modelId)
+    const explicitlyOmitsTools =
+      Array.isArray(item.supported_parameters) &&
+      !item.supported_parameters.includes('tools') &&
+      !item.supported_parameters.includes('tool_choice')
+    if (!isNonChatModel && !explicitlyOmitsTools) {
+      modelInfo.capabilities = [...new Set([...(modelInfo.capabilities ?? []), 'tool_use' as const])]
+    }
+
     return modelInfo
   })
 }

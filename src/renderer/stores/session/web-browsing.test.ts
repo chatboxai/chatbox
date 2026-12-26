@@ -26,14 +26,15 @@ describe('resolveWebBrowsingMode', () => {
     expect(resolveWebBrowsingMode('new', ModelProviderEnum.ChatboxAI, { new: false }, true)).toBe(false)
   })
 
-  test('does not apply the remembered default to existing sessions without an explicit value', () => {
-    expect(resolveWebBrowsingMode('legacy-session', 'openai', {}, true)).toBe(false)
+  test('defaults existing sessions to Web Search on regardless of remembered new-chat default', () => {
+    expect(resolveWebBrowsingMode('legacy-session', 'openai', {}, false)).toBe(true)
     expect(resolveWebBrowsingMode('legacy-session', ModelProviderEnum.ChatboxAI, {}, false)).toBe(true)
   })
 
-  test('keeps the provider defaults until the user has chosen a new-chat default', () => {
+  test('defaults Web Search on for all providers until the user explicitly chooses otherwise', () => {
     expect(resolveWebBrowsingMode('new', ModelProviderEnum.ChatboxAI, {}, undefined)).toBe(true)
-    expect(resolveWebBrowsingMode('new', 'openai', {}, undefined)).toBe(false)
+    expect(resolveWebBrowsingMode('new', 'openai', {}, undefined)).toBe(true)
+    expect(resolveWebBrowsingMode('new', 'openai', { new: false }, undefined)).toBe(false)
   })
 })
 

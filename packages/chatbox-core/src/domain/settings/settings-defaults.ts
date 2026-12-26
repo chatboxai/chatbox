@@ -8,8 +8,10 @@ export interface SettingsHostDefaults {
   isDesktopLike: boolean
 }
 
-export function getDefaultDocumentParser(host: SettingsHostDefaults): DocumentParserConfig {
-  return host.isDesktopLike ? { type: 'local' } : { type: 'chatbox-ai' }
+export function getDefaultDocumentParser(_host: SettingsHostDefaults): DocumentParserConfig {
+  // Default to local parsing everywhere so BYOK users can attach documents
+  // without signing in to Chatbox AI cloud parsing.
+  return { type: 'local' }
 }
 
 /**
@@ -77,9 +79,10 @@ export function createDefaultSettings(): Settings {
     },
     extension: {
       webSearch: {
-        provider: 'build-in',
-        fallbackProvider: 'deepseek',
-        nativeResponsesSearch: false,
+        // Out-of-the-box default: Bing needs no key; native Responses web_search is on for Responses models.
+        provider: 'bing',
+        fallbackProvider: 'none',
+        nativeResponsesSearch: true,
         tavilyApiKey: '',
         bochaApiKey: '',
         queritApiKey: '',
@@ -97,8 +100,8 @@ export function createDefaultSettings(): Settings {
           rerank: undefined,
         },
       },
-      // Kept unset until an older persisted snapshot is migrated.
-      documentParser: undefined,
+      // Local document parsing by default (no Chatbox AI cloud login required).
+      documentParser: { type: 'local' },
     },
     mcp: {
       servers: [],

@@ -2,6 +2,7 @@ import { registerPlugin } from '@capacitor/core'
 import { Box, Button, Flex, Image, NavLink, Stack, Text } from '@mantine/core'
 import SwipeableDrawer from '@mui/material/SwipeableDrawer'
 import { TestId } from '@shared/automation/testids'
+import { CHATBOX_AI_ENABLED } from '@shared/open-build'
 import {
   IconCode,
   IconDownload,
@@ -290,7 +291,7 @@ export default function Sidebar() {
         <SidebarUpdateBanner />
 
         <Box px="xs" pb="xs" className="empty:hidden">
-          <SidebarLowQuotaReminder />
+          {CHATBOX_AI_ENABLED && <SidebarLowQuotaReminder />}
         </Box>
 
         {showDesktopDownloadCard && (

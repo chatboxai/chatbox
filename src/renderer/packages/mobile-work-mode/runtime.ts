@@ -69,7 +69,7 @@ export function buildMobileWebTools(model: ModelInterface, enabled: boolean) {
     shouldUseNativeResponsesWebSearch(
       model.apiStyle,
       enabled,
-      settingActions.getExtensionSettings().webSearch.nativeResponsesSearch === true
+      settingActions.getExtensionSettings().webSearch.nativeResponsesSearch !== false
     )
   ) {
     tools.web_search = createNativeResponsesWebSearchTool()

@@ -119,7 +119,9 @@ export const uiStore = createStore(
         showCopilotsInNewSession: false,
         sidebarWidth: null as number | null, // Custom sidebar width, null means use default
         collapsedSessionFolderIds: [] as string[],
-        agentModeSmartSwitchingDefault: true,
+        // Off by default in the open build so running Python/web tools never pauses
+        // on a "switch to Work Mode?" confirmation card.
+        agentModeSmartSwitchingDefault: false,
         // Last mode the user explicitly picked in the mode panel; new chats start in this
         // mode so users don't have to re-select Work Mode for every conversation.
         agentModeLastSelected: 'off' as Extract<AgentModeValue, 'on' | 'off'>,

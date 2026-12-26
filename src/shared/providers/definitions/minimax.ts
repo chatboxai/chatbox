@@ -40,6 +40,11 @@ function createMiniMaxProvider(config: {
           contextWindow: 1_000_000,
         },
         {
+          modelId: 'DeepSeek-Flash',
+          capabilities: ['vision', 'reasoning', 'tool_use'],
+          contextWindow: 1_000_000,
+        },
+        {
           modelId: 'MiniMax-M3',
           capabilities: ['vision', 'reasoning', 'tool_use'],
           contextWindow: 1_000_000,

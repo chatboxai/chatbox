@@ -68,6 +68,12 @@ export const ProviderModelInfoSchema = z.object({
   apiStyle: z.enum(['google', 'openai', 'openai-responses', 'anthropic']).optional().catch(undefined),
   nickname: z.string().optional().catch(undefined),
   labels: z.array(z.string()).optional().catch([]),
+  // An absent parameter list allows model-specific defaults. An empty list explicitly opts out.
+  reasoningParameters: z
+    .array(z.enum(['reasoning_effort', 'enable_thinking']))
+    .optional()
+    .catch(undefined),
+  reasoningEfforts: z.array(z.string()).optional().catch(undefined),
   // Facts reported by a model list (provider API, local service, Chatbox manifest) or built-in defaults.
   capabilities: ModelCapabilityListSchema,
   contextWindow: z.number().optional().catch(undefined),

@@ -15,11 +15,15 @@
 
 ---
 
-## 1. 唯一可靠的判定信号：provider + 写死的 model id / 前缀
+## 1. 判定信号：接口、型号和网关声明
 
 **不要用模型的 `reasoning` 能力标志（`isSupportReasoning()` / `capabilities` 含 `'reasoning'`）来判断是否支持思考控制——这个值不可靠。** 部分确实支持思考的模型（例如 `qwen3.x`）在 registry 元数据里并没有 `reasoning` 能力标志（`src/shared/providers/definitions/qwen.ts` 里 `qwen3.7-max` 只有 `['tool_use']`）。
 
-唯一可靠的判定是 **provider + 写死的 model id 列表 / 正则前缀**，由 `getReasoningControlCapabilities(provider, model)` 统一实现。UI 是否显示控件、请求侧是否保留参数，都必须以它为准，保证两端一致。
+基本判定依据是 **provider + model id 列表 / 正则前缀**，由 `getReasoningControlCapabilities(provider, model)` 统一实现。UI 是否显示控件、请求侧是否保留参数，都必须以它为准，保证两端一致。
+
+自建 OpenAI Chat Completions 接口通过 `compatibleLevels` 统一生成菜单并校验请求。若模型列表返回 `supported_parameters`，只使用它明确列出的参数。若还返回 `supported_reasoning_efforts`，只显示其中可识别的强度。未知型号需要同时声明 `reasoning_effort` 和具体档位。
+
+缺少网关声明时，Qwen4-Max 使用 low/high/xhigh，另支持 `enable_thinking: false`。GLM-5.3、Flash、FlashX、GLM-5.4 和 Kimi K3.1 Pro（含 HighSpeed）使用 low/high/max。MiniMax M4（含 Highspeed）使用 low/medium/high/xhigh/max。默认档不下发参数。
 
 ```ts
 getReasoningControlCapabilities(provider, model): {

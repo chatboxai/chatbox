@@ -1,6 +1,7 @@
-import { ApiError, BaseError, ChatboxAIAPIError, NetworkError } from '../models/errors'
+import { ApiError, BaseError, ChatboxAIAPIError, MESSAGE_ERROR_CODES, NetworkError } from '../models/errors'
+import type { AbortSignalLike } from '../types/adapters'
 import { parseJsonOrEmpty } from '../utils/json_utils'
-import { isChatboxAPI } from './chatboxai_pool'
+import { isChatboxAPI, reportChatboxAPINetworkError } from './chatboxai_pool'
 
 interface PlatformInfo {
   type: string
@@ -8,6 +9,8 @@ interface PlatformInfo {
   os: string
   version: string
 }
+
+export type FetchImplementation = (url: RequestInfo | URL, init?: RequestInit) => Promise<Response>
 
 function getRequestOrigin(url: RequestInfo | URL): string {
   if (url instanceof Request) {
@@ -25,9 +28,9 @@ function toError(e: unknown): Error {
  * retry logic — retrying a request the caller already cancelled is wasted work
  * and surfaces a confusing NetworkError instead of the original AbortError.
  */
-function isAbortError(e: unknown, signal?: AbortSignal | null): boolean {
+function isAbortError(e: unknown, signal?: AbortSignalLike | null): boolean {
   if (signal?.aborted) return true
-  return e instanceof DOMException && e.name === 'AbortError'
+  return getStringProperty(e, 'name') === 'AbortError'
 }
 
 /**
@@ -60,6 +63,11 @@ function getChatboxErrorCode(response: string): string | undefined {
   return getStringProperty(getChatboxErrorPayload(response), 'code')
 }
 
+function isAccountUnavailableError(error: BaseError): boolean {
+  const response = error instanceof ApiError ? error.responseBody : error.message
+  return response ? getChatboxErrorCode(response) === 'account_unavailable' : false
+}
+
 function getChatboxRequestId(response: string, headers?: Headers): string | undefined {
   return headers?.get('x-request-id') || getStringProperty(getChatboxErrorPayload(response), 'request_id')
 }
@@ -88,7 +96,10 @@ function sanitizeResponseBody(status: number, response: string): string {
   return response
 }
 
-export function createAfetch(platformInfo: PlatformInfo) {
+export function createAfetch(
+  platformInfo: PlatformInfo,
+  fetchImplementation: FetchImplementation = (url, init) => fetch(url as RequestInfo, init)
+) {
   return async function afetch(
     url: RequestInfo | URL,
     init?: RequestInit,
@@ -113,7 +124,7 @@ export function createAfetch(platformInfo: PlatformInfo) {
             },
           }
         }
-        const res = await fetch(url, init)
+        const res = await fetchImplementation(url, init)
         // 状态码不在 200～299 之间，一般是接口报错了，这里也需要抛错后重试
         if (!res.ok) {
           const response = await res.text().catch((e: unknown) => {
@@ -122,8 +133,8 @@ export function createAfetch(platformInfo: PlatformInfo) {
           })
           const requestId = getChatboxRequestId(response, res.headers)
           if (options.parseChatboxRemoteError) {
-            const errorCodeName = getChatboxErrorCode(response)
-            const chatboxAIError = ChatboxAIAPIError.fromCodeName(response, errorCodeName || '', requestId)
+            const backendErrorCode = getChatboxErrorCode(response)
+            const chatboxAIError = ChatboxAIAPIError.fromCodeName(response, backendErrorCode || '', requestId)
             if (chatboxAIError) {
               throw chatboxAIError
             }
@@ -132,7 +143,8 @@ export function createAfetch(platformInfo: PlatformInfo) {
             `Status Code ${res.status}, ${sanitizeResponseBody(res.status, response)}`,
             response || undefined,
             res.status,
-            requestId
+            requestId,
+            res.headers.get('retry-after') ?? undefined
           )
         }
         return res
@@ -146,6 +158,13 @@ export function createAfetch(platformInfo: PlatformInfo) {
           const err = toError(e)
           const origin = getRequestOrigin(url)
           requestError = new NetworkError(err.message, origin)
+          if (isChatboxAPI(url)) reportChatboxAPINetworkError()
+        }
+        if (
+          isAccountUnavailableError(requestError) ||
+          requestError.code === MESSAGE_ERROR_CODES.IMAGE_POINTS_INSUFFICIENT
+        ) {
+          throw requestError
         }
         await new Promise((resolve) => setTimeout(resolve, 500))
       }
@@ -158,16 +177,33 @@ export function createAfetch(platformInfo: PlatformInfo) {
   }
 }
 
-export async function uploadFile(file: File, url: string) {
+function createUploadAbortError(): Error {
+  const error = new Error('Upload canceled')
+  error.name = 'AbortError'
+  return error
+}
+
+export async function uploadFile(file: File, url: string, signal?: AbortSignal) {
   // COS 需要使用原始的 XMLHttpRequest（根据官网示例）
   // 如果使用 fetch，会导致上传的 excel、docx 格式不正确
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(createUploadAbortError())
+      return
+    }
     const xhr = new XMLHttpRequest()
+    const cleanup = () => signal?.removeEventListener('abort', abort)
+    const abort = () => {
+      cleanup()
+      xhr.abort()
+      reject(createUploadAbortError())
+    }
     xhr.open('PUT', url, true)
     xhr.upload.onprogress = () => {
       // do nothing
     }
     xhr.onload = () => {
+      cleanup()
       if (/^2\d\d$/.test(`${xhr.status}`)) {
         const ETag = xhr.getResponseHeader('etag')
         resolve({ url: url, ETag: ETag })
@@ -177,10 +213,21 @@ export async function uploadFile(file: File, url: string) {
       }
     }
     xhr.onerror = () => {
+      cleanup()
       const error = new NetworkError(`XMLHttpRequest failed, status code ${xhr.status}`, '')
       reject(error)
     }
-    xhr.send(file)
+    xhr.onabort = () => {
+      cleanup()
+      reject(createUploadAbortError())
+    }
+    signal?.addEventListener('abort', abort, { once: true })
+    try {
+      xhr.send(file)
+    } catch (error) {
+      cleanup()
+      reject(error)
+    }
   })
 }
 
@@ -246,7 +293,7 @@ export function createAuthenticatedAfetch(config: AuthenticatedAfetchConfig) {
 
     for (let i = 0; i < retry + 1; i++) {
       try {
-        const res = await fetch(url, init)
+        const res = await fetch(url as RequestInfo, init)
 
         // 检查 401 Unauthorized
         if (res.status === 401) {
@@ -286,7 +333,7 @@ export function createAuthenticatedAfetch(config: AuthenticatedAfetchConfig) {
           }
 
           console.debug('🔄 Retrying request with new token...')
-          const retryRes = await fetch(url, init)
+          const retryRes = await fetch(url as RequestInfo, init)
 
           if (!retryRes.ok) {
             const response = await retryRes.text().catch((e: unknown) => {
@@ -295,8 +342,8 @@ export function createAuthenticatedAfetch(config: AuthenticatedAfetchConfig) {
             })
             const requestId = getChatboxRequestId(response, retryRes.headers)
             if (options.parseChatboxRemoteError) {
-              const errorCodeName = getChatboxErrorCode(response)
-              const chatboxAIError = ChatboxAIAPIError.fromCodeName(response, errorCodeName || '', requestId)
+              const backendErrorCode = getChatboxErrorCode(response)
+              const chatboxAIError = ChatboxAIAPIError.fromCodeName(response, backendErrorCode || '', requestId)
               if (chatboxAIError) {
                 throw chatboxAIError
               }
@@ -305,7 +352,8 @@ export function createAuthenticatedAfetch(config: AuthenticatedAfetchConfig) {
               `Status Code ${retryRes.status}, ${sanitizeResponseBody(retryRes.status, response)}`,
               response || undefined,
               retryRes.status,
-              requestId
+              requestId,
+              retryRes.headers.get('retry-after') ?? undefined
             )
           }
 
@@ -320,8 +368,8 @@ export function createAuthenticatedAfetch(config: AuthenticatedAfetchConfig) {
           })
           const requestId = getChatboxRequestId(response, res.headers)
           if (options.parseChatboxRemoteError) {
-            const errorCodeName = getChatboxErrorCode(response)
-            const chatboxAIError = ChatboxAIAPIError.fromCodeName(response, errorCodeName || '', requestId)
+            const backendErrorCode = getChatboxErrorCode(response)
+            const chatboxAIError = ChatboxAIAPIError.fromCodeName(response, backendErrorCode || '', requestId)
             if (chatboxAIError) {
               throw chatboxAIError
             }
@@ -330,7 +378,8 @@ export function createAuthenticatedAfetch(config: AuthenticatedAfetchConfig) {
             `Status Code ${res.status}, ${sanitizeResponseBody(res.status, response)}`,
             response || undefined,
             res.status,
-            requestId
+            requestId,
+            res.headers.get('retry-after') ?? undefined
           )
         }
 
@@ -345,6 +394,13 @@ export function createAuthenticatedAfetch(config: AuthenticatedAfetchConfig) {
           const err = toError(e)
           const origin = getRequestOrigin(url)
           requestError = new NetworkError(err.message, origin)
+          if (isChatboxAPI(url)) reportChatboxAPINetworkError()
+        }
+        if (
+          isAccountUnavailableError(requestError) ||
+          requestError.code === MESSAGE_ERROR_CODES.IMAGE_POINTS_INSUFFICIENT
+        ) {
+          throw requestError
         }
         await new Promise((resolve) => setTimeout(resolve, 500))
       }

@@ -1,8 +1,8 @@
-import { MessageRoleEnum } from '@shared/types/session'
-import type { Message } from '@shared/types'
-import type { Meta, StoryObj } from '@storybook/react-vite'
-import React from 'react'
 import { Box, Stack, Text } from '@mantine/core'
+import { MESSAGE_ERROR_CODES } from '@shared/models/errors'
+import type { Message } from '@shared/types'
+import { MessageRoleEnum } from '@shared/types/session'
+import type { Meta, StoryObj } from '@storybook/react-vite'
 import MessageErrTips from '../chat/MessageErrTips'
 
 const meta: Meta<typeof MessageErrTips> = {
@@ -53,14 +53,77 @@ export const GenericError: StoryObj<typeof MessageErrTips> = {
   },
 }
 
-export const GenericErrorBubbleLayout: StoryObj<typeof MessageErrTips> = {
-  name: 'Generic Error — Bubble Layout',
+export const CompactError: StoryObj<typeof MessageErrTips> = {
+  name: 'Generic Error — Compact Width',
+  decorators: [
+    (Story) => (
+      <Box maw={320}>
+        <Story />
+      </Box>
+    ),
+  ],
   args: {
     msg: makeErrorMessage({
       error: 'An unexpected error occurred while processing your request.',
     }),
     onRetry: () => alert('Retry clicked'),
-    isBubbleLayout: true,
+  },
+}
+
+export const QuotaExhaustedReminder: StoryObj<typeof MessageErrTips> = {
+  name: 'Quota Exhausted — Reminder Card',
+  args: {
+    msg: makeErrorMessage({
+      error: 'Token Quota Exhausted',
+      errorCode: 10004,
+    }),
+  },
+}
+
+export const FreeQuotaExhaustedReminder: StoryObj<typeof MessageErrTips> = {
+  name: 'Free Daily Quota Exhausted — Reminder Card',
+  args: {
+    msg: makeErrorMessage({
+      error: 'Free Token Quota Exhausted',
+      errorCode: 20039,
+    }),
+  },
+}
+
+export const OcrQuotaExhaustedReminder: StoryObj<typeof MessageErrTips> = {
+  name: 'Chatbox AI OCR Quota Exhausted — Reminder Card',
+  args: {
+    msg: makeErrorMessage({
+      error: 'OCR Error (Chatbox AI): Token Quota Exhausted',
+      errorCode: MESSAGE_ERROR_CODES.CHATBOX_AI_OCR_QUOTA_EXHAUSTED,
+      aiProvider: 'deepseek',
+      model: 'DeepSeek API (DeepSeek V4 Pro)',
+      errorExtra: { aiProvider: 'Chatbox AI', causeErrorCode: 10004 },
+    }),
+  },
+}
+
+export const FreeOcrQuotaExhaustedReminder: StoryObj<typeof MessageErrTips> = {
+  name: 'Chatbox AI OCR Free Daily Quota Exhausted — Reminder Card',
+  args: {
+    msg: makeErrorMessage({
+      error: 'OCR Error (Chatbox AI): Free Token Quota Exhausted',
+      errorCode: MESSAGE_ERROR_CODES.CHATBOX_AI_FREE_OCR_QUOTA_EXHAUSTED,
+      aiProvider: 'deepseek',
+      model: 'DeepSeek API (DeepSeek V4 Pro)',
+      errorExtra: { aiProvider: 'Chatbox AI', causeErrorCode: 20039 },
+    }),
+  },
+}
+
+export const AgentModeRewardReminder: StoryObj<typeof MessageErrTips> = {
+  name: 'Agent Mode Reward — Reminder Card',
+  args: {
+    msg: makeErrorMessage({
+      error: 'Free Agent Mode Token Quota Exhausted',
+      errorCode: 20040,
+    }),
+    onRetry: () => alert('Continue task'),
   },
 }
 

@@ -7,14 +7,7 @@ export const groqProvider = defineProvider({
   name: 'Groq',
   type: ModelProviderType.OpenAI,
   modelsDevProviderId: 'groq',
-  curatedModelIds: [
-    'meta-llama/llama-4-scout-17b-16e-instruct',
-    'meta-llama/llama-4-maverick-17b-128e-instruct',
-    'llama-3.3-70b-versatile',
-    'moonshotai/kimi-k2-instruct-0905',
-    'qwen/qwen3-32b',
-    'llama-3.1-8b-instant',
-  ],
+  curatedModelIds: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b'],
   urls: {
     website: 'https://groq.com/',
   },
@@ -22,35 +15,18 @@ export const groqProvider = defineProvider({
     apiHost: 'https://api.groq.com/openai',
     models: [
       {
-        modelId: 'meta-llama/llama-4-scout-17b-16e-instruct',
+        modelId: 'openai/gpt-oss-120b',
         contextWindow: 131_072,
-        capabilities: ['vision', 'tool_use'],
+        maxOutput: 65_536,
+        capabilities: ['reasoning', 'tool_use'],
       },
       {
-        modelId: 'meta-llama/llama-4-maverick-17b-128e-instruct',
+        modelId: 'openai/gpt-oss-20b',
         contextWindow: 131_072,
-        capabilities: ['vision', 'tool_use'],
+        maxOutput: 65_536,
+        capabilities: ['reasoning', 'tool_use'],
       },
-      {
-        modelId: 'llama-3.3-70b-versatile',
-        contextWindow: 131_072,
-        capabilities: ['tool_use'],
-      },
-      {
-        modelId: 'moonshotai/kimi-k2-instruct-0905',
-        contextWindow: 262_144,
-        capabilities: ['tool_use'],
-      },
-      {
-        modelId: 'qwen/qwen3-32b',
-        contextWindow: 131_072,
-        capabilities: ['tool_use'],
-      },
-      {
-        modelId: 'llama-3.1-8b-instant',
-        contextWindow: 131_072,
-        capabilities: ['tool_use'],
-      },
+      { modelId: 'whisper-large-v3-turbo', type: 'transcription' },
     ],
   },
   createModel: (config) => {

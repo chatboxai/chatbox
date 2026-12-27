@@ -1,9 +1,9 @@
+import { Box } from '@mantine/core'
 import type { Message, MessageReasoningPart } from '@shared/types'
 import { MessageRoleEnum } from '@shared/types/session'
 import type { Meta, StoryObj } from '@storybook/react-vite'
-import React from 'react'
-import { Box } from '@mantine/core'
-import { ReasoningContentUI } from '../message-parts/ToolCallPartUI'
+import type React from 'react'
+import { ReasoningContentUI } from '../message-parts/StepTimelineUI'
 
 const meta: Meta<typeof ReasoningContentUI> = {
   title: 'Real Components/ReasoningContentUI',
@@ -12,7 +12,7 @@ const meta: Meta<typeof ReasoningContentUI> = {
     docs: {
       description: {
         component:
-          'The actual `ReasoningContentUI` component from `src/renderer/components/message-parts/ToolCallPartUI.tsx`. ' +
+          'The actual `ReasoningContentUI` component from `src/renderer/components/message-parts/StepTimelineUI.tsx`. ' +
           'Renders reasoning/thinking content in a minimal inline style with expandable detail.',
       },
     },
@@ -56,7 +56,10 @@ export const ActivelyThinking: StoryObj<typeof ReasoningContentUI> = {
   name: 'Actively Thinking',
   args: (() => {
     // Share the same part reference so the component's `===` identity check detects "actively thinking"
-    const part = makeReasoningPart({ text: '', startTime: Date.now() - 3200 })
+    const part = makeReasoningPart({
+      text: 'I should first identify the relevant message-rendering path.\nNow I am comparing the streaming behavior and keeping the newest reasoning tokens visible at the right edge.',
+      startTime: Date.now() - 3200,
+    })
     return {
       message: makeMessage({
         generating: true,

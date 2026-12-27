@@ -1,19 +1,22 @@
+import { accountLicenseFromApi, selectAccountLicense } from '@shared/utils/account-license'
 /**
  * ActionButton - Reusable button for login and provider settings actions
  */
 
-import { Box, Button, Flex, Modal, Radio, Stack, Text } from '@mantine/core'
+import { Box, Button, Flex, Group, Modal, Radio, Stack, Text } from '@mantine/core'
 import { IconCirclePlus, IconExternalLink, IconId, IconInfoCircle, IconSettings } from '@tabler/icons-react'
 import { useNavigate } from '@tanstack/react-router'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { trackJkClickEvent } from '@/analytics/jk'
 import { JK_EVENTS, JK_PAGE_NAMES } from '@/analytics/jk-events'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
-import { navigateToSettings } from '@/modals/Settings'
+import { navigateToSettings } from '@/modals/settings-navigation'
 import { openLinkWithAuth } from '@/packages/openLinkWithAuth'
 import { buildChatboxUrl, getUserProfile, listLicensesByUser, type UserLicense } from '@/packages/remote'
+import platform from '@/platform'
 import { EmailCodeLoginModal } from '@/routes/settings/provider/chatbox-ai/-components/EmailCodeLoginModal'
+import guideRedirectLoadingGif from '@/static/guide/guide-redirect-loading.gif'
 import { authInfoStore } from '@/stores/authInfoStore'
 import * as premiumActions from '@/stores/premiumActions'
 import { settingsStore, useLanguage } from '@/stores/settingsStore'
@@ -23,6 +26,7 @@ interface LoginButtonProps {
 }
 
 const GUIDE_ACTION_BUTTON_MAX_WIDTH = 320
+const AUTO_NEW_CHAT_DELAY_SECONDS = 3
 const guideActionButtonWidthStyle = {
   width: '100%',
   maxWidth: GUIDE_ACTION_BUTTON_MAX_WIDTH,
@@ -33,6 +37,7 @@ export function LoginButton({ onLoginSuccess }: LoginButtonProps) {
   const language = useLanguage()
   const [showLicenseModal, setShowLicenseModal] = useState(false)
   const [licenses, setLicenses] = useState<UserLicense[]>([])
+  const [accountEmail, setAccountEmail] = useState<string>()
   const [selectedLicenseKey, setSelectedLicenseKey] = useState('')
   const [activatingLicense, setActivatingLicense] = useState(false)
   // Remember success state to keep showing success UI even after new messages are added
@@ -40,10 +45,13 @@ export function LoginButton({ onLoginSuccess }: LoginButtonProps) {
   const [loginModalOpened, setLoginModalOpened] = useState(false)
 
   const activateLicense = useCallback(
-    async (licenseKey: string) => {
+    async (licenseKey: string, email?: string) => {
       setActivatingLicense(true)
       try {
-        const result = await premiumActions.activate(licenseKey, 'login', { pageName: JK_PAGE_NAMES.HELP_PAGE })
+        const result = await premiumActions.activate(licenseKey, 'login', {
+          pageName: JK_PAGE_NAMES.HELP_PAGE,
+          accountEmail: email,
+        })
         if (result.valid) {
           setHasSucceeded(true)
           onLoginSuccess()
@@ -74,22 +82,21 @@ export function LoginButton({ onLoginSuccess }: LoginButtonProps) {
       try {
         const [fetchedLicenses, userProfile] = await Promise.all([listLicensesByUser(), getUserProfile()])
 
-        if (fetchedLicenses.length === 1) {
-          // Auto-activate single license
-          await activateLicense(fetchedLicenses[0].key)
-        } else if (fetchedLicenses.length > 1) {
-          // Check for previously selected license
-          const lastSelected = settingsStore.getState().lastSelectedLicenseByUser?.[userProfile.email]
-          const isLastSelectedValid = lastSelected && fetchedLicenses.some((l: UserLicense) => l.key === lastSelected)
-
-          if (isLastSelectedValid) {
-            await activateLicense(lastSelected)
-          } else {
-            // Multiple licenses - show selection modal
-            setLicenses(fetchedLicenses)
-            setSelectedLicenseKey(fetchedLicenses[0].key)
-            setShowLicenseModal(true)
-          }
+        const selection = selectAccountLicense(
+          fetchedLicenses.map(accountLicenseFromApi),
+          settingsStore.getState(),
+          userProfile.email,
+          true
+        )
+        setAccountEmail(userProfile.email)
+        if (selection.selected && (selection.preferred || selection.eligible.length === 1)) {
+          await activateLicense(selection.selected.key, userProfile.email)
+        } else if (selection.eligible.length > 1) {
+          setLicenses(
+            selection.eligible.map((candidate) => fetchedLicenses.find((license) => license.key === candidate.key)!)
+          )
+          setSelectedLicenseKey(selection.selected?.key ?? '')
+          setShowLicenseModal(true)
         } else {
           // No licenses but logged in - still mark as success
           setHasSucceeded(true)
@@ -107,9 +114,9 @@ export function LoginButton({ onLoginSuccess }: LoginButtonProps) {
 
   const handleLicenseConfirm = useCallback(() => {
     if (selectedLicenseKey) {
-      void activateLicense(selectedLicenseKey)
+      void activateLicense(selectedLicenseKey, accountEmail)
     }
-  }, [selectedLicenseKey, activateLicense])
+  }, [selectedLicenseKey, activateLicense, accountEmail])
 
   const trackLoginButtonClick = useCallback(() => {
     trackJkClickEvent(JK_EVENTS.LOGIN_BUTTON_CLICK, {
@@ -190,13 +197,15 @@ export function ProviderSettingsButton() {
   const { t } = useTranslation()
 
   return (
-    <Flex mt="md">
+    <Flex mt="md" style={guideActionButtonWidthStyle}>
       <Button
         leftSection={<ScalableIcon icon={IconSettings} size={18} />}
         onClick={() => navigateToSettings('/provider')}
-        variant="outline"
+        variant="light"
+        fullWidth
+        h={42}
       >
-        {t('Open Provider Settings')}
+        {t('Set up API')}
       </Button>
     </Flex>
   )
@@ -221,6 +230,126 @@ export function NewChatButton({ label }: NewChatButtonProps = {}) {
         {label ?? t('New Chat')}
       </Button>
     </Flex>
+  )
+}
+
+interface AutoNewChatLoadingProps {
+  waitForWindowFocusBeforeAutoNavigate?: boolean
+}
+
+export function AutoNewChatLoading({ waitForWindowFocusBeforeAutoNavigate }: AutoNewChatLoadingProps) {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const [remainingSeconds, setRemainingSeconds] = useState(AUTO_NEW_CHAT_DELAY_SECONDS)
+
+  useEffect(() => {
+    let cancelled = false
+    let countdownTimer: ReturnType<typeof setInterval> | undefined
+    let completeTimer: ReturnType<typeof setTimeout> | undefined
+
+    const clearTimers = () => {
+      if (countdownTimer) {
+        clearInterval(countdownTimer)
+        countdownTimer = undefined
+      }
+      if (completeTimer) {
+        clearTimeout(completeTimer)
+        completeTimer = undefined
+      }
+    }
+
+    const startCountdown = () => {
+      if (cancelled || countdownTimer || completeTimer || document.visibilityState !== 'visible') return
+
+      setRemainingSeconds(AUTO_NEW_CHAT_DELAY_SECONDS)
+      countdownTimer = setInterval(() => {
+        setRemainingSeconds((current) => Math.max(0, current - 1))
+      }, 1000)
+      completeTimer = setTimeout(() => {
+        clearTimers()
+        setRemainingSeconds(0)
+        void navigate({ to: '/' })
+      }, AUTO_NEW_CHAT_DELAY_SECONDS * 1000)
+    }
+
+    const cancelWindowFocusListener = waitForWindowFocusBeforeAutoNavigate
+      ? platform.onWindowFocused(startCountdown)
+      : undefined
+
+    const handleVisibilityChange = () => {
+      if (!waitForWindowFocusBeforeAutoNavigate && document.visibilityState === 'visible') {
+        startCountdown()
+      }
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+
+    const runInitialCheck = async () => {
+      if (waitForWindowFocusBeforeAutoNavigate) {
+        const isFocused = await platform.isWindowFocused().catch(() => false)
+        if (!cancelled && isFocused) {
+          startCountdown()
+        }
+        return
+      }
+
+      startCountdown()
+    }
+    void runInitialCheck()
+
+    return () => {
+      cancelled = true
+      clearTimers()
+      cancelWindowFocusListener?.()
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
+  }, [navigate, waitForWindowFocusBeforeAutoNavigate])
+
+  return (
+    <Group
+      mt="xs"
+      gap="sm"
+      align="center"
+      wrap="nowrap"
+      style={{
+        ...guideActionButtonWidthStyle,
+        maxWidth: 520,
+      }}
+    >
+      <Box
+        component="img"
+        src={guideRedirectLoadingGif}
+        alt=""
+        aria-hidden="true"
+        style={{
+          width: 72,
+          height: 72,
+          objectFit: 'contain',
+          flex: '0 0 auto',
+        }}
+      />
+      <Stack gap={2} flex={1}>
+        <Text
+          fw={700}
+          c="chatbox-brand"
+          style={{
+            fontSize: 16,
+            lineHeight: 1.25,
+          }}
+        >
+          {t('Opening a new chat...')}
+        </Text>
+        <Text
+          c="chatbox-brand"
+          style={{
+            fontSize: 14,
+            lineHeight: 1.35,
+          }}
+        >
+          {t('Sit back, relax. Chatbox will start a new chat in {{count}}s...', { count: remainingSeconds })}
+        </Text>
+      </Stack>
+    </Group>
   )
 }
 

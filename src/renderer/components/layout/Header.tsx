@@ -1,121 +1,99 @@
-import NiceModal from '@ebay/nice-modal-react'
-import { ActionIcon, Badge, Flex, Text, Tooltip } from '@mantine/core'
-import type { Session } from '@shared/types'
-import { IconLayoutSidebarLeftExpand, IconMenu2, IconPencil } from '@tabler/icons-react'
-import clsx from 'clsx'
+import type { SessionHeader } from '@chatbox/core/ports'
+import { Flex, Text, UnstyledButton } from '@mantine/core'
+import { TestId } from '@shared/automation/testids'
+import { IconChevronDown, IconPencil, IconSearch } from '@tabler/icons-react'
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
-import useNeedRoomForWinControls from '@/hooks/useNeedRoomForWinControls'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useIsSmallScreen } from '@/hooks/useScreenChange'
-import { scheduleGenerateNameAndThreadName, scheduleGenerateThreadName } from '@/stores/sessionActions'
-import * as settingActions from '@/stores/settingActions'
-import { useUIStore } from '@/stores/uiStore'
-import Divider from '../common/Divider'
+import { syncSessionAutoTitleOnOpen } from '@/stores/session/naming'
+import { uiStore } from '@/stores/uiStore'
+import { ICON_SIZE, ICON_STROKE_WIDTH, IconButton } from '../common/IconButton'
 import { ScalableIcon } from '../common/ScalableIcon'
-import Toolbar from './Toolbar'
-import WindowControls from './WindowControls'
+import { PageHeader } from './Page'
+import Toolbar, { SessionMenu } from './Toolbar'
 
-export default function Header(props: { session: Session }) {
+export default function Header(props: { session: SessionHeader }) {
   const { t } = useTranslation()
-  const showSidebar = useUIStore((s) => s.showSidebar)
-  const setShowSidebar = useUIStore((s) => s.setShowSidebar)
-
   const isSmallScreen = useIsSmallScreen()
-  const { needRoomForMacWindowControls } = useNeedRoomForWinControls()
 
   const { session: currentSession } = props
+  const visibleSessionId = currentSession.id
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: run opening-time naming only when the visible session id changes
   useEffect(() => {
-    const autoGenerateTitle = settingActions.getAutoGenerateTitle()
-    if (!autoGenerateTitle) {
-      return
+    let active = true
+    void syncSessionAutoTitleOnOpen(currentSession, () => active)
+    return () => {
+      active = false
     }
-
-    const hasGeneratingMessage = currentSession.messages.some((msg) => msg.generating)
-
-    if (hasGeneratingMessage || currentSession.messages.length < 2) {
-      return
-    }
-
-    if (currentSession.name === 'Untitled') {
-      scheduleGenerateNameAndThreadName(currentSession.id)
-    } else if (!currentSession.threadName) {
-      scheduleGenerateThreadName(currentSession.id)
-    }
-  }, [currentSession])
+  }, [visibleSessionId])
 
   const editCurrentSession = () => {
     if (!currentSession) {
       return
     }
-    NiceModal.show('session-settings', { session: currentSession })
+    uiStore.getState().openSessionPanel(currentSession.id, 'settings')
+  }
+
+  if (isSmallScreen) {
+    return (
+      <PageHeader
+        overlay
+        title={
+          <SessionMenu session={currentSession} onEditSettings={editCurrentSession}>
+            <UnstyledButton className="controls min-w-0" data-testid={TestId.session.headerMenuTrigger}>
+              <Flex align="center" gap={4} miw={0}>
+                <Text component="span" fw={600} fz={16} lh="24px" truncate="end" className="min-w-0">
+                  {currentSession?.name}
+                </Text>
+                <ScalableIcon
+                  icon={IconChevronDown}
+                  size={ICON_SIZE.inline}
+                  strokeWidth={ICON_STROKE_WIDTH}
+                  className="shrink-0 text-chatbox-tertiary"
+                />
+              </Flex>
+            </UnstyledButton>
+          </SessionMenu>
+        }
+        right={
+          <IconButton
+            icon={IconSearch}
+            size="lg"
+            iconSize={ICON_SIZE.touch}
+            aria-label={t('Search in Conversation')}
+            onClick={() => uiStore.getState().setSearchDialogScope('current-session')}
+          />
+        }
+      />
+    )
   }
 
   return (
-    <>
-      <Flex
-        h={48}
-        align="center"
-        px="md"
-        className={clsx('flex-none title-bar', isSmallScreen ? 'bg-chatbox-background-primary' : '')}
-      >
-        {(!showSidebar || isSmallScreen) && (
-          <Flex align="center" className={needRoomForMacWindowControls ? 'pl-20' : ''}>
-            <ActionIcon
-              className="controls"
-              variant="subtle"
-              size={isSmallScreen ? 24 : 20}
-              color={isSmallScreen ? 'chatbox-secondary' : 'chatbox-tertiary'}
-              mr="xs"
-              onClick={() => setShowSidebar(!showSidebar)}
-            >
-              {isSmallScreen ? <IconMenu2 /> : <IconLayoutSidebarLeftExpand />}
-            </ActionIcon>
-          </Flex>
-        )}
-
-        <Flex
-          align="center"
-          flex={1}
-          className="min-w-0"
-          {...(isSmallScreen ? { justify: 'center', pl: 28, pr: 8 } : {})}
-        >
-          <Text fw={600} size="18px" lineClamp={1}>
+    <PageHeader
+      title={
+        <Flex align="center" miw={0}>
+          <Text component="h1" m={0} fw={600} fz={14} lh="20px" truncate="end" className="min-w-0">
             {currentSession?.name}
           </Text>
-          {currentSession?.threadName && currentSession.threadName !== currentSession.name && (
-            <Badge
-              size="xs"
-              variant="light"
-              color="gray"
-              ml={6}
-              maw={180}
-              className="flex-shrink-0"
-              classNames={{ label: 'truncate' }}
-            >
-              {currentSession.threadName}
-            </Badge>
-          )}
-          <Tooltip label={t('Customize settings for the current conversation')}>
-            <ActionIcon
-              className="controls"
-              variant="subtle"
-              color="chatbox-tertiary"
-              size={isSmallScreen ? 20 : 16}
-              ml={4}
-              onClick={editCurrentSession}
-            >
-              <ScalableIcon icon={IconPencil} size={14} />
-            </ActionIcon>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <IconButton
+                className="controls"
+                icon={IconPencil}
+                iconSize={ICON_SIZE.inline}
+                color="chatbox-tertiary"
+                ml={4}
+                aria-label={t('Customize settings for the current conversation')}
+                onClick={editCurrentSession}
+              />
+            </TooltipTrigger>
+            <TooltipContent>{t('Customize settings for the current conversation')}</TooltipContent>
           </Tooltip>
         </Flex>
-
-        <Toolbar sessionId={currentSession.id} />
-
-        <WindowControls className="-mr-3 ml-2" />
-      </Flex>
-
-      <Divider />
-    </>
+      }
+      right={<Toolbar session={currentSession} />}
+    />
   )
 }

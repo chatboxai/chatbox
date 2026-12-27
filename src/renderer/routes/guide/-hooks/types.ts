@@ -8,11 +8,13 @@ export type GuideToolName =
   | 'show_provider_settings_button'
   | 'show_user_type_cards'
   | 'show_new_chat_button'
+  | 'show_auto_new_chat_loading'
   | 'show_new_chat_tip'
   | 'show_view_license_button'
   | 'show_suggested_questions'
   | 'show_free_trial_link'
   | 'show_claim_waiting'
+  | 'show_import_conversations'
   | 'mark_completed'
   | 'activate_license'
 
@@ -66,8 +68,10 @@ export interface UseGuideSessionReturn {
   /** Called when user clicks Claim Free Plan; renders the awaiting card and the polling lifecycle begins inside it. */
   onClaimStart: () => Promise<void>
   /** Called by useClaimPolling when a license is detected; activates locally and renders the celebration. */
-  onClaimDetected: (license: import('@/packages/remote').UserLicense) => Promise<void>
+  onClaimDetected: (license: import('@/packages/remote').UserLicense, email: string) => Promise<void>
   handleConfigComplete: () => void
+  importConversations: () => void
+  skipImport: () => void
   clearSession: () => void
   debugResetGuide: () => void
   debugSkipToLoginSuccess: () => void

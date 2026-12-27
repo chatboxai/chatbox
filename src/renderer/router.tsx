@@ -1,5 +1,6 @@
 import { createHashHistory, createRouter, useNavigate } from '@tanstack/react-router'
 import { useEffect } from 'react'
+import { bindRouter } from './navigation'
 import platform from './platform'
 import { routeTree } from './routeTree.gen'
 
@@ -17,6 +18,9 @@ export const router = createRouter({
   },
   history: platform.type === 'web' ? undefined : createHashHistory(),
 })
+bindRouter(router)
+
+export type AppRouter = typeof router
 
 // Register the router instance for type safety
 declare module '@tanstack/react-router' {

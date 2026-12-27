@@ -7,6 +7,12 @@ import { createFetchWithProxy } from '../../../models/utils/fetch-proxy'
 import type { ProviderModelInfo } from '../../../types'
 import type { ModelDependencies } from '../../../types/adapters'
 import { normalizeOpenAIResponsesHostAndPath } from '../../../utils/llm_utils'
+import { normalizeOpenAIReasoningOptions } from '../../../utils/reasoning-control'
+import {
+  compatibleImageApiHeaders,
+  createOpenAICompatibleImageModel,
+  getOpenAIImageGenerationOptions,
+} from './openai-compatible-image'
 
 interface Options {
   apiKey: string
@@ -34,12 +40,22 @@ export default class CustomOpenAIResponses extends AbstractAISDKModel {
     this.options = { ...options, apiHost, apiPath }
   }
 
-  protected getCallSettings() {
+  protected getCallSettings(options: CallChatCompletionOptions) {
     return {
       temperature: this.options.temperature,
       topP: this.options.topP,
       maxOutputTokens: this.options.maxOutputTokens,
       stream: this.options.stream,
+      // Chatbox always sends the full context itself and never relies on the Responses API's
+      // server-side state (previous_response_id / item_reference), which additionally cannot be
+      // resolved across relay/gateway providers. Force store=false so the SDK inlines the full
+      // history and avoids tool-call / item id mismatches (see issue #3728).
+      providerOptions: {
+        openai: {
+          ...normalizeOpenAIReasoningOptions(this.options.model.modelId, options.providerOptions?.openai),
+          store: false,
+        },
+      },
     }
   }
 
@@ -88,6 +104,22 @@ export default class CustomOpenAIResponses extends AbstractAISDKModel {
   }
 
   protected getImageModel() {
-    return null
+    const modelId = this.options.model.modelId
+    if (!modelId) return null
+    return createOpenAICompatibleImageModel({
+      apiKey: this.options.apiKey,
+      apiHost: this.options.apiHost,
+      modelId,
+      fetch: createFetchWithProxy(this.options.useProxy, this.dependencies),
+      headers: compatibleImageApiHeaders(this.options.apiHost),
+    })
+  }
+
+  protected override getImageGenerationOptions(aspectRatio?: string) {
+    return getOpenAIImageGenerationOptions(this.options.model.modelId, aspectRatio)
+  }
+
+  protected override getMaxImagesPerGenerationRequest() {
+    return 1
   }
 }

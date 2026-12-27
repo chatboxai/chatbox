@@ -1,8 +1,8 @@
-import type { SessionAttachmentQueryPlan } from '@shared/types'
+import type { SessionAttachmentQueryPlan, SessionAttachmentRagMaintenanceScope } from '@shared/types'
 import { embedMany } from 'ai'
 import { ipcMain } from 'electron'
-import { isSessionAttachmentRagSupportedFilePath } from '../../shared/file-extensions'
 import { rerank } from '../../shared/models/rerank'
+import { EMBEDDING_QUERY_PROVIDER_OPTIONS } from '../../shared/on-device-embedding'
 import { SESSION_ATTACHMENT_RAG_LOG_PREFIX } from '../../shared/session-attachment-rag/logging'
 import { sentry } from '../adapters/sentry'
 import { getLogger } from '../util'
@@ -21,8 +21,14 @@ import {
   readSessionAttachmentParents,
   rebindSessionAttachment,
   retrySessionAttachment,
+  type SessionAttachmentRecord,
 } from './db'
-import { getSessionAttachmentEmbeddingProvider, getSessionAttachmentRerankProvider } from './model-providers'
+import { isSessionAttachmentCheckpointResumable } from './file-loaders'
+import {
+  getSessionAttachmentEmbeddingModelString,
+  getSessionAttachmentEmbeddingProvider,
+  getSessionAttachmentRerankProvider,
+} from './model-providers'
 
 const log = getLogger('session-attachment-rag:ipc-handlers')
 const QUERY_RECALL_TOP_K = 20
@@ -31,6 +37,23 @@ const QUERY_RETURN_TOP_K_MAX = 12
 
 function toTimestamp(value?: string) {
   return value ? parseSQLiteTimestamp(value) : undefined
+}
+
+async function toRendererSessionAttachment(attachment: SessionAttachmentRecord, embeddingModel?: string) {
+  const resumable =
+    attachment.status === 'failed' && embeddingModel
+      ? await isSessionAttachmentCheckpointResumable(attachment, embeddingModel)
+      : false
+  return {
+    ...attachment,
+    availability: 'allowed' as const,
+    indexStatus: attachment.status,
+    chunkCount: attachment.chunkCount ?? 0,
+    resumable,
+    createdAt: toTimestamp(attachment.createdAt),
+    processingStartedAt: toTimestamp(attachment.processingStartedAt),
+    completedAt: toTimestamp(attachment.completedAt),
+  }
 }
 
 function dedupeByParent<T extends { parentId: number }>(results: T[]) {
@@ -66,10 +89,6 @@ function normalizeQueryPlan(plan?: SessionAttachmentQueryPlan) {
 
 export function registerSessionAttachmentRagHandlers() {
   ipcMain.handle('session-attachment-rag:create', async (_event, params) => {
-    if (!isSessionAttachmentRagSupportedFilePath(params.filename)) {
-      throw new Error('session_attachment_rag_unsupported_file_type')
-    }
-
     log.debug(
       `${SESSION_ATTACHMENT_RAG_LOG_PREFIX} [IPC] Create attachment task: session=${params.sessionId}, message=${params.messageId}, file="${params.filename}", parser=${params.parserType ?? 'unknown'}`
     )
@@ -78,15 +97,7 @@ export function registerSessionAttachmentRagHandlers() {
     log.debug(
       `${SESSION_ATTACHMENT_RAG_LOG_PREFIX} [IPC] Attachment task created: attachmentId=${id}, status=${attachment?.status}`
     )
-    return {
-      ...attachment,
-      availability: 'allowed' as const,
-      indexStatus: attachment?.status,
-      chunkCount: attachment?.chunkCount ?? 0,
-      createdAt: toTimestamp(attachment?.createdAt),
-      processingStartedAt: toTimestamp(attachment?.processingStartedAt),
-      completedAt: toTimestamp(attachment?.completedAt),
-    }
+    return attachment ? toRendererSessionAttachment(attachment) : undefined
   })
 
   ipcMain.handle('session-attachment-rag:get-attachments', async (_event, ids: number[]) => {
@@ -100,15 +111,10 @@ export function registerSessionAttachmentRagHandlers() {
           .join(',')}`
       )
     }
-    return attachments.map((attachment) => ({
-      ...attachment,
-      availability: 'allowed' as const,
-      indexStatus: attachment.status,
-      chunkCount: attachment.chunkCount ?? 0,
-      createdAt: toTimestamp(attachment.createdAt),
-      processingStartedAt: toTimestamp(attachment.processingStartedAt),
-      completedAt: toTimestamp(attachment.completedAt),
-    }))
+    const embeddingModel = attachments.some((attachment) => attachment.status === 'failed')
+      ? getSessionAttachmentEmbeddingModelString()
+      : undefined
+    return Promise.all(attachments.map((attachment) => toRendererSessionAttachment(attachment, embeddingModel)))
   })
 
   ipcMain.handle('session-attachment-rag:delete-message-attachments', async (_event, messageId: string) => {
@@ -172,12 +178,16 @@ export function registerSessionAttachmentRagHandlers() {
 
   ipcMain.handle(
     'session-attachment-rag:run-maintenance',
-    async (_event, params: { sessionIds: string[]; messageIds: string[] }) => {
+    async (_event, params: SessionAttachmentRagMaintenanceScope) => {
       log.debug(
         `${SESSION_ATTACHMENT_RAG_LOG_PREFIX} [IPC] Run maintenance: sessions=${params.sessionIds.length}, messages=${params.messageIds.length}`
       )
       const canceledPurgedCount = await purgeCanceledSessionAttachments(50)
-      const orphanDeletedIds = await cleanupOrphanAttachments(params.sessionIds ?? [], params.messageIds ?? [])
+      const orphanDeletedIds = await cleanupOrphanAttachments(
+        params.sessionIds ?? [],
+        params.messageIds ?? [],
+        params.attachmentReferences ?? []
+      )
       return {
         interruptedFailedCount: 0,
         canceledPurgedCount,
@@ -209,6 +219,7 @@ export function registerSessionAttachmentRagHandlers() {
       const embedding = await embedMany({
         model: embeddingModel,
         values: [params.query],
+        providerOptions: EMBEDDING_QUERY_PROVIDER_OPTIONS,
         maxRetries: 0,
       })
 

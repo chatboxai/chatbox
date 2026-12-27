@@ -1,145 +1,109 @@
-import type { CompactionPoint, Message, MessageContentParts } from '../types'
-import type { AttachmentResolver, ContextBuilderOptions } from './types'
+import type { CompactionPoint, Message } from '../types'
+import { orderSteeredMessagesForModel } from '../utils/message'
+import { injectAttachments } from './attachments'
+import { findLatestApplicableCompactionPoint } from './compaction-points'
+import { hasContentFromQuotaInterruptedReply, isContextEligibleMessage } from './message-eligibility'
+import { projectContextMessagesForModel } from './model-projection'
+import type { ContextBuilderOptions, ContextSelectionOptions } from './types'
 
-const MAX_INLINE_FILE_LINES = 500
-const PREVIEW_LINES = 100
+export { injectAttachments } from './attachments'
 
 /**
  * Build context for AI from messages.
  * Pure function - does not mutate inputs, no side effects.
  */
 export async function buildContext(messages: Message[], options: ContextBuilderOptions): Promise<Message[]> {
-  const {
-    attachmentResolver,
-    maxContextMessageCount,
-    compactionPoints,
-    keepToolCallRounds = 2,
-    modelSupportToolUseForFile = false,
-  } = options
+  const { attachmentResolver, modelSupportToolUseForFile = false, sandboxMode = false, workspacePath } = options
+  // Each message receives its own attachments before a summary handoff merges into the user turn after it.
+  const selection = await injectAttachments(selectContextMessages(messages, options), attachmentResolver, {
+    modelSupportToolUseForFile,
+    sandboxMode,
+    workspacePath,
+  })
+  return projectContextMessagesForModel(selection, { language: options.language })
+}
 
-  if (messages.length === 0) {
-    return []
-  }
+/**
+ * The message-selection half of context building: causal ordering, eligibility,
+ * compaction-point slicing, error filtering, and the message-count limit —
+ * everything that decides WHICH messages are in context, with their content
+ * untouched. Exposed so token estimation and compaction planning work on
+ * exactly the selection the send path will use; the wording the model-facing
+ * projection adds is available from `getContextProjectionText`. Returns the
+ * original message references.
+ */
+export type ContextSelectionEntry = Pick<
+  Message,
+  'id' | 'role' | 'generating' | 'isForkMarker' | 'isSummary' | 'steered' | 'finishReason' | 'error' | 'errorCode'
+> &
+  Partial<Pick<Message, 'contentParts'>>
 
-  const completedMessages = messages.filter((m) => !m.generating)
+export function selectContextMessages(messages: Message[], options: ContextSelectionOptions = {}): Message[] {
+  return selectContextEntries(messages, options)
+}
+
+/** Selection works on row facts; message bodies are hydrated only for the selected identities. */
+export function selectContextEntries<T extends ContextSelectionEntry>(
+  messages: T[],
+  options: ContextSelectionOptions = {}
+): T[] {
+  const { compactionPoints, maxContextMessageCount } = options
+
+  // Legacy steering records stored the steered user after the assistant reply
+  // it interrupted; restore causal order before compaction and message limits
+  // so it is never replayed as an unanswered trailing turn. Current records are
+  // already persisted in true causal order and pass through unchanged.
+  const completedMessages = orderSteeredMessagesForModel(messages).filter(isContextEligibleMessage)
 
   if (completedMessages.length === 0) {
     return []
   }
 
-  let contextMessages = applyCompaction(completedMessages, compactionPoints, keepToolCallRounds)
+  let contextMessages = applyCompaction(completedMessages, compactionPoints)
 
-  contextMessages = filterErrorMessages(contextMessages)
+  contextMessages = contextMessages.filter(
+    (message) => !(message.error || message.errorCode) || hasContentFromQuotaInterruptedReply(message)
+  )
 
   if (maxContextMessageCount !== undefined && maxContextMessageCount < Number.MAX_SAFE_INTEGER) {
     contextMessages = applyMessageLimit(contextMessages, maxContextMessageCount)
   }
 
-  contextMessages = await injectAttachments(contextMessages, attachmentResolver, modelSupportToolUseForFile)
-
   return contextMessages
 }
 
-function applyCompaction(
-  messages: Message[],
-  compactionPoints: CompactionPoint[] | undefined,
-  keepToolCallRounds: number
-): Message[] {
-  const latestCompactionPoint = findLatestCompactionPoint(compactionPoints)
+function applyCompaction<T extends ContextSelectionEntry>(
+  messages: T[],
+  compactionPoints: CompactionPoint[] | undefined
+): T[] {
+  const latestCompactionPoint = findLatestApplicableCompactionPoint(messages, compactionPoints)
 
+  // A summary may only enter context as the stand-in of an applied compaction
+  // point. In fallback paths any summary on the current path is orphaned (its
+  // boundary lives on another branch or its point was lost) and would leak a
+  // summary of other content alongside the full history.
   if (!latestCompactionPoint) {
-    return cleanToolCalls(messages, keepToolCallRounds)
+    return messages.filter((m) => !m.isSummary)
   }
 
   const boundaryIndex = messages.findIndex((m) => m.id === latestCompactionPoint.boundaryMessageId)
   const summaryMessage = messages.find((m) => m.id === latestCompactionPoint.summaryMessageId)
 
-  if (boundaryIndex === -1) {
-    return cleanToolCalls(messages, keepToolCallRounds)
+  // findLatestApplicableCompactionPoint guarantees both exist in `messages`.
+  if (boundaryIndex === -1 || !summaryMessage) {
+    return messages.filter((m) => !m.isSummary)
   }
 
   const messagesAfterBoundary = messages.slice(boundaryIndex + 1).filter((m) => !m.isSummary)
 
-  let contextMessages: Message[]
-  if (summaryMessage) {
-    contextMessages = [summaryMessage, ...messagesAfterBoundary]
-  } else {
-    contextMessages = messagesAfterBoundary
-  }
+  let contextMessages: T[] = [summaryMessage, ...messagesAfterBoundary]
 
   const systemMessage = messages.find((m) => m.role === 'system')
   if (systemMessage && !contextMessages.some((m) => m.id === systemMessage.id)) {
     contextMessages = [systemMessage, ...contextMessages]
   }
 
-  return cleanToolCalls(contextMessages, keepToolCallRounds)
-}
-
-function findLatestCompactionPoint(compactionPoints?: CompactionPoint[]): CompactionPoint | undefined {
-  if (!compactionPoints || compactionPoints.length === 0) {
-    return undefined
-  }
-  return compactionPoints.reduce((latest, current) => {
-    return current.createdAt > latest.createdAt ? current : latest
-  })
-}
-
-function cleanToolCalls(messages: Message[], keepRounds: number): Message[] {
-  if (messages.length === 0 || keepRounds < 0) {
-    return messages.map((m) => ({ ...m }))
-  }
-
-  const roundBoundaryIndex = findRoundBoundaryIndex(messages, keepRounds)
-
-  return messages.map((message, index) => {
-    if (index >= roundBoundaryIndex) {
-      return { ...message }
-    }
-    return removeToolCallParts(message)
-  })
-}
-
-function findRoundBoundaryIndex(messages: Message[], keepRounds: number): number {
-  if (keepRounds === 0) {
-    return messages.length
-  }
-
-  let roundCount = 0
-  let inRound = false
-
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const role = messages[i].role
-
-    if (role === 'assistant') {
-      inRound = true
-    } else if (role === 'user' && inRound) {
-      roundCount++
-      inRound = false
-
-      if (roundCount >= keepRounds) {
-        return i
-      }
-    }
-  }
-
-  return 0
-}
-
-function removeToolCallParts(message: Message): Message {
-  if (!message.contentParts || message.contentParts.length === 0) {
-    return { ...message }
-  }
-
-  const filteredParts: MessageContentParts = message.contentParts.filter((part) => part.type !== 'tool-call')
-
-  return {
-    ...message,
-    contentParts: filteredParts,
-  }
-}
-
-function filterErrorMessages(messages: Message[]): Message[] {
-  return messages.filter((m) => !m.error && !m.errorCode)
+  return contextMessages
 }
 
 /**
@@ -147,226 +111,27 @@ function filterErrorMessages(messages: Message[]): Message[] {
  * The limit applies to history messages only, preserving the last user message (current input).
  * This is achieved by adding 1 to maxCount since the last message is always the current input.
  */
-function applyMessageLimit(messages: Message[], maxCount: number): Message[] {
+function applyMessageLimit<T extends ContextSelectionEntry>(messages: T[], maxCount: number): T[] {
   const head = messages[0]?.role === 'system' ? messages[0] : undefined
   const workingMsgs = head ? messages.slice(1) : messages
 
   // maxCount limits history, +1 for the current input (last message)
   const effectiveLimit = maxCount + 1
 
-  const result = workingMsgs.slice(-effectiveLimit).map((m) => ({ ...m }))
-
-  if (head) {
-    result.unshift({ ...head })
+  const overflow = workingMsgs.length - effectiveLimit
+  if (overflow <= 0) {
+    return head ? [head, ...workingMsgs] : [...workingMsgs]
   }
 
-  return result
-}
+  // Sticky window: advance the drop boundary in whole chunks instead of
+  // sliding one message per turn. A per-turn slide rewrites the start of the
+  // request every round, invalidating the provider prompt-cache prefix; a
+  // chunked boundary stays fixed (cache hit) until the overflow crosses the
+  // next chunk, at the cost of briefly serving up to chunk-1 messages fewer
+  // than the configured limit.
+  const chunk = Math.max(1, Math.ceil(effectiveLimit / 4))
+  const dropCount = Math.ceil(overflow / chunk) * chunk
+  const result = workingMsgs.slice(dropCount)
 
-async function injectAttachments(
-  messages: Message[],
-  resolver: AttachmentResolver,
-  modelSupportToolUseForFile: boolean
-): Promise<Message[]> {
-  const allStorageKeys = new Set<string>()
-  for (const msg of messages) {
-    if (msg.files) {
-      for (const file of msg.files) {
-        if (file.ragMode === 'session-retrieval') {
-          continue
-        }
-        if (file.storageKey) {
-          allStorageKeys.add(file.storageKey)
-        }
-      }
-    }
-    if (msg.links) {
-      for (const link of msg.links) {
-        if (link.storageKey) {
-          allStorageKeys.add(link.storageKey)
-        }
-      }
-    }
-  }
-
-  const attachmentContents = new Map<string, string>()
-  if (allStorageKeys.size > 0) {
-    const keys = Array.from(allStorageKeys)
-    const contents = await Promise.all(keys.map((key) => resolver.read(key).catch(() => null)))
-    keys.forEach((key, index) => {
-      const content = contents[index]
-      if (content !== null) {
-        attachmentContents.set(key, content)
-      }
-    })
-  }
-
-  return messages.map((msg) => processMessageAttachments(msg, attachmentContents, modelSupportToolUseForFile))
-}
-
-function processMessageAttachments(
-  msg: Message,
-  attachmentContents: Map<string, string>,
-  modelSupportToolUseForFile: boolean
-): Message {
-  const hasFiles = msg.files && msg.files.length > 0
-  const hasLinks = msg.links && msg.links.length > 0
-
-  if (!hasFiles && !hasLinks) {
-    return { ...msg }
-  }
-
-  let result = { ...msg }
-  let attachmentIndex = 1
-
-  if (msg.files) {
-    for (const file of msg.files) {
-      if (file.ragMode === 'session-retrieval') {
-        const attachment = buildRetrievalAttachment({
-          index: attachmentIndex++,
-          name: file.name,
-          key: file.sessionAttachmentId
-            ? `session-attachment:${file.sessionAttachmentId}`
-            : (file.storageKey ?? file.id),
-          status: file.sessionAttachmentIndexStatus ?? file.sessionAttachmentStatus ?? 'pending',
-          blockedReason: file.sessionAttachmentBlockedReason,
-        })
-        result = mergeAttachmentContent(result, attachment)
-        continue
-      }
-      if (file.storageKey) {
-        const content = attachmentContents.get(file.storageKey)
-        if (content) {
-          const attachment = buildAttachment({
-            index: attachmentIndex++,
-            name: file.name,
-            key: file.storageKey,
-            content,
-            modelSupportToolUseForFile,
-          })
-          result = mergeAttachmentContent(result, attachment)
-        }
-      } else if (file.localPath && modelSupportToolUseForFile) {
-        const attachment = buildToolOnlyAttachment({
-          index: attachmentIndex++,
-          name: file.name,
-          key: `local:${file.localPath}`,
-        })
-        result = mergeAttachmentContent(result, attachment)
-      }
-    }
-  }
-
-  if (msg.links) {
-    for (const link of msg.links) {
-      if (link.storageKey) {
-        const content = attachmentContents.get(link.storageKey)
-        if (content) {
-          const attachment = buildAttachment({
-            index: attachmentIndex++,
-            name: link.title,
-            key: link.storageKey,
-            content,
-            modelSupportToolUseForFile,
-          })
-          result = mergeAttachmentContent(result, attachment)
-        }
-      }
-    }
-  }
-
-  return result
-}
-
-interface AttachmentParams {
-  index: number
-  name: string
-  key: string
-  content: string
-  modelSupportToolUseForFile: boolean
-}
-
-function buildAttachment(params: AttachmentParams): string {
-  const { index, name, key, content, modelSupportToolUseForFile } = params
-  const lines = content.split('\n')
-  const fileLines = lines.length
-  const fileSize = content.length
-
-  const shouldTruncate = modelSupportToolUseForFile && fileLines > MAX_INLINE_FILE_LINES
-
-  let prefix = '\n\n<ATTACHMENT_FILE>\n'
-  prefix += `<FILE_INDEX>${index}</FILE_INDEX>\n`
-  prefix += `<FILE_NAME>${name}</FILE_NAME>\n`
-  prefix += `<FILE_KEY>${key}</FILE_KEY>\n`
-  prefix += `<FILE_LINES>${fileLines}</FILE_LINES>\n`
-  prefix += `<FILE_SIZE>${fileSize} bytes</FILE_SIZE>\n`
-  prefix += '<FILE_CONTENT>\n'
-
-  const contentToAdd = shouldTruncate ? lines.slice(0, PREVIEW_LINES).join('\n') : content
-
-  let suffix = '</FILE_CONTENT>\n'
-  if (shouldTruncate) {
-    suffix += `<TRUNCATED>Content truncated. Showing first ${PREVIEW_LINES} of ${fileLines} lines. Use read_file or search_file_content tool with FILE_KEY="${key}" to read more content.</TRUNCATED>\n`
-  }
-  suffix += '</ATTACHMENT_FILE>\n'
-
-  return prefix + contentToAdd + '\n' + suffix
-}
-
-function buildRetrievalAttachment(params: {
-  index: number
-  name: string
-  key: string
-  status: string
-  blockedReason?: string
-}): string {
-  const { index, name, key, status, blockedReason } = params
-  let text = '\n\n<ATTACHMENT_FILE>\n'
-  text += `<FILE_INDEX>${index}</FILE_INDEX>\n`
-  text += `<FILE_NAME>${name}</FILE_NAME>\n`
-  text += `<FILE_KEY>${key}</FILE_KEY>\n`
-  text += '<FILE_CONTENT>\n'
-  text += '</FILE_CONTENT>\n'
-  text += '<RETRIEVAL_MODE>session_attachment_rag</RETRIEVAL_MODE>\n'
-  text += `<INDEX_STATUS>${status}</INDEX_STATUS>\n`
-  if (blockedReason) {
-    text += `<BLOCKED_REASON>${blockedReason}</BLOCKED_REASON>\n`
-  }
-  text += [
-    '<SYSTEM_REMINDER>',
-    'This uploaded file is indexed for retrieval, not inlined in the conversation. ',
-    'For document-specific questions about this file, use query_session_attachment and then ',
-    'read_session_attachment_parents before answering. If the user asks something unrelated to the uploaded file, ',
-    'answer normally without retrieval.',
-    '</SYSTEM_REMINDER>\n',
-  ].join('')
-  text += '</ATTACHMENT_FILE>\n'
-  return text
-}
-
-function buildToolOnlyAttachment(params: { index: number; name: string; key: string }): string {
-  const { index, name, key } = params
-  let text = '\n\n<ATTACHMENT_FILE>\n'
-  text += `<FILE_INDEX>${index}</FILE_INDEX>\n`
-  text += `<FILE_NAME>${name}</FILE_NAME>\n`
-  text += `<FILE_KEY>${key}</FILE_KEY>\n`
-  text += '<FILE_CONTENT>\n'
-  text += '</FILE_CONTENT>\n'
-  text += `<TRUNCATED>Content preview unavailable. Use read_file or search_file_content tool with FILE_KEY="${key}" to inspect this file.</TRUNCATED>\n`
-  text += '</ATTACHMENT_FILE>\n'
-  return text
-}
-
-function mergeAttachmentContent(message: Message, attachmentText: string): Message {
-  const contentParts = message.contentParts ?? []
-  const existingText = contentParts.find((p) => p.type === 'text')?.text ?? ''
-  const newText = existingText + attachmentText
-
-  const nonTextParts = contentParts.filter((p) => p.type !== 'text')
-  const textPart = { type: 'text' as const, text: newText }
-
-  return {
-    ...message,
-    contentParts: [...nonTextParts, textPart],
-  }
+  return head ? [head, ...result] : result
 }

@@ -1,3 +1,4 @@
+import type { PlatformType } from '../platform'
 import type { BuiltinProviderBaseInfo } from '../types'
 import type { ProviderDefinition, ProviderDefinitionInput } from './types'
 
@@ -15,12 +16,25 @@ export function getProviderDefinition(id: string): ProviderDefinition | undefine
   return providerRegistry.get(id)
 }
 
+/** Display name of a provider: the custom provider's own name, or the built-in definition's name. */
+export function getProviderDisplayName(
+  id: string,
+  customProviders?: readonly { id: string; name?: string }[]
+): string | undefined {
+  return customProviders?.find((provider) => provider.id === id)?.name?.trim() || providerRegistry.get(id)?.name
+}
+
 export function getAllProviders(): ProviderDefinition[] {
   return Array.from(providerRegistry.values())
 }
 
 export function hasProvider(id: string): boolean {
   return providerRegistry.has(id)
+}
+
+export function isProviderAvailableOnPlatform(id: string, platformType: PlatformType): boolean {
+  const platforms = providerRegistry.get(id)?.platforms
+  return !platforms || platforms.includes(platformType)
 }
 
 export function clearProviderRegistry(): void {

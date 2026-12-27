@@ -50,6 +50,10 @@ export function getEffectiveParserConfig(
   return { type: 'local' }
 }
 
+export function getFileParserType(filePath: string, configuredType: DocumentParserType): DocumentParserType {
+  return isTextFilePath(filePath) ? 'local' : configuredType
+}
+
 /**
  * Parse a file using the appropriate parser
  * Text files always use local parsing for efficiency
@@ -66,19 +70,11 @@ export async function parseFileWithRouter(
   config: DocumentParserConfig,
   kbId?: number
 ): Promise<ParserResult> {
-  // 文本文件始终使用本地解析
-  if (isTextFilePath(filePath)) {
-    log.debug(`[ROUTER] Using local parser for text file: ${meta.filename}`)
-    const localParser = new LocalParser(kbId)
-    const content = await localParser.parse(filePath, meta)
-    return { content, parserUsed: 'local' }
-  }
-
-  // 非文本文件使用配置的解析器
-  log.debug(`[ROUTER] Using ${config.type} parser for: ${meta.filename}`)
-  const parser = createParser(config, kbId)
+  const parserType = getFileParserType(filePath, config.type)
+  log.debug(`[ROUTER] Using ${parserType} parser for: ${meta.filename}`)
+  const parser = createParser({ ...config, type: parserType }, kbId)
   const content = await parser.parse(filePath, meta)
-  return { content, parserUsed: config.type }
+  return { content, parserUsed: parserType }
 }
 
 /**

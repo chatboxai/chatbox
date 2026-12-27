@@ -1,6 +1,7 @@
 import type { BrowserWindow } from 'electron'
 import { ipcMain } from 'electron'
 import { autoUpdater } from 'electron-updater'
+import { getQuitAndInstallArguments } from './installer-command'
 import { getSettings } from './store-node'
 import { getLogger } from './util'
 
@@ -77,7 +78,7 @@ export class AppUpdater {
 
     ipcMain.removeHandler('install-update')
     ipcMain.handle('install-update', () => {
-      autoUpdater.quitAndInstall()
+      autoUpdater.quitAndInstall(...getQuitAndInstallArguments(process.platform))
     })
 
     const settings = getSettings()
@@ -119,6 +120,9 @@ export class AppUpdater {
           this.suppressError = true
           const result = await autoUpdater.checkForUpdates()
           this.suppressError = false
+          // The download rejects separately from the update check. The updater's
+          // error event already reports the failure to the renderer.
+          void result?.downloadPromise?.catch(() => {})
           return result
         } catch (e) {
           lastError = e instanceof Error ? e : new Error(String(e))

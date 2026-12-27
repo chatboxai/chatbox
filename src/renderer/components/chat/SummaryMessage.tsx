@@ -1,15 +1,23 @@
+import { isActionAvailableInMode, type SessionMode } from '@chatbox/core/session/mode-policy'
+import type { PromptCacheDeleteTarget } from '@chatbox/core/session/prompt-cache-policy'
 import NiceModal from '@ebay/nice-modal-react'
-import { ActionIcon, Button, Collapse, Flex, Group, Stack, Text, Tooltip } from '@mantine/core'
+import { ActionIcon, Button, Checkbox, Collapse, Flex, Group, Stack, Text } from '@mantine/core'
+import { getProviderDisplayName } from '@shared/providers'
 import type { Message } from '@shared/types'
 import { getMessageText } from '@shared/utils/message'
 import { IconChevronDown, IconChevronUp, IconPencil, IconTrash } from '@tabler/icons-react'
-import { type FC, memo, useCallback, useState } from 'react'
+import { type FC, memo, useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import Markdown from '@/components/Markdown'
+import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
+import { GLASS_FILL_CLASS } from '@/lib/glass-surface'
 import { cn } from '@/lib/utils'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { dismissPromptCacheBreakConfirm, isPromptCacheBreakConfirmDismissed } from '@/utils/prompt-cache-confirm'
 import { ScalableIcon } from '../common/ScalableIcon'
 import { Modal } from '../layout/Overlay'
+import { getMessageHeader } from './message-header'
+import { getMessageTokenDisplay } from './message-token-display'
 
 interface SummaryMessageProps {
   msg: Message
@@ -17,24 +25,87 @@ interface SummaryMessageProps {
   isLatestSummary?: boolean
   onDelete?: () => void
   sessionId: string
+  highlighted?: boolean
+  /** Resolved by the list container; both modes keep latest-summary edit and delete. */
+  sessionMode?: SessionMode
+  /** Resolve prompt-cache delete policy when the delete dialog opens. */
+  shouldConfirmPromptCacheDelete?: (messageId: string, target: PromptCacheDeleteTarget) => boolean | Promise<boolean>
 }
 
-const SummaryMessage: FC<SummaryMessageProps> = ({ msg, className, isLatestSummary, onDelete, sessionId }) => {
+const SummaryMessage: FC<SummaryMessageProps> = ({
+  msg,
+  className,
+  isLatestSummary,
+  onDelete,
+  sessionId,
+  highlighted = false,
+  sessionMode = 'chat',
+  shouldConfirmPromptCacheDelete,
+}) => {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
-  const { enableMarkdownRendering, enableLaTeXRendering, enableMermaidRendering } = useSettingsStore((state) => state)
+  const [explainPromptCacheBreak, setExplainPromptCacheBreak] = useState(false)
+  const [dontShowAgain, setDontShowAgain] = useState(false)
+  const enableMarkdownRendering = useSettingsStore((state) => state.enableMarkdownRendering)
+  const enableLaTeXRendering = useSettingsStore((state) => state.enableLaTeXRendering)
+  const enableMermaidRendering = useSettingsStore((state) => state.enableMermaidRendering)
+  const showModelName = useSettingsStore((state) => state.showModelName)
+  const showTokenUsed = useSettingsStore((state) => state.showTokenUsed)
+  const customProviders = useSettingsStore((state) => state.customProviders)
 
   const summaryText = getMessageText(msg)
 
+  const tips = useMemo(() => {
+    const items: { label: string; tooltip?: string }[] = []
+    const header = getMessageHeader(msg, {
+      fallbackLabel: t('Assistant'),
+      showModelName: showModelName ?? true,
+      showTime: false,
+      lookupProviderName: (providerId) => getProviderDisplayName(providerId, customProviders),
+    })
+    if (header.meta.model) {
+      items.push({ label: header.meta.model, tooltip: [header.name, header.detail].filter(Boolean).join(' · ') })
+    }
+    const tokenDisplay = showTokenUsed ? getMessageTokenDisplay(msg) : null
+    if (tokenDisplay) {
+      items.push({ label: `${tokenDisplay.totalTokens} tokens`, tooltip: t('Total tokens consumed') as string })
+      if (tokenDisplay.cachedInputTokens) {
+        items.push({ label: `${tokenDisplay.cachedInputTokens} cached`, tooltip: t('Cached input tokens') as string })
+      }
+    }
+    return items
+  }, [msg, t, showModelName, showTokenUsed, customProviders])
+
+  const canDeleteSummary = onDelete !== undefined && isActionAvailableInMode('delete-message', sessionMode)
+
   const handleConfirmDelete = () => {
+    if (explainPromptCacheBreak && dontShowAgain) {
+      dismissPromptCacheBreakConfirm('delete-summary')
+    }
     setShowDeleteConfirm(false)
+    setDontShowAgain(false)
     onDelete?.()
+  }
+
+  const handleDeleteClick = async () => {
+    const shouldExplain =
+      !isPromptCacheBreakConfirmDismissed('delete-summary') &&
+      (await shouldConfirmPromptCacheDelete?.(msg.id, 'summary')) === true
+    setExplainPromptCacheBreak(shouldExplain)
+    setDontShowAgain(false)
+    setShowDeleteConfirm(true)
   }
 
   const handleEdit = useCallback(() => {
     void NiceModal.show('message-edit', { sessionId, msg, hideSaveAndResend: true })
   }, [sessionId, msg])
+
+  useEffect(() => {
+    if (highlighted) {
+      setExpanded(true)
+    }
+  }, [highlighted])
 
   const summaryBadge = (
     <Flex
@@ -53,7 +124,13 @@ const SummaryMessage: FC<SummaryMessageProps> = ({ msg, className, isLatestSumma
   )
 
   return (
-    <div className={cn('w-full py-4 group/summary', className)}>
+    <div
+      className={cn(
+        'w-full py-4 group/summary rounded-xl transition-colors duration-500',
+        highlighted && 'bg-chatbox-background-brand-secondary',
+        className
+      )}
+    >
       <Flex align="center" gap="xs" className="w-full">
         <div className="flex-1 h-px bg-chatbox-border-primary" />
         {summaryBadge}
@@ -61,10 +138,13 @@ const SummaryMessage: FC<SummaryMessageProps> = ({ msg, className, isLatestSumma
       </Flex>
 
       <Collapse in={expanded}>
-        <div className="msg-block mt-3 mx-4 p-3 rounded-md bg-chatbox-background-secondary border border-solid border-chatbox-border-primary">
+        <div
+          className={`msg-block mt-3 mx-4 p-3 rounded-lg bg-chatbox-background-secondary border border-solid border-chatbox-border-primary ${GLASS_FILL_CLASS}`}
+        >
           {enableMarkdownRendering ? (
             <Markdown
               uniqueId={`summary-${msg.id}`}
+              sessionId={sessionId}
               enableLaTeXRendering={enableLaTeXRendering}
               enableMermaidRendering={enableMermaidRendering}
             >
@@ -74,6 +154,18 @@ const SummaryMessage: FC<SummaryMessageProps> = ({ msg, className, isLatestSumma
             <Text size="sm" c="chatbox-secondary" className="whitespace-pre-wrap">
               {summaryText}
             </Text>
+          )}
+
+          {tips.length > 0 && (
+            <Flex align="center" gap={4} wrap="wrap" mt="xs" className="overflow-hidden">
+              {tips.map((tip, i) => (
+                <Tooltip key={tip.label} label={tip.tooltip} withArrow>
+                  <Text size="11px" c="chatbox-tertiary" ff="monospace" lh={1.4} className="whitespace-nowrap">
+                    {i > 0 ? `· ${tip.label}` : tip.label}
+                  </Text>
+                </Tooltip>
+              ))}
+            </Flex>
           )}
 
           {isLatestSummary && (
@@ -93,7 +185,7 @@ const SummaryMessage: FC<SummaryMessageProps> = ({ msg, className, isLatestSumma
                   <ScalableIcon icon={IconPencil} size={16} />
                 </ActionIcon>
               </Tooltip>
-              {onDelete && (
+              {canDeleteSummary && (
                 <Tooltip label={t('Delete')} openDelay={1000} withArrow>
                   <ActionIcon
                     variant="subtle"
@@ -103,8 +195,8 @@ const SummaryMessage: FC<SummaryMessageProps> = ({ msg, className, isLatestSumma
                     mih="auto"
                     p={4}
                     bd={0}
-                    color="chatbox-secondary"
-                    onClick={() => setShowDeleteConfirm(true)}
+                    color="chatbox-error"
+                    onClick={handleDeleteClick}
                   >
                     <ScalableIcon icon={IconTrash} size={16} />
                   </ActionIcon>
@@ -124,6 +216,20 @@ const SummaryMessage: FC<SummaryMessageProps> = ({ msg, className, isLatestSumma
       >
         <Stack gap="md">
           <Text size="sm">{t('Deleting this summary will restore original messages to context calculation.')}</Text>
+          {explainPromptCacheBreak && (
+            <>
+              <Text size="sm">
+                {t(
+                  "It will also invalidate the model's cached context, so the next reply may cost more and take longer."
+                )}
+              </Text>
+              <Checkbox
+                label={t("Don't show again")}
+                checked={dontShowAgain}
+                onChange={(event) => setDontShowAgain(event.currentTarget.checked)}
+              />
+            </>
+          )}
           <Group justify="flex-end">
             <Button variant="default" onClick={() => setShowDeleteConfirm(false)}>
               {t('Cancel')}

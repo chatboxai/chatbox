@@ -1,4 +1,4 @@
-import { ActionIcon, Box, Button, Collapse, Flex, Text, Tooltip } from '@mantine/core'
+import { ActionIcon, Box, Button, Collapse, Flex, Text } from '@mantine/core'
 import {
   IconAlertCircle,
   IconCheck,
@@ -9,12 +9,16 @@ import {
   IconX,
 } from '@tabler/icons-react'
 import { useAtomValue } from 'jotai'
-import { memo, useCallback, useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
 import { useCopied } from '@/hooks/useCopied'
-import { runCompactionWithUIState } from '@/packages/context-management'
+import { GLASS_FILL_CLASS } from '@/lib/glass-surface'
+import { requestManualCompaction, requestTargetedCompaction } from '@/packages/context-management'
 import { compactionUIStateMapAtom, setCompactionUIState } from '@/stores/atoms'
+import { add as addToast } from '@/stores/toastActions'
 import { ScalableIcon } from '../common/ScalableIcon'
+import { getLogicalEndScrollLeft } from '../message-parts/ReasoningInlineSummary'
 
 const MAX_CHARS = 200
 const MAX_LINES = 3
@@ -46,7 +50,14 @@ export const CompactionStatus = memo(function CompactionStatus({ sessionId }: Co
   const [expanded, setExpanded] = useState(false)
 
   const compactionState = useMemo(() => {
-    return compactionStateMap[sessionId] ?? { status: 'idle', error: null, streamingText: '' }
+    return (
+      compactionStateMap[sessionId] ?? {
+        status: 'idle',
+        error: null,
+        streamingText: '',
+        summaryMessageId: null,
+      }
+    )
   }, [compactionStateMap, sessionId])
 
   const lastLine = useMemo(() => {
@@ -54,19 +65,60 @@ export const CompactionStatus = memo(function CompactionStatus({ sessionId }: Co
     return lines[lines.length - 1] || ''
   }, [compactionState.streamingText])
 
+  const previewRef = useRef<HTMLParagraphElement>(null)
+  useLayoutEffect(() => {
+    const preview = previewRef.current
+    if (!preview || compactionState.status !== 'running') return
+    preview.scrollLeft = getLogicalEndScrollLeft(
+      getComputedStyle(preview).direction,
+      preview.scrollWidth,
+      preview.clientWidth
+    )
+  }, [lastLine, compactionState.status])
+
   const errorText = (compactionState.error ?? t('Compaction failed')) as string
   const { copied, copy } = useCopied(errorText)
   const isTruncated = shouldTruncate(errorText)
 
+  // Retry is an explicit request to compress now. The automatic threshold check would
+  // skip it once the message that triggered the failed compression is no longer pending.
   const handleRetry = useCallback(() => {
-    void runCompactionWithUIState(sessionId)
-  }, [sessionId])
+    const { retryPrompt, retryTargetMessageId } = compactionState
+    if (retryTargetMessageId) {
+      void requestTargetedCompaction(sessionId, retryTargetMessageId, { prompt: retryPrompt })
+        .then((outcome) => {
+          if (outcome === 'busy') addToast(t('Compression could not start'))
+        })
+        .catch(() => addToast(t('Compression could not start')))
+      return
+    }
+    void requestManualCompaction(sessionId, { force: true, prompt: retryPrompt })
+      .then((outcome) => {
+        if (outcome === 'queue-full') {
+          addToast(t('Message queue is full'))
+        } else if (outcome === 'queue-failed') {
+          addToast(t('Failed to queue the compression'))
+        } else if (outcome === 'queued') {
+          addToast(t('Compression queued, it runs when the session is idle'))
+        }
+      })
+      .catch(() => addToast(t('Compression could not start')))
+  }, [compactionState, sessionId, t])
 
   const handleDismiss = useCallback(() => {
-    setCompactionUIState(sessionId, { status: 'idle', error: null, streamingText: '' })
+    setCompactionUIState(sessionId, {
+      status: 'idle',
+      error: null,
+      streamingText: '',
+      summaryMessageId: null,
+    })
   }, [sessionId])
 
-  if (compactionState.status === 'idle') {
+  useEffect(() => {
+    if (compactionState.status === 'completed') handleDismiss()
+  }, [compactionState.status, handleDismiss])
+
+  if (compactionState.status === 'idle' || compactionState.status === 'completed') {
     return null
   }
 
@@ -129,18 +181,29 @@ export const CompactionStatus = memo(function CompactionStatus({ sessionId }: Co
   }
 
   return (
-    <Box className="rounded-xl bg-chatbox-background-tertiary border border-chatbox-border-primary shadow-sm p-3">
+    <Box
+      className={`rounded-xl bg-chatbox-background-tertiary border border-chatbox-border-primary shadow-sm p-3 ${GLASS_FILL_CLASS}`}
+    >
       <Flex align="center" gap="xs" justify="center">
         <ScalableIcon icon={IconLoader2} size={16} className="animate-spin text-chatbox-tertiary" />
         <Text size="sm" c="chatbox-tertiary">
-          {t('Compacting conversation...')}
+          {compactionState.segment
+            ? t('Compacting conversation, part {{part}} of about {{total}}...', {
+                part: compactionState.segment.index,
+                total: compactionState.segment.estimatedCount,
+              })
+            : t('Compacting conversation...')}
         </Text>
       </Flex>
-      {lastLine && (
-        <Text size="xs" c="dimmed" className="text-center mt-1 truncate">
-          {lastLine}
-        </Text>
-      )}
+      <Text
+        ref={previewRef}
+        size="xs"
+        c="dimmed"
+        className="text-left mt-1 truncate"
+        style={{ minHeight: '20px', lineHeight: '20px', textOverflow: 'clip' }}
+      >
+        {lastLine}
+      </Text>
     </Box>
   )
 })

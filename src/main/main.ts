@@ -1,6 +1,16 @@
+// Polyfill browser canvas globals (DOMMatrix/Path2D/ImageData) that pdfjs-dist
+// references at top level. Must run before any module that loads pdfjs, so keep
+// this as the very first import. See pdfjs-globals.ts for details.
+import './pdfjs-globals'
+import { isDebugBuild } from './build-flags'
+
+// Validate QA profile and task isolation before any Electron module can touch userData.
+import { CHATBOX_QA_PREFLIGHT } from './qa-preflight'
+
 // solve electron breaking changes, see https://www.electronjs.org/docs/latest/breaking-changes#behavior-changed-directory-databases-in-userdata-will-be-deleted
-// since 1.21.0, and this NEEDS to be imported before any other module, specifically before `app` inited.
+// since 1.21.0, and this NEEDS to be the first import that initializes Electron's app module.
 import './legacy-database-migration'
+import { registerFileTransferIpc } from './file-transfer-ipc'
 
 /* eslint global-require: off, no-console: off, promise/always-return: off */
 
@@ -14,7 +24,19 @@ import './legacy-database-migration'
  */
 
 import fs from 'node:fs'
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeTheme, session, shell, Tray } from 'electron'
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  nativeTheme,
+  screen,
+  session,
+  shell,
+  Tray,
+} from 'electron'
 import electronDebug from 'electron-debug'
 import log from 'electron-log/main'
 import os from 'os'
@@ -22,18 +44,41 @@ import path from 'path'
 // @ts-expect-error - source-map-support doesn't have type definitions
 import * as sourceMapSupport from 'source-map-support'
 import type { ShortcutSetting } from 'src/shared/types'
+import { applyDevLaunchHashToUrl, buildDevLaunchHash, parseDevLaunchOptions } from '../shared/dev-launch'
+import type { FileEditRequest } from '../shared/file-edits'
+import { KNOWN_LOCAL_PARSER_ERROR_CODES } from '../shared/file-parse-errors'
+import { startChatboxAPIOriginProbing } from '../shared/request/chatboxai_pool'
+import { VIEW_IMAGE_MAX_READ_BYTES } from '../shared/tools/view-image'
+import { setErrorScopeTags } from '../shared/utils/sentry_policy'
+import { flushSentry, sentry } from './adapters/sentry'
+import { registerAgentPersonaHandlers } from './agent-persona/ipc-handlers'
 import * as analystic from './analystic-node'
 import { AppUpdater } from './app-updater'
 import * as autoLauncher from './autoLauncher'
+import { formatTooLargeFileRead, readRegularFileBytesBounded } from './bounded-file-read'
+import { registerBuiltInBrowserHandlers } from './built-in-browser'
 import { handleDeepLink } from './deeplinks'
+import { registerDesktopDirectRequestHandlers } from './desktop-direct-request'
+import { editTextFile, writeTextFile } from './file-mutations'
 import { parseFile } from './file-parser'
+import { isQuitForInstallRequested } from './installer-command'
 import Locale from './locales'
+import { mainFetch } from './main-fetch'
 import * as mcpIpc from './mcp/ipc-stdio-transport'
 import MenuBuilder from './menu'
+import { mainModelRegistry } from './model-registry'
 import { registerOAuthHandlers } from './oauth'
+import { registerOnDeviceEmbeddingHandlers } from './on-device-embedding/ipc-handlers'
+import { stopEmbeddingWorker } from './on-device-embedding/process'
 import * as proxy from './proxy'
-import { registerSandboxHandlers } from './sandbox'
+import { getMainRuntimePolicy } from './qa-runtime'
+import { getQaWindowPlacementMode, resolveQaWindowBounds } from './qa-window'
+import { runRipgrepSearch } from './ripgrep-search'
+import { cleanupSandboxResources, registerSandboxHandlers } from './sandbox'
+import { bufferToArrayBuffer } from './sandbox/read-file-base64'
 import { registerSkillsHandlers } from './skills'
+import { registerSpeechHandlers } from './speech/ipc-handlers'
+import { stopQwen3AsrWorker } from './speech/qwen3-asr-process'
 import {
   delStoreBlob,
   getConfig,
@@ -43,17 +88,114 @@ import {
   setStoreBlob,
   store,
 } from './store-node'
+import { registerTokenUsageHandlers } from './token-usage'
 import * as windowState from './window_state'
+import { loadWorkspaceInstructions } from './workspace-instructions'
 
-const knowledgeBaseInitPromise = import('./knowledge-base/index.js')
-  .then((mod) => mod.getInitPromise())
-  .catch((error) => {
-    log.error('[KB] Failed to initialize knowledge base during bootstrap:', error)
+const IS_HARMONY_BUILD = process.env.CHATBOX_BUILD_TARGET === 'harmony_app'
+const IS_HARMONY_KB_ENABLED = process.env.CHATBOX_HARMONY_KB_ENABLED === 'true'
+const MAIN_RUNTIME_POLICY = getMainRuntimePolicy(process.env, {
+  isHarmonyBuild: IS_HARMONY_BUILD,
+  isPackaged: app.isPackaged,
+})
+if (process.platform === 'darwin' && MAIN_RUNTIME_POLICY.isQa) {
+  // Must run before ready. Accessory keeps a new Electron process from
+  // becoming the frontmost app; showInactive() alone is not enough on macOS.
+  app.setActivationPolicy('accessory')
+}
+const QA_RUNTIME_PATHS = CHATBOX_QA_PREFLIGHT.paths
+const QA_LAUNCH_ARGUMENTS = CHATBOX_QA_PREFLIGHT.launchArguments
+const DEV_LAUNCH_OPTIONS = parseDevLaunchOptions({
+  argv: process.argv,
+  env: process.env,
+})
+const DEV_LAUNCH_HASH = buildDevLaunchHash(DEV_LAUNCH_OPTIONS)
+
+function exitHarmonyApp(): void {
+  cleanupSandboxResources()
+  app.exit(0)
+}
+
+if (QA_RUNTIME_PATHS && QA_LAUNCH_ARGUMENTS && MAIN_RUNTIME_POLICY.qaTaskId) {
+  for (const directory of [
+    QA_RUNTIME_PATHS.logsDir,
+    QA_RUNTIME_PATHS.tempDir,
+    QA_RUNTIME_PATHS.sandboxTmpRoot,
+    QA_RUNTIME_PATHS.sandboxArtifactsRoot,
+  ]) {
+    fs.mkdirSync(directory, { recursive: true })
+  }
+
+  process.env.CHATBOX_QA_TASK_ROOT = QA_RUNTIME_PATHS.taskRoot
+  process.env.TMPDIR = QA_RUNTIME_PATHS.tempDir
+  process.env.TMP = QA_RUNTIME_PATHS.tempDir
+  process.env.TEMP = QA_RUNTIME_PATHS.tempDir
+  app.setPath('temp', QA_RUNTIME_PATHS.tempDir)
+  app.setAppLogsPath(QA_RUNTIME_PATHS.logsDir)
+
+  const qaLogPrefix = `[QA:${MAIN_RUNTIME_POLICY.qaTaskId}]`
+  log.transports.console.format = `${qaLogPrefix} {h}:{i}:{s}.{ms} › {text}`
+  log.transports.file.format = `${qaLogPrefix} [{y}-{m}-{d} {h}:{i}:{s}.{ms}] [{level}] {text}`
+  log.transports.file.resolvePathFn = () => QA_RUNTIME_PATHS.mainLogFile
+  log.info('QA runtime initialized', {
+    cdpPort: QA_LAUNCH_ARGUMENTS.cdpPort,
+    taskRoot: QA_RUNTIME_PATHS.taskRoot,
+    userDataDir: QA_LAUNCH_ARGUMENTS.userDataDir,
   })
+}
+
+function reportMainProcessError(
+  error: unknown,
+  context: {
+    domain: string
+    extras?: Record<string, unknown>
+    handled: boolean
+    operation: string
+    priority: 'critical' | 'high' | 'normal'
+  }
+) {
+  sentry.withScope((scope) => {
+    setErrorScopeTags(scope, context)
+    for (const [key, value] of Object.entries(context.extras ?? {})) {
+      scope.setExtra(key, value)
+    }
+    sentry.captureException(error instanceof Error ? error : new Error(String(error)))
+  })
+}
+
+let handlingFatalMainProcessError = false
+
+process.on('uncaughtException', (error) => {
+  if (handlingFatalMainProcessError) {
+    process.exit(1)
+  }
+  handlingFatalMainProcessError = true
+  reportMainProcessError(error, {
+    domain: 'application',
+    handled: false,
+    operation: 'uncaught_exception',
+    priority: 'critical',
+  })
+  void flushSentry(2000).finally(() => process.exit(1))
+})
+
+const knowledgeBaseInitPromise =
+  IS_HARMONY_BUILD && !IS_HARMONY_KB_ENABLED
+    ? Promise.resolve(false)
+    : import('./knowledge-base/index.js')
+        .then((mod) => mod.getInitPromise())
+        .then(() => true)
+        .catch((error) => {
+          log.error('[KB] Failed to initialize knowledge base during bootstrap:', error)
+          return false
+        })
 
 const TRUTHY_ENV_VALUES = new Set(['1', 'true', 'yes', 'on'])
 
 function initializeSessionAttachmentRagAfterAppReady() {
+  if (IS_HARMONY_BUILD) {
+    return Promise.resolve()
+  }
   return import('./session-attachment-rag/index.js')
     .then((mod) => mod.getInitPromise())
     .catch((error) => {
@@ -106,7 +248,7 @@ function getLinuxRuntimeFlags(): LinuxRuntimeFlags {
 // - Keep GPU enabled on normal Linux desktops for better rendering performance.
 // - Use /tmp instead of /dev/shm only in CI/container environments.
 // Must run before app.whenReady().
-if (process.platform === 'linux') {
+if (process.platform === 'linux' && !IS_HARMONY_BUILD) {
   const linuxRuntimeFlags = getLinuxRuntimeFlags()
   if (linuxRuntimeFlags.disableGpu) {
     app.disableHardwareAcceleration()
@@ -136,19 +278,28 @@ const getAssetPath = (...paths: string[]): string => {
 // 开发环境使用 chatbox-dev:// 协议，避免和正式版冲突
 const PROTOCOL_SCHEME = process.defaultApp ? 'chatbox-dev' : 'chatbox'
 
-if (process.defaultApp) {
-  if (process.argv.length >= 2) {
-    app.setAsDefaultProtocolClient(PROTOCOL_SCHEME, process.execPath, [path.resolve(process.argv[1])])
+if (MAIN_RUNTIME_POLICY.registerProtocolClient) {
+  if (process.defaultApp) {
+    if (process.argv.length >= 2) {
+      app.setAsDefaultProtocolClient(PROTOCOL_SCHEME, process.execPath, [path.resolve(process.argv[1])])
+    }
+  } else {
+    app.setAsDefaultProtocolClient(PROTOCOL_SCHEME)
   }
+  log.info(`📱 URL Scheme registered: ${PROTOCOL_SCHEME}://`)
 } else {
-  app.setAsDefaultProtocolClient(PROTOCOL_SCHEME)
+  log.info('URL Scheme registration skipped in QA mode')
 }
-
-log.info(`📱 URL Scheme registered: ${PROTOCOL_SCHEME}://`)
 
 // --------- 全局变量 ---------
 
 let mainWindow: BrowserWindow | null = null
+// macOS delivers the URL that launched the app through open-url before the startup window exists;
+// it is held here and opened once startup has created the window.
+let startupWindowCreated = false
+let startupDeepLink: string | undefined
+let taskCloseProtected = false
+let taskQuitRequested = false
 let tray: Tray | null = null
 
 // --------- 快捷键 ---------
@@ -208,6 +359,9 @@ function isValidShortcut(shortcut: string): boolean {
 }
 
 function registerShortcuts(shortcutSetting?: ShortcutSetting) {
+  if (!MAIN_RUNTIME_POLICY.registerGlobalShortcuts) {
+    return
+  }
   if (!shortcutSetting) {
     shortcutSetting = getSettings().shortcuts
   }
@@ -225,6 +379,9 @@ function registerShortcuts(shortcutSetting?: ShortcutSetting) {
 }
 
 function unregisterShortcuts() {
+  if (!MAIN_RUNTIME_POLICY.registerGlobalShortcuts) {
+    return
+  }
   return globalShortcut.unregisterAll()
 }
 
@@ -262,6 +419,9 @@ function createTray() {
 }
 
 function ensureTray() {
+  if (!MAIN_RUNTIME_POLICY.createTray) {
+    return
+  }
   if (tray) {
     log.info('tray: already exists')
     return tray
@@ -294,7 +454,7 @@ if (process.env.NODE_ENV === 'production') {
   sourceMapSupport.install()
 }
 
-const isDebug = process.env.NODE_ENV === 'development' || process.env.DEBUG_PROD === 'true'
+const isDebug = isDebugBuild()
 
 if (isDebug) {
   electronDebug()
@@ -322,14 +482,28 @@ async function createWindow() {
   }
 
   const [state] = windowState.getState()
+  if (MAIN_RUNTIME_POLICY.isQa) {
+    const bounds = resolveQaWindowBounds({
+      displays: screen.getAllDisplays().map((display) => ({ id: display.id, workArea: display.workArea })),
+      cursor: screen.getCursorScreenPoint(),
+      mode: getQaWindowPlacementMode({ CHATBOX_QA_WINDOW: process.env.CHATBOX_QA_WINDOW }),
+    })
+    state.x = bounds.x
+    state.y = bounds.y
+    state.width = bounds.width
+    state.height = bounds.height
+  }
+
+  const qaWindowTitle = MAIN_RUNTIME_POLICY.qaTaskId ? `[QA:${MAIN_RUNTIME_POLICY.qaTaskId}] Chatbox` : undefined
 
   mainWindow = new BrowserWindow({
     show: false,
+    ...(qaWindowTitle ? { title: qaWindowTitle } : {}),
     // remove the default titlebar
     titleBarStyle: 'hidden',
     // expose window controlls in Windows/Linux
     frame: false,
-    trafficLightPosition: { x: 10, y: 16 },
+    trafficLightPosition: { x: 10, y: 13 },
     width: state.width,
     height: state.height,
     x: state.x,
@@ -341,26 +515,74 @@ async function createWindow() {
       spellcheck: true,
       webSecurity: false, // 其中一个作用是解决跨域问题
       allowRunningInsecureContent: false,
-      preload: app.isPackaged
-        ? path.join(__dirname, '../preload/index.js')
-        : path.join(__dirname, '../../out/preload/index.js'),
+      preload:
+        app.isPackaged || IS_HARMONY_BUILD
+          ? path.join(__dirname, '../preload/index.js')
+          : path.join(__dirname, '../../out/preload/index.js'),
     },
   })
 
-  // Load the local URL for development or the local
-  // html file for production
-  if (!app.isPackaged && process.env['ELECTRON_RENDERER_URL']) {
-    mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
-  } else {
-    mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
+  if (qaWindowTitle) {
+    // Only block page overwrites — do not setTitle here. setTitle / document.title
+    // re-emit page-title-updated and can re-enter under SPA navigations.
+    mainWindow.on('page-title-updated', (event) => {
+      event.preventDefault()
+    })
+    mainWindow.setTitle(qaWindowTitle)
   }
 
-  mainWindow.on('ready-to-show', () => {
+  mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    taskCloseProtected = false
+    taskQuitRequested = false
+    // The OS or the user ended the process; nothing in the renderer failed.
+    if (details.reason === 'killed' || details.reason === 'clean-exit') {
+      log.warn(`Renderer process exited: ${details.reason} (exit code ${details.exitCode})`)
+      return
+    }
+    reportMainProcessError(new Error(`Renderer process exited unexpectedly: ${details.reason}`), {
+      domain: 'renderer-process',
+      extras: {
+        exitCode: details.exitCode,
+        reason: details.reason,
+      },
+      handled: false,
+      operation: 'render_process_gone',
+      priority: 'critical',
+    })
+  })
+
+  if (IS_HARMONY_BUILD) {
+    mainWindow.webContents.on('console-message', (_event, level, message, line, sourceId) => {
+      if (level >= 2) {
+        log.error(`[Harmony renderer] ${message} (${sourceId}:${line})`)
+      }
+    })
+    mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription) => {
+      log.error(`[Harmony renderer] did-fail-load ${errorCode}: ${errorDescription}`)
+    })
+    const harmonyWindow = mainWindow as BrowserWindow & { setUseNativeFrame?: (visible: boolean) => void }
+    if (typeof harmonyWindow.setUseNativeFrame === 'function') {
+      harmonyWindow.setUseNativeFrame(false)
+    }
+    if (typeof mainWindow.setWindowButtonVisibility === 'function') {
+      mainWindow.setWindowButtonVisibility(false)
+    }
+  }
+
+  let hasShownMainWindow = false
+  const showMainWindow = () => {
+    if (hasShownMainWindow) {
+      return
+    }
     if (!mainWindow) {
       throw new Error('"mainWindow" is not defined')
     }
+    hasShownMainWindow = true
     if (process.env.START_MINIMIZED) {
       mainWindow.minimize()
+    } else if (MAIN_RUNTIME_POLICY.isQa) {
+      // Map the window for Playwright without activating the app.
+      mainWindow.showInactive()
     } else {
       if (state.mode === windowState.WindowMode.Maximized) {
         mainWindow.maximize()
@@ -370,16 +592,40 @@ async function createWindow() {
       }
       mainWindow.show()
     }
-  })
+  }
+
+  mainWindow.once('ready-to-show', showMainWindow)
+
+  // Load the local URL for development or the local
+  // html file for production
+  if (!app.isPackaged && process.env['ELECTRON_RENDERER_URL']) {
+    mainWindow.loadURL(applyDevLaunchHashToUrl(process.env['ELECTRON_RENDERER_URL'], DEV_LAUNCH_HASH))
+    // Vite can spend a while re-optimizing dependencies during development,
+    // especially under x64 emulation on Windows ARM64. Show the window while
+    // navigation is in progress instead of leaving it accessible only through
+    // the tray until the renderer has finished its first paint.
+    showMainWindow()
+  } else if (DEV_LAUNCH_HASH) {
+    mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'), { hash: DEV_LAUNCH_HASH })
+  } else {
+    mainWindow.loadFile(path.join(__dirname, '../renderer/index.html'))
+  }
 
   // 窗口关闭时保存窗口大小与位置
-  mainWindow.on('close', () => {
+  mainWindow.on('close', (event) => {
+    if (taskCloseProtected) {
+      event.preventDefault()
+      mainWindow?.webContents.send('task-operation:close-requested')
+      return
+    }
     if (mainWindow) {
       windowState.saveState(mainWindow)
     }
   })
 
   mainWindow.on('closed', () => {
+    taskCloseProtected = false
+    taskQuitRequested = false
     mainWindow = null
   })
 
@@ -456,12 +702,22 @@ async function showOrHideWindow() {
 
 // --------- 应用管理 ---------
 
-const gotTheLock = app.isPackaged ? app.requestSingleInstanceLock() : true
+const quitForInstallRequested = process.platform === 'win32' && isQuitForInstallRequested(process.argv)
+const gotTheLock = MAIN_RUNTIME_POLICY.requestSingleInstanceLock ? app.requestSingleInstanceLock() : true
 
-if (!gotTheLock) {
+if (quitForInstallRequested) {
+  log.info('installer: quit helper instance exiting')
+  app.quit()
+} else if (!gotTheLock) {
   app.quit()
 } else {
-  app.on('second-instance', async (event, commandLine, workingDirectory) => {
+  app.on('second-instance', async (_event, commandLine, _workingDirectory) => {
+    if (process.platform === 'win32' && isQuitForInstallRequested(commandLine)) {
+      log.info('installer: running instance received quit request')
+      app.quit()
+      return
+    }
+
     // on windows and linux, the deep link is passed in the command line
     const url = commandLine.find((arg) => arg.startsWith('chatbox://') || arg.startsWith('chatbox-dev://'))
 
@@ -497,39 +753,43 @@ if (!gotTheLock) {
   })
 
   app.on('window-all-closed', () => {
-    // Respect the OSX convention of having the application in memory even
-    // after all windows have been closed
-    // if (process.platform !== 'darwin') {
-    //     app.quit()
-    // }
+    if (IS_HARMONY_BUILD) {
+      exitHarmonyApp()
+    }
   })
 
   app
     .whenReady()
     .then(async () => {
+      void mainModelRegistry.prefetchModelRegistry()
+      // Main is a separate JS context from the renderer, so it selects its own Chatbox API origin.
+      startChatboxAPIOriginProbing({ fetch: mainFetch })
       await knowledgeBaseInitPromise
       await createWindow()
+      startupWindowCreated = true
       await initializeSessionAttachmentRagAfterAppReady()
       ensureTray()
-      // Remove this if your app does not use auto updates
-      // eslint-disable-next-line
-      new AppUpdater(() => mainWindow)
+      // HarmonyOS HAP updates are distributed outside electron-updater.
+      if (MAIN_RUNTIME_POLICY.startAppUpdater) {
+        new AppUpdater(() => mainWindow)
+      }
 
-      // 处理启动时的 Deep Link (Windows/Linux)
-      // macOS 会通过 open-url 事件处理，不需要在这里处理
-      if (process.platform !== 'darwin') {
-        const url = process.argv.find((arg) => arg.startsWith('chatbox://') || arg.startsWith('chatbox-dev://'))
-        if (url && mainWindow) {
-          // 确保窗口加载完成后再处理 Deep Link
-          if (mainWindow.webContents.isLoading()) {
-            mainWindow.webContents.once('did-finish-load', () => {
-              if (mainWindow) {
-                handleDeepLink(mainWindow, url)
-              }
-            })
-          } else {
-            handleDeepLink(mainWindow, url)
-          }
+      // 处理启动时的 Deep Link：macOS 来自窗口创建前的 open-url 事件，Windows/Linux 来自命令行参数
+      const url =
+        process.platform === 'darwin'
+          ? startupDeepLink
+          : process.argv.find((arg) => arg.startsWith('chatbox://') || arg.startsWith('chatbox-dev://'))
+      startupDeepLink = undefined
+      if (url && mainWindow) {
+        // 确保窗口加载完成后再处理 Deep Link
+        if (mainWindow.webContents.isLoading()) {
+          mainWindow.webContents.once('did-finish-load', () => {
+            if (mainWindow) {
+              handleDeepLink(mainWindow, url)
+            }
+          })
+        } else {
+          handleDeepLink(mainWindow, url)
         }
       }
       app.on('activate', () => {
@@ -561,17 +821,37 @@ if (!gotTheLock) {
           log.error('shortcut: failed to unregister', e)
         }
         mcpIpc.closeAllTransports()
+        stopQwen3AsrWorker()
+        stopEmbeddingWorker()
         destroyTray()
       })
-      app.on('before-quit', () => {
+      app.on('before-quit', (event) => {
+        if (taskCloseProtected) {
+          event.preventDefault()
+          taskQuitRequested = true
+          mainWindow?.webContents.send('task-operation:close-requested')
+          return
+        }
         destroyTray()
       })
     })
-    .catch((err: unknown) => log.error('App initialization failed:', err))
+    .catch((err: unknown) => {
+      log.error('App initialization failed:', err)
+      reportMainProcessError(err, {
+        domain: 'application',
+        handled: false,
+        operation: 'app_initialization',
+        priority: 'critical',
+      })
+    })
 }
 
 // macos uses this event to handle deep links
 app.on('open-url', async (_event, url) => {
+  if (!startupWindowCreated) {
+    startupDeepLink = url
+    return
+  }
   if (!mainWindow) {
     // 窗口未创建，立即创建
     await createWindow()
@@ -598,6 +878,9 @@ app.on('open-url', async (_event, url) => {
 })
 
 // --------- IPC 监听 ---------
+
+registerFileTransferIpc()
+registerTokenUsageHandlers()
 
 ipcMain.handle('getStoreValue', (event, key) => {
   return store.get(key)
@@ -638,13 +921,10 @@ ipcMain.handle('getVersion', () => {
   return app.getVersion()
 })
 ipcMain.handle('getPlatform', () => {
-  return process.platform
+  return IS_HARMONY_BUILD ? 'harmony' : process.platform
 })
 ipcMain.handle('getArch', () => {
   return process.arch
-})
-ipcMain.handle('getHostname', () => {
-  return os.hostname()
 })
 ipcMain.handle('getDeviceName', () => {
   if (process.platform === 'darwin') {
@@ -671,6 +951,9 @@ ipcMain.handle('getLocale', () => {
 ipcMain.handle('openLink', (event, link) => {
   return shell.openExternal(link)
 })
+ipcMain.handle('window:is-focused', () => {
+  return Boolean(mainWindow?.isFocused())
+})
 ipcMain.handle('ensureShortcutConfig', (event, json) => {
   const config: ShortcutSetting = JSON.parse(json)
   unregisterShortcuts()
@@ -681,7 +964,7 @@ ipcMain.handle('shouldUseDarkColors', () => nativeTheme.shouldUseDarkColors)
 
 ipcMain.handle('ensureProxy', (event, json) => {
   const config: { proxy?: string } = JSON.parse(json)
-  proxy.ensure(config.proxy)
+  return proxy.ensure(config.proxy)
 })
 
 ipcMain.handle('relaunch', () => {
@@ -770,17 +1053,118 @@ ipcMain.handle('parseFileLocally', async (event, dataJSON: string) => {
     return JSON.stringify({ text: data, isSupported: true })
   } catch (e) {
     log.error(`parseFileLocally failed: "${params.filePath}"`, e)
-    return JSON.stringify({ isSupported: false })
+    // Forward a known parser error code (e.g. password-protected / too large) so
+    // the renderer can show an accurate message; keep other errors generic.
+    const errorCode = e instanceof Error && KNOWN_LOCAL_PARSER_ERROR_CODES.has(e.message) ? e.message : undefined
+    return JSON.stringify({ isSupported: false, errorCode })
   }
 })
 
-ipcMain.handle('parseUrl', async (event, url: string) => {
-  // const result = await readability(url, { maxLength: 1000 })
-  // const key = 'parseUrl-' + uuidv4()
-  // await setStoreBlob(key, result.text)
-  // return JSON.stringify({ key, title: result.title })
-  return JSON.stringify({ key: '', title: '' })
+const FS_READ_DEFAULT_LINES = 500
+const FS_READ_MAX_LINES = 2000
+const FS_MAX_LINE_LENGTH = 2000
+const FS_LIST_MAX_ENTRIES = 200
+
+function truncateFsLine(line: string) {
+  return line.length > FS_MAX_LINE_LENGTH ? `${line.slice(0, FS_MAX_LINE_LENGTH - 3)}...` : line
+}
+
+ipcMain.handle('fs:read', async (_event, params: { filePath: string; offset?: number; limit?: number }) => {
+  try {
+    const resolved = path.resolve(params.filePath)
+    const stat = await fs.promises.stat(resolved)
+    if (!stat.isFile()) {
+      return { success: false, error: 'Path is not a file' }
+    }
+
+    const text = await fs.promises.readFile(resolved, 'utf8')
+    const lines = text.split('\n')
+    const startLine = Math.max(1, Math.floor(params.offset ?? 1))
+    const limit = Math.min(FS_READ_MAX_LINES, Math.max(1, Math.floor(params.limit ?? FS_READ_DEFAULT_LINES)))
+    const selected = lines.slice(startLine - 1, startLine - 1 + limit)
+    const content = selected.map(truncateFsLine).join('\n')
+    const truncatedLineCount = selected.filter((line) => line.length > FS_MAX_LINE_LENGTH).length
+    const endLine = selected.length > 0 ? startLine + selected.length - 1 : startLine
+
+    return {
+      success: true,
+      content,
+      startLine,
+      endLine,
+      totalLines: lines.length,
+      ...(truncatedLineCount > 0 ? { truncatedLineCount } : {}),
+    }
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : String(error) }
+  }
 })
+
+// Same read-only trust level as fs:read; the renderer downscales before anything is
+// stored or sent, so the cap only guards against reading a huge file into memory.
+ipcMain.handle('fs:read-image', async (_event, params: { filePath: string }) => {
+  try {
+    const resolved = path.resolve(params.filePath)
+    const result = await readRegularFileBytesBounded(resolved, VIEW_IMAGE_MAX_READ_BYTES)
+    if (!result.success && result.reason === 'not-regular-file') {
+      return { success: false, error: 'Path is not a file' }
+    }
+    if (!result.success) {
+      return { success: false, error: formatTooLargeFileRead(result, 'Image file') }
+    }
+    return { success: true, bytes: bufferToArrayBuffer(result.bytes) }
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : String(error) }
+  }
+})
+
+ipcMain.handle('workspace:read-instructions', async (_event, directories: string[]) => {
+  return loadWorkspaceInstructions(directories)
+})
+
+ipcMain.handle('fs:list', async (_event, params: { dirPath: string }) => {
+  try {
+    const resolved = path.resolve(params.dirPath)
+    const entries = await fs.promises.readdir(resolved, { withFileTypes: true })
+    const rows = await Promise.all(
+      entries.slice(0, FS_LIST_MAX_ENTRIES).map(async (entry) => {
+        const entryPath = path.join(resolved, entry.name)
+        const stat = await fs.promises.stat(entryPath).catch(() => null)
+        const type = entry.isDirectory() ? 'dir' : entry.isFile() ? 'file' : 'other'
+        const size = stat?.size ?? 0
+        return `${type}\t${size}\t${entry.name}`
+      })
+    )
+    const suffix =
+      entries.length > FS_LIST_MAX_ENTRIES ? `\n... ${entries.length - FS_LIST_MAX_ENTRIES} more entries` : ''
+    return { success: true, content: rows.join('\n') + suffix }
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : String(error) }
+  }
+})
+
+ipcMain.handle(
+  'fs:search',
+  async (_event, params: { pattern: string; dirPath: string; regex?: boolean; include?: string }) => {
+    return runRipgrepSearch({
+      root: params.dirPath,
+      pattern: params.pattern,
+      regex: params.regex,
+      include: params.include,
+    })
+  }
+)
+
+ipcMain.handle('fs:write', async (_event, params: { filePath: string; content: string }) => {
+  try {
+    const resolved = path.resolve(params.filePath)
+    await writeTextFile(resolved, params.content)
+    return { success: true }
+  } catch (error) {
+    return { success: false, error: error instanceof Error ? error.message : String(error) }
+  }
+})
+
+ipcMain.handle('fs:edit', async (_event, params: FileEditRequest) => editTextFile(params))
 
 ipcMain.handle('isFullscreen', () => {
   return mainWindow?.isFullScreen() || false
@@ -834,8 +1218,40 @@ ipcMain.handle('window:unmaximize', () => {
   mainWindow?.unmaximize()
 })
 
-ipcMain.handle('window:close', () => {
+function closeMainWindow() {
+  if (IS_HARMONY_BUILD) {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      windowState.saveState(mainWindow)
+    }
+    setImmediate(() => {
+      exitHarmonyApp()
+    })
+    return
+  }
   mainWindow?.close()
+}
+
+ipcMain.handle('window:close', () => {
+  if (taskCloseProtected) {
+    mainWindow?.webContents.send('task-operation:close-requested')
+    return
+  }
+  closeMainWindow()
+})
+
+ipcMain.handle('task-operation:set-active', (event, active: unknown) => {
+  if (event.sender !== mainWindow?.webContents || typeof active !== 'boolean') return
+  taskCloseProtected = active
+})
+
+ipcMain.handle('task-operation:finish-close', (event, confirmed: unknown) => {
+  if (event.sender !== mainWindow?.webContents || typeof confirmed !== 'boolean') return
+  const quit = taskQuitRequested
+  taskQuitRequested = false
+  if (!confirmed) return
+  taskCloseProtected = false
+  if (quit) app.quit()
+  else closeMainWindow()
 })
 
 ipcMain.handle('window:is-maximized', () => {
@@ -845,3 +1261,10 @@ ipcMain.handle('window:is-maximized', () => {
 registerSandboxHandlers()
 registerSkillsHandlers()
 registerOAuthHandlers()
+registerAgentPersonaHandlers()
+registerSpeechHandlers()
+registerOnDeviceEmbeddingHandlers(knowledgeBaseInitPromise)
+if (!IS_HARMONY_BUILD) {
+  registerDesktopDirectRequestHandlers()
+  registerBuiltInBrowserHandlers()
+}

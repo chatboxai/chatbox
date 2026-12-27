@@ -6,13 +6,17 @@ vi.mock('./word_count', () => ({
 
 import type { Message, MessageContentParts, MessagePicture } from '../types'
 import {
+  applyLastOutputTextEdit,
   cloneMessage,
   countMessageWords,
-  fixMessageRoleSequence,
+  finalizeStaleGeneratingMessage,
+  getEditableTextPartIndexes,
   getMessageText,
   isEmptyMessage,
+  isStaleGeneratingMessage,
   mergeMessages,
   migrateMessage,
+  orderSteeredMessagesForModel,
   sequenceMessages,
 } from './message'
 import { countWord } from './word_count'
@@ -316,13 +320,20 @@ describe('cloneMessage', () => {
     })
 
     const cloned = cloneMessage(original)
+    const clonedFile = cloned.files?.[0]
+    const clonedLink = cloned.links?.[0]
+    const originalFile = original.files?.[0]
+    const originalLink = original.links?.[0]
+    if (!clonedFile || !clonedLink || !originalFile || !originalLink) {
+      throw new Error('Expected cloned message attachments')
+    }
     cloned.contentParts[0] = { type: 'text', text: 'changed' }
-    cloned.files![0].name = 'b.txt'
-    cloned.links![0].title = 'Changed'
+    clonedFile.name = 'b.txt'
+    clonedLink.title = 'Changed'
 
     expect(original.contentParts[0]).toEqual({ type: 'text', text: 'source' })
-    expect(original.files![0].name).toBe('a.txt')
-    expect(original.links![0].title).toBe('Example')
+    expect(originalFile.name).toBe('a.txt')
+    expect(originalLink.title).toBe('Example')
   })
 
   it('deep clones nested fields', () => {
@@ -497,87 +508,6 @@ describe('mergeMessages', () => {
   })
 })
 
-describe('fixMessageRoleSequence', () => {
-  it('returns single message unchanged', () => {
-    const single = [createMessage({ id: 'u1', role: 'user', contentParts: [{ type: 'text', text: 'hi' }] })]
-
-    expect(fixMessageRoleSequence(single)).toEqual(single)
-  })
-
-  it('returns single assistant message after prepending user placeholder', () => {
-    const message = createMessage({ id: 'only', role: 'assistant', contentParts: [textPart('solo')] })
-
-    const result = fixMessageRoleSequence([message])
-
-    expect(result).toHaveLength(2)
-    expect(result[0]).toEqual({ id: 'user_before_assistant_id', role: 'user', contentParts: [textPart('OK.')] })
-    expect(result[1]).toEqual(message)
-  })
-
-  it('merges consecutive same-role messages', () => {
-    const input = [
-      createMessage({ id: 'u1', role: 'user', contentParts: [{ type: 'text', text: 'a' }] }),
-      createMessage({ id: 'u2', role: 'user', contentParts: [{ type: 'text', text: 'b' }] }),
-      createMessage({ id: 'a1', role: 'assistant', contentParts: [{ type: 'text', text: 'c' }] }),
-      createMessage({ id: 'a2', role: 'assistant', contentParts: [{ type: 'text', text: 'd' }] }),
-    ]
-
-    const result = fixMessageRoleSequence(input)
-
-    expect(result).toHaveLength(2)
-    expect(result[0].role).toBe('user')
-    expect(result[0].contentParts).toEqual([
-      { type: 'text', text: 'a' },
-      { type: 'text', text: 'b' },
-    ])
-    expect(result[1].role).toBe('assistant')
-    expect(result[1].contentParts).toEqual([
-      { type: 'text', text: 'c' },
-      { type: 'text', text: 'd' },
-    ])
-  })
-
-  it('merges consecutive messages with the same role', () => {
-    const messages = [
-      createMessage({ id: 'u1', role: 'user', contentParts: [textPart('Q1')] }),
-      createMessage({ id: 'u2', role: 'user', contentParts: [textPart('Q2')] }),
-      createMessage({ id: 'a1', role: 'assistant', contentParts: [textPart('A1')] }),
-      createMessage({ id: 'a2', role: 'assistant', contentParts: [textPart('A2')] }),
-    ]
-
-    const result = fixMessageRoleSequence(messages)
-
-    expect(result).toEqual([
-      createMessage({ id: 'u1', role: 'user', contentParts: [textPart('Q1'), textPart('Q2')] }),
-      createMessage({ id: 'a1', role: 'assistant', contentParts: [textPart('A1'), textPart('A2')] }),
-    ])
-  })
-
-  it('inserts a user message before first assistant when needed', () => {
-    const input = [createMessage({ id: 'a1', role: 'assistant', contentParts: [{ type: 'text', text: 'hello' }] })]
-
-    const result = fixMessageRoleSequence(input)
-
-    expect(result[0]).toEqual({
-      role: 'user',
-      contentParts: [{ type: 'text', text: 'OK.' }],
-      id: 'user_before_assistant_id',
-    })
-    expect(result[1].role).toBe('assistant')
-  })
-
-  it('does not insert a user message when assistant is already preceded by user', () => {
-    const messages = [
-      createMessage({ id: 'u1', role: 'user', contentParts: [textPart('Question')] }),
-      createMessage({ id: 'a1', role: 'assistant', contentParts: [textPart('Answer')] }),
-    ]
-
-    const result = fixMessageRoleSequence(messages)
-
-    expect(result).toEqual(messages)
-  })
-})
-
 describe('sequenceMessages', () => {
   it('merges all system messages first', () => {
     const input = [
@@ -636,6 +566,155 @@ describe('sequenceMessages', () => {
     expect(result[2].contentParts).toEqual([{ type: 'text', text: 'u3' }])
   })
 
+  it('restores steered users before the assistant they affected instead of replaying them', () => {
+    // Shape produced by steering: user → assistant(tool calls) → steered user → queued user
+    const toolCallPart = {
+      type: 'tool-call' as const,
+      state: 'result' as const,
+      toolCallId: 'tool-1',
+      toolName: 'search',
+      args: {},
+      result: { ok: true },
+    }
+    const input = [
+      createMessage({ id: 'u1', role: 'user', contentParts: [{ type: 'text', text: 'do the task' }] }),
+      createMessage({ id: 'a1', role: 'assistant', contentParts: [toolCallPart, { type: 'text', text: 'done' }] }),
+      createMessage({
+        id: 'steered-1',
+        role: 'user',
+        steered: true,
+        contentParts: [{ type: 'text', text: 'also check X' }],
+      }),
+      createMessage({
+        id: 'steered-2',
+        role: 'user',
+        steered: true,
+        contentParts: [{ type: 'text', text: 'then check Z' }],
+      }),
+      createMessage({ id: 'queued', role: 'user', contentParts: [{ type: 'text', text: 'and Y' }] }),
+    ]
+
+    const result = sequenceMessages(input)
+
+    expect(result.map((m) => m.role)).toEqual(['user', 'assistant', 'user'])
+    expect(result[0].contentParts).toEqual([
+      { type: 'text', text: 'do the task' },
+      { type: 'text', text: 'also check X' },
+      { type: 'text', text: 'then check Z' },
+    ])
+    expect(result[1].contentParts).toEqual([toolCallPart, { type: 'text', text: 'done' }])
+    expect(result[2].contentParts).toEqual([{ type: 'text', text: 'and Y' }])
+  })
+
+  it('keeps true-order steering records unchanged (finalized segment before steered user)', () => {
+    // Shape produced by split-at-steer persistence: the interrupted segment is
+    // finalized with finishReason 'steered', the steered user follows it, and
+    // the continuation streams below — storage order is already causal order.
+    const toolCallPart = {
+      type: 'tool-call' as const,
+      state: 'result' as const,
+      toolCallId: 'tool-1',
+      toolName: 'search',
+      args: {},
+      result: 'done',
+    }
+    const input = [
+      createMessage({ id: 'u1', role: 'user', contentParts: [{ type: 'text', text: 'start' }] }),
+      createMessage({
+        id: 'a1',
+        role: 'assistant',
+        finishReason: 'steered',
+        contentParts: [{ type: 'text', text: 'before' }, toolCallPart],
+      }),
+      createMessage({
+        id: 'steered',
+        role: 'user',
+        steered: true,
+        contentParts: [{ type: 'text', text: 'change direction' }],
+      }),
+      createMessage({ id: 'a2', role: 'assistant', contentParts: [{ type: 'text', text: 'after' }] }),
+    ]
+
+    const result = orderSteeredMessagesForModel(input)
+
+    expect(result.map((message) => message.id)).toEqual(['u1', 'a1', 'steered', 'a2'])
+    expect(orderSteeredMessagesForModel(result)).toEqual(result)
+
+    const requestSequence = sequenceMessages(input)
+    expect(requestSequence.map((message) => message.role)).toEqual(['user', 'assistant', 'user', 'assistant'])
+    expect(requestSequence[1].contentParts).toEqual([{ type: 'text', text: 'before' }, toolCallPart])
+    expect(requestSequence[2].id).toBe('steered')
+    expect(requestSequence[3].contentParts).toEqual([{ type: 'text', text: 'after' }])
+  })
+
+  it('reorders only legacy steering records that trail a normally finished assistant', () => {
+    const input = [
+      createMessage({
+        id: 'a1',
+        role: 'assistant',
+        contentParts: [textPart('legacy reply')],
+      }),
+      createMessage({
+        id: 'legacy-steer',
+        role: 'user',
+        steered: true,
+        contentParts: [textPart('legacy')],
+      }),
+      createMessage({
+        id: 'a2',
+        role: 'assistant',
+        finishReason: 'steered',
+        contentParts: [textPart('segment')],
+      }),
+      createMessage({
+        id: 'true-order-steer',
+        role: 'user',
+        steered: true,
+        contentParts: [textPart('true order')],
+      }),
+      createMessage({ id: 'a3', role: 'assistant', contentParts: [textPart('continuation')] }),
+    ]
+
+    const result = orderSteeredMessagesForModel(input)
+
+    // The legacy record (stored after its reply) moves before it; the
+    // true-order record after a 'steered'-finalized segment stays in place.
+    expect(result.map((message) => message.id)).toEqual(['legacy-steer', 'a1', 'a2', 'true-order-steer', 'a3'])
+    expect(orderSteeredMessagesForModel(result)).toEqual(result)
+  })
+
+  it('restores legacy steering order through an inserted compaction summary', () => {
+    // A compaction summary is persisted right after its boundary message; when
+    // the boundary is the assistant a legacy steered user interrupted, the
+    // summary lands between them. The causal restore must look through it,
+    // otherwise the steered user stays after the boundary and shows up in both
+    // the summary and the post-boundary context.
+    const input = [
+      createMessage({ id: 'u1', role: 'user', contentParts: [textPart('question')] }),
+      createMessage({ id: 'a1', role: 'assistant', contentParts: [textPart('interrupted reply')] }),
+      createMessage({ id: 'summary', role: 'assistant', isSummary: true, contentParts: [textPart('summary')] }),
+      createMessage({ id: 'legacy-steer', role: 'user', steered: true, contentParts: [textPart('steer')] }),
+    ]
+
+    const result = orderSteeredMessagesForModel(input)
+
+    expect(result.map((message) => message.id)).toEqual(['u1', 'legacy-steer', 'a1', 'summary'])
+    expect(orderSteeredMessagesForModel(result)).toEqual(result)
+  })
+
+  it('leaves a steered user alone when only a summary precedes it', () => {
+    // Post-compaction context shape: [summary, steered, ...]. Nothing to
+    // restore — the interrupted assistant is already inside the summary.
+    const input = [
+      createMessage({ id: 'summary', role: 'assistant', isSummary: true, contentParts: [textPart('summary')] }),
+      createMessage({ id: 'steer', role: 'user', steered: true, contentParts: [textPart('steer')] }),
+    ]
+
+    const result = orderSteeredMessagesForModel(input)
+
+    expect(result.map((message) => message.id)).toEqual(['summary', 'steer'])
+  })
+
   it('quotes first assistant message into first user message', () => {
     const input = [
       createMessage({ id: 'a1', role: 'assistant', contentParts: [{ type: 'text', text: 'line1\nline2' }] }),
@@ -677,6 +756,44 @@ describe('sequenceMessages', () => {
     expect(result).toHaveLength(1)
     expect(result[0].role).toBe('user')
     expect(getMessageText(result[0])).toBe('kept')
+  })
+
+  it('keeps a text-less assistant message whose content is completed tool calls', () => {
+    const toolCallPart: MessageContentParts[number] = {
+      type: 'tool-call',
+      state: 'result',
+      toolCallId: 'tool-26',
+      toolName: 'code_execution',
+      args: { code: 'console.log(26)' },
+      result: { stdout: '26' },
+    }
+    const input = [
+      createMessage({ id: 'u1', role: 'user', contentParts: [textPart('count to 30')] }),
+      createMessage({ id: 'a1', role: 'assistant', contentParts: [toolCallPart] }),
+    ]
+
+    const result = sequenceMessages(input)
+
+    expect(result.map((m) => m.role)).toEqual(['user', 'assistant'])
+    expect(result[1].contentParts).toEqual([toolCallPart])
+  })
+
+  it('does not quote a leading assistant message that carries completed tool calls', () => {
+    const toolCallPart: MessageContentParts[number] = {
+      type: 'tool-call',
+      state: 'result',
+      toolCallId: 'tool-26',
+      toolName: 'code_execution',
+      args: { code: 'console.log(26)' },
+      result: { stdout: '26' },
+    }
+    const input = [createMessage({ id: 'a1', role: 'assistant', contentParts: [toolCallPart] })]
+
+    const result = sequenceMessages(input)
+
+    expect(result.map((m) => m.role)).toEqual(['user', 'assistant'])
+    expect(getMessageText(result[0])).toBe('OK.')
+    expect(result[1].contentParts).toEqual([toolCallPart])
   })
 
   it('skips empty messages and merges consecutive same-role messages', () => {
@@ -721,5 +838,186 @@ describe('sequenceMessages', () => {
     expect(firstCall[0].contentParts).toEqual([textPart('> raw answer\n')])
     expect(secondCall[0].contentParts).toEqual([textPart('> raw answer\n')])
     expect(source[0].contentParts).toEqual([textPart('raw answer')])
+  })
+})
+
+describe('finalizeStaleGeneratingMessage', () => {
+  const bootTime = 1_000_000
+
+  it('finalizes a generating message persisted before boot', () => {
+    const message = createMessage({
+      role: 'assistant',
+      generating: true,
+      timestamp: bootTime - 5_000,
+      contentParts: [textPart('partial answer')],
+    })
+
+    const result = finalizeStaleGeneratingMessage(message, bootTime)
+
+    expect(result.generating).toBe(false)
+    expect(result.contentParts).toEqual([textPart('partial answer')])
+  })
+
+  it('converts interrupted call-state tool parts to retryable errors and keeps paused parts', () => {
+    const message = createMessage({
+      role: 'assistant',
+      generating: true,
+      timestamp: bootTime - 5_000,
+      contentParts: [
+        {
+          type: 'tool-call',
+          state: 'call',
+          toolCallId: 'tool-1',
+          toolName: 'user_exec',
+          args: { command: 'sleep 100' },
+          startTime: bootTime - 6_000,
+        },
+        {
+          type: 'tool-call',
+          state: 'paused',
+          toolCallId: 'tool-2',
+          toolName: 'user_exec',
+          args: { command: 'rm file' },
+          pauseReason: { type: 'user_exec_approval', command: 'rm file' },
+        },
+      ],
+    })
+
+    const result = finalizeStaleGeneratingMessage(message, bootTime)
+
+    expect(result.generating).toBe(false)
+    const [interrupted, paused] = result.contentParts as Extract<MessageContentParts[number], { type: 'tool-call' }>[]
+    expect(interrupted.state).toBe('error')
+    expect(interrupted.result).toEqual({ error: 'Tool execution was interrupted before its result was persisted.' })
+    expect(interrupted.duration).toBeGreaterThan(0)
+    expect(paused.state).toBe('paused')
+    expect(paused.pauseReason).toEqual({ type: 'user_exec_approval', command: 'rm file' })
+  })
+
+  it('leaves a generating message persisted after boot untouched', () => {
+    const message = createMessage({
+      role: 'assistant',
+      generating: true,
+      timestamp: bootTime + 5_000,
+      contentParts: [textPart('streaming')],
+    })
+
+    expect(finalizeStaleGeneratingMessage(message, bootTime)).toBe(message)
+  })
+
+  it('finalizes a generating message without a timestamp', () => {
+    const message = createMessage({ role: 'assistant', generating: true, contentParts: [textPart('old')] })
+
+    expect(finalizeStaleGeneratingMessage(message, bootTime).generating).toBe(false)
+  })
+
+  it('leaves non-generating messages untouched', () => {
+    const message = createMessage({
+      role: 'assistant',
+      timestamp: bootTime - 5_000,
+      contentParts: [textPart('done')],
+    })
+
+    expect(finalizeStaleGeneratingMessage(message, bootTime)).toBe(message)
+  })
+})
+
+describe('getEditableTextPartIndexes', () => {
+  const toolCall = {
+    type: 'tool-call' as const,
+    state: 'result' as const,
+    toolCallId: 'tool-1',
+    toolName: 'search',
+    args: {},
+    result: 'done',
+  }
+
+  it('returns every visible text part by default', () => {
+    expect(
+      getEditableTextPartIndexes([
+        { type: 'text', text: 'first' },
+        toolCall,
+        { type: 'text', text: 'second' },
+        { type: 'text', text: '', protocolOnly: true },
+      ])
+    ).toEqual([0, 2])
+  })
+
+  it('keeps only the last visible text when lastOutputTextOnly is set', () => {
+    expect(
+      getEditableTextPartIndexes(
+        [
+          { type: 'reasoning', text: 'thinking' },
+          { type: 'text', text: 'step note' },
+          toolCall,
+          { type: 'text', text: 'final answer' },
+        ],
+        { lastOutputTextOnly: true }
+      )
+    ).toEqual([3])
+  })
+})
+
+describe('applyLastOutputTextEdit', () => {
+  const toolCall = {
+    type: 'tool-call' as const,
+    state: 'result' as const,
+    toolCallId: 'tool-1',
+    toolName: 'search',
+    args: {},
+    result: 'done',
+  }
+
+  it('rewrites only the last visible text and keeps earlier steps', () => {
+    const original: MessageContentParts = [
+      { type: 'text', text: 'step note' },
+      toolCall,
+      { type: 'text', text: 'final answer' },
+    ]
+    const edited: MessageContentParts = [
+      { type: 'text', text: 'should not apply' },
+      toolCall,
+      { type: 'text', text: 'corrected answer' },
+    ]
+
+    expect(applyLastOutputTextEdit(original, edited)).toEqual([
+      { type: 'text', text: 'step note' },
+      toolCall,
+      { type: 'text', text: 'corrected answer' },
+    ])
+  })
+
+  it('appends a trailing text part when a multi-step message has no visible text', () => {
+    const original: MessageContentParts = [{ type: 'reasoning', text: 'thinking' }, toolCall]
+    const edited: MessageContentParts = [...original, { type: 'text', text: 'final answer' }]
+
+    expect(applyLastOutputTextEdit(original, edited)).toEqual([
+      { type: 'reasoning', text: 'thinking' },
+      toolCall,
+      { type: 'text', text: 'final answer' },
+    ])
+  })
+
+  it('recovers when the editor replaced a tool history with a single text part', () => {
+    const original: MessageContentParts = [toolCall]
+    const edited: MessageContentParts = [{ type: 'text', text: 'final answer' }]
+
+    expect(applyLastOutputTextEdit(original, edited)).toEqual([toolCall, { type: 'text', text: 'final answer' }])
+  })
+})
+
+describe('isStaleGeneratingMessage', () => {
+  const bootTime = 1_000_000
+
+  it('identifies generating messages persisted before boot or without a timestamp', () => {
+    expect(isStaleGeneratingMessage(createMessage({ generating: true, timestamp: bootTime - 1 }), bootTime)).toBe(true)
+    expect(isStaleGeneratingMessage(createMessage({ generating: true, timestamp: undefined }), bootTime)).toBe(true)
+  })
+
+  it('ignores current-process and completed messages', () => {
+    expect(isStaleGeneratingMessage(createMessage({ generating: true, timestamp: bootTime }), bootTime)).toBe(false)
+    expect(isStaleGeneratingMessage(createMessage({ generating: false, timestamp: bootTime - 1 }), bootTime)).toBe(
+      false
+    )
   })
 })

@@ -1,6 +1,6 @@
 # Context Module
 
-Pure function context builder for AI message preparation. **Production context builder** used by orchestration layer.
+Pure function context builder for AI message preparation. **Production context builder** used by the session generation entrypoints.
 
 ## Exports
 
@@ -15,7 +15,7 @@ import type { AttachmentResolver, ContextBuilderOptions } from '@shared/context'
 
 **Production context builder** - Pure function that prepares messages for AI generation.
 
-Used directly by `orchestration.ts` and wrapped by `genMessageContext()` in the session module.
+Used by the session agent harness and wrapped by `genMessageContext()` for compatibility callers.
 
 ```typescript
 async function buildContext(
@@ -30,9 +30,13 @@ async function buildContext(
 3. Apply message count limit
 4. Inject attachment content via AttachmentResolver
 
+Steps 1–3 are also exported standalone as `selectContextMessages()` so token
+estimation can measure exactly the selection the send path will use.
+
 **Usage pattern:**
 ```typescript
-import { buildContext, createAttachmentResolver } from '@shared/context'
+import { buildContext } from '@shared/context'
+import { createAttachmentResolver } from '@/stores/session'
 
 const resolver = createAttachmentResolver()
 const contextMessages = await buildContext(messages, {
@@ -58,8 +62,8 @@ interface ContextBuilderOptions {
   attachmentResolver: AttachmentResolver
   maxContextMessageCount?: number
   compactionPoints?: CompactionPoint[]
-  keepToolCallRounds?: number
   modelSupportToolUseForFile?: boolean
+  sandboxMode?: boolean
 }
 ```
 
@@ -67,8 +71,8 @@ interface ContextBuilderOptions {
 - `attachmentResolver` - Required. Platform abstraction for accessing attachments
 - `maxContextMessageCount` - Optional. Limits context to the most recent N messages
 - `compactionPoints` - Optional. History compression points for context optimization
-- `keepToolCallRounds` - Optional. Number of recent tool call rounds to preserve (default: 2)
 - `modelSupportToolUseForFile` - Optional. Whether model supports tool use for file reading (default: false)
+- `sandboxMode` - Optional. Inject attachment metadata instead of content (default: false)
 
 ## Architecture
 

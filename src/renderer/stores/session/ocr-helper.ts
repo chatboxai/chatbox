@@ -1,5 +1,5 @@
-import { getModel } from '@shared/models'
 import type { ModelInterface } from '@shared/models/types'
+import { getModel } from '@shared/providers'
 import type { Message, Settings } from '@shared/types'
 import { ModelProviderEnum } from '@shared/types'
 import type { ModelDependencies } from '@shared/types/adapters'
@@ -48,12 +48,21 @@ export function getOCRModel(
  * Mutates message contentParts in place (sets `ocrResult` on image parts).
  * Uses p-map with concurrency: 3 for parallel OCR processing.
  */
-export async function ocrImagesInMessages(messages: Message[], ocrModel: ModelInterface): Promise<void> {
-  const imageParts: Array<{ storageKey: string; part: Message['contentParts'][number] & { type: 'image' } }> = []
+export async function ocrImagesInMessages(
+  messages: Message[],
+  ocrModel: ModelInterface,
+  sessionId: string,
+  persistResult?: (messageId: string, storageKey: string, text: string) => Promise<void>
+): Promise<void> {
+  const imageParts: Array<{
+    messageId: string
+    storageKey: string
+    part: Message['contentParts'][number] & { type: 'image' }
+  }> = []
   for (const msg of messages) {
     for (const part of msg.contentParts) {
       if (part.type === 'image' && !part.ocrResult) {
-        imageParts.push({ storageKey: part.storageKey, part })
+        imageParts.push({ messageId: msg.id, storageKey: part.storageKey, part })
       }
     }
   }
@@ -64,7 +73,7 @@ export async function ocrImagesInMessages(messages: Message[], ocrModel: ModelIn
 
   await pMap(
     imageParts,
-    async ({ storageKey, part }) => {
+    async ({ messageId, storageKey, part }) => {
       const imageData = await dependencies.storage.getImage(storageKey)
       if (!imageData) return
 
@@ -82,13 +91,14 @@ export async function ocrImagesInMessages(messages: Message[], ocrModel: ModelIn
           { type: 'image' as const, image: imageData },
         ],
       }
-      const chatResult = await ocrModel.chat([ocrMsg], {})
+      const chatResult = await ocrModel.chat([ocrMsg], { sessionId })
       const text = chatResult.contentParts
         .filter((p) => p.type === 'text')
         .map((p) => p.text)
         .join('')
 
       part.ocrResult = text
+      if (text) await persistResult?.(messageId, storageKey, text)
     },
     { concurrency: 3 }
   )

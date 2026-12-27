@@ -1,17 +1,12 @@
-import * as Sentry from '@sentry/react'
 import copyToClipboardFallback from 'copy-to-clipboard'
 
 export function copyToClipboard(text: string) {
   try {
-    navigator?.clipboard?.writeText(text)
-  } catch (e) {
-    Sentry.captureException(e)
-  }
+    navigator?.clipboard?.writeText(text)?.catch(() => {})
+  } catch {}
   try {
     copyToClipboardFallback(text)
-  } catch (e) {
-    Sentry.captureException(e)
-  }
+  } catch {}
 }
 
 const ua = navigator.userAgent

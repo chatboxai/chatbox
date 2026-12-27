@@ -1,89 +1,78 @@
-import * as Sentry from '@sentry/react'
-import { AIProviderNoImplementedPaintError, ApiError, BaseError, NetworkError, OCRError } from '@shared/models/errors'
-import type { Message, ModelProvider, Session, SessionSettings, SessionType, Settings } from '@shared/types'
-import { ModelProviderEnum } from '@shared/types'
+import { isExpectedGenerationError } from '@shared/models/error-classification'
+import { ApiError, BaseError, NetworkError, OCRError } from '@shared/models/errors'
+import { extractStreamErrorMessage } from '@shared/models/utils/stream-error-message'
+import type { AgentModeValue, Message, SessionSettings, SessionType, Settings } from '@shared/types'
+import { resolveCommandApprovalMode } from '@shared/types/command-execution'
+import { normalizeErrorForSentry } from '@shared/utils/sentry_policy'
 import { identity, pickBy } from 'lodash'
-import { getModelDisplayName } from '@/packages/model-setting-utils'
+import { normalizePlausibleModel, normalizePlausibleProvider } from '@/analytics/plausible'
+import { bucketCount, toBooleanString } from '@/analytics/values'
+import { captureAgentModeException } from '@/observability/agent-mode'
+import { getMessageProviderName, getModelDisplayName } from '@/packages/model-setting-utils'
+import platform from '@/platform'
+import { reportError } from '@/utils/sentry'
 import { trackEvent } from '@/utils/track'
-import { uiStore } from '../uiStore'
+import { normalizeSessionKnowledgeBases, uiStore } from '../uiStore'
+import { getSessionAgentModeEntry } from './agent-mode'
+import type { AgentModeEntrySource } from './types'
+import { resolveWebBrowsingMode } from './web-browsing'
 
 /**
  * Get session-level web browsing setting
  * Returns user's explicit setting if set, otherwise returns default based on provider
  */
 export function getSessionWebBrowsing(sessionId: string, provider: string | undefined): boolean {
-  const sessionValue = uiStore.getState().sessionWebBrowsingMap[sessionId]
-  if (sessionValue !== undefined) {
-    return sessionValue
-  }
-  // Default: true for ChatboxAI, false for others
-  return provider === ModelProviderEnum.ChatboxAI
+  const { sessionWebBrowsingMap, newSessionWebBrowsingDefault } = uiStore.getState()
+  return resolveWebBrowsingMode(sessionId, provider, sessionWebBrowsingMap, newSessionWebBrowsingDefault)
 }
 
 /**
- * Track generation event
+ * Track generation event.
+ * Runs in the message-send critical path, so it must never throw.
  */
 export function trackGenerateEvent(
   sessionId: string,
   settings: SessionSettings,
   globalSettings: Settings,
   sessionType: SessionType | undefined,
-  options?: { operationType?: 'send_message' | 'regenerate' }
+  options?: { operationType?: 'send_message' | 'regenerate'; agentModeEntrySource?: AgentModeEntrySource }
 ) {
-  let providerIdentifier: ModelProvider = settings.provider || 'unknown'
-  if (settings.provider?.startsWith('custom-provider-')) {
-    const providerSettings = globalSettings.providers?.[settings.provider]
-    if (providerSettings?.apiHost) {
-      try {
-        const url = new URL(providerSettings.apiHost)
-        providerIdentifier = `custom:${url.hostname}`
-      } catch {
-        providerIdentifier = `custom:${providerSettings.apiHost}`
-      }
-    } else {
-      providerIdentifier = 'custom:unknown'
-    }
+  try {
+    const providerIdentifier = normalizePlausibleProvider(settings.provider)
+    const modelIdentifier = normalizePlausibleModel(settings.provider, settings.modelId)
+
+    const webBrowsing = getSessionWebBrowsing(sessionId, settings.provider)
+    const agentModeEntry = getSessionAgentModeEntry(sessionId, { settings })
+    const agentModeActive = platform.isDesktopLike && agentModeEntry.value === 'on'
+    const agentModeEntrySource: AgentModeEntrySource =
+      options?.agentModeEntrySource ??
+      (agentModeActive ? (agentModeEntry.locked ? 'locked_session' : 'manual') : 'none')
+    const sessionKnowledgeBaseMap = uiStore.getState().sessionKnowledgeBaseMap
+    const knowledgeBaseEnabled = normalizeSessionKnowledgeBases(sessionKnowledgeBaseMap[sessionId]).length > 0
+    const enabledMcpCount =
+      (globalSettings.mcp?.servers?.filter((server) => server.enabled).length ?? 0) +
+      (globalSettings.mcp?.enabledBuiltinServers?.length ?? 0)
+    const enabledSkillCount = globalSettings.skills?.enabledSkillNames?.length ?? 0
+    const workingDirectoryCount = settings.workingDirectories?.filter((dir) => dir.trim().length > 0).length ?? 0
+
+    trackEvent('generate', {
+      provider: providerIdentifier,
+      model: modelIdentifier,
+      operation_type: options?.operationType || 'unknown',
+      web_browsing_enabled: webBrowsing ? 'true' : 'false',
+      session_type: sessionType || 'chat',
+      agent_mode: agentModeEntry.value,
+      agent_mode_active: toBooleanString(agentModeActive),
+      agent_mode_entry_source: agentModeEntrySource,
+      agent_full_access_enabled: toBooleanString(resolveCommandApprovalMode(settings) === 'full_access'),
+      has_knowledge_base: toBooleanString(knowledgeBaseEnabled),
+      enabled_mcp_count: bucketCount(enabledMcpCount),
+      enabled_skill_count: bucketCount(enabledSkillCount),
+      working_directory_count: bucketCount(workingDirectoryCount),
+    })
+  } catch (error) {
+    console.warn('trackGenerateEvent failed:', error)
   }
-
-  const webBrowsing = getSessionWebBrowsing(sessionId, settings.provider)
-
-  trackEvent('generate', {
-    provider: providerIdentifier,
-    model: settings.modelId || 'unknown',
-    operation_type: options?.operationType || 'unknown',
-    web_browsing_enabled: webBrowsing ? 'true' : 'false',
-    session_type: sessionType || 'chat',
-  })
-}
-
-/**
- * Find target message index in session messages or threads
- * @returns Object with messages array and index, or null if not found
- */
-export function findTargetMessageIndex(
-  session: Session,
-  targetMsgId: string
-): { messages: Message[]; index: number } | null {
-  let messages = session.messages
-  let targetMsgIx = messages.findIndex((m) => m.id === targetMsgId)
-
-  if (targetMsgIx <= 0) {
-    if (!session.threads) {
-      return null
-    }
-    for (const t of session.threads) {
-      messages = t.messages
-      targetMsgIx = messages.findIndex((m) => m.id === targetMsgId)
-      if (targetMsgIx > 0) {
-        break
-      }
-    }
-    if (targetMsgIx <= 0) {
-      return null
-    }
-  }
-
-  return { messages, index: targetMsgIx }
 }
 
 /**
@@ -95,11 +84,17 @@ export async function initializeTargetMessage(
   globalSettings: Settings,
   sessionType: SessionType | undefined
 ): Promise<Message> {
+  // Keep thinking signatures on disk across provider/model restamps. The
+  // converter decides what goes on the wire (signed Anthropic subset vs omit).
+  // Wiping storage here would prevent switching back to the minting realm.
   return {
     ...targetMsg,
-    cancel: undefined,
     aiProvider: settings.provider,
+    aiProviderName: getMessageProviderName(settings, globalSettings),
     model: await getModelDisplayName(settings, globalSettings, sessionType || 'chat'),
+    // Raw id alongside the display name: display names are neither stable nor
+    // parseable, so this is the message's machine-readable provenance.
+    modelId: settings.modelId,
     generating: true,
     errorCode: undefined,
     error: undefined,
@@ -113,19 +108,36 @@ export async function initializeTargetMessage(
 /**
  * Handle generation error and return updated message with error info
  */
-export function handleGenerationError(err: unknown, targetMsg: Message, settings: SessionSettings): Message {
-  const error = !(err instanceof Error) ? new Error(`${err}`) : err
-  const isExpectedOCRError = error instanceof OCRError && error.cause instanceof BaseError
-
-  if (
-    !(
-      error instanceof ApiError ||
-      error instanceof NetworkError ||
-      error instanceof AIProviderNoImplementedPaintError ||
-      isExpectedOCRError
-    )
-  ) {
-    Sentry.captureException(error)
+export function handleGenerationError(
+  err: unknown,
+  targetMsg: Message,
+  settings: SessionSettings,
+  sentryContext?: { operationType?: 'send_message' | 'regenerate'; agentMode?: AgentModeValue }
+): Message {
+  const error = normalizeErrorForSentry(err)
+  const userFacingErrorMessage = extractStreamErrorMessage(err)
+  if (!isExpectedGenerationError(err)) {
+    if (sentryContext?.agentMode === 'on') {
+      captureAgentModeException(error, {
+        operation: 'generation',
+        provider: settings.provider,
+        model: settings.modelId,
+        agentMode: sentryContext.agentMode,
+        fullAccess: resolveCommandApprovalMode(settings) === 'full_access',
+        operationType: sentryContext.operationType,
+      })
+    } else {
+      reportError(error, {
+        domain: 'ai-generation',
+        operation: sentryContext?.operationType ?? 'generation',
+        priority: 'high',
+        tags: settings.provider
+          ? {
+              provider: settings.provider.startsWith('custom-provider-') ? 'custom' : settings.provider,
+            }
+          : undefined,
+      })
+    }
   }
 
   let errorCode: number | undefined
@@ -139,12 +151,12 @@ export function handleGenerationError(err: unknown, targetMsg: Message, settings
   return {
     ...targetMsg,
     generating: false,
-    cancel: undefined,
-    errorCode: ocrError ? (causeError instanceof BaseError ? causeError.code : errorCode) : errorCode,
-    error: `${error.message}`,
+    errorCode,
+    error: userFacingErrorMessage,
     errorExtra: pickBy(
       {
         aiProvider: ocrError ? ocrError.ocrProvider : settings.provider,
+        causeErrorCode: causeError instanceof BaseError ? causeError.code : undefined,
         host:
           error instanceof NetworkError ? error.host : causeError instanceof NetworkError ? causeError.host : undefined,
         responseBody:

@@ -6,32 +6,32 @@ export const greenPTProvider = defineProvider({
   id: ModelProviderEnum.GreenPT,
   name: 'GreenPT',
   type: ModelProviderType.OpenAI,
-  description:
-    'GreenPT is a European AI provider running optimized inference in data centers powered by 100% renewable energy.',
-  curatedModelIds: ['glm-5.2', 'kimi-k2.7-code', 'green-embedding'],
+  description: 'OpenAI-compatible chat and embeddings through the GreenPT EU endpoint.',
   urls: {
     website: 'https://greenpt.com/',
     apiKey: 'https://account.greenpt.ai/api/keys',
     docs: 'https://docs.greenpt.ai/get-started',
-    models: 'https://docs.greenpt.ai/models',
+    models: 'https://docs.greenpt.ai/model-cards',
   },
   defaultSettings: {
     apiHost: 'https://api.greenpt.ai/v1',
     models: [
       {
-        modelId: 'glm-5.2',
+        modelId: 'deepseek-v4.1-flash-1214',
         contextWindow: 1_000_000,
-        capabilities: ['reasoning', 'tool_use'],
+        maxOutput: 262_144,
+        capabilities: ['vision', 'reasoning', 'tool_use'],
       },
       {
-        modelId: 'kimi-k2.7-code',
-        contextWindow: 256_000,
-        maxOutput: 256_000,
-        capabilities: ['reasoning', 'tool_use'],
+        modelId: 'glm-5.4',
+        contextWindow: 1_000_000,
+        maxOutput: 128_000,
+        capabilities: ['vision', 'reasoning', 'tool_use'],
       },
       {
         modelId: 'green-embedding',
         type: 'embedding',
+        contextWindow: 32_000,
       },
     ],
   },

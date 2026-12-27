@@ -1,18 +1,12 @@
+import { MAX_CHAT_IMAGE_ATTACHMENTS } from '@chatbox/core/application/attachments'
+import { getSubmitAvailability } from '@chatbox/core/session/action-gates'
+import { isActionAvailableInMode, resolveSessionMode } from '@chatbox/core/session/mode-policy'
 import NiceModal from '@ebay/nice-modal-react'
-import {
-  ActionIcon,
-  Box,
-  Button,
-  Flex,
-  Loader,
-  Menu,
-  Stack,
-  Text,
-  Textarea,
-  Tooltip,
-  UnstyledButton,
-} from '@mantine/core'
+import { autoUpdate, computePosition, flip, offset, shift, size } from '@floating-ui/dom'
+import { ActionIcon, Box, Button, Flex, Loader, Menu, Stack, Text, UnstyledButton } from '@mantine/core'
 import { useViewportSize } from '@mantine/hooks'
+import { TestId } from '@shared/automation/testids'
+import { type ComposerEnterAction, resolveComposerEnterAction } from '@shared/composer-enter-action'
 import {
   getFileAcceptConfig,
   getFileAcceptString,
@@ -20,8 +14,9 @@ import {
   isSupportedFile,
 } from '@shared/file-extensions'
 import { KNOWLEDGE_BASE_MAX_FILE_SIZE, KNOWLEDGE_BASE_MAX_FILE_SIZE_LABEL } from '@shared/knowledge-base'
-import { getModel } from '@shared/providers'
+import { supportsModelToolUse } from '@shared/models/capabilities'
 import { formatNumber } from '@shared/utils'
+import { resolveReasoningProviderOptions } from '@shared/utils/reasoning-control'
 import {
   IconAdjustmentsHorizontal,
   IconAlertCircle,
@@ -31,66 +26,89 @@ import {
   IconCirclePlus,
   IconFilePencil,
   IconFolder,
-  IconHammer,
-  IconLink,
   IconPhoto,
   IconPlayerStopFilled,
-  IconPlus,
-  IconSettings,
-  IconVocabulary,
-  IconWorldWww,
+  IconWand,
 } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useAtom, useAtomValue } from 'jotai'
-import _, { pick } from 'lodash'
+import { useAtom } from 'jotai'
+import { pick } from 'lodash'
 import type React from 'react'
-import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import {
+  forwardRef,
+  memo,
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import { createPortal } from 'react-dom'
 import { useDropzone } from 'react-dropzone'
 import { useTranslation } from 'react-i18next'
 import { v4 as uuidv4 } from 'uuid'
-import { createModelDependencies } from '@/adapters'
+import { useStore } from 'zustand'
+import { JK_PAGE_NAMES } from '@/analytics/jk-events'
+import { rendererApplication } from '@/app/renderer-application'
+import { ErrorBoundary } from '@/components/common/ErrorBoundary'
+import { paddedContentColumnClassName } from '@/components/layout/contentColumn'
+import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
 import useInputBoxHistory from '@/hooks/useInputBoxHistory'
 import { useKnowledgeBase } from '@/hooks/useKnowledgeBase'
-import { useMessageInput } from '@/hooks/useMessageInput'
+import { messageDraftStorageKey } from '@/hooks/useMessageInput'
 import { useProviders } from '@/hooks/useProviders'
 import { useSaveBlob } from '@/hooks/useSaveBlob'
 import { useIsSmallScreen } from '@/hooks/useScreenChange'
+import { useSessionControls } from '@/hooks/useSessionLockState'
+import { useSessionPresentation } from '@/hooks/useSessionPresentation'
 import { cn } from '@/lib/utils'
-import {
-  getContextMessageIds,
-  isAutoCompactionEnabled,
-  isCompactionInProgress,
-  useContextTokens,
-} from '@/packages/context-management'
+import { navigateToSettings } from '@/modals/settings-navigation'
+import { isAutoCompactionEnabled, useContextTokens, useIsCompactionInProgress } from '@/packages/context-management'
 import { trackingEvent } from '@/packages/event'
 import {
-  getModelContextWindowSync,
-  getProviderModelContextWindowSync,
-  useModelRegistryVersion,
-} from '@/packages/model-registry'
+  isLocalWorkAttachment,
+  LOCAL_WORK_ATTACHMENT_ACCEPT,
+  LOCAL_WORK_ATTACHMENT_MAX_BYTES,
+} from '@/packages/mobile-work-mode/attachments'
+import { getModelContextWindowSync, useModelRegistryVersion } from '@/packages/model-registry'
 import * as picUtils from '@/packages/pic_utils'
+import { skillsController, subscribeSkillsChanged } from '@/packages/skills/controller'
+import { seedExactDraftTokens } from '@/packages/token-estimation'
+import { resolveTokenSandboxMode } from '@/packages/token-estimation/policy'
+import { useVoiceInputOffered } from '@/packages/voice-input/useVoiceInputOffered'
 import platform from '@/platform'
 import { StorageKeyGenerator } from '@/storage/StoreStorage'
 import * as atoms from '@/stores/atoms'
-import { compactionUIStateMapAtom } from '@/stores/atoms/compactionAtoms'
-import * as chatStore from '@/stores/chatStore'
-import { useSession, useSessionSettings } from '@/stores/chatStore'
+import { useSessionAgentMode } from '@/stores/session/agent-mode'
+import { switchCurrentSession } from '@/stores/session/crud'
+import { useSessionSettings } from '@/stores/session/session-settings'
+import { resolveWebBrowsingMode } from '@/stores/session/web-browsing'
 import { settingsStore, useSettingsStore } from '@/stores/settingsStore'
 import { useUIStore } from '@/stores/uiStore'
-import { delay } from '@/utils'
-import { featureFlags } from '@/utils/feature-flags'
+import { confirmModelSwitchIfNeeded } from '@/utils/prompt-cache-confirm'
+import { getSessionLockNotice, notifySessionLockBlocked } from '@/utils/session-lock-copy'
 import { trackEvent } from '@/utils/track'
-import {
-  type KnowledgeBase,
-  type Message,
-  ModelProviderEnum,
-  type SessionAttachment,
-  type SessionAttachmentIndexingStage,
-  type SessionType,
-  type ShortcutSendValue,
+import type {
+  KnowledgeBase,
+  Message,
+  ProviderModelInfo,
+  SessionAttachment,
+  SessionAttachmentIndexingStage,
+  SessionSettings,
+  SessionType,
 } from '../../../shared/types'
 import * as dom from '../../hooks/dom'
+import {
+  enqueueUserMessage,
+  MAX_QUEUED_MESSAGES,
+  messageQueueStore,
+  requestSteerFirstQueuedMessage,
+  requestSteerQueuedMessage,
+  resumeQueueAndDrain,
+} from '../../stores/session/message-queue'
 import { startPreparedSessionAttachmentIndexing } from '../../stores/sessionAttachmentRagIndexing'
 import * as sessionHelpers from '../../stores/sessionHelpers'
 import * as toastActions from '../../stores/toastActions'
@@ -100,94 +118,78 @@ import { AdaptiveModal } from '../common/AdaptiveModal'
 import { CompressionModal } from '../common/CompressionModal'
 import { ScalableIcon } from '../common/ScalableIcon'
 import Disclaimer from '../Disclaimer'
-import ProviderImageIcon from '../icons/ProviderImageIcon'
-import KnowledgeBaseMenu from '../knowledge-base/KnowledgeBaseMenu'
-import ModelSelector from '../ModelSelector'
-import MCPMenu from '../mcp/MCPMenu'
-import { FileMiniCard, ImageMiniCard, LinkMiniCard } from './Attachments'
+import { ModelProviderIcon } from '../icons/ModelProviderIcon'
+import ModelSelectorV2 from '../ModelSelectorV2'
+import type { ModelSelectorController } from '../ModelSelectorV2/types'
+import AgentModeButton from './AgentModeButton'
+import { FileMiniCard, getParserTypeLabel, ImageMiniCard } from './Attachments'
+import { getAgentModeUIState } from './agentModeState'
+import { ChatExportImportModal } from './ChatExportImportModal'
+import { ComposerSettingsMenu } from './ComposerSettingsMenu'
+import { type ChatExportPromptBatch, isChatExportCandidateFile, partitionChatExportFiles } from './chatExportAttachment'
 import { ImageUploadInput } from './ImageUploadInput'
 import {
-  cleanupFile,
-  cleanupLink,
-  markFileProcessing,
-  markLinkProcessing,
-  onFileProcessed,
-  onLinkProcessed,
-  storeFilePromise,
-  storeLinkPromise,
-} from './preprocessState'
+  COMPOSER_NOTICE_CLASS_NAME,
+  COMPOSER_NOTICE_STYLE,
+  INPUT_SURFACE_CLASS_NAME,
+  INPUT_SURFACE_MIN_HEIGHT_CLASS_NAME,
+  INPUT_SURFACE_STYLE,
+  SEND_BUTTON_BLOCKED_CLASS,
+  SKILL_MENU_SURFACE_CLASS_NAME,
+} from './inputSurface'
+import { insertTranscript } from './insertTranscript'
+import { MessageInputField, type MessageInputFieldRef } from './MessageInputField'
+import { promptForMissingModel } from './missingModelPrompt'
+import PendingActionBar from './PendingActionBar'
+import { cleanupFile, markFileProcessing, onFileProcessed, storeFilePromise } from './preprocessState'
+import { QueuedMessagesBar } from './QueuedMessagesBar'
+import ReasoningControlButton from './ReasoningControlButton'
+import { mergeSessionAttachmentStatesIntoFiles, shouldRefetchSessionAttachmentStates } from './sessionAttachmentState'
+import { getTrailingSkillCommand, insertSkillCommandText } from './skillCommand'
+import { getComposerPlaceholder, getSubmitAction, getSubmitControl, type SubmitOptions } from './submitAction'
 import TokenCountMenu from './TokenCountMenu'
+import { useModelToolCapabilities } from './useModelToolCapabilities'
+import { useReasoningControlState } from './useReasoningControlState'
+import { useThreadCreation } from './useThreadCreation'
+import { useVoiceInput, VOICE_INPUT_PLATFORMS } from './useVoiceInput'
+import { isMobileVoiceTakeover, MobileVoiceInputPanel, VoiceInputButton, VoiceInputPanel } from './VoiceInput'
+import { WebSearchUnavailableBanner } from './WebSearchUnavailableBanner'
+import WorkModeStatusRow from './WorkModeStatusRow'
 
 export type InputBoxPayload = {
   constructedMessage: Message
   needGenerating?: boolean
   onUserMessageReady?: () => void
+  settingsPatch?: Partial<SessionSettings>
 }
 
 export type InputBoxRef = {
   setQuote: (quote: string) => void
+  getInput?: () => string
+  setInput?: (text: string) => void
+  submitInput?: (text: string, action: ComposerEnterAction) => void
 }
 
 export type InputBoxProps = {
+  tokenEstimationEnabled?: boolean
   sessionId?: string
   sessionType?: SessionType
-  generating?: boolean
+  /** Copilot picked on the new-chat page, where the draft session is not persisted yet. */
+  draftCopilotId?: string
+  draftCopilotName?: string
   model?: {
     provider: string
     modelId: string
   }
   fullWidth?: boolean
+  compact?: boolean
+  onDraftChange?(text: string): void
   onSelectModel?(provider: string, model: string): void
   onSubmit?(payload: InputBoxPayload): Promise<void>
   onStopGenerating?(): boolean
-  onStartNewThread?(): boolean
-  onRollbackThread?(): boolean
+  stopGenerationStatus?: 'idle' | 'stopping' | 'failed'
+  onStartNewThread?(): Promise<(() => Promise<boolean>) | undefined>
   onClickSessionSettings?(): boolean | Promise<boolean>
-}
-
-function mergeSessionAttachmentStatesIntoFiles(
-  files: PreprocessedFile[],
-  attachments: SessionAttachment[]
-): { files: PreprocessedFile[]; changed: boolean } {
-  if (files.length === 0 || attachments.length === 0) {
-    return { files, changed: false }
-  }
-
-  const attachmentStateMap = new Map(attachments.map((attachment) => [attachment.id, attachment]))
-  let changed = false
-  const nextFiles = files.map((file) => {
-    if (!file.sessionAttachmentId) {
-      return file
-    }
-    const attachment = attachmentStateMap.get(file.sessionAttachmentId)
-    if (!attachment) {
-      return file
-    }
-    const nextFile = {
-      ...file,
-      sessionAttachmentAvailability: attachment.availability ?? file.sessionAttachmentAvailability,
-      sessionAttachmentIndexStatus: attachment.indexStatus ?? file.sessionAttachmentIndexStatus,
-      sessionAttachmentChunkCount: attachment.chunkCount ?? file.sessionAttachmentChunkCount,
-      sessionAttachmentTotalChunks: attachment.totalChunks ?? file.sessionAttachmentTotalChunks,
-      sessionAttachmentEmbeddedChunks: attachment.embeddedChunks ?? file.sessionAttachmentEmbeddedChunks,
-      sessionAttachmentIndexingStage: attachment.indexingStage ?? file.sessionAttachmentIndexingStage,
-      error: attachment.error ?? file.error,
-    }
-    const fileChanged =
-      nextFile.sessionAttachmentAvailability !== file.sessionAttachmentAvailability ||
-      nextFile.sessionAttachmentIndexStatus !== file.sessionAttachmentIndexStatus ||
-      nextFile.sessionAttachmentChunkCount !== file.sessionAttachmentChunkCount ||
-      nextFile.sessionAttachmentTotalChunks !== file.sessionAttachmentTotalChunks ||
-      nextFile.sessionAttachmentEmbeddedChunks !== file.sessionAttachmentEmbeddedChunks ||
-      nextFile.sessionAttachmentIndexingStage !== file.sessionAttachmentIndexingStage ||
-      nextFile.error !== file.error
-    if (fileChanged) {
-      changed = true
-    }
-    return fileChanged ? nextFile : file
-  })
-
-  return { files: nextFiles, changed }
 }
 
 function getSessionAttachmentProgressValue(embeddedChunks?: number, totalChunks?: number): number | undefined {
@@ -220,14 +222,18 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
     {
       sessionId,
       sessionType = 'chat',
-      generating = false,
+      tokenEstimationEnabled = true,
+      draftCopilotId,
+      draftCopilotName,
       model,
       fullWidth = false,
+      compact = false,
+      onDraftChange,
       onSelectModel,
       onSubmit,
       onStopGenerating,
+      stopGenerationStatus = 'idle',
       onStartNewThread,
-      onRollbackThread,
       onClickSessionSettings,
     },
     ref
@@ -249,17 +255,19 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
 
     // Session-level web browsing mode
     const sessionWebBrowsingMap = useUIStore((s) => s.sessionWebBrowsingMap)
+    const newSessionWebBrowsingDefault = useUIStore((s) => s.newSessionWebBrowsingDefault)
     const setSessionWebBrowsing = useUIStore((s) => s.setSessionWebBrowsing)
     const updateCurrentWebBrowsingDisplay = useUIStore((s) => s.updateCurrentWebBrowsingDisplay)
-    // Get session-specific value, or use default based on provider (ChatboxAI defaults to true)
+    // Existing sessions keep their own value. New chats additionally inherit
+    // the user's last explicit choice before falling back to provider defaults.
     const webBrowsingMode = useMemo(() => {
-      const sessionValue = sessionWebBrowsingMap[currentSessionId || 'new']
-      if (sessionValue !== undefined) {
-        return sessionValue
-      }
-      // Default: true for ChatboxAI, false for others
-      return model?.provider === ModelProviderEnum.ChatboxAI
-    }, [sessionWebBrowsingMap, currentSessionId, model?.provider])
+      return resolveWebBrowsingMode(
+        currentSessionId || 'new',
+        model?.provider,
+        sessionWebBrowsingMap,
+        newSessionWebBrowsingDefault
+      )
+    }, [currentSessionId, model?.provider, newSessionWebBrowsingDefault, sessionWebBrowsingMap])
 
     // this is used for keyboard shortcut. if we don't provide this, kbd wont know what to set when it's a new session(it doesnt have provider info)
     useEffect(() => {
@@ -280,6 +288,47 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
     const latestInputRef = useRef('')
     const [hasTextContent, setHasTextContent] = useState(false)
     const draftMessageIdRef = useRef<string | undefined>(undefined)
+    const enabledSkillNames = useSettingsStore((state) => state.skills.enabledSkillNames)
+    const [inputSkills, setInputSkills] = useState<Array<{ name: string; description: string }>>([])
+    const [inputSkillsLoading, setInputSkillsLoading] = useState(false)
+    const [skillCommandQuery, setSkillCommandQuery] = useState<string | null>(null)
+    const [skillCommandSelectedIndex, setSkillCommandSelectedIndex] = useState(0)
+    const skillCommandQueryRef = useRef<string | null>(null)
+    const skillMenuAnchorRef = useRef<HTMLDivElement | null>(null)
+    const skillMenuFloatingRef = useRef<HTMLDivElement | null>(null)
+
+    const [pendingDraftSubmit, setPendingDraftSubmit] = useState<{
+      text: string
+      needGenerating: boolean
+      options: SubmitOptions
+    }>()
+    const voiceSubmitArgsRef = useRef<[boolean, SubmitOptions]>([true, {}])
+    const draftKey = messageDraftStorageKey(sessionId, isNewSession)
+    const voice = useVoiceInput(
+      useCallback(
+        (text: string, send: boolean, replaces?: string) => {
+          const next = insertTranscript(messageInputFieldRef.current, draftKey, text, replaces)
+          if (next === undefined) return
+          latestInputRef.current = next
+          if (send) {
+            const [needGenerating, options] = voiceSubmitArgsRef.current
+            voiceSubmitArgsRef.current = [true, {}]
+            setPendingDraftSubmit({ text: next, needGenerating, options })
+            return
+          }
+          setTimeout(() => {
+            dom.focusMessageInput()
+            dom.setMessageInputCursorToEnd()
+          }, 0)
+        },
+        [draftKey]
+      ),
+      model
+    )
+    const voiceOffered = useVoiceInputOffered()
+    const voiceDictating = voice.phase === 'recording' || voice.phase === 'transcribing' || voice.phase === 'correcting'
+    // The rest of the composer stays mounted, so the draft and attachments survive the takeover.
+    const voiceTakeover = platform.type === 'mobile' && isMobileVoiceTakeover(voice)
 
     const debouncedUpdateTimerRef = useRef<ReturnType<typeof setTimeout>>()
     const resetHistoryIndexRef = useRef<() => void>(() => {})
@@ -289,17 +338,90 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
       resetHistoryIndexRef.current()
     }, [])
 
-    const onMessageInputValueChange = useCallback((value: string) => {
-      latestInputRef.current = value
-      const hasContent = value.trim().length > 0
-      setHasTextContent((prev) => {
-        if (prev === hasContent) return prev
-        return hasContent
-      })
-      // Schedule debounced pre-constructed message update
-      clearTimeout(debouncedUpdateTimerRef.current)
-      debouncedUpdateTimerRef.current = setTimeout(() => flushRef.current(), 300)
+    const updateSkillCommandQuery = useCallback((query: string | null) => {
+      if (skillCommandQueryRef.current === query) return
+      skillCommandQueryRef.current = query
+      setSkillCommandQuery(query)
+      setSkillCommandSelectedIndex(0)
     }, [])
+
+    const onDraftChangeRef = useRef(onDraftChange)
+    onDraftChangeRef.current = onDraftChange
+
+    const onMessageInputValueChange = useCallback(
+      (value: string) => {
+        latestInputRef.current = value
+        onDraftChangeRef.current?.(value)
+        const hasContent = value.trim().length > 0
+        setHasTextContent((prev) => {
+          if (prev === hasContent) return prev
+          return hasContent
+        })
+        const trigger = getTrailingSkillCommand(value)
+        const nextSkillCommandQuery = trigger?.query ?? null
+        updateSkillCommandQuery(nextSkillCommandQuery)
+        // Schedule debounced pre-constructed message update
+        clearTimeout(debouncedUpdateTimerRef.current)
+        debouncedUpdateTimerRef.current = setTimeout(() => flushRef.current(), 300)
+      },
+      [updateSkillCommandQuery]
+    )
+
+    const loadInputSkills = useCallback(async () => {
+      setInputSkillsLoading(true)
+      try {
+        const allSkills = await skillsController.discoverSkills()
+        setInputSkills(allSkills.map((skill) => ({ name: skill.name, description: skill.description })))
+      } catch {
+        setInputSkills([])
+      } finally {
+        setInputSkillsLoading(false)
+      }
+    }, [])
+
+    useEffect(() => {
+      if (skillCommandQuery === null || inputSkills.length > 0 || inputSkillsLoading) {
+        return
+      }
+      void loadInputSkills()
+    }, [inputSkills.length, inputSkillsLoading, loadInputSkills, skillCommandQuery])
+
+    useEffect(() => {
+      return subscribeSkillsChanged(() => {
+        setInputSkills([])
+      })
+    }, [])
+
+    const enabledInputSkills = useMemo(
+      () => inputSkills.filter((skill) => enabledSkillNames.includes(skill.name)),
+      [enabledSkillNames, inputSkills]
+    )
+    const matchingInputSkills = useMemo(() => {
+      if (skillCommandQuery === null) return []
+      const query = skillCommandQuery.trim().toLowerCase()
+      const matchingSkills = query
+        ? enabledInputSkills.filter(
+            (skill) => skill.name.toLowerCase().includes(query) || skill.description.toLowerCase().includes(query)
+          )
+        : enabledInputSkills
+      return matchingSkills.slice(0, 8)
+    }, [enabledInputSkills, skillCommandQuery])
+
+    useEffect(() => {
+      setSkillCommandSelectedIndex((index) => Math.min(index, Math.max(0, matchingInputSkills.length - 1)))
+    }, [matchingInputSkills.length])
+
+    const insertSkillCommand = useCallback(
+      (skillName: string) => {
+        messageInputFieldRef.current?.setValue((prev) => insertSkillCommandText(prev, skillName))
+        updateSkillCommandQuery(null)
+        setTimeout(() => {
+          dom.focusMessageInput()
+          dom.setMessageInputCursorToEnd()
+        }, 0)
+      },
+      [updateSkillCommandQuery]
+    )
 
     // Pre-constructed message state (scoped by session)
     const [preConstructedMessage, setPreConstructedMessage] = useAtom(
@@ -308,31 +430,122 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
     const preConstructedMessageRef = useRef(preConstructedMessage)
     preConstructedMessageRef.current = preConstructedMessage
     const activeFilePreprocessingKeysRef = useRef(new Set<string>())
-    const inputFileKeyByFileRef = useRef(new WeakMap<File, string>())
     useEffect(() => {
       draftMessageIdRef.current = preConstructedMessage.draftMessageId
     }, [preConstructedMessage.draftMessageId])
     const pictureKeys = preConstructedMessage.pictureKeys || []
     const attachments = preConstructedMessage.attachments || []
 
-    const { session: currentSession } = useSession(sessionId || null)
+    const { read: headerRead, header: sessionHeader } = useSessionPresentation(sessionId || null)
+    const currentSession = sessionHeader
+    const contextPending = !isNewSession && (!headerRead || !tokenEstimationEnabled)
     const { sessionSettings: currentSessionMergedSettings } = useSessionSettings(sessionId || null)
+    const controls = useSessionControls(currentSession, sessionId)
+    const sessionLocks = controls.locks
+    const submitAvailability = getSubmitAvailability(sessionLocks)
+    // While replies stream, an empty draft shows Stop; entering content turns
+    // the same control back into Send so it can be queued. The hard block
+    // (pause decision) remains an independent axis; a running compression
+    // turns into queue mode in work mode (see submitBlocked below).
+    const generating = submitAvailability.control === 'stop'
+    const generatingCount = sessionLocks.generatingReplyCount
+    const isAwaitingPauseDecision = sessionLocks.awaitingPauseDecision
+    // Every pause holds the input read-only, so the pending-action bar takes over
+    // its slot instead of stacking above a dead text field. Same predicate the bar
+    // renders on, so the slot never ends up empty.
+    const pauseTakeover = !isNewSession && sessionLocks.awaitingPauseDecision
 
-    // Get current messages for token counting - will only recalculate when stable messages actually change
-    // Uses getContextMessageIds to respect compaction points
-    const currentContextMessageIds = useMemo(() => {
-      if (isNewSession) return null
-      if (!currentSession?.messages.length) return null
+    const skillMenuOpen = skillCommandQuery !== null && matchingInputSkills.length > 0 && !isAwaitingPauseDecision
 
-      return getContextMessageIds(currentSession, currentSessionMergedSettings?.maxContextMessageCount)
-    }, [isNewSession, currentSessionMergedSettings?.maxContextMessageCount, currentSession])
+    // Floating UI autoUpdate：跟随 anchor（含纯 position 变化的响应式过渡），替代手写 RO/rAF 状态机
+    useLayoutEffect(() => {
+      if (!skillMenuOpen) return
+      const reference = skillMenuAnchorRef.current
+      const floating = skillMenuFloatingRef.current
+      if (!reference || !floating) return
 
-    const { knowledgeBase, setKnowledgeBase } = useKnowledgeBase({ isNewSession })
+      return autoUpdate(reference, floating, () => {
+        void computePosition(reference, floating, {
+          placement: 'top-start',
+          strategy: 'fixed',
+          middleware: [
+            offset(4),
+            flip({ padding: 8 }),
+            shift({ padding: 8 }),
+            size({
+              padding: 8,
+              apply({ availableHeight, rects, elements }) {
+                Object.assign(elements.floating.style, {
+                  maxHeight: `${Math.max(48, Math.min(208, availableHeight))}px`,
+                  width: `${rects.reference.width}px`,
+                })
+              },
+            }),
+          ],
+        }).then(({ x, y, strategy }) => {
+          Object.assign(floating.style, {
+            position: strategy,
+            left: `${x}px`,
+            top: `${y}px`,
+          })
+        })
+      })
+    }, [skillMenuOpen, matchingInputSkills.length])
+
+    const { providers } = useProviders()
+    const {
+      effectiveProviderOptions,
+      modelInfo,
+      reasoningModelInfo,
+      selectedProviderInfo,
+      settingsPatch: reasoningSettingsPatch,
+      handleReasoningLevelChange,
+      markSettingsCommitted: markReasoningSettingsCommitted,
+      waitForPendingPersist: waitForReasoningPersist,
+    } = useReasoningControlState({
+      currentSessionId,
+      isNewSession,
+      model,
+      providers,
+      sessionProviderOptions: resolveReasoningProviderOptions(
+        currentSessionMergedSettings,
+        model?.provider,
+        model?.modelId
+      ),
+    })
+
+    const { knowledgeBases, toggleKnowledgeBase, clearKnowledgeBases } = useKnowledgeBase({ isNewSession, sessionId })
+    const selectedKnowledgeBaseIds = useMemo(() => knowledgeBases.map((kb) => kb.id), [knowledgeBases])
+
+    // Agent mode value for conditional toolbar rendering
+    const agentModeEntry = useSessionAgentMode(currentSessionId || 'new')
+    const sessionMode = resolveSessionMode(agentModeEntry.value)
+    // Chat mode has no message queue (mode policy): streaming keeps the Stop
+    // control and submits are blocked with the standard generating notice.
+    // Items already queued before the mode split still drain in order.
+    const queueEnabled = isActionAvailableInMode('queue-message', sessionMode)
+    // Same mode policy as the queue bar's "Send now": interjecting into the
+    // running reply is a work-mode capability.
+    const steeringEnabled = isActionAvailableInMode('steer-queued-message', sessionMode)
+    const canCreateThread = isActionAvailableInMode('create-thread', sessionMode)
 
     const [showCompressionModal, setShowCompressionModal] = useState(false)
+    const compressionSessionIdRef = useRef(sessionId)
+    compressionSessionIdRef.current = sessionId
+    const openCompressionModal = useCallback(async () => {
+      if (!sessionId || isNewSession) return
+      try {
+        const read = await rendererApplication.sessions.getSessionHeader(sessionId)
+        if (read && compressionSessionIdRef.current === sessionId) setShowCompressionModal(true)
+      } catch (error) {
+        if (compressionSessionIdRef.current === sessionId) {
+          toastActions.add(`${t('Failed')}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+    }, [sessionId, isNewSession, currentSession, t])
 
-    const [links, setLinks] = useAtom(atoms.inputBoxLinksFamily(currentSessionId || 'new'))
     const [isSubmitting, setIsSubmitting] = useState(false)
+    const activeSubmitRef = useRef<{ token: symbol; startedWhileGenerating: boolean } | null>(null)
     const [unreadyAttachmentSubmitPrompt, setUnreadyAttachmentSubmitPrompt] = useState<{
       opened: boolean
       count: number
@@ -346,30 +559,28 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
         text,
         pictureKeys,
         preConstructedMessage.preprocessedFiles,
-        preConstructedMessage.preprocessedLinks
+        []
       )
       setPreConstructedMessage((prev) => ({
         ...prev,
         text,
         pictureKeys,
         attachments,
-        links,
+        links: [],
         message: constructedMessage,
       }))
     }, [
       preConstructedMessage.draftMessageId,
       pictureKeys,
       attachments,
-      links,
       preConstructedMessage.preprocessedFiles,
-      preConstructedMessage.preprocessedLinks,
       setPreConstructedMessage,
     ])
 
     const flushRef = useRef(flushPreConstructedMessage)
     flushRef.current = flushPreConstructedMessage
 
-    // When non-text deps change (pictures, attachments, links), flush immediately
+    // When non-text deps change (pictures, attachments), flush immediately
     useEffect(() => {
       flushRef.current()
     }, [flushPreConstructedMessage])
@@ -382,10 +593,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
       const hasProcessingFiles = Object.values(preConstructedMessage.preprocessingStatus.files || {}).some(
         (status) => status === 'processing'
       )
-      const hasProcessingLinks = Object.values(preConstructedMessage.preprocessingStatus.links || {}).some(
-        (status) => status === 'processing'
-      )
-      return hasProcessingFiles || hasProcessingLinks
+      return hasProcessingFiles
     }, [preConstructedMessage.preprocessingStatus])
 
     // Check if any preprocessing has errors
@@ -393,10 +601,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
       const hasErrorFiles = Object.values(preConstructedMessage.preprocessingStatus.files || {}).some(
         (status) => status === 'error'
       )
-      const hasErrorLinks = Object.values(preConstructedMessage.preprocessingStatus.links || {}).some(
-        (status) => status === 'error'
-      )
-      return hasErrorFiles || hasErrorLinks
+      return hasErrorFiles
     }, [preConstructedMessage.preprocessingStatus])
 
     const hasBlockedSessionRagFiles = useMemo(
@@ -423,11 +628,13 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
     )
 
     const disableSubmit = useMemo(
-      () => !(hasTextContent || links?.length || attachments?.length || pictureKeys?.length),
-      [hasTextContent, links, attachments, pictureKeys]
+      () => !(hasTextContent || attachments?.length || pictureKeys?.length || voiceDictating),
+      [hasTextContent, attachments, pictureKeys, voiceDictating]
+    )
+    const currentQueueLength = useStore(messageQueueStore, (state) =>
+      currentSessionId ? (state.queues[currentSessionId]?.length ?? 0) : 0
     )
 
-    const { providers } = useProviders()
     const preprocessedSessionAttachmentIds = useMemo(
       () =>
         Array.from(
@@ -439,26 +646,30 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
         ),
       [preConstructedMessage.preprocessedFiles]
     )
-    const { data: preprocessedAttachmentStates = [] } = useQuery<SessionAttachment[]>({
+    const [recoveringPreprocessedAttachmentIds, setRecoveringPreprocessedAttachmentIds] = useState<number[]>([])
+    const recoveringPreprocessedAttachmentIdsRef = useRef(new Set<number>())
+    const { data: preprocessedAttachmentStates = [], refetch: refetchPreprocessedAttachmentStates } = useQuery<
+      SessionAttachment[]
+    >({
       queryKey: [
         'input-box-session-attachment-rag-attachments',
-        ...preprocessedSessionAttachmentIds.sort((a, b) => a - b),
+        ...[...preprocessedSessionAttachmentIds].sort((a, b) => a - b),
       ],
       queryFn: () => {
-        if (platform.type !== 'desktop' || preprocessedSessionAttachmentIds.length === 0) {
+        if (!platform.isDesktopLike || preprocessedSessionAttachmentIds.length === 0) {
           return []
         }
         return platform.getSessionAttachmentRagController().getAttachments(preprocessedSessionAttachmentIds)
       },
-      enabled: platform.type === 'desktop' && preprocessedSessionAttachmentIds.length > 0,
+      enabled: platform.isDesktopLike && preprocessedSessionAttachmentIds.length > 0,
       refetchInterval: (query): number | false => {
         const attachments = (query.state.data as SessionAttachment[] | undefined) ?? []
-        return attachments.some(
-          (attachment) => attachment.indexStatus === 'pending' || attachment.indexStatus === 'indexing'
-        )
-          ? 1500
-          : false
+        return shouldRefetchSessionAttachmentStates(attachments, preprocessedSessionAttachmentIds.length) ? 1500 : false
       },
+      // This query reads local IPC state, so browser offline/focus state must not pause progress updates.
+      networkMode: 'always',
+      refetchIntervalInBackground: true,
+      refetchOnWindowFocus: 'always',
     })
     const preprocessedAttachmentIndexStatusMap = useMemo(
       () => new Map(preprocessedAttachmentStates.map((attachment) => [attachment.id, attachment.indexStatus])),
@@ -466,6 +677,10 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
     )
     const preprocessedAttachmentErrorMap = useMemo(
       () => new Map(preprocessedAttachmentStates.map((attachment) => [attachment.id, attachment.error])),
+      [preprocessedAttachmentStates]
+    )
+    const preprocessedAttachmentResumableMap = useMemo(
+      () => new Map(preprocessedAttachmentStates.map((attachment) => [attachment.id, attachment.resumable])),
       [preprocessedAttachmentStates]
     )
     const preprocessedAttachmentProgressMap = useMemo(
@@ -483,6 +698,26 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
         ),
       [preprocessedAttachmentStates]
     )
+    const recoverPreprocessedAttachment = useCallback(
+      async (attachmentId: number) => {
+        if (!platform.isDesktopLike || recoveringPreprocessedAttachmentIdsRef.current.has(attachmentId)) {
+          return
+        }
+        recoveringPreprocessedAttachmentIdsRef.current.add(attachmentId)
+        setRecoveringPreprocessedAttachmentIds((prev) => [...prev, attachmentId])
+        try {
+          await platform.getSessionAttachmentRagController().retryAttachment(attachmentId)
+          toastActions.add(t('Queued'))
+          await refetchPreprocessedAttachmentStates()
+        } catch (error) {
+          toastActions.add(`${t('Failed')}: ${error instanceof Error ? error.message : String(error)}`)
+        } finally {
+          recoveringPreprocessedAttachmentIdsRef.current.delete(attachmentId)
+          setRecoveringPreprocessedAttachmentIds((prev) => prev.filter((id) => id !== attachmentId))
+        }
+      },
+      [refetchPreprocessedAttachmentStates, t]
+    )
     useEffect(() => {
       if (preprocessedAttachmentStates.length === 0) {
         return
@@ -496,122 +731,172 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
       if (!model) {
         return t('Select Model')
       }
-      const providerInfo = providers.find((p) => p.id === model.provider)
-
-      const modelInfo = (providerInfo?.models || providerInfo?.defaultSettings?.models)?.find(
+      const modelInfo = (selectedProviderInfo?.models || selectedProviderInfo?.defaultSettings?.models)?.find(
         (m) => m.modelId === model.modelId
       )
       return `${modelInfo?.nickname || model.modelId}`
-    }, [providers, model, t])
+    }, [selectedProviderInfo, model, t])
 
-    // Get model info for context window
-    const modelInfo = useMemo(() => {
-      if (!model) return null
-      const providerInfo = providers.find((p) => p.id === model.provider)
-      return (providerInfo?.models || providerInfo?.defaultSettings?.models)?.find((m) => m.modelId === model.modelId)
-    }, [providers, model])
-
-    // Check if model supports tool use for files
-    const { data: modelSupportToolUseForFile = false, isFetched: isModelToolCapabilityFetched } = useQuery({
-      queryKey: ['model-tool-capability', model?.provider, model?.modelId],
-      queryFn: async () => {
-        if (!model?.provider || !model?.modelId) {
-          return false
-        }
-
-        try {
-          const globalSettings = settingsStore.getState().getSettings()
-          const configs = await platform.getConfig()
-          const dependencies = await createModelDependencies()
-
-          const settings = {
-            provider: model.provider,
-            modelId: model.modelId,
-            ...currentSessionMergedSettings,
-          }
-
-          const modelInstance = getModel(settings, globalSettings, configs, dependencies)
-          return modelInstance.isSupportToolUse('read-file')
-        } catch (e) {
-          console.debug('useModelToolCapability: failed to check capability', e)
-          return false
-        }
+    // When agent mode is on, block models that don't support agent tools in the model selector.
+    const agentModeDisabledMessage = t('This model does not support Agent Mode')
+    const modelDisabledCheck = useCallback(
+      (m: ProviderModelInfo, providerId?: string) => {
+        if (agentModeEntry.value !== 'on') return undefined
+        if (!supportsModelToolUse(m, 'agent', providerId)) return agentModeDisabledMessage
+        return undefined
       },
-      enabled: !!(model?.provider && model?.modelId),
-      staleTime: 5 * 60 * 1000,
-      gcTime: 10 * 60 * 1000,
-    })
+      [agentModeDisabledMessage, agentModeEntry.value]
+    )
+
+    // Check model tool use capabilities for agent mode and file handling.
+    // Uses 'agent' scope as the gate — models with weak function calling
+    // (e.g. DeepSeek V3/R1) return false, disabling agent mode entirely.
+    const {
+      modelSupportToolUseForFile,
+      modelSupportsAgentMode,
+      isModelToolCapabilityFetched,
+      isModelToolCapabilityLoading,
+      isModelToolCapabilityError,
+    } = useModelToolCapabilities(model, currentSessionMergedSettings)
     const showSessionRetrievalToolWarning =
       hasSessionRetrievalFiles && isModelToolCapabilityFetched && !modelSupportToolUseForFile
+    const agentModeUIState = useMemo(
+      () => getAgentModeUIState(agentModeEntry, model ? modelSupportsAgentMode : true),
+      [agentModeEntry, model, modelSupportsAgentMode]
+    )
 
-    // Calculate token counts using unified cache layer
-    const { contextTokens, currentInputTokens, totalTokens, isCalculating, pendingTasks, messageCount } =
-      useContextTokens({
-        sessionId: currentSessionId || null,
-        session: currentSession,
-        settings: currentSessionMergedSettings || {},
-        model,
-        modelSupportToolUseForFile,
-        constructedMessage: preConstructedMessage.message,
-      })
+    const licenseKey = useSettingsStore((state) => state.licenseKey)
+    const licenseDetail = useSettingsStore((state) => state.licenseDetail)
+    const licensePlanName = useSettingsStore((state) => state.licensePlanName)
+    const sandboxQuery = useQuery({
+      queryKey: [
+        'token-estimation-sandbox',
+        agentModeEntry.value,
+        modelSupportsAgentMode,
+        currentSessionMergedSettings?.workingDirectories,
+        licenseKey,
+        licenseDetail,
+        licensePlanName,
+      ],
+      queryFn: () =>
+        resolveTokenSandboxMode(
+          agentModeEntry.value === 'on',
+          modelSupportsAgentMode,
+          currentSessionMergedSettings ?? {}
+        ),
+      enabled: agentModeEntry.value === 'on' && isModelToolCapabilityFetched,
+      staleTime: 0,
+    })
+    const sandboxMode = agentModeEntry.value === 'on' && sandboxQuery.data === true
+    const policyPending = isModelToolCapabilityLoading || (agentModeEntry.value === 'on' && sandboxQuery.isLoading)
 
-    const globalSettings = useSettingsStore((state) => state)
-    const [isCompacting, setIsCompacting] = useState(false)
+    const language = useSettingsStore((state) => state.language)
+    // Calculate the live input and selected-history token counts.
+    const {
+      contextTokens,
+      currentInputTokens,
+      totalTokens,
+      isCalculating: tokensCalculating,
+      isCurrentInputApproximate,
+      isTotalApproximate: tokensTotalApproximate,
+      isContextApproximate,
+      isContextCalculating: tokensContextCalculating,
+      pendingContextMessages,
+      messageCount,
+      exactDraftTokens,
+    } = useContextTokens({
+      sessionId: currentSessionId || null,
+      revision: headerRead?.revision,
+      enabled: tokenEstimationEnabled,
+      historyPaused: isSubmitting || sessionLocks.anyReplyGenerating,
+      settings: currentSessionMergedSettings || {},
+      model,
+      modelSupportToolUseForFile,
+      sandboxMode,
+      constructedMessage: preConstructedMessage.message,
+      language,
+    })
+    const isCalculating = contextPending || policyPending || tokensCalculating
+    const isTotalApproximate =
+      contextPending || policyPending || isModelToolCapabilityError || sandboxQuery.isError || tokensTotalApproximate
+    const isContextCalculating = contextPending || tokensContextCalculating
 
-    const compactionUIStateMap = useAtomValue(compactionUIStateMapAtom)
-    const isCompactionRunning = useMemo(() => {
-      if (!currentSessionId || isNewSession) return false
-      return compactionUIStateMap[currentSessionId]?.status === 'running'
-    }, [compactionUIStateMap, currentSessionId, isNewSession])
+    const globalAutoCompaction = useSettingsStore((state) => state.autoCompaction)
+    const isCompacting = useIsCompactionInProgress(isNewSession ? undefined : currentSessionId)
+
+    // The session-level share of the submit gate comes from the shared
+    // availability model; the remaining flags are renderer-local draft state.
+    const submitInProgress = isSubmitting && !generating
+    // Work mode keeps the composer usable while a compression runs: a draft
+    // queues behind it and delivers when the summary settles (the queue drain
+    // serializes on the session generation lock the summary holds). Chat mode
+    // keeps the hard block.
+    const compactionBlocking = submitAvailability.blockReason === 'compaction'
+    const compactionQueable = compactionBlocking && queueEnabled
+    const inputReadOnly = submitAvailability.blockReason !== undefined && !compactionQueable
+    const submitBlocked =
+      disableSubmit ||
+      isPreprocessing ||
+      submitInProgress ||
+      inputReadOnly ||
+      hasPreprocessErrors ||
+      hasBlockedSessionRagFiles ||
+      stopGenerationStatus !== 'idle'
+    const submitControl = getSubmitControl({
+      generating,
+      compactionBlocking,
+      hasDraft: !disableSubmit,
+      canQueueDraft: !submitBlocked && currentQueueLength < MAX_QUEUED_MESSAGES,
+      queueEnabled,
+      sessionType,
+      hasModel: Boolean(model),
+    })
+    const showingStopControl = submitControl === 'stop'
+    const submitControlLabel =
+      stopGenerationStatus === 'stopping'
+        ? t('Stopping...')
+        : stopGenerationStatus === 'failed'
+          ? t('Retry stopping')
+          : submitControl === 'queue'
+            ? compactionBlocking
+              ? t('Will send after the compression finishes')
+              : t('Will send after the current response finishes')
+            : submitControl === 'stop'
+              ? generatingCount > 1
+                ? t('Stop all {{n}} replies', { n: generatingCount })
+                : t('Stop')
+              : t('Send')
+    const composerPlaceholder = getComposerPlaceholder({
+      blockReason: submitAvailability.blockReason,
+      generating,
+      queueEnabled,
+    })
 
     const autoCompactionEnabled = useMemo(() => {
-      if (!currentSession) return globalSettings.autoCompaction ?? true
-      return isAutoCompactionEnabled(currentSession.settings, globalSettings)
-    }, [currentSession, globalSettings])
+      if (!sessionHeader) return globalAutoCompaction ?? true
+      return isAutoCompactionEnabled(sessionHeader.settings, settingsStore.getState())
+    }, [sessionHeader, globalAutoCompaction])
 
-    const contextWindowKnown = useMemo(() => {
-      if (!model?.modelId) return false
-      if (modelInfo?.contextWindow) return true
-      if (model?.provider && getProviderModelContextWindowSync(model.provider, model.modelId) !== null) return true
-      // Fallback: provider-agnostic lookup (same as compaction detector)
-      return getModelContextWindowSync(model.modelId) !== null
-    }, [model?.modelId, model?.provider, modelInfo?.contextWindow, modelRegistryVersion])
-
-    // Use model setting contextWindow if available, otherwise fallback to models.dev data
     const effectiveContextWindow = useMemo(() => {
-      if (modelInfo?.contextWindow) return modelInfo.contextWindow
-      if (model?.provider && model?.modelId) {
-        const providerWindow = getProviderModelContextWindowSync(model.provider, model.modelId)
-        if (providerWindow !== null) return providerWindow
-      }
-      // Fallback: provider-agnostic lookup (same as compaction detector)
-      if (model?.modelId) return getModelContextWindowSync(model.modelId)
-      return null
+      if (!model?.modelId) return null
+      return getModelContextWindowSync({
+        providerId: model.provider,
+        modelId: model.modelId,
+        contextWindow: modelInfo?.contextWindow,
+      })
     }, [modelInfo?.contextWindow, model?.modelId, model?.provider, modelRegistryVersion])
+    const contextWindowKnown = effectiveContextWindow !== null
 
     // Calculate token usage percentage
     const tokenPercentage = useMemo(() => {
-      if (!effectiveContextWindow || effectiveContextWindow <= 0) return null
+      if (contextPending || !effectiveContextWindow || effectiveContextWindow <= 0) return null
       return Math.round((totalTokens / effectiveContextWindow) * 100)
-    }, [totalTokens, effectiveContextWindow])
-
-    useEffect(() => {
-      if (!currentSessionId || isNewSession) {
-        setIsCompacting(false)
-        return
-      }
-      const checkCompacting = () => {
-        setIsCompacting(isCompactionInProgress(currentSessionId))
-      }
-      checkCompacting()
-      const interval = setInterval(checkCompacting, 1000)
-      return () => clearInterval(interval)
-    }, [currentSessionId, isNewSession])
+    }, [totalTokens, effectiveContextWindow, contextPending])
 
     const handleAutoCompactionChange = useCallback(
       async (enabled: boolean) => {
         if (!currentSessionId || isNewSession) return
-        await chatStore.updateSession(currentSessionId, (session) => {
+        await rendererApplication.sessions.updateSessionHeader(currentSessionId, (session) => {
           if (!session) {
             throw new Error('Session not found')
           }
@@ -627,31 +912,17 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
       [currentSessionId, isNewSession]
     )
 
-    const [showSelectModelErrorTip, setShowSelectModelErrorTip] = useState(false)
-    useEffect(() => {
-      if (showSelectModelErrorTip) {
-        const clickEventListener = () => {
-          setShowSelectModelErrorTip(false)
-          document.removeEventListener('click', clickEventListener)
-        }
-        document.addEventListener('click', clickEventListener)
-        return () => {
-          document.removeEventListener('click', clickEventListener)
-        }
-      }
-    }, [showSelectModelErrorTip])
-
-    const [showRollbackThreadButton, setShowRollbackThreadButton] = useState(false)
-    useEffect(() => {
-      if (showRollbackThreadButton) {
-        const tid = setTimeout(() => {
-          setShowRollbackThreadButton(false)
-        }, 5000)
-        return () => {
-          clearTimeout(tid)
-        }
-      }
-    }, [showRollbackThreadButton])
+    const {
+      pending: threadActionPending,
+      canRollback: showRollbackThreadButton,
+      start: startNewThread,
+      rollback: rollbackThread,
+      dismissUndo: dismissThreadRollback,
+    } = useThreadCreation({
+      sessionId: currentSessionId || 'new',
+      create: onStartNewThread,
+      onError: (error) => toastActions.add(`${t('Failed')}: ${error instanceof Error ? error.message : String(error)}`),
+    })
 
     useImperativeHandle(
       ref,
@@ -662,6 +933,19 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
           dom.focusMessageInput()
           dom.setMessageInputCursorToEnd()
         },
+        getInput: () => latestInputRef.current,
+        setInput: (text) => {
+          messageInputFieldRef.current?.setValue(text)
+        },
+        submitInput: (text, action) => {
+          messageInputFieldRef.current?.setValue(text)
+          latestInputRef.current = text
+          setPendingDraftSubmit({
+            text,
+            needGenerating: action !== 'send-without-response',
+            options: { steer: action === 'steer' },
+          })
+        },
       }),
       []
     )
@@ -669,43 +953,101 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
     const { addInputBoxHistory, getPreviousHistoryInput, getNextHistoryInput, resetHistoryIndex } = useInputBoxHistory()
     resetHistoryIndexRef.current = resetHistoryIndex
 
-    type SubmitOptions = { allowUnreadySessionAttachments?: boolean }
+    type InsertFilesOptions = { source?: 'pasted-text' }
+    const modelSelectorControllerRef = useRef<ModelSelectorController>(null)
+    const missingModelPromptOpenRef = useRef(false)
+    const missingModelPromptAbortRef = useRef<AbortController>()
+    useEffect(() => () => missingModelPromptAbortRef.current?.abort(), [currentSessionId])
     const handleSubmitRef = useRef<(needGenerating?: boolean, options?: SubmitOptions) => void>(() => {})
+    const missingModelPromptMountedRef = useRef(true)
+    const missingModelPromptSessionRef = useRef(currentSessionId)
+    missingModelPromptSessionRef.current = currentSessionId
+    useEffect(() => {
+      missingModelPromptMountedRef.current = true
+      return () => {
+        missingModelPromptMountedRef.current = false
+      }
+    }, [])
     const getPreviousHistoryInputRef = useRef(getPreviousHistoryInput)
     getPreviousHistoryInputRef.current = getPreviousHistoryInput
     const getNextHistoryInputRef = useRef(getNextHistoryInput)
     getNextHistoryInputRef.current = getNextHistoryInput
-    const insertFilesRef = useRef<(files: File[]) => void>(() => {})
-    const insertLinksRef = useRef<(urls: string[]) => void>(() => {})
+    const insertFilesRef = useRef<(files: File[], options?: InsertFilesOptions) => void>(() => {})
 
-    const closeSelectModelErrorTipCb = useRef<NodeJS.Timeout>()
     const handleSubmit = async (needGenerating = true, options: SubmitOptions = {}) => {
+      if (voiceDictating) {
+        voiceSubmitArgsRef.current = [needGenerating, options]
+        voice.stopAndSend()
+        return
+      }
+      const submitAction = getSubmitAction({
+        generating,
+        compactionBlocking,
+        needGenerating,
+        sessionType,
+        queueLength: currentSessionId ? (messageQueueStore.getState().queues[currentSessionId]?.length ?? 0) : 0,
+        blockedForOtherReasons:
+          disableSubmit ||
+          submitInProgress ||
+          isPreprocessing ||
+          (submitAvailability.blockReason !== undefined && !compactionQueable) ||
+          hasPreprocessErrors ||
+          hasBlockedSessionRagFiles ||
+          stopGenerationStatus !== 'idle',
+        queueEnabled,
+        hasModel: Boolean(model),
+      })
       if (
-        disableSubmit ||
-        generating ||
-        isSubmitting ||
-        isPreprocessing ||
-        hasPreprocessErrors ||
-        hasBlockedSessionRagFiles
+        submitAction === 'block' ||
+        submitAction === 'missing-model' ||
+        (submitAction !== 'send' && !currentSessionId)
       ) {
-        return
-      }
-
-      // 未选择模型时 显示error tip
-      if (!model) {
-        // 如果不延时执行，会导致error tip 立即消失
-        await delay(100)
-        if (closeSelectModelErrorTipCb.current) {
-          clearTimeout(closeSelectModelErrorTipCb.current)
+        // Compaction and approval blocks keep the standard notice. A generating
+        // reply is handled by the queue action in work mode; in chat mode the
+        // queue is disabled, so surface the generating lock notice instead.
+        if (submitAvailability.blockReason) {
+          void notifySessionLockBlocked(submitAvailability.blockReason, t)
+        } else if (generating && needGenerating && !queueEnabled) {
+          void notifySessionLockBlocked('generating', t)
+        } else if (submitAction === 'missing-model') {
+          if (!missingModelPromptOpenRef.current) {
+            missingModelPromptOpenRef.current = true
+            const controller = new AbortController()
+            missingModelPromptAbortRef.current = controller
+            const promptSessionId = currentSessionId
+            const isPromptCurrent = () =>
+              missingModelPromptMountedRef.current && missingModelPromptSessionRef.current === promptSessionId
+            try {
+              await promptForMissingModel({
+                providerCount: providers.length,
+                signal: controller.signal,
+                t: (key) => String(t(key)),
+                openProviders: () => {
+                  if (isPromptCurrent()) navigateToSettings('provider')
+                },
+                openModelSelector: () => {
+                  if (isPromptCurrent()) modelSelectorControllerRef.current?.open()
+                },
+              })
+            } finally {
+              if (missingModelPromptAbortRef.current === controller) missingModelPromptAbortRef.current = undefined
+              missingModelPromptOpenRef.current = false
+            }
+          }
         }
-        setShowSelectModelErrorTip(true)
-        closeSelectModelErrorTipCb.current = setTimeout(() => setShowSelectModelErrorTip(false), 5000)
         return
       }
-
-      // Cancel any pending debounce so it won't overwrite the reset after send
-      clearTimeout(debouncedUpdateTimerRef.current)
-
+      if (generating && activeSubmitRef.current?.startedWhileGenerating === false) {
+        activeSubmitRef.current = null
+      }
+      if (activeSubmitRef.current) return
+      const submitAttempt = Symbol('input-submit')
+      activeSubmitRef.current = { token: submitAttempt, startedWhileGenerating: generating }
+      const finishSubmitting = () => {
+        if (activeSubmitRef.current?.token !== submitAttempt) return
+        activeSubmitRef.current = null
+        setIsSubmitting(false)
+      }
       setIsSubmitting(true)
       try {
         let preprocessedFilesForSubmit = preConstructedMessage.preprocessedFiles
@@ -714,7 +1056,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
             preprocessedFilesForSubmit.flatMap((file) => (file.sessionAttachmentId ? [file.sessionAttachmentId] : []))
           )
         )
-        if (platform.type === 'desktop' && submitSessionAttachmentIds.length > 0) {
+        if (platform.isDesktopLike && submitSessionAttachmentIds.length > 0) {
           const latestAttachmentStates = await platform
             .getSessionAttachmentRagController()
             .getAttachments(submitSessionAttachmentIds)
@@ -731,7 +1073,10 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
             (file.sessionAttachmentIndexStatus ?? 'pending') !== 'ready'
         )
         if (unreadySessionAttachments.length > 0 && !options.allowUnreadySessionAttachments) {
-          setUnreadyAttachmentSubmitPrompt({ opened: true, count: unreadySessionAttachments.length })
+          setUnreadyAttachmentSubmitPrompt({
+            opened: true,
+            count: unreadySessionAttachments.length,
+          })
           return
         }
 
@@ -741,46 +1086,112 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
           latestInputRef.current,
           pictureKeys,
           preprocessedFilesForSubmit,
-          preConstructedMessage.preprocessedLinks
+          []
         )
         if (!latestMessage) {
           console.error('No constructed message available')
           return
         }
 
+        // Hand the worker's exact draft count to the send path on the message
+        // itself; the projection check inside skips a draft edited since.
+        const outgoingMessage = seedExactDraftTokens(latestMessage, exactDraftTokens)
+
+        if (platform.type === 'mobile' && agentModeUIState.isActive) {
+          const [{ capacitorWorkspace }, { currentBlobStorage }] = await Promise.all([
+            import('@/packages/mobile-work-mode/runtime'),
+            import('@/adapters/CurrentBlobStorage'),
+          ])
+          await capacitorWorkspace.preflight(sessionId || 'new', [outgoingMessage], currentBlobStorage)
+        }
+
+        if (
+          (submitAction === 'queue' || submitAction === 'queue-resume') &&
+          currentSessionId &&
+          (messageQueueStore.getState().queues[currentSessionId]?.length ?? 0) >= MAX_QUEUED_MESSAGES
+        ) {
+          toastActions.add(t('Message queue is full'))
+          return
+        }
+
+        // Cancel any pending debounce so it won't overwrite the reset after send
+        clearTimeout(debouncedUpdateTimerRef.current)
+
         const messageTextForHistory = latestMessage.contentParts.find((p) => p.type === 'text')?.text || ''
 
-        const params = {
-          constructedMessage: latestMessage,
-          needGenerating,
-          onUserMessageReady: () => {
-            messageInputFieldRef.current?.clearDraft()
-            setLinks([])
-            draftMessageIdRef.current = undefined
-            setPreConstructedMessage({
-              draftMessageId: undefined,
-              text: '',
-              pictureKeys: [],
-              attachments: [],
-              links: [],
-              preprocessedFiles: [],
-              preprocessedLinks: [],
-              preprocessingStatus: {
-                files: {},
-                links: {},
-              },
-              preprocessingPromises: {
-                files: new Map(),
-                links: new Map(),
-              },
-              message: undefined,
-            })
-            setShowRollbackThreadButton(false)
-            if (platform.type !== 'mobile' && messageTextForHistory) {
-              addInputBoxHistory(messageTextForHistory)
-            }
-          },
+        const finalizeUserMessageDraft = () => {
+          // clearDraft updates the child on its next render; clear the parent's
+          // immediate source too so a following submit cannot reuse this text.
+          latestInputRef.current = ''
+          setHasTextContent(false)
+          messageInputFieldRef.current?.clearDraft()
+          draftMessageIdRef.current = undefined
+          setPreConstructedMessage({
+            draftMessageId: undefined,
+            text: '',
+            pictureKeys: [],
+            attachments: [],
+            links: [],
+            preprocessedFiles: [],
+            preprocessedLinks: [],
+            preprocessingStatus: {
+              files: {},
+              links: {},
+            },
+            preprocessingPromises: {
+              files: new Map(),
+              links: new Map(),
+            },
+            message: undefined,
+          })
+          dismissThreadRollback()
+          markReasoningSettingsCommitted()
+          if (platform.type !== 'mobile' && messageTextForHistory) {
+            addInputBoxHistory(messageTextForHistory)
+          }
         }
+
+        if (submitAction === 'queue' || submitAction === 'queue-resume') {
+          if (!currentSessionId) {
+            return
+          }
+          // Queued delivery reads session settings later; a dirty reasoning-level
+          // change must land before finalize clears its state (same as the send path).
+          await waitForReasoningPersist()
+          const enqueueResult = enqueueUserMessage(
+            currentSessionId,
+            outgoingMessage,
+            headerRead?.summary.lastNonSummaryMessageId
+          )
+          if (enqueueResult !== 'queued') {
+            // The draft is kept in both failure cases — it is the only copy of the text.
+            toastActions.add(enqueueResult === 'full' ? t('Message queue is full') : t('Failed to queue the message'))
+            return
+          }
+          finalizeUserMessageDraft()
+          // The send shortcut asked this draft to interject: the reply streaming
+          // right now consumes it at its next step instead of letting it wait
+          // for the turn to end. Only a running reply has a consumer to hand it
+          // to; behind a compression the item simply keeps its place in line.
+          if (options.steer && generating && steeringEnabled) {
+            requestSteerQueuedMessage(currentSessionId, outgoingMessage.id)
+          }
+          if (submitAction === 'queue-resume') {
+            resumeQueueAndDrain(currentSessionId)
+          }
+          trackingEvent('send_message', { event_category: 'user' })
+          return
+        }
+
+        const params = {
+          constructedMessage: outgoingMessage,
+          needGenerating,
+          settingsPatch: reasoningSettingsPatch,
+          onUserMessageReady: finalizeUserMessageDraft,
+        }
+
+        // Ensure an in-flight reasoning-level persist has landed before generation reads session settings
+        await waitForReasoningPersist()
 
         await onSubmit?.(params)
 
@@ -789,25 +1200,69 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
         console.error('Error submitting message:', e)
         toastActions.add((e as Error)?.message || t('An error occurred while sending the message.'))
       } finally {
-        setIsSubmitting(false)
+        finishSubmitting()
       }
     }
     handleSubmitRef.current = handleSubmit
+    const handleSendButtonClick = () => void handleSubmitRef.current()
+
+    useEffect(() => {
+      if (!pendingDraftSubmit || (pendingDraftSubmit.text.trim() && !hasTextContent)) return
+      setPendingDraftSubmit(undefined)
+      if (pendingDraftSubmit.options.steer && disableSubmit && currentSessionId) {
+        requestSteerFirstQueuedMessage(currentSessionId)
+      } else {
+        handleSubmitRef.current(pendingDraftSubmit.needGenerating, pendingDraftSubmit.options)
+      }
+    }, [pendingDraftSubmit, hasTextContent, disableSubmit, currentSessionId])
 
     const onKeyDown = useCallback(
       (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
-        const isPressedHash: Record<ShortcutSendValue, boolean> = {
-          '': false,
-          Enter: event.keyCode === 13 && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey,
-          'CommandOrControl+Enter': event.keyCode === 13 && (event.ctrlKey || event.metaKey) && !event.shiftKey,
-          'Ctrl+Enter': event.keyCode === 13 && event.ctrlKey && !event.shiftKey,
-          'Command+Enter': event.keyCode === 13 && event.metaKey,
-          'Shift+Enter': event.keyCode === 13 && event.shiftKey,
-          'Ctrl+Shift+Enter': event.keyCode === 13 && event.ctrlKey && event.shiftKey,
+        if (skillCommandQuery !== null && matchingInputSkills.length > 0) {
+          if (event.key === 'ArrowDown') {
+            event.preventDefault()
+            setSkillCommandSelectedIndex((index) => (index + 1) % matchingInputSkills.length)
+            return
+          }
+          if (event.key === 'ArrowUp') {
+            event.preventDefault()
+            setSkillCommandSelectedIndex(
+              (index) => (index - 1 + matchingInputSkills.length) % matchingInputSkills.length
+            )
+            return
+          }
+          if (event.key === 'Enter' || event.key === 'Tab') {
+            event.preventDefault()
+            const selectedSkill = matchingInputSkills[skillCommandSelectedIndex]
+            if (selectedSkill) {
+              insertSkillCommand(selectedSkill.name)
+            }
+            return
+          }
+        }
+        if (skillCommandQuery !== null && event.key === 'Escape') {
+          event.preventDefault()
+          updateSkillCommandQuery(null)
+          return
+        }
+
+        const enterAction = resolveComposerEnterAction(
+          event,
+          shortcuts,
+          Boolean(steeringEnabled && generating && currentSessionId)
+        )
+        if (enterAction === 'steer' && currentSessionId) {
+          event.preventDefault()
+          if (!disableSubmit) {
+            handleSubmitRef.current(true, { steer: true })
+          } else {
+            requestSteerFirstQueuedMessage(currentSessionId)
+          }
+          return
         }
 
         // 发送消息
-        if (isPressedHash[shortcuts.inputBoxSendMessage]) {
+        if (enterAction === 'send') {
           if (platform.type === 'mobile' && isSmallScreen && shortcuts.inputBoxSendMessage === 'Enter') {
             // 移动端点击回车不会发送消息
             return
@@ -818,7 +1273,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
         }
 
         // 发送消息但不生成回复
-        if (isPressedHash[shortcuts.inputBoxSendMessageWithoutResponse]) {
+        if (enterAction === 'send-without-response') {
           event.preventDefault()
           handleSubmitRef.current(false)
           return
@@ -856,70 +1311,72 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
           messageInputFieldRef.current?.getElement()?.blur()
         }
       },
-      [shortcuts, isSmallScreen]
+      [
+        currentSessionId,
+        disableSubmit,
+        generating,
+        insertSkillCommand,
+        isSmallScreen,
+        matchingInputSkills,
+        shortcuts,
+        skillCommandQuery,
+        skillCommandSelectedIndex,
+        steeringEnabled,
+        updateSkillCommandQuery,
+      ]
     )
 
-    const startNewThread = () => {
-      const res = onStartNewThread?.()
-      if (res) {
-        setShowRollbackThreadButton(true)
-      }
-    }
+    const handleSelectModel = useCallback(
+      async (provider: string, modelId: string) => {
+        if (!onSelectModel) {
+          return
+        }
+        if (model?.provider === provider && model?.modelId === modelId) {
+          return
+        }
+        if (
+          !(await confirmModelSwitchIfNeeded(
+            !isNewSession &&
+              !!sessionId &&
+              (await rendererApplication.sessions.shouldConfirmPromptCacheBreak(sessionId, {
+                mode: sessionMode,
+                maxContextMessageCount: currentSessionMergedSettings.maxContextMessageCount,
+              }))
+          ))
+        ) {
+          return
+        }
+        onSelectModel(provider, modelId)
+      },
+      [
+        sessionId,
+        currentSessionMergedSettings.maxContextMessageCount,
+        isNewSession,
+        model?.modelId,
+        model?.provider,
+        onSelectModel,
+        sessionMode,
+      ]
+    )
 
-    const rollbackThread = () => {
-      const res = onRollbackThread?.()
-      if (res) {
-        setShowRollbackThreadButton(false)
-      }
-    }
-
-    // ----- Preprocessing helpers -----
-    const startLinkPreprocessing = (url: string) => {
-      // 设置为处理中状态
-      setPreConstructedMessage((prev) => markLinkProcessing(prev, url))
-
-      // 异步预处理链接，失败时标记为 error，并吞掉异常避免 Promise.all reject
-      const preprocessPromise = sessionHelpers
-        .preprocessLink(url, { provider: model?.provider || '', modelId: model?.modelId || '' })
-        .then((preprocessedLink) => {
-          setPreConstructedMessage((prev) => onLinkProcessed(prev, url, preprocessedLink, 6))
-        })
-        .catch((error) => {
-          setPreConstructedMessage((prev) =>
-            onLinkProcessed(
-              prev,
-              url,
-              {
-                url,
-                title: '',
-                content: '',
-                storageKey: '',
-                error: (error as Error)?.message || 'Failed to preprocess the link.',
-              },
-              6
-            )
-          )
-        })
-
-      // Store the promise
-      setPreConstructedMessage((prev) => storeLinkPromise(prev, url, preprocessPromise))
-    }
-
-    const startFilePreprocessing = (file: File) => {
+    const startFilePreprocessing = (file: File, options: InsertFilesOptions = {}) => {
       const fileKey = StorageKeyGenerator.fileUniqKey(file)
-      inputFileKeyByFileRef.current.set(file, fileKey)
       activeFilePreprocessingKeysRef.current.add(fileKey)
 
       // 异步预处理文件，失败时标记为 error，并吞掉异常避免 Promise.all reject
       return sessionHelpers
-        .prepareFileAttachment(file, { provider: model?.provider || '', modelId: model?.modelId || '' })
+        .prepareFileAttachment(
+          file,
+          { provider: model?.provider || '', modelId: model?.modelId || '' },
+          { agentMode: isAgentModeActive, source: options.source }
+        )
         .then(async (preprocessedFile) => {
           if (!activeFilePreprocessingKeysRef.current.has(fileKey)) {
             return
           }
 
-          let nextPreprocessedFile: PreprocessedFile = { ...preprocessedFile, inputFileKey: fileKey }
-          if (platform.type === 'desktop') {
+          let nextPreprocessedFile: PreprocessedFile = preprocessedFile
+          if (platform.isDesktopLike) {
             const draftMessageId = draftMessageIdRef.current || uuidv4()
             const indexedFile = await startPreparedSessionAttachmentIndexing({
               file,
@@ -951,7 +1408,6 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
               file,
               {
                 file,
-                inputFileKey: fileKey,
                 content: '',
                 storageKey: '',
                 error: (error as Error)?.message || 'Failed to preprocess the file.',
@@ -966,30 +1422,22 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
         })
     }
 
-    const insertLinks = (urls: string[]) => {
-      const MAX_LINKS = 6
-      const dedupedLinks = _.uniqBy([...(links || []), ...urls.map((u) => ({ url: u }))], 'url')
-      // 保留最先添加的前 6 个链接，多出来的直接丢弃（而非静默丢掉最早的）
-      const newLinks = dedupedLinks.slice(0, MAX_LINKS)
-      setLinks(newLinks)
+    // Desktop execution accepts arbitrary files; mobile execution uses its local document formats.
+    const isAgentModeActive = agentModeUIState.isActive
+    const [chatExportPromptQueue, setChatExportPromptQueue] = useState<ChatExportPromptBatch[]>([])
+    const pendingImportedSessionIdRef = useRef<string | null>(null)
+    const exportDetectControllersRef = useRef<Set<AbortController>>(new Set())
 
-      if (dedupedLinks.length > newLinks.length) {
-        toastActions.add(
-          t('Only the first {{limit}} links can be attached. The extra links were skipped.', { limit: MAX_LINKS })
-        )
+    useEffect(() => {
+      const controllers = exportDetectControllersRef.current
+      return () => {
+        for (const controller of controllers) controller.abort()
+        controllers.clear()
       }
+    }, [])
 
-      // 只预处理实际保留下来的链接（findIndex 返回 -1 表示该链接已被裁剪，跳过）
-      for (const url of urls) {
-        const linkIndex = newLinks.findIndex((l) => l.url === url)
-        if (linkIndex >= 0 && linkIndex < MAX_LINKS) {
-          startLinkPreprocessing(url)
-        }
-      }
-    }
-
-    const insertFiles = async (files: File[]) => {
-      const MAX_IMAGES = 8
+    const attachFilesDirectly = async (files: File[], options: InsertFilesOptions = {}) => {
+      const MAX_IMAGES = MAX_CHAT_IMAGE_ATTACHMENTS
       const MAX_ATTACHMENTS = 20
       // 用本地累加器跟踪本次新增数量：同步循环内 state/ref 可能尚未刷新，靠它做无竞态的限额判断
       let imageCount = preConstructedMessageRef.current.pictureKeys?.length || 0
@@ -1000,34 +1448,57 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
       for (const file of files) {
         // 文件和图片插入方法复用，会导致 svg、gif 这类不支持的图片也被插入，但暂时没看到有什么问题
         if (file.type.startsWith('image/')) {
-          // 超过上限时直接跳过：保留最先添加的前 8 张，且不浪费转码/不产生孤儿 blob
+          // Skip excess images before transcoding or storing their blobs.
           if (imageCount >= MAX_IMAGES) {
             droppedImages++
             continue
           }
-          const base64 = await picUtils.getImageBase64AndResize(file)
-          const key = StorageKeyGenerator.picture('input-box')
-          await saveBlob.mutateAsync({ key, value: base64 })
-          setPreConstructedMessage((prev) => ({
-            ...prev,
-            pictureKeys: [...(prev.pictureKeys || []), key].slice(0, MAX_IMAGES), // 保留最先添加的前 8 张
-          }))
-          imageCount++
+          try {
+            const base64 = await picUtils.getImageBase64AndResize(file)
+            const key = StorageKeyGenerator.picture('input-box')
+            await saveBlob.mutateAsync({ key, value: base64 })
+            setPreConstructedMessage((prev) => ({
+              ...prev,
+              pictureKeys: [...(prev.pictureKeys || []), key].slice(0, MAX_IMAGES),
+            }))
+            imageCount++
+          } catch (error) {
+            toastActions.add(
+              t('Failed to upload {{filename}}: {{error}}', {
+                filename: file.name,
+                error:
+                  error instanceof Error
+                    ? error.message
+                    : t('Failed to parse file. Please try again or use a different file format.'),
+              })
+            )
+          }
         } else {
+          if (platform.type === 'mobile' && isAgentModeActive) {
+            if (file.size > LOCAL_WORK_ATTACHMENT_MAX_BYTES) {
+              toastActions.add(t('Work Mode attachments must be {{limit}} or smaller.', { limit: '10 MB' }))
+              continue
+            }
+            if (!isLocalWorkAttachment(file.name)) {
+              toastActions.add(
+                t(
+                  'Work Mode supports text, PDF, Word (.doc/.docx), Excel (.xls/.xlsx), and PowerPoint (.ppt/.pptx) files.'
+                )
+              )
+              continue
+            }
+          }
           if (file.size > KNOWLEDGE_BASE_MAX_FILE_SIZE) {
             toastActions.add(
-              t(
-                'Chat attachments must be {{limit}} or smaller. Please upload larger documents through Knowledge Base.',
-                {
-                  limit: KNOWLEDGE_BASE_MAX_FILE_SIZE_LABEL,
-                }
-              )
+              t('Chat attachments must be {{limit}} or smaller.', {
+                limit: KNOWLEDGE_BASE_MAX_FILE_SIZE_LABEL,
+              })
             )
             continue
           }
 
-          // Check if file type is supported
-          if (!isSupportedFile(file.name)) {
+          // In agent mode, skip file type validation (sandbox handles any file type)
+          if (!isAgentModeActive && !isSupportedFile(file.name)) {
             const unsupportedType = getUnsupportedFileType(file.name)
             let errorMsg = t('Unsupported file type: {{fileName}}', { fileName: file.name })
             if (unsupportedType === 'iwork') {
@@ -1070,7 +1541,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
               (f) => f.name === file.name && f.lastModified === file.lastModified
             )
             if (fileIndex >= 0 && fileIndex < MAX_ATTACHMENTS) {
-              const preprocessPromise = startFilePreprocessing(file)
+              const preprocessPromise = startFilePreprocessing(file, options)
               return {
                 ...storeFilePromise(markFileProcessing({ ...prev, draftMessageId }, file), file, preprocessPromise),
                 attachments: newAttachments,
@@ -1100,8 +1571,84 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
         )
       }
     }
+
+    const fallbackAttachOrReject = async (
+      acceptedFiles: File[],
+      rejectedFiles: File[],
+      options: InsertFilesOptions
+    ) => {
+      if (acceptedFiles.length > 0) await attachFilesDirectly(acceptedFiles, options)
+      if (rejectedFiles.length > 0) {
+        const rejectedNames = rejectedFiles.map((file) => file.name).join(', ')
+        toastActions.add(t('Unsupported file type: {{fileName}}', { fileName: rejectedNames }))
+      }
+    }
+
+    const canAttachNormallyInMode = (file: File): boolean => {
+      if (file.type.startsWith('image/')) return true
+      if (isAgentModeActive) {
+        return platform.type === 'mobile' ? isLocalWorkAttachment(file.name) : true
+      }
+      return isSupportedFile(file.name)
+    }
+
+    const inspectAndInsertFiles = async (
+      acceptedFiles: File[],
+      rejectedFiles: File[] = [],
+      options: InsertFilesOptions = {}
+    ) => {
+      if (sessionType === 'picture' || options.source === 'pasted-text') {
+        await fallbackAttachOrReject(acceptedFiles, rejectedFiles, options)
+        return
+      }
+      const entries = [
+        ...acceptedFiles.map((file) => ({
+          file,
+          canAttachNormally: canAttachNormallyInMode(file),
+        })),
+        ...rejectedFiles.map((file) => ({ file, canAttachNormally: false })),
+      ]
+      if (entries.length === 0) return
+
+      const hasCandidate = entries.some((entry) => isChatExportCandidateFile(entry.file))
+      if (!hasCandidate) {
+        await fallbackAttachOrReject(acceptedFiles, rejectedFiles, options)
+        return
+      }
+
+      const controller = new AbortController()
+      exportDetectControllersRef.current.add(controller)
+      const progressToast = toastActions.add(t('Checking file…'), null)
+      let partitioned: Awaited<ReturnType<typeof partitionChatExportFiles>>
+      try {
+        partitioned = await partitionChatExportFiles(entries, { signal: controller.signal })
+      } catch {
+        if (controller.signal.aborted) return
+        await fallbackAttachOrReject(acceptedFiles, rejectedFiles, options)
+        return
+      } finally {
+        toastActions.remove(progressToast)
+        exportDetectControllersRef.current.delete(controller)
+      }
+      if (controller.signal.aborted) return
+
+      const acceptedSet = new Set(acceptedFiles)
+      const directFiles = [
+        ...partitioned.normalFiles,
+        ...partitioned.rejectedFiles.filter((file) => acceptedSet.has(file)),
+      ]
+      const droppedRejections = partitioned.rejectedFiles.filter((file) => !acceptedSet.has(file))
+
+      await fallbackAttachOrReject(directFiles, droppedRejections, options)
+      if (partitioned.batches.length > 0) {
+        setChatExportPromptQueue((prev) => [...prev, ...partitioned.batches])
+      }
+    }
+
+    const insertFiles = async (files: File[], options: InsertFilesOptions = {}) => {
+      await inspectAndInsertFiles(files, [], options)
+    }
     insertFilesRef.current = insertFiles
-    insertLinksRef.current = insertLinks
 
     const onFileInputChange = (event: React.ChangeEvent<HTMLInputElement>) => {
       if (!event.target.files) {
@@ -1133,6 +1680,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
         if (sessionType === 'picture') {
           return
         }
+
         if (event.clipboardData?.items) {
           // 对于 Doc/PPT/XLS 等文件中的内容，粘贴时一般会有 4 个 items，分别是 text 文本、html、某格式和图片
           // 因为 getAsString 为异步操作，无法根据 items 中的内容来定制不同的粘贴行为，因此这里选择了最简单的做法：
@@ -1153,21 +1701,13 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
             }
             hasText = true
             if (item.kind === 'string' && item.type === 'text/plain') {
-              // 插入链接：如果复制的是链接，则插入链接
               item.getAsString((text) => {
                 const raw = text.trim()
-                if (raw.startsWith('http://') || raw.startsWith('https://')) {
-                  const urls = raw
-                    .split(/\s+/)
-                    .map((url) => url.trim())
-                    .filter((url) => url.startsWith('http://') || url.startsWith('https://'))
-                  insertLinksRef.current(urls)
-                }
                 if (pasteLongTextAsAFile && raw.length > 3000) {
                   const file = new File([text], `pasted_text_${Date.now()}.txt`, {
                     type: 'text/plain',
                   })
-                  insertFilesRef.current([file])
+                  insertFilesRef.current([file], { source: 'pasted-text' })
                   messageInputFieldRef.current?.setValue(prePasteText) // 删除掉默认粘贴进去的长文本
                 }
               })
@@ -1182,24 +1722,16 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
       [sessionType, pasteLongTextAsAFile]
     )
 
-    const handleAttachLink = async () => {
-      const links: string[] = await NiceModal.show('attach-link')
-      if (links) {
-        insertLinks(links)
-      }
-    }
-
     // 拖拽上传
     const { getRootProps, getInputProps } = useDropzone({
       onDrop: (acceptedFiles: File[], fileRejections) => {
-        insertFiles(acceptedFiles)
-        // Show toast for rejected files
-        if (fileRejections.length > 0) {
-          const rejectedNames = fileRejections.map((r) => r.file.name).join(', ')
-          toastActions.add(t('Unsupported file type: {{fileName}}', { fileName: rejectedNames }))
-        }
+        void inspectAndInsertFiles(
+          acceptedFiles,
+          fileRejections.map((r) => r.file as File)
+        )
       },
-      accept: getFileAcceptConfig(),
+      // In agent mode, accept all file types; otherwise restrict to supported formats
+      accept: isAgentModeActive ? undefined : getFileAcceptConfig(),
       noClick: true,
       noKeyboard: true,
     })
@@ -1226,31 +1758,39 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
       }
     }, [quote])
 
-    const handleKnowledgeBaseSelect = useCallback(
-      (kb: KnowledgeBase | null) => {
-        if (!kb || kb.id === knowledgeBase?.id) {
-          setKnowledgeBase(undefined)
-          trackEvent('knowledge_base_disabled', { knowledge_base_name: knowledgeBase?.name })
-        } else {
-          setKnowledgeBase(pick(kb, 'id', 'name'))
-          trackEvent('knowledge_base_enabled', { knowledge_base_name: kb.name })
-        }
+    const handleKnowledgeBaseToggle = useCallback(
+      (kb: KnowledgeBase) => {
+        const wasSelected = knowledgeBases.some((item) => item.id === kb.id)
+        toggleKnowledgeBase(pick(kb, 'id', 'name'))
+        trackEvent(wasSelected ? 'knowledge_base_disabled' : 'knowledge_base_enabled')
       },
-      [knowledgeBase, setKnowledgeBase]
+      [knowledgeBases, toggleKnowledgeBase]
     )
+
+    const handleKnowledgeBaseClear = useCallback(() => {
+      if (knowledgeBases.length > 0) {
+        clearKnowledgeBases()
+        trackEvent('knowledge_base_disabled')
+      }
+    }, [clearKnowledgeBases, knowledgeBases.length])
 
     // Show deprecated notice for legacy picture sessions
     if (sessionType === 'picture') {
       return (
-        <Box pt={0} pb={isSmallScreen ? 'md' : 'sm'} px="sm" id={dom.InputBoxID}>
+        <Box
+          pt={0}
+          pb={isSmallScreen ? 'md' : 'sm'}
+          id={dom.InputBoxID}
+          className={paddedContentColumnClassName(widthFull)}
+        >
           <Stack
-            className={cn('rounded-2xl bg-chatbox-background-secondary', widthFull ? 'w-full' : 'max-w-4xl mx-auto')}
+            className="rounded-lg border border-solid border-chatbox-border-primary bg-chatbox-background-primary shadow-sm"
             gap="xs"
             p="md"
             align="center"
           >
             <Text size="sm" c="chatbox-tertiary" ta="center">
-              {t('This image session is no longer active. Please use the new Image Creator for image generation.')}
+              {t('This image session is read-only. Please use the new Image Creator for image generation.')}
             </Text>
             <Button variant="light" size="xs" onClick={() => navigate({ to: '/image-creator' })}>
               {t('Go to Image Creator')}
@@ -1261,27 +1801,146 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
     }
 
     return (
-      <Box pt={0} pb={isSmallScreen ? 'md' : 'sm'} px="sm" id={dom.InputBoxID} {...getRootProps()}>
+      <Box
+        pt={0}
+        pb={compact ? 'xs' : isSmallScreen ? 'md' : 'sm'}
+        id={dom.InputBoxID}
+        className="overflow-visible"
+        {...getRootProps()}
+      >
         <input className="hidden" {...getInputProps()} />
-        <Stack className={cn(widthFull ? 'w-full' : 'max-w-4xl mx-auto')} gap="xs">
+        <Stack className={cn('overflow-visible', paddedContentColumnClassName(widthFull))} gap="xs">
           {currentSessionId && <CompactionStatus sessionId={currentSessionId} />}
-          <Stack
+          {!isNewSession && headerRead && (
+            <WebSearchUnavailableBanner
+              sessionId={headerRead.header.id}
+              errorCount={headerRead.summary.webSearchSignInErrorCount}
+              latestHasError={controls.data?.latestMessageHasWebSearchSignInError}
+            />
+          )}
+          {currentSessionId && !isNewSession && <QueuedMessagesBar sessionId={currentSessionId} />}
+          {currentSession && !isNewSession && (
+            <ErrorBoundary name="pending-action-bar">
+              <PendingActionBar
+                sessionId={currentSession.id}
+                activeThreadId={headerRead?.activeThreadId ?? ''}
+                messageIds={controls.data?.pausedMessageIds ?? []}
+              />
+            </ErrorBoundary>
+          )}
+          <Box
+            ref={skillMenuAnchorRef}
             className={cn(
-              'rounded-md bg-chatbox-background-secondary justify-between px-3 py-2',
-              !isSmallScreen && 'min-h-[92px]'
+              // min-h + justify-between 必须同层，桌面空输入时工具栏贴底
+              INPUT_SURFACE_CLASS_NAME,
+              !isSmallScreen && !compact && INPUT_SURFACE_MIN_HEIGHT_CLASS_NAME,
+              // Kept mounted while a pause takes over the slot so the draft,
+              // attachments and autosized height survive the swap.
+              pauseTakeover && 'hidden'
             )}
-            style={{ border: '1px solid var(--chatbox-border-primary)' }}
-            gap="xs"
+            style={INPUT_SURFACE_STYLE}
           >
+            {/*
+              skill 列表：Portal + Floating UI autoUpdate
+              - 不撑高 InputBox；逃出 overflow-hidden
+              - 持续跟随 anchor（含双向 resize / 纯 position 过渡）
+              - size middleware 按可用高度限 maxHeight
+            */}
+            {skillMenuOpen &&
+              createPortal(
+                <Box
+                  ref={skillMenuFloatingRef}
+                  role="listbox"
+                  data-native-view-overlay=""
+                  className={SKILL_MENU_SURFACE_CLASS_NAME}
+                  style={{ position: 'fixed', top: 0, left: 0 }}
+                >
+                  {matchingInputSkills.map((skill, index) => (
+                    <UnstyledButton
+                      key={skill.name}
+                      className={cn(
+                        'flex w-full items-start gap-2 px-2 py-1.5 text-left transition-colors',
+                        index === skillCommandSelectedIndex
+                          ? 'bg-chatbox-background-tertiary'
+                          : 'hover:bg-chatbox-background-tertiary'
+                      )}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => insertSkillCommand(skill.name)}
+                    >
+                      <IconWand
+                        size={14}
+                        strokeWidth={1.8}
+                        className="mt-0.5 shrink-0 text-[var(--chatbox-tint-secondary)]"
+                      />
+                      <Stack gap={1} className="min-w-0 flex-1">
+                        <Text size="sm" truncate c="chatbox-primary">
+                          /{skill.name}
+                        </Text>
+                        {skill.description && (
+                          <Text size="xs" c="chatbox-secondary" lineClamp={1}>
+                            {skill.description}
+                          </Text>
+                        )}
+                      </Stack>
+                    </UnstyledButton>
+                  ))}
+                </Box>,
+                document.body
+              )}
+
+            {/* Work Mode status row: approval policy + working directories, always visible
+                above the input with their own in-place menus (mirrors the mode panel). */}
+            {platform.isDesktopLike && agentModeUIState.isActive && (
+              <WorkModeStatusRow
+                sessionId={currentSessionId || 'new'}
+                providerId={model?.provider}
+                modelId={model?.modelId}
+              />
+            )}
+
+            {stopGenerationStatus === 'failed' && !voiceTakeover && (
+              <Flex
+                role="alert"
+                align="center"
+                justify="space-between"
+                gap="sm"
+                className="rounded-md bg-chatbox-background-error-secondary px-2 py-1"
+              >
+                <Text size="xs" c="chatbox-error" fw={500}>
+                  {t('The response could not be stopped safely. Retry to finish saving it.')}
+                </Text>
+                <Button variant="subtle" color="chatbox-error" size="compact-xs" onClick={onStopGenerating}>
+                  {t('Retry')}
+                </Button>
+              </Flex>
+            )}
+
+            {voiceTakeover ? (
+              <MobileVoiceInputPanel
+                voice={voice}
+                draft={latestInputRef.current}
+                hasDraft={Boolean(hasTextContent || attachments?.length || pictureKeys?.length)}
+                onSend={handleSendButtonClick}
+              />
+            ) : (
+              VOICE_INPUT_PLATFORMS.has(platform.type) && <VoiceInputPanel voice={voice} />
+            )}
+
             {/* Input Row */}
-            <Flex align="flex-end" gap={4}>
+            <Flex align="flex-end" gap={4} display={voiceTakeover ? 'none' : undefined}>
               <MessageInputField
                 ref={messageInputFieldRef}
-                isNewSession={isNewSession}
-                isSmallScreen={isSmallScreen}
+                draftKey={draftKey}
                 viewportHeight={viewportHeight}
-                isReadOnly={isCompactionRunning}
-                placeholder={t('Type your question here...') || ''}
+                isReadOnly={inputReadOnly}
+                placeholder={
+                  composerPlaceholder.kind === 'locked'
+                    ? getSessionLockNotice(composerPlaceholder.reason, t)
+                    : composerPlaceholder.kind === 'queue'
+                      ? t('Type a message, press Enter to queue it') || ''
+                      : t('Type your question here...') || ''
+                }
+                ariaLabel={t('Type your question here...') || ''}
                 autoFocus={!isSmallScreen}
                 onValueChange={onMessageInputValueChange}
                 onUserInput={onUserInput}
@@ -1289,57 +1948,52 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
                 onPaste={onPaste}
               />
 
-              {/* Send Button */}
-              <ActionIcon
-                disabled={
-                  (disableSubmit ||
-                    isPreprocessing ||
-                    isSubmitting ||
-                    isCompactionRunning ||
-                    hasPreprocessErrors ||
-                    hasBlockedSessionRagFiles) &&
-                  !generating
-                }
-                size={32}
-                variant="filled"
-                color={generating ? 'dark' : 'chatbox-brand'}
-                radius="xl"
-                onClick={generating ? onStopGenerating : () => handleSubmit()}
-                className={cn(
-                  'shrink-0 mb-1',
-                  !generating &&
-                    (disableSubmit ||
-                      isPreprocessing ||
-                      isSubmitting ||
-                      isCompactionRunning ||
-                      hasPreprocessErrors ||
-                      hasBlockedSessionRagFiles) &&
-                    'disabled:!opacity-100 !text-white'
-                )}
-                style={
-                  !generating &&
-                  (disableSubmit ||
-                    isPreprocessing ||
-                    isSubmitting ||
-                    isCompactionRunning ||
-                    hasPreprocessErrors ||
-                    hasBlockedSessionRagFiles)
-                    ? { backgroundColor: 'rgba(222, 226, 230, 1)' }
-                    : undefined
-                }
+              {VOICE_INPUT_PLATFORMS.has(platform.type) && voiceOffered && (
+                <VoiceInputButton voice={voice} disabled={inputReadOnly} />
+              )}
+
+              <Tooltip
+                // `n` rather than `count`, so i18next does not engage plural resolution for a
+                // label that is only ever shown for more than one reply.
+                label={submitControlLabel}
+                disabled={submitControl === 'send'}
+                withArrow
               >
-                {generating ? (
-                  <ScalableIcon icon={IconPlayerStopFilled} size={16} />
-                ) : (
-                  <ScalableIcon icon={IconArrowUp} size={16} />
-                )}
-              </ActionIcon>
+                <ActionIcon
+                  aria-label={submitControlLabel}
+                  data-testid={
+                    submitControl === 'stop'
+                      ? TestId.chat.stop
+                      : submitControl === 'queue'
+                        ? TestId.chat.queuedMessageEnqueue
+                        : TestId.chat.send
+                  }
+                  disabled={stopGenerationStatus === 'stopping' || (submitBlocked && !showingStopControl)}
+                  size={32}
+                  variant="filled"
+                  color={showingStopControl ? 'dark' : 'chatbox-brand'}
+                  radius="xl"
+                  onClick={showingStopControl ? onStopGenerating : handleSendButtonClick}
+                  className={cn('shrink-0 mb-1', !showingStopControl && submitBlocked && SEND_BUTTON_BLOCKED_CLASS)}
+                >
+                  {showingStopControl ? (
+                    stopGenerationStatus === 'stopping' ? (
+                      <Loader size={16} color="white" />
+                    ) : (
+                      <ScalableIcon icon={IconPlayerStopFilled} size={16} />
+                    )
+                  ) : (
+                    <ScalableIcon icon={IconArrowUp} size={16} />
+                  )}
+                </ActionIcon>
+              </Tooltip>
             </Flex>
 
-            {(!!pictureKeys.length || !!attachments.length || !!links.length) && (
+            {(!!pictureKeys.length || !!attachments.length) && (
               <Flex
                 align="center"
                 wrap="wrap"
+                display={voiceTakeover ? 'none' : undefined}
                 className="max-h-[30vh] overflow-y-auto"
                 onClick={() => dom.focusMessageInput()}
               >
@@ -1349,12 +2003,8 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
                     aria-live="polite"
                     align="center"
                     gap={8}
-                    className="w-full rounded-md px-2.5 py-2 mb-1"
-                    style={{
-                      border: '1px solid var(--chatbox-border-primary)',
-                      borderLeft: '3px solid var(--chatbox-tint-warning)',
-                      background: 'var(--chatbox-background-primary)',
-                    }}
+                    className={COMPOSER_NOTICE_CLASS_NAME}
+                    style={COMPOSER_NOTICE_STYLE}
                   >
                     <Box
                       className="flex items-center justify-center rounded-full shrink-0"
@@ -1380,12 +2030,8 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
                     aria-live="polite"
                     align="center"
                     gap={8}
-                    className="w-full rounded-md px-2.5 py-2 mb-1"
-                    style={{
-                      border: '1px solid var(--chatbox-border-primary)',
-                      borderLeft: '3px solid var(--chatbox-tint-warning)',
-                      background: 'var(--chatbox-background-primary)',
-                    }}
+                    className={COMPOSER_NOTICE_CLASS_NAME}
+                    style={COMPOSER_NOTICE_STYLE}
                   >
                     <Box
                       className="flex items-center justify-center rounded-full shrink-0"
@@ -1409,19 +2055,30 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
                   <ImageMiniCard key={picKey} storageKey={picKey} onDelete={() => onImageDeleteClick(picKey)} />
                 ))}
                 {attachments?.map((file) => {
-                  const fileKey = inputFileKeyByFileRef.current.get(file) ?? StorageKeyGenerator.fileUniqKey(file)
+                  const fileKey = StorageKeyGenerator.fileUniqKey(file)
                   const status = preConstructedMessage.preprocessingStatus.files[fileKey]
                   const preprocessedFile = preConstructedMessage.preprocessedFiles.find(
-                    (f) => f.inputFileKey === fileKey || StorageKeyGenerator.fileUniqKey(f.file) === fileKey
+                    (f) => StorageKeyGenerator.fileUniqKey(f.file) === fileKey
                   )
                   const effectiveIndexStatus = preprocessedFile?.sessionAttachmentId
                     ? (preprocessedAttachmentIndexStatusMap.get(preprocessedFile.sessionAttachmentId) ??
                       preprocessedFile.sessionAttachmentIndexStatus)
                     : preprocessedFile?.sessionAttachmentIndexStatus
                   const effectiveAttachmentError = preprocessedFile?.sessionAttachmentId
-                    ? (preprocessedAttachmentErrorMap.get(preprocessedFile.sessionAttachmentId) ??
-                      preprocessedFile?.error)
+                    ? preprocessedAttachmentErrorMap.has(preprocessedFile.sessionAttachmentId)
+                      ? preprocessedAttachmentErrorMap.get(preprocessedFile.sessionAttachmentId)
+                      : preprocessedFile?.error
                     : preprocessedFile?.error
+                  const attachmentResumable = preprocessedFile?.sessionAttachmentId
+                    ? (preprocessedAttachmentResumableMap.get(preprocessedFile.sessionAttachmentId) ??
+                      preprocessedFile.sessionAttachmentResumable)
+                    : preprocessedFile?.sessionAttachmentResumable
+                  const recoveryAction =
+                    effectiveIndexStatus === 'failed' && attachmentResumable !== undefined
+                      ? attachmentResumable
+                        ? 'continue'
+                        : 'retry'
+                      : undefined
                   const attachmentProgress = preprocessedFile?.sessionAttachmentId
                     ? preprocessedAttachmentProgressMap.get(preprocessedFile.sessionAttachmentId)
                     : undefined
@@ -1437,22 +2094,26 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
                     effectiveIndexStatus !== 'ready' &&
                     Date.now() - attachmentProgress.processingStartedAt > 30000
                   const statusText =
-                    preprocessedFile?.ragMode === 'session-retrieval' && effectiveIndexStatus !== 'ready'
-                      ? progressValue !== undefined
-                        ? `${isSessionAttachmentTakingLong ? t('Still indexing') : getSessionAttachmentStageLabel(indexingStage, t)} · ${progressValue}%`
-                        : isSessionAttachmentTakingLong
-                          ? t('Still indexing')
-                          : getSessionAttachmentStageLabel(indexingStage, t)
-                      : status === 'processing'
-                        ? t('Preparing')
-                        : undefined
+                    preprocessedFile?.ragMode === 'session-retrieval' && effectiveIndexStatus === 'failed'
+                      ? totalChunks > 0
+                        ? `${t('Indexing failed')} · ${embeddedChunks}/${totalChunks} ${t('chunks')}`
+                        : t('Indexing failed')
+                      : preprocessedFile?.ragMode === 'session-retrieval' && effectiveIndexStatus !== 'ready'
+                        ? progressValue !== undefined
+                          ? `${isSessionAttachmentTakingLong ? t('Still indexing') : getSessionAttachmentStageLabel(indexingStage, t)} · ${progressValue}%`
+                          : isSessionAttachmentTakingLong
+                            ? t('Still indexing')
+                            : getSessionAttachmentStageLabel(indexingStage, t)
+                        : status === 'processing'
+                          ? t('Preparing')
+                          : undefined
                   return (
                     <FileMiniCard
                       key={fileKey}
                       name={file.name}
                       fileType={file.type}
                       status={
-                        effectiveAttachmentError
+                        effectiveIndexStatus === 'failed' || effectiveAttachmentError
                           ? 'error'
                           : preprocessedFile?.ragMode === 'session-retrieval'
                             ? effectiveIndexStatus === 'ready'
@@ -1461,9 +2122,21 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
                             : status
                       }
                       statusText={statusText}
+                      parserType={preprocessedFile?.parserType}
                       progressValue={progressValue}
                       isTakingLong={isSessionAttachmentTakingLong}
                       errorMessage={effectiveAttachmentError}
+                      recoveryAction={recoveryAction}
+                      onRecover={
+                        preprocessedFile?.sessionAttachmentId && recoveryAction
+                          ? () => recoverPreprocessedAttachment(preprocessedFile.sessionAttachmentId as number)
+                          : undefined
+                      }
+                      recovering={
+                        preprocessedFile?.sessionAttachmentId
+                          ? recoveringPreprocessedAttachmentIds.includes(preprocessedFile.sessionAttachmentId)
+                          : false
+                      }
                       onErrorClick={() => {
                         const errorCode = effectiveAttachmentError
                         if (errorCode) {
@@ -1476,9 +2149,11 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
                       onPreviewClick={
                         preprocessedFile?.storageKey
                           ? () => {
+                              const parserLabel = getParserTypeLabel(preprocessedFile?.parserType, t)
                               void NiceModal.show('content-viewer', {
                                 title: `${t('File Content')}: ${file.name}`,
                                 storageKey: preprocessedFile.storageKey,
+                                metadata: parserLabel ? [{ value: parserLabel }] : undefined,
                               })
                             }
                           : undefined
@@ -1496,7 +2171,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
                             // Ignore cancellation errors
                           })
                         }
-                        if (platform.type === 'desktop' && preprocessedFile?.sessionAttachmentId) {
+                        if (platform.isDesktopLike && preprocessedFile?.sessionAttachmentId) {
                           void platform
                             .getSessionAttachmentRagController()
                             .deleteAttachment(preprocessedFile.sessionAttachmentId)
@@ -1511,119 +2186,81 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
                     />
                   )
                 })}
-                {links?.map((link) => {
-                  const linkKey = StorageKeyGenerator.linkUniqKey(link.url)
-                  const status = preConstructedMessage.preprocessingStatus.links[linkKey]
-                  const preprocessedLink = preConstructedMessage.preprocessedLinks.find(
-                    (l) => StorageKeyGenerator.linkUniqKey(l.url) === linkKey
-                  )
-                  return (
-                    <LinkMiniCard
-                      key={linkKey}
-                      url={link.url}
-                      status={status}
-                      errorMessage={preprocessedLink?.error}
-                      onErrorClick={() => {
-                        if (preprocessedLink?.error) {
-                          void NiceModal.show('file-parse-error', {
-                            errorCode: preprocessedLink.error,
-                            fileName: link.url,
-                          })
-                        }
-                      }}
-                      onDelete={() => {
-                        setLinks(links.filter((l) => l.url !== link.url))
-                        setPreConstructedMessage((prev) => cleanupLink(prev, link.url))
-                      }}
-                    />
-                  )
-                })}
               </Flex>
             )}
 
             {/* Toolbar Row */}
-            <Flex align="center" gap={0} className="shrink-0 w-full" justify="space-between">
+            <Flex
+              align="center"
+              gap={0}
+              className="shrink-0 w-full"
+              justify="space-between"
+              display={voiceTakeover ? 'none' : undefined}
+            >
               {/* Hidden file inputs */}
-              <ImageUploadInput ref={pictureInputRef} onChange={onFileInputChange} />
+              <ImageUploadInput
+                ref={pictureInputRef}
+                onChange={onFileInputChange}
+                testId={TestId.chat.attachmentImageInput}
+              />
               <input
+                data-testid={TestId.chat.attachmentFileInput}
                 type="file"
                 ref={fileInputRef}
                 className="hidden"
                 onChange={onFileInputChange}
                 multiple
-                accept={getFileAcceptString()}
+                accept={
+                  isAgentModeActive
+                    ? platform.type === 'mobile'
+                      ? LOCAL_WORK_ATTACHMENT_ACCEPT
+                      : undefined
+                    : getFileAcceptString()
+                }
               />
 
               {/* Left Group: Tool Buttons */}
               <Flex align="center" gap={0}>
-                <AttachmentMenu
-                  onImageUploadClick={onImageUploadClick}
-                  onFileUploadClick={onFileUploadClick}
-                  handleAttachLink={handleAttachLink}
-                  t={t}
+                <AttachmentMenu onImageUploadClick={onImageUploadClick} onFileUploadClick={onFileUploadClick} t={t} />
+
+                <ReasoningControlButton
+                  provider={model?.provider}
+                  model={reasoningModelInfo}
+                  providerOptions={effectiveProviderOptions}
+                  iconSize={toolbarIconSize}
+                  onChange={(level) => void handleReasoningLevelChange(level)}
                 />
 
-                {featureFlags.mcp && (
-                  <MCPMenu>
-                    {(enabledTools) => (
-                      <UnstyledButton className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--chatbox-background-tertiary)] transition-colors">
-                        <IconHammer
-                          size={toolbarIconSize}
-                          strokeWidth={1.8}
-                          className={
-                            enabledTools > 0
-                              ? 'text-[var(--chatbox-tint-brand)]'
-                              : 'text-[var(--chatbox-tint-secondary)]'
-                          }
-                        />
-                        {enabledTools > 0 && (
-                          <Text size="xs" className="text-[var(--chatbox-tint-brand)]">
-                            {enabledTools}
-                          </Text>
-                        )}
-                      </UnstyledButton>
-                    )}
-                  </MCPMenu>
-                )}
-
-                {featureFlags.knowledgeBase && !isSmallScreen && (
-                  <KnowledgeBaseMenu currentKnowledgeBaseId={knowledgeBase?.id} onSelect={handleKnowledgeBaseSelect}>
-                    <UnstyledButton className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--chatbox-background-tertiary)] transition-colors">
-                      <IconVocabulary
-                        size={toolbarIconSize}
-                        strokeWidth={1.8}
-                        className={
-                          knowledgeBase ? 'text-[var(--chatbox-tint-brand)]' : 'text-[var(--chatbox-tint-secondary)]'
-                        }
-                      />
-                    </UnstyledButton>
-                  </KnowledgeBaseMenu>
-                )}
-
-                <Tooltip label={t('Web Search')} position="top" withArrow disabled={isSmallScreen}>
-                  <UnstyledButton
-                    onClick={() => {
-                      setWebBrowsingMode(!webBrowsingMode)
-                      dom.focusMessageInput()
-                    }}
-                    className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--chatbox-background-tertiary)] transition-colors"
-                  >
-                    <IconWorldWww
-                      size={toolbarIconSize}
-                      strokeWidth={1.8}
-                      className={
-                        webBrowsingMode ? 'text-[var(--chatbox-tint-brand)]' : 'text-[var(--chatbox-tint-secondary)]'
-                      }
-                    />
-                  </UnstyledButton>
-                </Tooltip>
+                <AgentModeButton
+                  sessionId={currentSessionId || 'new'}
+                  providerId={model?.provider}
+                  modelId={model?.modelId}
+                  iconSize={toolbarIconSize}
+                  compact={isSmallScreen}
+                  modelSupportsAgentMode={model ? modelSupportsAgentMode : true}
+                  hasDraftAttachments={attachments.length > 0 || pictureKeys.length > 0}
+                  webBrowsingMode={webBrowsingMode}
+                  onWebBrowsingChange={(v) => {
+                    setWebBrowsingMode(v)
+                    dom.focusMessageInput()
+                  }}
+                  selectedKnowledgeBaseIds={selectedKnowledgeBaseIds}
+                  onKnowledgeBaseToggle={handleKnowledgeBaseToggle}
+                  onKnowledgeBaseClear={handleKnowledgeBaseClear}
+                  onSkillSelect={insertSkillCommand}
+                  draftCopilotId={draftCopilotId}
+                  draftCopilotName={draftCopilotName}
+                />
 
                 {!isSmallScreen &&
+                  canCreateThread &&
                   (showRollbackThreadButton ? (
                     <Tooltip label={t('Rollback Thread')} position="top" withArrow>
                       <UnstyledButton
+                        data-testid={TestId.chat.rollbackThread}
+                        aria-label={t('Rollback Thread')}
                         onClick={rollbackThread}
-                        className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--chatbox-background-tertiary)] transition-colors"
+                        className="flex items-center gap-1 px-2 py-1 rounded-md hover:bg-[var(--chatbox-background-tertiary)] transition-colors"
                       >
                         <IconArrowBackUp
                           size={toolbarIconSize}
@@ -1635,25 +2272,44 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
                   ) : (
                     <Tooltip label={t('New Thread')} position="top" withArrow>
                       <UnstyledButton
+                        data-testid={TestId.chat.newThread}
+                        aria-label={t('New Thread')}
                         onClick={startNewThread}
-                        disabled={!onStartNewThread}
-                        className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--chatbox-background-tertiary)] transition-colors disabled:opacity-50"
+                        disabled={!onStartNewThread || threadActionPending}
+                        aria-busy={threadActionPending}
+                        className="flex items-center gap-1 px-2 py-1 rounded-md hover:bg-[var(--chatbox-background-tertiary)] transition-colors disabled:opacity-50"
                       >
-                        <IconFilePencil
-                          size={toolbarIconSize}
-                          strokeWidth={1.8}
-                          className="text-[var(--chatbox-tint-secondary)]"
-                        />
+                        {threadActionPending ? (
+                          <Loader size={toolbarIconSize} />
+                        ) : (
+                          <IconFilePencil
+                            size={toolbarIconSize}
+                            strokeWidth={1.8}
+                            className="text-[var(--chatbox-tint-secondary)]"
+                          />
+                        )}
                       </UnstyledButton>
                     </Tooltip>
                   ))}
 
-                {!isSmallScreen && (
+                {isSmallScreen ? (
+                  <ComposerSettingsMenu
+                    canCreateThread={canCreateThread}
+                    toolbarIconSize={toolbarIconSize}
+                    threadActionPending={threadActionPending}
+                    showRollbackThread={showRollbackThreadButton}
+                    onStartNewThread={onStartNewThread ? startNewThread : undefined}
+                    onRollbackThread={rollbackThread}
+                    onClickSessionSettings={onClickSessionSettings}
+                  />
+                ) : (
                   <Tooltip label={t('Conversation Settings')} position="top" withArrow>
                     <UnstyledButton
+                      data-testid={TestId.chat.sessionSettings}
+                      aria-label={t('Conversation Settings') || undefined}
                       onClick={onClickSessionSettings}
                       disabled={!onClickSessionSettings}
-                      className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--chatbox-background-tertiary)] transition-colors disabled:opacity-50"
+                      className="flex items-center gap-1 px-2 py-1 rounded-md hover:bg-[var(--chatbox-background-tertiary)] transition-colors disabled:opacity-50"
                     >
                       <IconAdjustmentsHorizontal
                         size={toolbarIconSize}
@@ -1662,41 +2318,6 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
                       />
                     </UnstyledButton>
                   </Tooltip>
-                )}
-
-                {/* Mobile: Settings menu */}
-                {isSmallScreen && (
-                  <Menu
-                    trigger="click"
-                    openDelay={100}
-                    closeDelay={100}
-                    keepMounted
-                    transitionProps={{
-                      transition: 'pop',
-                      duration: 200,
-                    }}
-                  >
-                    <Menu.Target>
-                      <UnstyledButton className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--chatbox-background-tertiary)] transition-colors">
-                        <IconSettings
-                          size={toolbarIconSize}
-                          strokeWidth={1.8}
-                          className="text-[var(--chatbox-tint-secondary)]"
-                        />
-                      </UnstyledButton>
-                    </Menu.Target>
-                    <Menu.Dropdown>
-                      <Menu.Item leftSection={<ScalableIcon icon={IconPlus} size={16} />} onClick={startNewThread}>
-                        {t('New Thread')}
-                      </Menu.Item>
-                      <Menu.Item
-                        leftSection={<ScalableIcon icon={IconAdjustmentsHorizontal} size={16} />}
-                        onClick={onClickSessionSettings}
-                      >
-                        {t('Conversation Settings')}
-                      </Menu.Item>
-                    </Menu.Dropdown>
-                  </Menu>
                 )}
               </Flex>
 
@@ -1707,29 +2328,42 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
                   contextTokens={contextTokens}
                   totalTokens={totalTokens}
                   isCalculating={isCalculating}
-                  pendingTasks={pendingTasks}
+                  isCurrentInputApproximate={isCurrentInputApproximate}
+                  isTotalApproximate={isTotalApproximate}
+                  isContextApproximate={isContextApproximate}
+                  isContextCalculating={isContextCalculating}
+                  isContextLoading={contextPending}
+                  pendingContextMessages={pendingContextMessages}
                   totalContextMessages={messageCount}
                   contextWindow={effectiveContextWindow ?? undefined}
-                  currentMessageCount={currentContextMessageIds?.length ?? 0}
+                  currentMessageCount={messageCount}
                   maxContextMessageCount={currentSessionMergedSettings?.maxContextMessageCount}
-                  onCompressClick={sessionId && !isNewSession ? () => setShowCompressionModal(true) : undefined}
+                  onCompressClick={
+                    sessionId && !isNewSession
+                      ? () => {
+                          void openCompressionModal()
+                        }
+                      : undefined
+                  }
                   autoCompactionEnabled={autoCompactionEnabled}
                   isCompacting={isCompacting}
                   contextWindowKnown={contextWindowKnown}
                   onAutoCompactionChange={sessionId && !isNewSession ? handleAutoCompactionChange : undefined}
                 >
                   <Flex
+                    data-testid={TestId.chat.contextMenuTrigger}
                     align="center"
                     gap="2"
-                    className={`shrink-0 text-xs cursor-pointer hover:text-chatbox-tint-secondary transition-colors px-2 py-1 rounded-lg hover:bg-[var(--chatbox-background-tertiary)] ${
-                      tokenPercentage && tokenPercentage > 80 ? 'text-red-500' : 'text-chatbox-tint-tertiary'
+                    className={`shrink-0 text-xs cursor-pointer hover:text-chatbox-tint-secondary transition-colors px-2 py-1 rounded-md hover:bg-[var(--chatbox-background-tertiary)] ${
+                      tokenPercentage && tokenPercentage > 80 ? 'text-chatbox-tint-error' : 'text-chatbox-tint-tertiary'
                     }`}
                   >
                     <ScalableIcon icon={IconArrowUp} size={14} />
                     {isCalculating && <Loader size={10} />}
                     <Text span size="xs" className="whitespace-nowrap" c="inherit">
-                      {isCalculating ? '~' : ''}
+                      {isTotalApproximate ? '~' : ''}
                       {formatNumber(totalTokens)}
+                      {contextPending && ` · ${t('Partial estimate')}`}
                       {tokenPercentage !== null && tokenPercentage > 10 && ` (${tokenPercentage}%)`}
                     </Text>
                   </Flex>
@@ -1737,58 +2371,49 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
 
                 {/* Model Selector */}
                 <Box className="min-w-0 flex-1 justify-end max-w-[200px]">
-                  <Tooltip
-                    label={
-                      <Flex align="center" c="white" gap="xxs" min-w-0>
-                        <ScalableIcon icon={IconAlertCircle} size={12} className="text-inherit" />
-                        <Text span size="xxs" c="white">
-                          {t('Please select a model')}
-                        </Text>
-                      </Flex>
-                    }
-                    color="dark"
-                    opened={showSelectModelErrorTip}
-                    withArrow
+                  <ModelSelectorV2
+                    controllerRef={modelSelectorControllerRef}
+                    onSelect={handleSelectModel}
+                    selectedProviderId={model?.provider}
+                    selectedModelId={model?.modelId}
+                    modelDisabledCheck={modelDisabledCheck}
+                    pageName={JK_PAGE_NAMES.CHAT_PAGE}
+                    position="top-end"
+                    transitionProps={{
+                      transition: 'fade-up',
+                      duration: 200,
+                    }}
                   >
-                    <ModelSelector
-                      onSelect={onSelectModel}
-                      selectedProviderId={model?.provider}
-                      selectedModelId={model?.modelId}
-                      position="top-end"
-                      transitionProps={{
-                        transition: 'fade-up',
-                        duration: 200,
-                      }}
+                    <UnstyledButton
+                      className={cn(
+                        'flex min-w-0 max-w-full items-center gap-1 px-2 py-1 rounded-md hover:bg-[var(--chatbox-background-tertiary)] transition-colors',
+                        !model && 'animate-pulse bg-chatbox-background-brand-secondary'
+                      )}
                     >
-                      <UnstyledButton
+                      {!!model && <ModelProviderIcon size={20} modelId={model.modelId} providerId={model.provider} />}
+                      <Text
+                        size="sm"
+                        data-testid={TestId.model.selectorTrigger}
                         className={cn(
-                          'flex min-w-0 max-w-full items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--chatbox-background-tertiary)] transition-colors',
-                          !model && 'animate-pulse bg-blue-500/20'
+                          'min-w-0 flex-1 truncate text-[var(--chatbox-tint-secondary)]',
+                          isSmallScreen ? 'max-w-[100px]' : 'max-w-[160px]'
                         )}
                       >
-                        {!!model && <ProviderImageIcon size={18} provider={model.provider} />}
-                        <Text
-                          size="sm"
-                          className={cn(
-                            'min-w-0 flex-1 truncate text-[var(--chatbox-tint-secondary)]',
-                            isSmallScreen ? 'max-w-[100px]' : 'max-w-[160px]'
-                          )}
-                        >
-                          {modelSelectorDisplayText}
-                        </Text>
-                        <IconChevronRight
-                          size={14}
-                          className="text-[var(--chatbox-tint-tertiary)] rotate-90 flex-shrink-0"
-                        />
-                      </UnstyledButton>
-                    </ModelSelector>
-                  </Tooltip>
+                        {modelSelectorDisplayText}
+                      </Text>
+                      <IconChevronRight
+                        size={14}
+                        className="text-[var(--chatbox-tint-tertiary)] rotate-90 flex-shrink-0"
+                      />
+                    </UnstyledButton>
+                  </ModelSelectorV2>
                 </Box>
               </Flex>
             </Flex>
-          </Stack>
+          </Box>
 
-          <Disclaimer />
+          {/* Small screens show the disclaimer only on a new conversation, where the row is free. */}
+          {!compact && (!isSmallScreen || isNewSession) && <Disclaimer />}
         </Stack>
         {currentSession && (
           <CompressionModal
@@ -1821,7 +2446,9 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
               <Button
                 onClick={() => {
                   setUnreadyAttachmentSubmitPrompt((prev) => ({ ...prev, opened: false }))
-                  void handleSubmit(true, { allowUnreadySessionAttachments: true })
+                  void handleSubmit(true, {
+                    allowUnreadySessionAttachments: true,
+                  })
                 }}
               >
                 {t('Send anyway')}
@@ -1829,6 +2456,31 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
             </AdaptiveModal.Actions>
           </Stack>
         </AdaptiveModal>
+
+        <ChatExportImportModal
+          batch={chatExportPromptQueue[0] ?? null}
+          onImportComplete={(importedSessionId) => {
+            pendingImportedSessionIdRef.current ??= importedSessionId
+          }}
+          onClose={() => {
+            setChatExportPromptQueue((prev) => {
+              const remaining = prev.slice(1)
+              if (remaining.length === 0 && pendingImportedSessionIdRef.current) {
+                const targetSessionId = pendingImportedSessionIdRef.current
+                pendingImportedSessionIdRef.current = null
+                queueMicrotask(() => switchCurrentSession(targetSessionId))
+              }
+              return remaining
+            })
+          }}
+          onClearQueue={() => {
+            pendingImportedSessionIdRef.current = null
+            setChatExportPromptQueue([])
+          }}
+          onAttachNormally={(files) => {
+            void attachFilesDirectly(files)
+          }}
+        />
       </Box>
     )
   }
@@ -1838,9 +2490,8 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
 const AttachmentMenu: React.FC<{
   onImageUploadClick: () => void
   onFileUploadClick: () => void
-  handleAttachLink: () => void
   t: (key: string) => string
-}> = ({ onImageUploadClick, onFileUploadClick, handleAttachLink, t }) => {
+}> = ({ onImageUploadClick, onFileUploadClick, t }) => {
   const isSmallScreen = useIsSmallScreen()
   const toolbarIconSize = isSmallScreen ? 22 : 18
   return (
@@ -1857,19 +2508,27 @@ const AttachmentMenu: React.FC<{
       }}
     >
       <Menu.Target>
-        <UnstyledButton className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--chatbox-background-tertiary)] transition-colors">
+        <UnstyledButton
+          data-testid={TestId.chat.attachmentMenuTrigger}
+          className="flex items-center gap-1 px-2 py-1 rounded-md hover:bg-[var(--chatbox-background-tertiary)] transition-colors"
+        >
           <IconCirclePlus size={toolbarIconSize} strokeWidth={1.8} className="text-[var(--chatbox-tint-secondary)]" />
         </UnstyledButton>
       </Menu.Target>
       <Menu.Dropdown>
-        <Menu.Item leftSection={<IconPhoto size={16} />} onClick={onImageUploadClick}>
+        <Menu.Item
+          data-testid={TestId.chat.attachmentSelectImage}
+          leftSection={<IconPhoto size={16} />}
+          onClick={onImageUploadClick}
+        >
           {t('Attach Image')}
         </Menu.Item>
-        <Menu.Item leftSection={<IconFolder size={16} />} onClick={onFileUploadClick}>
+        <Menu.Item
+          data-testid={TestId.chat.attachmentSelectFile}
+          leftSection={<IconFolder size={16} />}
+          onClick={onFileUploadClick}
+        >
           {t('Select File')}
-        </Menu.Item>
-        <Menu.Item leftSection={<IconLink size={16} />} onClick={handleAttachLink}>
-          {t('Attach Link')}
         </Menu.Item>
       </Menu.Dropdown>
     </Menu>
@@ -1878,105 +2537,3 @@ const AttachmentMenu: React.FC<{
 
 // Memoize the InputBox component to prevent unnecessary re-renders during streaming
 export default memo(InputBox)
-
-// ============================================================================
-// MessageInputField — isolated textarea to prevent parent re-renders on typing
-// ============================================================================
-
-export type MessageInputFieldRef = {
-  getValue: () => string
-  setValue: (val: string | ((prev: string) => string)) => void
-  clearDraft: () => void
-  getElement: () => HTMLTextAreaElement | null
-}
-
-type MessageInputFieldProps = {
-  isNewSession: boolean
-  isSmallScreen: boolean
-  viewportHeight: number
-  isReadOnly: boolean
-  placeholder: string
-  autoFocus: boolean
-  /** Called on every value change (including programmatic setValue). */
-  onValueChange: (value: string) => void
-  /** Called only on real user typing (onChange), not programmatic setValue. */
-  onUserInput?: () => void
-  onKeyDown: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void
-  onPaste: (event: React.ClipboardEvent<HTMLTextAreaElement>) => void
-}
-
-const MessageInputField = memo(
-  forwardRef<MessageInputFieldRef, MessageInputFieldProps>(
-    (
-      {
-        isNewSession,
-        isSmallScreen,
-        viewportHeight,
-        isReadOnly,
-        placeholder,
-        autoFocus,
-        onValueChange,
-        onUserInput,
-        onKeyDown,
-        onPaste,
-      },
-      ref
-    ) => {
-      const { messageInput, setMessageInput, clearDraft } = useMessageInput('', { isNewSession })
-      const inputRef = useRef<HTMLTextAreaElement | null>(null)
-      const messageInputRef = useRef(messageInput)
-      messageInputRef.current = messageInput
-
-      useEffect(() => {
-        onValueChange(messageInput)
-      }, [messageInput, onValueChange])
-
-      useImperativeHandle(
-        ref,
-        () => ({
-          getValue: () => messageInputRef.current,
-          setValue: (val) => setMessageInput(val),
-          clearDraft: () => clearDraft(),
-          getElement: () => inputRef.current,
-        }),
-        [setMessageInput, clearDraft]
-      )
-
-      const onChange = useCallback(
-        (event: React.ChangeEvent<HTMLTextAreaElement>) => {
-          setMessageInput(event.target.value)
-          onUserInput?.()
-        },
-        [setMessageInput, onUserInput]
-      )
-
-      return (
-        <Textarea
-          unstyled={true}
-          styles={{ input: { fontSize: 14 } }}
-          classNames={{
-            root: 'flex-1',
-            wrapper: 'flex-1',
-            input:
-              'block w-full outline-none border-none px-2 py-1 resize-none bg-transparent text-chatbox-tint-primary leading-6',
-          }}
-          size="sm"
-          id={dom.messageInputID}
-          ref={inputRef}
-          placeholder={placeholder || ''}
-          bg="transparent"
-          autosize={true}
-          minRows={2}
-          maxRows={Math.max(4, Math.floor(viewportHeight / 100))}
-          value={messageInput}
-          autoFocus={autoFocus}
-          readOnly={isReadOnly}
-          onChange={onChange}
-          onKeyDown={onKeyDown}
-          onPaste={onPaste}
-          data-testid="message-input"
-        />
-      )
-    }
-  )
-)

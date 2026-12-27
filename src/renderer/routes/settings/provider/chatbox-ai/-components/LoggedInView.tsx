@@ -1,24 +1,27 @@
-import { ActionIcon, Alert, Button, Flex, Menu, Paper, Select, Stack, Text, Title, UnstyledButton } from '@mantine/core'
+import { isChatboxAIPlanFree } from '@chatbox/core/domain/settings'
+import { Alert, Button, Flex, Paper, Select, Stack, Text, Title, UnstyledButton } from '@mantine/core'
 import {
-  IconArrowRight,
-  IconDots,
-  IconExclamationCircle,
-  IconExternalLink,
-  IconHelp,
-  IconKey,
-  IconLogout,
-} from '@tabler/icons-react'
+  accountLicenseFromApi,
+  getAccountLicenseStatus as getSharedLicenseStatus,
+  isAccountLicenseOptionDisabled,
+  selectAccountLicense,
+  selectAccountLicenseForInspection,
+} from '@shared/utils/account-license'
+import { IconArrowRight, IconCheck, IconExclamationCircle, IconExternalLink, IconLogout } from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
-import { forwardRef, useCallback, useEffect, useRef, useState } from 'react'
+import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { trackJkClickEvent } from '@/analytics/jk'
 import { JK_EVENTS, JK_PAGE_NAMES } from '@/analytics/jk-events'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
+import { useRefreshChatboxAIModelsOnLicenseChange } from '@/hooks/useChatboxAIModels'
+import { chatboxAccountQueryKeys } from '@/packages/chatbox-account-queries'
 import { trackingEvent } from '@/packages/event'
 import { openLinkWithAuth } from '@/packages/openLinkWithAuth'
 import {
   buildChatboxUrl,
-  getLicenseDetailRealtime,
+  getLicenseDetailForInspection,
+  type getLicenseDetailRealtime,
   getUserProfile,
   type LicenseDetailError,
   listLicensesByUser,
@@ -28,6 +31,9 @@ import platform from '@/platform'
 import * as premiumActions from '@/stores/premiumActions'
 import { settingsStore, useSettingsStore } from '@/stores/settingsStore'
 import { LicenseDetailCard } from './LicenseDetailCard'
+import { LicenseOptionContent, LicenseStatusDot } from './LicenseOptionContent'
+import { getAccountLicenseStatus, maskLicenseKey, sortAccountLicensesByStatus } from './licenseStatus'
+import type { UserProfile } from './types'
 
 interface LicenseDetailQueryError {
   data?: {
@@ -37,9 +43,16 @@ interface LicenseDetailQueryError {
 }
 
 interface LoggedInViewProps {
+  afterLogin?: boolean
+  onLoginSelectionHandled?: () => void
   onLogout: () => void
   onSwitchToLicenseKey: () => void
   language: string
+  initialAccountData?: {
+    userProfile: UserProfile
+    licenses: UserLicense[]
+    licenseDetailResponse?: Awaited<ReturnType<typeof getLicenseDetailRealtime>>
+  }
   onShowLicenseSelectionModal?: (params: {
     licenses: UserLicense[]
     onConfirm: (licenseKey: string) => void
@@ -48,9 +61,23 @@ interface LoggedInViewProps {
 }
 
 export const LoggedInView = forwardRef<HTMLDivElement, LoggedInViewProps>(
-  ({ onLogout, language, onShowLicenseSelectionModal, onSwitchToLicenseKey }, ref) => {
+  (
+    {
+      onLogout,
+      language,
+      initialAccountData,
+      onShowLicenseSelectionModal,
+      onSwitchToLicenseKey,
+      afterLogin = false,
+      onLoginSelectionHandled,
+    },
+    ref
+  ) => {
     const { t } = useTranslation()
-    const settings = useSettingsStore((state) => state)
+    const licenseKey = useSettingsStore((state) => state.licenseKey)
+    const licenseActivationMethod = useSettingsStore((state) => state.licenseActivationMethod)
+    const licenseInstances = useSettingsStore((state) => state.licenseInstances)
+    const lastSelectedLicenseByUser = useSettingsStore((state) => state.lastSelectedLicenseByUser)
     const [selectedLicenseKey, setSelectedLicenseKey] = useState<string | null>(null)
     const [displayLicenseKey, setDisplayLicenseKey] = useState<string | null>(null) // 用于显示在Select中的key，即使激活失败也保留
     const [activationError, setActivationError] = useState<string | null>(null)
@@ -62,51 +89,74 @@ export const LoggedInView = forwardRef<HTMLDivElement, LoggedInViewProps>(
 
     // 使用TanStack Query获取数据，不持久化
     const { data: userProfile, error: profileError } = useQuery({
-      queryKey: ['userProfile'],
-      queryFn: getUserProfile,
+      queryKey: chatboxAccountQueryKeys.userProfile(),
+      queryFn: initialAccountData ? () => Promise.resolve(initialAccountData.userProfile) : getUserProfile,
       staleTime: 0, // 数据立即过期，总是刷新
       gcTime: 24 * 60 * 60 * 1000, // 缓存保留24小时
       refetchOnWindowFocus: true,
       placeholderData: (previousData) => previousData, // 使用之前的数据作为占位符
+      enabled: !initialAccountData,
+      initialData: initialAccountData?.userProfile,
     })
 
     const { data: licenses = [], error: licensesError } = useQuery({
-      queryKey: ['userLicenses'],
-      queryFn: listLicensesByUser,
+      queryKey: chatboxAccountQueryKeys.userLicenses(),
+      queryFn: initialAccountData ? () => Promise.resolve(initialAccountData.licenses) : listLicensesByUser,
       staleTime: 0, // 数据立即过期，总是刷新
       gcTime: 24 * 60 * 60 * 1000, // 缓存保留24小时
       refetchOnWindowFocus: true,
       placeholderData: (previousData) => previousData, // 使用之前的数据作为占位符
+      enabled: !initialAccountData,
+      initialData: initialAccountData?.licenses,
     })
 
     const {
-      data: licenseDetailResponse,
+      data: queriedLicenseDetailResponse,
       isLoading: loadingLicenseDetail,
       error: queryError,
     } = useQuery({
-      queryKey: ['licenseDetail', selectedLicenseKey],
+      queryKey: chatboxAccountQueryKeys.licenseInspection(userProfile?.email, selectedLicenseKey),
       queryFn: () => {
+        if (initialAccountData?.licenseDetailResponse) {
+          return initialAccountData.licenseDetailResponse
+        }
         if (!selectedLicenseKey) {
           throw new Error('Missing license key')
         }
-        return getLicenseDetailRealtime({ licenseKey: selectedLicenseKey })
+        return getLicenseDetailForInspection({ licenseKey: selectedLicenseKey })
       },
-      enabled: !!selectedLicenseKey && !activationError,
+      enabled: !!selectedLicenseKey && !activationError && !initialAccountData,
       staleTime: 0, // 数据立即过期，总是刷新
       gcTime: 24 * 60 * 60 * 1000, // 缓存保留24小时
       refetchOnWindowFocus: true,
-      placeholderData: (previousData) => previousData, // 使用之前的数据作为占位符
+      initialData: initialAccountData?.licenseDetailResponse,
     })
 
+    const licenseDetailResponse = initialAccountData?.licenseDetailResponse ?? queriedLicenseDetailResponse
     const licenseDetail = licenseDetailResponse?.data
-    if (process.env.NODE_ENV === 'development') {
-      console.log('[licenseDetailResponse] ', licenseDetail)
-    }
-    const normalizedQueryError = queryError as LicenseDetailQueryError | null
-    const lastSelectedLicenseKey = userProfile ? settings.lastSelectedLicenseByUser?.[userProfile.email] : undefined
+    const normalizedQueryError = initialAccountData ? null : (queryError as LicenseDetailQueryError | null)
+    const viewedLicense = licenses.find((item) => item.key === selectedLicenseKey)
+    const inspectionOnly =
+      !!viewedLicense &&
+      (selectedLicenseKey !== licenseKey ||
+        licenseActivationMethod !== 'login' ||
+        !licenseInstances?.[selectedLicenseKey!] ||
+        !getSharedLicenseStatus(accountLicenseFromApi(viewedLicense)).usable)
+    const lastSelectedLicenseKey = userProfile ? lastSelectedLicenseByUser?.[userProfile.email] : undefined
     // 合并两种错误来源：1) API 返回 200 但带有 error 字段  2) API 返回 4xx/5xx 被 ofetch 抛出
     const licenseDetailError =
       licenseDetailResponse?.error || normalizedQueryError?.data?.error || normalizedQueryError?.error
+
+    useRefreshChatboxAIModelsOnLicenseChange(selectedLicenseKey, licenseDetailError ? undefined : licenseDetail)
+
+    const licenseOptions = useMemo(() => {
+      const now = Date.now()
+      return sortAccountLicensesByStatus(licenses, now).map((license) => ({
+        license,
+        status: getAccountLicenseStatus(license, now),
+      }))
+    }, [licenses])
+    const displayLicenseStatus = licenseOptions.find(({ license }) => license.key === displayLicenseKey)?.status
 
     const handleOpenAuthLink = useCallback(
       async (
@@ -127,184 +177,107 @@ export const LoggedInView = forwardRef<HTMLDivElement, LoggedInViewProps>(
       []
     )
 
-    // 自动激活逻辑
+    const activatingLicenseRef = useRef(false)
+
     useEffect(() => {
-      if (!userProfile || licenses.length === 0) return
-
-      const needActivation =
-        !settings.licenseKey ||
-        settings.licenseActivationMethod !== 'login' ||
-        !settings.licenseInstances?.[settings.licenseKey]
-
-      if (needActivation) {
-        // 确定要激活的license
-        const lastSelected = lastSelectedLicenseKey
-        const isLastSelectedValid = lastSelected && licenses.some((l) => l.key === lastSelected)
-
-        if (isLastSelectedValid) {
-          // 有有效的历史记录，自动激活
-          setDisplayLicenseKey(lastSelected) // 先设置显示的key
-          premiumActions
-            .activate(lastSelected, 'login')
-            .then((result) => {
-              if (!result.valid) {
-                setActivationError(result.error)
-                setSelectedLicenseKey(null)
-              } else {
-                setSelectedLicenseKey(lastSelected)
-              }
-            })
-            .catch((error) => {
-              console.error('Failed to activate license:', error)
-              setActivationError(error?.message || 'Failed to activate license. Please try again.')
-              setSelectedLicenseKey(null)
-            })
-        } else if (licenses.length === 1) {
-          // 只有1个license，直接激活
-          const onlyLicense = licenses[0].key
-          settingsStore.setState((state) => ({
-            lastSelectedLicenseByUser: {
-              ...state.lastSelectedLicenseByUser,
-              [userProfile.email]: onlyLicense,
-            },
-          }))
-          setDisplayLicenseKey(onlyLicense) // 先设置显示的key
-          premiumActions
-            .activate(onlyLicense, 'login')
-            .then((result) => {
-              if (!result.valid) {
-                setActivationError(result.error)
-                setSelectedLicenseKey(null)
-              } else {
-                setSelectedLicenseKey(onlyLicense)
-              }
-            })
-            .catch((error) => {
-              console.error('Failed to activate license:', error)
-              setActivationError(error?.message || 'Failed to activate license. Please try again.')
-              setSelectedLicenseKey(null)
-            })
-        } else {
-          // 多个licenses 且 无历史记录/历史记录无效 → 弹框让用户选择
-          if (onShowLicenseSelectionModal) {
-            onShowLicenseSelectionModal({
-              licenses,
-              onConfirm: (licenseKey: string) => {
-                // 保存用户选择
-                settingsStore.setState((state) => ({
-                  lastSelectedLicenseByUser: {
-                    ...state.lastSelectedLicenseByUser,
-                    [userProfile.email]: licenseKey,
-                  },
-                }))
-                // 激活选中的license
-                setDisplayLicenseKey(licenseKey) // 先设置显示的key
-                premiumActions
-                  .activate(licenseKey, 'login')
-                  .then((result) => {
-                    if (!result.valid) {
-                      setActivationError(result.error)
-                      setSelectedLicenseKey(null)
-                    } else {
-                      setSelectedLicenseKey(licenseKey)
-                    }
-                  })
-                  .catch((error) => {
-                    console.error('Failed to activate license:', error)
-                    setActivationError(error?.message || 'Failed to activate license. Please try again.')
-                    setSelectedLicenseKey(null)
-                  })
-              },
-              onCancel: () => {
-                // fallback到第一个
-                const firstLicense = licenses[0]?.key
-                if (firstLicense) {
-                  settingsStore.setState((state) => ({
-                    lastSelectedLicenseByUser: {
-                      ...state.lastSelectedLicenseByUser,
-                      [userProfile.email]: firstLicense,
-                    },
-                  }))
-                  setDisplayLicenseKey(firstLicense) // 先设置显示的key
-                  premiumActions
-                    .activate(firstLicense, 'login')
-                    .then((result) => {
-                      if (!result.valid) {
-                        setActivationError(result.error)
-                        setSelectedLicenseKey(null)
-                      } else {
-                        setSelectedLicenseKey(firstLicense)
-                      }
-                    })
-                    .catch((error) => {
-                      console.error('Failed to activate license:', error)
-                      setActivationError(error?.message || 'Failed to activate license. Please try again.')
-                      setSelectedLicenseKey(null)
-                    })
-                }
-              },
-            })
-          } else {
-            // fallback：如果没有传入modal回调，直接使用第一个
-            const firstLicense = licenses[0]?.key
-            if (firstLicense) {
-              settingsStore.setState((state) => ({
-                lastSelectedLicenseByUser: {
-                  ...state.lastSelectedLicenseByUser,
-                  [userProfile.email]: firstLicense,
-                },
-              }))
-              setDisplayLicenseKey(firstLicense) // 先设置显示的key
-              premiumActions
-                .activate(firstLicense, 'login')
-                .then((result) => {
-                  if (!result.valid) {
-                    setActivationError(result.error)
-                    setSelectedLicenseKey(null)
-                  } else {
-                    setSelectedLicenseKey(firstLicense)
-                  }
-                })
-                .catch((error) => {
-                  console.error('Failed to activate license:', error)
-                  setActivationError(error?.message || 'Failed to activate license. Please try again.')
-                  setSelectedLicenseKey(null)
-                })
-            }
-          }
+      if (!userProfile || licenses.length === 0 || activatingLicenseRef.current) return
+      const selection = selectAccountLicense(
+        licenses.map(accountLicenseFromApi),
+        settingsStore.getState(),
+        userProfile.email,
+        afterLogin
+      )
+      if (selection.preserveManual) return
+      if (afterLogin) onLoginSelectionHandled?.()
+      const usableLicenses = selection.eligible.map(
+        (candidate) => licenses.find((license) => license.key === candidate.key)!
+      )
+      const currentLicense = selection.eligible.find((license) => license.key === licenseKey)
+      if (currentLicense && licenseActivationMethod === 'login' && licenseInstances?.[currentLicense.key]) {
+        setSelectedLicenseKey(currentLicense.key)
+        setDisplayLicenseKey(currentLicense.key)
+        return
+      }
+      if (usableLicenses.length === 0) {
+        const accountLicense = selectAccountLicenseForInspection(licenses.map(accountLicenseFromApi), [
+          selectedLicenseKey,
+          licenseKey,
+          lastSelectedLicenseKey,
+        ])
+        if (accountLicense) {
+          setSelectedLicenseKey(accountLicense.key)
+          setDisplayLicenseKey(accountLicense.key)
         }
+        return
+      }
+
+      const activate = async (key: string) => {
+        activatingLicenseRef.current = true
+        setSwitchingLicense(true)
+        setDisplayLicenseKey(key)
+        setActivationError(null)
+        try {
+          const result = await premiumActions.activate(key, 'login', { accountEmail: userProfile.email })
+          if (!result.valid) {
+            setActivationError(result.error)
+            setSelectedLicenseKey(null)
+          } else {
+            setSelectedLicenseKey(key)
+          }
+        } catch (error) {
+          setActivationError(error instanceof Error ? error.message : 'Failed to activate license. Please try again.')
+          setSelectedLicenseKey(null)
+        } finally {
+          activatingLicenseRef.current = false
+          setSwitchingLicense(false)
+        }
+      }
+      const preferred = selection.preferred
+      if (preferred || usableLicenses.length === 1 || !onShowLicenseSelectionModal) {
+        void activate((preferred ?? usableLicenses[0]).key)
       } else {
-        // 已激活直接显示。如用户在 loggedinview 和 licenseview 切换
-        setSelectedLicenseKey(settings.licenseKey || null)
-        setDisplayLicenseKey(settings.licenseKey || null)
+        activatingLicenseRef.current = true
+        onShowLicenseSelectionModal({
+          licenses: usableLicenses,
+          onConfirm: (key) => {
+            void activate(key)
+          },
+          onCancel: () => {
+            void activate(usableLicenses[0].key)
+          },
+        })
       }
     }, [
+      afterLogin,
+      onLoginSelectionHandled,
       userProfile,
       licenses,
-      settings.licenseKey,
-      settings.licenseActivationMethod,
-      settings.licenseInstances,
+      licenseKey,
+      licenseActivationMethod,
+      licenseInstances,
       lastSelectedLicenseKey,
       onShowLicenseSelectionModal,
     ])
 
     const handleSelectLicense = useCallback(
       async (newKey: string) => {
-        if (!userProfile || switchingLicense) return
+        if (!userProfile || switchingLicense || activatingLicenseRef.current) return
 
+        const target = licenses.find((item) => item.key === newKey)
+        if (!target) return
+        if (!getSharedLicenseStatus(accountLicenseFromApi(target)).usable) {
+          setSelectedLicenseKey(newKey)
+          setDisplayLicenseKey(newKey)
+          setActivationError(null)
+          return
+        }
+        activatingLicenseRef.current = true
         setSwitchingLicense(true)
         setActivationError(null)
         setDisplayLicenseKey(newKey) // 先设置显示的key
 
         try {
-          settingsStore.setState({
-            lastSelectedLicenseByUser: {
-              ...settings.lastSelectedLicenseByUser,
-              [userProfile.email]: newKey,
-            },
-          })
-
-          const result = await premiumActions.activate(newKey, 'login')
+          const result = await premiumActions.activate(newKey, 'login', { accountEmail: userProfile.email })
           if (!result.valid) {
             setActivationError(result.error)
             setSelectedLicenseKey(null)
@@ -317,10 +290,11 @@ export const LoggedInView = forwardRef<HTMLDivElement, LoggedInViewProps>(
           setActivationError(errorMsg)
           setSelectedLicenseKey(null)
         } finally {
+          activatingLicenseRef.current = false
           setSwitchingLicense(false)
         }
       },
-      [userProfile, settings.lastSelectedLicenseByUser, switchingLicense]
+      [userProfile, licenses, switchingLicense]
     )
 
     if (profileError || licensesError) {
@@ -371,7 +345,7 @@ export const LoggedInView = forwardRef<HTMLDivElement, LoggedInViewProps>(
             </Flex>
           </Flex>
 
-          <Paper shadow="xs" p="md" withBorder>
+          <Paper shadow="xs" p="md" withBorder className="bg-chatbox-background-raised">
             <Stack gap="lg">
               <Flex align="center" justify="space-between" gap="md">
                 <Stack gap="xxs" flex={1} style={{ minWidth: 0 }}>
@@ -411,28 +385,31 @@ export const LoggedInView = forwardRef<HTMLDivElement, LoggedInViewProps>(
                     value={displayLicenseKey}
                     onChange={(value) => value && handleSelectLicense(value)}
                     disabled={switchingLicense}
-                    data={licenses.map((license) => ({
+                    data={licenseOptions.map(({ license }) => ({
                       value: license.key,
-                      label: `${license.key.substring(0, 10)}${'*'.repeat(10)}`,
+                      label: `${license.product_name} · ${maskLicenseKey(license.key)}`,
+                      disabled: isAccountLicenseOptionDisabled(
+                        accountLicenseFromApi(license),
+                        licenses.map(accountLicenseFromApi)
+                      ),
                     }))}
                     placeholder={t('Select a license') as string}
-                    renderOption={({ option }) => {
-                      const license = licenses.find((l) => l.key === option.value)
-                      if (!license) return option.label
-
-                      const expiryDate = license.expires_at
-                        ? new Date(license.expires_at).toLocaleDateString()
-                        : t('No expiration')
-                      const isExpired = license.expires_at ? new Date(license.expires_at) < new Date() : false
-                      const expiryText = isExpired ? `${expiryDate} (${t('Expired')})` : expiryDate
-
+                    leftSection={displayLicenseStatus ? <LicenseStatusDot status={displayLicenseStatus} /> : undefined}
+                    maxDropdownHeight={360}
+                    renderOption={({ option, checked }) => {
+                      const item = licenseOptions.find(({ license }) => license.key === option.value)
+                      if (!item) return option.label
                       return (
-                        <Stack gap={2}>
-                          <Text size="sm">{option.label}</Text>
-                          <Text size="xs" c="dimmed">
-                            {license.product_name} - {t('Expires')}: {expiryText}
-                          </Text>
-                        </Stack>
+                        <Flex gap="xs" align="flex-start" w="100%" data-license-key={item.license.key}>
+                          <LicenseOptionContent license={item.license} status={item.status} />
+                          <ScalableIcon
+                            icon={IconCheck}
+                            size={16}
+                            className={
+                              checked ? 'mt-0.5 shrink-0 text-chatbox-tint-brand' : 'mt-0.5 shrink-0 invisible'
+                            }
+                          />
+                        </Flex>
                       )
                     }}
                   />
@@ -444,6 +421,26 @@ export const LoggedInView = forwardRef<HTMLDivElement, LoggedInViewProps>(
                 </Stack>
               )}
 
+              {inspectionOnly && (
+                <Alert variant="light" color="yellow">
+                  <Text>{t('This license is not active. You can still view its details.')}</Text>
+                  <Button
+                    size="xs"
+                    variant="subtle"
+                    disabled={pendingExternalAction !== null}
+                    onClick={() =>
+                      void handleOpenAuthLink(
+                        'manage-license',
+                        buildChatboxUrl(
+                          `/redirect_app/manage_license/${language}/?utm_source=app&utm_content=license_inspection`
+                        )
+                      )
+                    }
+                  >
+                    {t('Manage License')}
+                  </Button>
+                </Alert>
+              )}
               {!activationError && loadingLicenseDetail && <Text c="dimmed">{t('Loading license details...')}</Text>}
 
               {!activationError && !loadingLicenseDetail && licenseDetailError && (
@@ -460,7 +457,8 @@ export const LoggedInView = forwardRef<HTMLDivElement, LoggedInViewProps>(
                           return t('This license key has reached the activation limit.')
                         case 'quota_exceeded': {
                           const selectedLicense = licenses.find((l) => l.key === selectedLicenseKey)
-                          return selectedLicense?.product_name === 'Chatbox AI Free'
+                          return selectedLicense?.plan === 'free' ||
+                            (!selectedLicense?.plan && selectedLicense?.product_name === 'Chatbox AI Free')
                             ? t('You have no more Chatbox AI quota left today.')
                             : t('You have no more Chatbox AI quota left this month.')
                         }
@@ -477,6 +475,7 @@ export const LoggedInView = forwardRef<HTMLDivElement, LoggedInViewProps>(
 
               {!activationError && !loadingLicenseDetail && !licenseDetailError && licenseDetail && (
                 <LicenseDetailCard
+                  inspectionOnly={inspectionOnly}
                   licenseDetail={licenseDetail}
                   language={language}
                   utmContent="provider_cb_login_quota_details"
@@ -545,7 +544,7 @@ export const LoggedInView = forwardRef<HTMLDivElement, LoggedInViewProps>(
                 <Flex gap="xs" align="center" c="chatbox-primary">
                   <ScalableIcon icon={IconExclamationCircle} className="flex-shrink-0" />
                   <Text>
-                    {licenseDetail.name === 'Chatbox AI Free'
+                    {isChatboxAIPlanFree(licenseDetail)
                       ? t('You have no more Chatbox AI quota left today.')
                       : t('You have no more Chatbox AI quota left this month.')}
                   </Text>

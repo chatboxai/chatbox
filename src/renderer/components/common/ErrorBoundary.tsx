@@ -1,7 +1,8 @@
 import * as Sentry from '@sentry/react'
+import { setErrorScopeTags } from '@shared/utils/sentry_policy'
 import React from 'react'
+import { getRouter } from '@/navigation'
 import { getLogger } from '../../lib/utils'
-import { router } from '../../router'
 
 const log = getLogger('ErrorBoundary')
 
@@ -9,6 +10,7 @@ interface ErrorBoundaryProps {
   children: React.ReactNode
   fallback?: React.ComponentType<{ error: Error; retry: () => void }>
   name?: string
+  onError?: (error: Error) => void
 }
 
 /**
@@ -20,7 +22,12 @@ interface ErrorBoundaryProps {
  * - These errors are 100% reported to Sentry (see sentry_init.ts)
  * - Other errors are subject to 10% sampling
  */
-export function ErrorBoundary({ children, fallback: CustomFallback, name = 'ErrorBoundary' }: ErrorBoundaryProps) {
+export function ErrorBoundary({
+  children,
+  fallback: CustomFallback,
+  name = 'ErrorBoundary',
+  onError,
+}: ErrorBoundaryProps) {
   return (
     <Sentry.ErrorBoundary
       fallback={(fallbackProps) => {
@@ -38,8 +45,11 @@ export function ErrorBoundary({ children, fallback: CustomFallback, name = 'Erro
         return <DefaultErrorFallback error={errorObj} retry={resetError} />
       }}
       beforeCapture={(scope, error, componentStack) => {
+        onError?.(error instanceof Error ? error : new Error(String(error)))
+
         // Add custom context to Sentry
         scope.setTag('errorBoundary', name)
+        setErrorScopeTags(scope, { domain: 'ui', operation: name, priority: 'critical' })
         scope.setLevel('error')
 
         // Add component stack information if available
@@ -80,7 +90,7 @@ function DefaultErrorFallback({ error, retry }: DefaultErrorFallbackProps) {
         <div className="space-y-3">
           <button
             onClick={retry}
-            className="w-full bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded-md transition-colors"
+            className="w-full bg-blue-500 hover:bg-blue-600 text-white px-4 py-2 rounded-lg transition-colors"
           >
             Try Again
           </button>
@@ -88,23 +98,23 @@ function DefaultErrorFallback({ error, retry }: DefaultErrorFallbackProps) {
           <button
             onClick={() => {
               retry()
-              router.navigate({ to: '/', replace: true })
+              getRouter().navigate({ to: '/', replace: true })
             }}
-            className="w-full bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-md transition-colors"
+            className="w-full bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-lg transition-colors"
           >
             Reload App
           </button>
 
           <button
             onClick={() => setShowDetails(!showDetails)}
-            className="w-full text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 px-4 py-2 rounded-md transition-colors text-sm"
+            className="w-full text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 px-4 py-2 rounded-lg transition-colors text-sm"
           >
             {showDetails ? 'Hide Error' : 'Show Error'}
           </button>
         </div>
 
         {showDetails && (
-          <div className="mt-4 p-3 bg-gray-100 dark:bg-gray-700 rounded-md text-left">
+          <div className="mt-4 p-3 bg-gray-100 dark:bg-gray-700 rounded-lg text-left">
             <div className="text-sm text-gray-700 dark:text-gray-300 space-y-2">
               {error && (
                 <div>
@@ -127,17 +137,3 @@ function DefaultErrorFallback({ error, retry }: DefaultErrorFallbackProps) {
     </div>
   )
 }
-
-// Sentry Error Boundary (alternative approach using Sentry's built-in ErrorBoundary)
-export const SentryErrorBoundary = Sentry.withErrorBoundary(
-  ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  {
-    fallback: ({ error, resetError }) => (
-      <DefaultErrorFallback error={error instanceof Error ? error : new Error(String(error))} retry={resetError} />
-    ),
-    beforeCapture: (scope) => {
-      scope.setTag('errorBoundary', 'sentry')
-      scope.setLevel('error')
-    },
-  }
-)

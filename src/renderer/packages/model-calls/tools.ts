@@ -1,6 +1,6 @@
 import type { Message } from '@shared/types'
 import { last } from 'lodash'
-import * as promptFormat from '@/packages/prompts'
+import * as promptFormat from '@shared/prompts'
 import platform from '@/platform'
 import * as settingActions from '@/stores/settingActions'
 import type { ModelInterface } from '../../../shared/models/types'
@@ -13,9 +13,7 @@ import { generateText } from '.'
  * @param result The model response result containing content parts
  * @returns The parsed search action object or null if none found
  */
-function extractSearchActionFromResult<T = any>(result: {
-  contentParts: Array<{ type: string; text?: string }>
-}): T | null {
+function extractSearchActionFromResult<T>(result: { contentParts: Array<{ type: string; text?: string }> }): T | null {
   const regex = /{(?:[^{}]|{(?:[^{}]|{[^{}]*})*})*}/g
   const textPart = result.contentParts.find((part) => part.type === 'text')
 
@@ -38,7 +36,12 @@ function extractSearchActionFromResult<T = any>(result: {
   return null
 }
 
-export async function searchByPromptEngineering(model: ModelInterface, messages: Message[], signal?: AbortSignal) {
+export async function searchByPromptEngineering(
+  model: ModelInterface,
+  messages: Message[],
+  sessionId: string,
+  signal?: AbortSignal
+) {
   const language = settingActions.getLanguage()
   const systemPrompt = promptFormat.contructSearchAction(language)
   const result = await generateText(
@@ -50,7 +53,8 @@ export async function searchByPromptEngineering(model: ModelInterface, messages:
         contentParts: [{ type: 'text', text: systemPrompt }],
       },
       ...messages,
-    ])
+    ]),
+    { sessionId }
   )
 
   const searchAction = extractSearchActionFromResult<{
@@ -66,10 +70,20 @@ export async function searchByPromptEngineering(model: ModelInterface, messages:
   return { query: '', searchResults: [] }
 }
 
+async function searchKnowledgeBasesWithFallback(knowledgeBaseIds: number[], query: string) {
+  const knowledgeBaseController = platform.getKnowledgeBaseController()
+  if (typeof knowledgeBaseController.searchMultiple === 'function') {
+    return (await knowledgeBaseController.searchMultiple(knowledgeBaseIds, query)).results
+  }
+  const perKb = await Promise.all(knowledgeBaseIds.map((kbId) => knowledgeBaseController.search(kbId, query)))
+  return perKb.flat().sort((a, b) => b.score - a.score)
+}
+
 export async function knowledgeBaseSearchByPromptEngineering(
   model: ModelInterface,
   messages: Message[],
-  knowledgeBaseId: number
+  knowledgeBaseIds: number[],
+  sessionId: string
 ) {
   const language = settingActions.getLanguage()
   const systemPrompt = promptFormat.constructKnowledgeBaseSearchAction(language)
@@ -82,7 +96,8 @@ export async function knowledgeBaseSearchByPromptEngineering(
         contentParts: [{ type: 'text', text: systemPrompt }],
       },
       ...messages,
-    ])
+    ]),
+    { sessionId }
   )
 
   const searchAction = await extractSearchActionFromResult<{
@@ -90,9 +105,8 @@ export async function knowledgeBaseSearchByPromptEngineering(
     query: string
   }>(result)
 
-  if (searchAction && searchAction.action === 'search') {
-    const knowledgeBaseController = platform.getKnowledgeBaseController()
-    const searchResults = await knowledgeBaseController.search(knowledgeBaseId, searchAction.query)
+  if (searchAction && searchAction.action === 'search' && knowledgeBaseIds.length > 0) {
+    const searchResults = await searchKnowledgeBasesWithFallback(knowledgeBaseIds, searchAction.query)
     return { query: searchAction.query, searchResults }
   }
 
@@ -102,11 +116,12 @@ export async function knowledgeBaseSearchByPromptEngineering(
 export async function combinedSearchByPromptEngineering(
   model: ModelInterface,
   messages: Message[],
-  knowledgeBaseId?: number,
+  knowledgeBaseIds: number[],
+  sessionId: string,
   signal?: AbortSignal
 ) {
   const language = settingActions.getLanguage()
-  const systemPrompt = promptFormat.constructCombinedSearchAction(language, !!knowledgeBaseId)
+  const systemPrompt = promptFormat.constructCombinedSearchAction(language, knowledgeBaseIds.length > 0)
   const result = await generateText(
     model,
     sequenceMessages([
@@ -116,7 +131,8 @@ export async function combinedSearchByPromptEngineering(
         contentParts: [{ type: 'text', text: systemPrompt }],
       },
       ...messages,
-    ])
+    ]),
+    { sessionId }
   )
 
   const searchAction = await extractSearchActionFromResult<{
@@ -125,9 +141,8 @@ export async function combinedSearchByPromptEngineering(
   }>(result)
 
   if (searchAction) {
-    if (searchAction.action === 'search_knowledge_base' && knowledgeBaseId) {
-      const knowledgeBaseController = platform.getKnowledgeBaseController()
-      const searchResults = await knowledgeBaseController.search(knowledgeBaseId, searchAction.query)
+    if (searchAction.action === 'search_knowledge_base' && knowledgeBaseIds.length > 0) {
+      const searchResults = await searchKnowledgeBasesWithFallback(knowledgeBaseIds, searchAction.query)
       return { query: searchAction.query, searchResults, type: 'knowledge_base' as const }
     }
     if (searchAction.action === 'search_web') {
@@ -177,20 +192,22 @@ Content: ${it.snippet}
 export function constructMessagesWithKnowledgeBaseResults(
   messages: Message[],
   searchResults: Array<{
-    id: number
+    id: number | string
     score: number
     text: string
     fileId: number
     filename: string
     mimeType: string
     chunkIndex: number
+    kbName?: string
   }>
 ) {
   const systemPrompt = promptFormat.answerWithKnowledgeBaseResults()
   const formattedSearchResults = searchResults
     .map((it, i) => {
+      const kbLine = it.kbName ? `Knowledge Base: ${it.kbName}\n` : ''
       return `[document ${i + 1} begin]
-File: ${it.filename}
+${kbLine}File: ${it.filename}
 Content: ${it.text}
 [document ${i + 1} end]`
     })

@@ -1,10 +1,20 @@
-import type { WriteFileOptions, WriteFileResult } from '@capacitor/filesystem'
 import { Toast } from '@capacitor/toast'
+import { isAbortError, throwIfAborted } from '@chatbox/core/utils/abort'
 import i18n from '@/i18n'
 import { getLogger } from '@/lib/utils'
 import { CHATBOX_BUILD_PLATFORM } from '@/variables'
-import { AndroidFilterWriter, type FilterWriter, IOSFilterWriter } from './filter_writer'
-import type { Exporter } from './interfaces'
+import { binaryChunks } from './binary-chunks'
+import {
+  AndroidFilterWriter,
+  type FilterWriter,
+  getRedactedUrlForLog,
+  IOSFilterWriter,
+  isHandledExportError,
+  isSaveCanceledError,
+  isShareCanceledError,
+  serializeErrorForLog,
+} from './filter_writer'
+import type { Exporter, StreamingExportResult } from './interfaces'
 
 const log = getLogger('mobile_exporter')
 
@@ -16,36 +26,24 @@ export default class MobileExporter implements Exporter {
     this.writer = platform === 'ios' ? new IOSFilterWriter() : new AndroidFilterWriter()
   }
 
-  async writeFileAutoRenameOnConflict(options: WriteFileOptions): Promise<WriteFileResult> {
-    log.info('writeFileAutoRenameOnConflict called', { path: options.path, directory: options.directory })
-    try {
-      const result = await this.writer.writeFileAutoRenameOnConflict(options)
-      log.info('writeFileAutoRenameOnConflict success', { uri: result.uri })
-      return result
-    } catch (error) {
-      log.error('writeFileAutoRenameOnConflict failed', { path: options.path, error })
-      throw error
-    }
-  }
-
-  async exportBlob(filename: string, blob: Blob, encoding?: 'utf8' | 'ascii' | 'utf16') {
-    log.info('exportBlob called', { filename, blobSize: blob.size, blobType: blob.type, encoding })
-    try {
-      await this.writer.exportBlob(filename, blob, encoding)
-      log.info('exportBlob success', { filename })
-    } catch (error) {
-      log.error('exportBlob failed', { filename, error })
-      throw error
-    }
-  }
-
   async exportTextFile(filename: string, content: string) {
     log.info('exportTextFile called', { filename, contentLength: content.length })
     try {
       await this.writer.exportTextFile(filename, content)
       log.info('exportTextFile success', { filename })
     } catch (error) {
-      log.error('exportTextFile failed', { filename, error })
+      if (isSaveCanceledError(error) || isShareCanceledError(error)) {
+        log.info('exportTextFile canceled', { filename, error: serializeErrorForLog(error) })
+        return
+      }
+      if (isHandledExportError(error)) {
+        log.info('exportTextFile failed after showing an error', {
+          filename,
+          error: serializeErrorForLog(error.originalError),
+        })
+        return
+      }
+      log.error('exportTextFile failed', { filename, error: serializeErrorForLog(error) })
       throw error
     }
   }
@@ -56,101 +54,94 @@ export default class MobileExporter implements Exporter {
       await this.writer.exportImageFile(basename, base64Data)
       log.info('exportImageFile success', { basename })
     } catch (error) {
-      log.error('exportImageFile failed', { basename, error })
+      if (isSaveCanceledError(error) || isShareCanceledError(error)) {
+        log.info('exportImageFile canceled', { basename, error: serializeErrorForLog(error) })
+        return
+      }
+      if (isHandledExportError(error)) {
+        log.info('exportImageFile failed after showing an error', {
+          basename,
+          error: serializeErrorForLog(error.originalError),
+        })
+        return
+      }
+      log.error('exportImageFile failed', { basename, error: serializeErrorForLog(error) })
       throw error
     }
   }
 
   async exportByUrl(filename: string, url: string) {
-    log.info('exportByUrl called', { filename, url })
+    const urlOrigin = getRedactedUrlForLog(url)
+    log.info('exportByUrl called', { filename, urlOrigin })
     try {
       await this.writer.exportByUrl(filename, url)
       log.info('exportByUrl success', { filename })
     } catch (error) {
-      log.error('exportByUrl failed', { filename, url, error })
-      throw error
-    }
-  }
-
-  async exportStreamingJson(filename: string, dataCallback: () => AsyncGenerator<string, void, unknown>) {
-    log.info('exportStreamingJson started', { filename })
-    try {
-      await this.writeStreamingContent(filename, dataCallback)
-      log.info('exportStreamingJson completed', { filename })
-    } catch (error) {
-      log.error('exportStreamingJson failed', { filename, error })
-      await Toast.show({
-        text: i18n.t('Failed to export file: {{error}}', { error: error }),
+      if (isSaveCanceledError(error) || isShareCanceledError(error)) {
+        log.info('exportByUrl canceled', {
+          filename,
+          urlOrigin,
+          error: serializeErrorForLog(error),
+        })
+        return
+      }
+      if (isHandledExportError(error)) {
+        log.info('exportByUrl failed after showing an error', {
+          filename,
+          urlOrigin,
+          error: serializeErrorForLog(error.originalError),
+        })
+        return
+      }
+      log.error('exportByUrl failed', {
+        filename,
+        urlOrigin,
+        error: serializeErrorForLog(error),
       })
       throw error
     }
   }
-
-  private async writeStreamingContent(filename: string, dataCallback: () => AsyncGenerator<string, void, unknown>) {
-    let tempContent = ''
-    let isFirstWrite = true
-    let chunkCount = 0
-    let totalBytesWritten = 0
-    let actualPath: string | undefined // Track the actual file path (may differ if renamed on conflict)
-    const generator = dataCallback()
-    const CHUNK_SIZE = 1024 * 1024 // 1MB chunks
-
-    log.debug('writeStreamingContent started', { filename, chunkSize: CHUNK_SIZE })
-
-    for await (const chunk of generator) {
-      tempContent += chunk
-      // 如果内容太长，分批写入文件
-      if (tempContent.length > CHUNK_SIZE) {
-        chunkCount++
-        totalBytesWritten += tempContent.length
-        if (isFirstWrite) {
-          // 第一次写入创建文件，获取实际路径
-          actualPath = await this.writeFirstChunk(filename, tempContent)
-          isFirstWrite = false
-        } else {
-          // 后续写入追加内容，使用实际路径
-          await this.appendChunk(filename, tempContent, actualPath)
-        }
-        tempContent = ''
+  async exportStreamingFile(
+    filename: string,
+    dataCallback: () => AsyncGenerator<Uint8Array, void, unknown>,
+    mimeType: string,
+    signal?: AbortSignal
+  ): Promise<StreamingExportResult> {
+    try {
+      if (this.writer instanceof AndroidFilterWriter) {
+        await this.writer.exportStreamingBinaryFileWithSystemPicker(filename, dataCallback, mimeType, signal)
+        return { boundedMemory: true }
       }
+      await this.writeStreamingBinaryContent(filename, dataCallback, signal)
+      return { boundedMemory: true, delivery: 'share-sheet' }
+    } catch (error) {
+      if (signal?.aborted)
+        throw signal.reason instanceof Error ? signal.reason : new DOMException('Operation canceled', 'AbortError')
+      if (isAbortError(error)) throw error
+      if (isSaveCanceledError(error) || isShareCanceledError(error))
+        throw new DOMException('Operation canceled', 'AbortError')
+      await Toast.show({ text: i18n.t('Failed to export file: {{error}}', { error }) })
+      throw error
     }
+  }
 
-    // 写入剩余内容
-    if (tempContent.length > 0) {
-      totalBytesWritten += tempContent.length
-      if (isFirstWrite) {
-        // 如果所有内容都小于1MB，直接创建完整文件
-        await this.writeCompleteFile(filename, tempContent)
-      } else {
-        // 追加最后一块内容并完成，使用实际路径
-        chunkCount++
-        await this.finishWriting(filename, tempContent, actualPath)
+  private async writeStreamingBinaryContent(
+    filename: string,
+    dataCallback: () => AsyncGenerator<Uint8Array, void, unknown>,
+    signal?: AbortSignal
+  ) {
+    let actualPath: string | undefined
+    try {
+      for await (const chunk of binaryChunks(dataCallback(), signal)) {
+        if (actualPath === undefined) actualPath = await this.writer.writeFirstBinaryChunk(filename, chunk)
+        else await this.writer.appendBinaryChunk(filename, chunk, actualPath)
       }
-    } else if (!isFirstWrite) {
-      // 没有剩余内容但之前已经写入过，需要完成操作
-      await this.completeExport(filename, actualPath)
+      throwIfAborted(signal)
+      if (actualPath === undefined) actualPath = await this.writer.writeFirstBinaryChunk(filename, new Uint8Array())
+      throwIfAborted(signal)
+      await this.writer.completeExport(filename, actualPath)
+    } finally {
+      if (actualPath !== undefined) await this.writer.cleanupPartialExport(filename, actualPath)
     }
-
-    log.info('writeStreamingContent finished', { filename, actualPath, totalChunks: chunkCount, totalBytesWritten })
-  }
-
-  private async writeFirstChunk(filename: string, content: string): Promise<string> {
-    return await this.writer.writeFirstChunk(filename, content)
-  }
-
-  private async appendChunk(filename: string, content: string, actualPath?: string) {
-    await this.writer.appendChunk(filename, content, actualPath)
-  }
-
-  private async writeCompleteFile(filename: string, content: string) {
-    await this.writer.writeCompleteFile(filename, content)
-  }
-
-  private async finishWriting(filename: string, content: string, actualPath?: string) {
-    await this.writer.finishWriting(filename, content, actualPath)
-  }
-
-  private async completeExport(filename: string, actualPath?: string) {
-    await this.writer.completeExport(filename, actualPath)
   }
 }

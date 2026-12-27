@@ -1,4 +1,181 @@
 const changelog = `
+## v1.25.2 - 2026.12.25
+1. Use multiple knowledge bases in the same chat on desktop
+2. Click a knowledge base citation in a reply to read the passage in context
+3. Knowledge base search now combines keyword and semantic matching to help find specific terms
+4. Change the embedding model for a knowledge base without importing your documents again
+5. Use Search in Conversation to jump to matching messages and see search terms highlighted
+6. Swipe right in a chat to open the sidebar on mobile
+7. Track chat export progress and get notified if an export fails
+8. Fixed an issue where chats could scroll back to the bottom after opening a search result
+9. Fixed an issue where deleting a branch in a long chat could open an error page
+10. Fixed an issue where browsers could block backup downloads in the web app
+11. Fixed an issue where the chat wallpaper moved as the keyboard opened or closed on iOS
+12. Restored thinking level controls for some Gemini 4 models when using Google
+
+## v1.25.1 - 2026.12.18
+1. Turn on Conversation History Search to let the model find earlier messages in the current chat
+2. View token usage by model or provider under Token Usage in Settings
+3. Attach a Chatbox chat export in the message box to import it and pick up where you left off
+4. Export individual threads from Thread History
+5. Choose a different API format for each model from the same custom provider
+6. Improved sending speed and scrolling smoothness in long conversations
+7. Fixed an issue where one unreadable image could prevent the remaining images from being attached
+8. Fixed an issue where Ollama chats could reach the context limit too early
+9. Fixed an issue that prevented some Gemini Nano Banana models from generating images in Image Creator
+
+## v1.25.0 - 2026.12.10
+1. Added voice input with on-device and cloud transcription, plus optional transcript correction
+2. Added a Local Models settings page on desktop to detect Ollama and LM Studio models and start chats directly
+3. Added a built-in on-device embedding model for Knowledge Bases on desktop
+4. Redesigned the Copilot, Image Creator, and About pages
+5. Added on-demand MCP tool loading to reduce context usage when many tools are connected
+6. Added ZIP and TAR archive support with extraction, zipping, and file management in mobile Work Mode
+7. Added Knowledge Base support on Windows ARM64
+8. Swipe your own message right on mobile to edit it
+9. Added an option when deleting a message at a branch point to remove only that message or all following messages
+10. Added live syntax highlighting for supported code languages while replies stream
+11. Improved Mermaid diagram rendering speed and theme switching
+12. Improved reply branch switching with faster response and placed the branch switcher above the message
+13. Fixed new conversations failing to save when the local conversation database is damaged on some mobile devices
+14. Fixed startup and Knowledge Base failures on some Windows devices missing the Visual C++ runtime
+15. Fixed errors when Groq reasoning models use web search or other tools
+16. Fixed Gemini thinking settings not taking effect over OpenAI-compatible APIs
+17. Fixed the message input not following the Font Size setting
+
+## v1.24.8 - 2026.12.07
+1. Added like and dislike feedback on AI replies
+2. Added full screen for the Work Mode built-in browser with a floating chat bar, adjustable chat bar height, and a default split layout width
+3. Added AI data sharing consent on mobile, and a prompt to set up a model when none is configured or selected
+4. Improved context compression for very long conversations, which are now summarized in segments so they can continue
+5. Improved backup export, which now recovers from database index corruption and lets you skip conversations that fail to export
+6. Improved Work Mode so files in a conversation's library are available in its workspace, and HTML attachments are read as plain text
+7. Fixed DeepSeek thinking settings not taking effect for custom providers
+8. Fixed the display of KaTeX formulas, C++ and C# code blocks, and footnote links
+9. Fixed message list jumps during generation, the sidebar list stopping at a large collapsed project, and conversation dates and order changing after list recovery
+10. Fixed garbled text when Work Mode runs PowerShell on Windows
+
+## v1.24.7 - 2026.11.24
+1. Improved sending speed in long conversations
+2. Improved DeepSeek conversation import speed with lower memory usage
+3. Fixed conversations being unable to continue after importing very large images
+4. Fixed API keys and other credentials saved on this device being cleared after importing a backup
+5. Fixed Work Mode, image generation, and PDF parsing not working on some older Android and iOS versions
+
+## v1.24.6 - 2026.11.18
+1. Improved DeepSeek conversation import with ZIP drag and drop, clearer export instructions, progress by stage, and an optional destination folder
+2. DeepSeek imports are all selected to keep by default. Deselect any conversations you want to archive
+
+## v1.24.4 - 2026.11.12
+1. Improved conversation scrolling and history loading, including position retention when switching branches or regenerating replies
+2. Unified the frosted glass appearance of popups and panels over chat wallpapers
+3. Improved settings card styling in dark mode
+4. Fixed downloading large SVG diagrams on mobile and added error messages
+5. Fixed file tools being enabled in some cases when they were not needed
+
+
+## v1.24.3 - 2026.11.10
+1. Improved message list flickering and scrolling during generation
+2. Improved chat wallpaper and input appearance, and custom dark theme colors
+3. Adjusted message avatars, model names, and timestamps, and improved readability in classic layout
+4. Restored the mobile message toolbar for regenerating, editing, copying, and deleting messages
+
+
+## v1.24.2 - 2026.11.08
+1. Improved the dark theme and mobile message layout.
+2. Fixed message scrolling jumps and replies not following automatically.
+3. Fixed an issue that prevented some long conversations from being restored.
+4. Fixed Copilot conversation naming and other interface issues.
+
+## v1.24.1 - 2026.11.05
+1. Swipe an assistant reply right on mobile to regenerate it
+2. Wider message bubbles on mobile
+3. Improved message width in full-width mode on desktop
+4. Fixed lag when tapping Reply Again
+5. Fixed the "Inject default metadata" setting
+
+## v1.24.0 - 2026.10.29
+1. Added Projects: group chats into projects, with Work Mode chats grouped by working directory
+2. Added a built-in browser to Work Mode on desktop: the AI can use web pages, and you can take over at any time
+3. Consecutive tool calls in Work Mode are shown as one line
+4. Settings are regrouped and searchable; helper models are merged into one Fast model
+5. Image generation supports reference images; added OpenRouter and custom OpenAI-compatible image models
+6. Choose which conversations to back up
+7. Requests retry automatically on network or provider errors
+8. Work Mode approval requests are denied after 45 seconds without a response
+9. Added Auto wrap for code blocks; knowledge bases support DashScope rerank
+10. Sending a message keeps your reading position; deleting a message keeps other branches
+11. Improved context compaction for long Work Mode tasks
+12. Fixed AGENTS.md not loading on Windows and other issues
+
+## v1.23.5 - 2026.09.24
+1. Fixed external one-click MCP setup links failing to open the prefilled server dialog when the app was not running
+
+## v1.23.4 - 2026.09.23
+1. You can now edit the last output of a Work Mode reply
+2. Fixed Image Creator history going blank or failing to finish loading when a record is incomplete
+3. Fixed undoing a new topic sometimes deleting the previous conversation
+4. Fixed leftover digits in the message input after pasting during nine-key typing
+
+## v1.23.3 - 2026.09.17
+1. When a reply is cut off, you'll see why and how to continue
+2. Fixed thinking controls for DeepSeek V4.1 Flash
+3. Added Turkish as an interface language
+4. Image generation model pickers now show model icons
+5. Improved OpenCode Go and Zen connectivity on mobile and the web
+
+## v1.23.2 - 2026.09.10
+1. Added OAuth authorization for remote MCP servers, with connection controls and a refreshable tool list in server settings
+2. Added custom conversation compaction prompts and one-time instructions, with improved compaction scope and trigger accuracy
+3. Added cached token usage to message statistics and configurable prompt cache duration for Claude
+4. Added support for more plain-text uploads, including Typst, Patch, and Diff files
+5. Added one-click undo for archived chats and improved recovery when a conversation fails to load at startup
+6. Fixed replies sometimes remaining in the generating state after completion
+7. Improved generated image loading, with an option to reload images that fail to display
+8. Added reasoning effort controls for GPT-6 and later models, and improved Kimi, OpenCode, and model catalog compatibility
+9. Fixed backup exports on HarmonyOS and improved window focus, small-screen layouts, and translations
+
+## v1.23.1 - 2026.09.02
+1. In long conversations, you'll be asked to confirm before deleting older messages or switching models if that would reset the cached context
+2. Copilot prompts can now be up to 40,000 characters
+3. Fixed the conversation settings menu sitting under the Android navigation bar
+4. Fixed errors related to keyboard shortcuts, conversation settings, and invalid max output tokens
+
+## v1.23.0 - 2026.09.01
+1. Added persistent memory: new chats can remember key facts you saved, as Global Memory or per Copilot
+2. Added Soul in Work Mode to set the AI's personality and boundaries
+3. You can queue a new message while a reply is generating, or insert one immediately
+4. Working directory and permissions carry over from last time, and can be changed above the input
+5. Full Access no longer pauses for confirmation every 25 steps by default
+6. Vision-capable models can open local images or newly downloaded files on their own
+7. Improved context for long tasks: tool results are not dropped too early, and recent messages are kept first when compacting
+8. You can clear all archived chats at once; text in tool results can be previewed
+9. Added Tencent Hunyuan, Xiaomi MiMo, LongCat, GLM Coding Plan, OpenCode Zen, and OpenCode Go, plus self-hosted SearXNG search
+
+## v1.22.3 - 2026.08.09
+1. Fixed a performance issue that could cause lag when regenerating replies or switching response branches in long conversations
+2. Improved backup export compatibility on devices where backups could fail to export
+
+## v1.22.2 - 2026.08.06
+1. Refined the classic message layout and overall interface, with customizable accent colors and color presets
+2. Organized alternative replies into collapsible branches for easier comparison and clearer conversation context
+3. Improved Work Mode for long-running tasks, approvals, and command compatibility
+4. Added Claude Opus 5 support and improved DeepSeek thinking compatibility
+5. Fixed issues with file parsing, automatic scrolling, Mermaid rendering, and overall stability
+
+## v1.22.1 - 2026.07.28
+1. Added Work Mode: the AI can run code, use tools, work with files on your computer, find past conversations, and generate images to complete complex tasks
+2. Added Skills: install and manage reusable AI abilities, with a regularly updated built-in library
+3. Added complete data backups that include conversations, images, and attachments for export and restore
+4. Redesigned the model picker with search and per-model thinking depth
+5. Added a conversation minimap for navigating long chats
+6. Refreshed onboarding with ready-to-use examples
+7. Added chat archiving and creation time in the sidebar
+8. Added PDF support on mobile
+9. Improved streaming responses, automatic scrolling, and reasoning status display
+10. Updated built-in DeepSeek models and improved compatibility with MCP servers
+11. Various bug fixes and stability improvements
+
 ## v1.21.1 - 2026.06.12
 1. Fixed an issue where the send button could stay disabled after uploading files
 2. Updated the Android app icon

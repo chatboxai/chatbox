@@ -50,9 +50,13 @@ export default class Bedrock extends AbstractAISDKModel {
   }
 
   protected getCallSettings(_options: CallChatCompletionOptions): CallSettings {
+    // Anthropic rejects temperature together with top_p on Claude 4.5 and later, and Bedrock
+    // passes both through: send only one to Claude, preferring temperature as the Claude provider does.
+    const { temperature, topP } = this.options
+    const isClaude = /(?:^|[./])claude-/i.test(this.options.model.modelId)
     return {
-      temperature: this.options.temperature,
-      topP: this.options.topP,
+      temperature,
+      topP: isClaude && temperature !== undefined ? undefined : topP,
       maxOutputTokens: this.options.maxOutputTokens,
     }
   }

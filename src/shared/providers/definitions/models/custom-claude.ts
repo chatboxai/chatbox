@@ -1,13 +1,15 @@
-import { type AnthropicProviderOptions, createAnthropic } from '@ai-sdk/anthropic'
-import type { LanguageModelV3 } from '@ai-sdk/provider'
-import type { ModelMessage, ToolSet } from 'ai'
+import { createAnthropic } from '@ai-sdk/anthropic'
+import type { LanguageModelV4 } from '@ai-sdk/provider'
+import type { ModelMessage } from 'ai'
 import AbstractAISDKModel, { type CallSettings } from '../../../models/abstract-ai-sdk'
-import { addAnthropicCacheControl } from '../../../models/anthropic-cache'
+import { applyAnthropicCacheBreakpoints } from '../../../models/anthropic-cache'
 import { ApiError } from '../../../models/errors'
-import type { CallChatCompletionOptions, ChatStreamOptions, ModelStreamPart } from '../../../models/types'
-import type { ProviderModelInfo, StreamTextResult } from '../../../types'
+import type { CallChatCompletionOptions } from '../../../models/types'
+import { createFetchWithProxy } from '../../../models/utils/fetch-proxy'
+import type { ProviderModelInfo } from '../../../types'
 import type { ModelDependencies } from '../../../types/adapters'
 import { normalizeClaudeHost } from '../../../utils/llm_utils'
+import { normalizeClaudeReasoningOptions } from '../../../utils/reasoning-control'
 
 interface Options {
   apiKey: string
@@ -17,6 +19,7 @@ interface Options {
   topP?: number
   maxOutputTokens?: number
   stream?: boolean
+  useProxy?: boolean
 }
 
 export default class CustomClaude extends AbstractAISDKModel {
@@ -32,28 +35,33 @@ export default class CustomClaude extends AbstractAISDKModel {
     this.injectDefaultMetadata = false
   }
 
-  protected getProvider() {
+  protected getRequestHeaders(_options?: CallChatCompletionOptions): Record<string, string> {
+    return {
+      'anthropic-dangerous-direct-browser-access': 'true',
+    }
+  }
+
+  protected getProvider(options?: CallChatCompletionOptions) {
     return createAnthropic({
       baseURL: this.options.apiHost,
       apiKey: this.options.apiKey,
-      headers: {
-        'anthropic-dangerous-direct-browser-access': 'true',
-      },
+      fetch: createFetchWithProxy(this.options.useProxy, this.dependencies),
+      headers: this.getRequestHeaders(options),
     })
   }
 
-  protected getChatModel(_options: CallChatCompletionOptions): LanguageModelV3 {
-    const provider = this.getProvider()
+  protected getChatModel(options: CallChatCompletionOptions): LanguageModelV4 {
+    const provider = this.getProvider(options)
     return provider.languageModel(this.options.model.modelId)
   }
 
   protected getCallSettings(options: CallChatCompletionOptions): CallSettings {
     const isModelSupportReasoning = this.isSupportReasoning()
-    let providerOptions = {} as { anthropic: AnthropicProviderOptions }
+    let providerOptions: CallSettings['providerOptions'] = {}
     if (isModelSupportReasoning) {
       providerOptions = {
         anthropic: {
-          ...(options.providerOptions?.claude || {}),
+          ...(normalizeClaudeReasoningOptions(this.options.model.modelId, options.providerOptions?.claude) || {}),
         },
       }
     }
@@ -72,15 +80,8 @@ export default class CustomClaude extends AbstractAISDKModel {
     return callSettings
   }
 
-  public async chat(messages: ModelMessage[], options: CallChatCompletionOptions): Promise<StreamTextResult> {
-    return super.chat(addAnthropicCacheControl(messages), options)
-  }
-
-  public async *chatStream<T extends ToolSet>(
-    messages: ModelMessage[],
-    options: ChatStreamOptions
-  ): AsyncGenerator<ModelStreamPart<T>> {
-    yield* super.chatStream<T>(addAnthropicCacheControl(messages), options)
+  protected override prepareRequestMessages(messages: ModelMessage[]): ModelMessage[] {
+    return applyAnthropicCacheBreakpoints(messages)
   }
 
   public async listModels(): Promise<ProviderModelInfo[]> {
@@ -91,6 +92,7 @@ export default class CustomClaude extends AbstractAISDKModel {
     const res = await this.dependencies.request.apiRequest({
       url: url,
       method: 'GET',
+      useProxy: this.options.useProxy,
       headers: {
         'anthropic-version': '2023-06-01',
         'anthropic-dangerous-direct-browser-access': 'true',

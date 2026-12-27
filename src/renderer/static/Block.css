@@ -5,9 +5,15 @@
   -webkit-user-select: text;
   user-select: text;
 
-  .msg-content h1 { font-size: 1.3em; }
-  .msg-content h2 { font-size: 1.2em; }
-  .msg-content h3 { font-size: 1.1em; }
+  .msg-content h1 {
+    font-size: 1.3em;
+  }
+  .msg-content h2 {
+    font-size: 1.2em;
+  }
+  .msg-content h3 {
+    font-size: 1.1em;
+  }
   .msg-content p {
     margin: 0.5rem 0 0.5rem 0;
   }
@@ -27,8 +33,51 @@
     max-width: 40rem;
   }
   .msg-content {
+    min-width: 0;
+    max-width: 100%;
     overflow-x: auto;
   }
+
+  .msg-content hr {
+    border: none;
+    height: 1px;
+    background-color: var(--chatbox-border-primary);
+    transform: scaleY(0.5);
+    transform-origin: center;
+    margin: 1em 0;
+  }
+}
+
+/* Keep transient vertical overflow from changing the message width. */
+.msg-block .msg-content::-webkit-scrollbar:vertical {
+  width: 0;
+}
+
+/* Small screens space messages by a fixed gap above each one, so the trailing margin of the last block is dropped. */
+.msg-block .msg-content-trim-end > :last-child,
+.msg-block .msg-content-trim-end > :last-child > :last-child,
+.msg-block .msg-content-trim-end > :last-child > :last-child > :last-child,
+.msg-block .msg-content-trim-end > :last-child > :last-child > :last-child > :last-child,
+.msg-block .msg-content-trim-end > :last-child > :last-child > :last-child > :last-child > :last-child {
+  margin-bottom: 0;
+}
+
+/* Bubbles carry their own padding, so the first and last paragraph add no extra space inside them. */
+.bubble-msg .msg-content p:first-child {
+  margin-top: 0;
+}
+.bubble-msg .msg-content p:last-child {
+  margin-bottom: 0;
+}
+
+/* A reply spanning the full-width column keeps prose to a readable line length while code blocks and tables fill the column. */
+.assistant-msg.msg-spans-column .msg-content :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) {
+  max-width: 960px;
+}
+
+/* Assistant replies start right under their name row, which already sets the gap. */
+.assistant-msg .msg-content p:first-child {
+  margin-top: 0;
 }
 
 /* Bubble layout: ensure user message links match bubble text color (white on brand background) */
@@ -46,55 +95,80 @@
   text-decoration: underline;
 }
 
-/* // markdown table */
-html[data-theme="light"] .msg-block {
-  table {
-    background-color: #f8f8f8;
-    margin: 0 auto;
-    border-collapse: collapse;
-    font-size: 1em;
-    font-family: Arial, sans-serif;
-    line-height: 1.2;
-    border: 1px solid #ddd;
-  }
-  table th,
-  table td {
-    padding: 0.5em 1.2em;
-    border: 1px solid #ddd;
-    text-align: center;
-  }
-  table th {
-    background-color: #e5e5e5;
-    font-weight: bold;
-    color: #333;
-  }
-  table tr:nth-child(even) {
-    background-color: #f2f2f2;
-  }
+.bubble-user-msg .msg-content .inline-code {
+  background-color: color-mix(in srgb, #3b3b3b 30%, transparent);
 }
-html[data-theme="dark"] .msg-block {
+
+.code-block-container,
+.code-block-header,
+.shiki-code-wrapper,
+.shiki-code-fallback pre {
+  background-color: var(--chatbox-background-primary);
+}
+
+.shiki-code-wrapper pre.shiki {
+  background-color: var(--chatbox-background-primary) !important;
+}
+
+.assistant-msg:not(.bubble-msg) .code-block-container,
+.assistant-msg:not(.bubble-msg) .code-block-header,
+.assistant-msg:not(.bubble-msg) .shiki-code-wrapper,
+.assistant-msg:not(.bubble-msg) .shiki-code-fallback pre {
+  background-color: var(--chatbox-background-secondary);
+}
+
+.assistant-msg:not(.bubble-msg) .shiki-code-wrapper pre.shiki {
+  background-color: var(--chatbox-background-secondary) !important;
+}
+
+/* // markdown table */
+.msg-block {
+  .markdown-table-scroll {
+    max-width: 100%;
+    overflow-x: auto;
+    margin-bottom: var(--chatbox-spacing-md);
+  }
+  .markdown-table-scroll table {
+    width: max-content;
+    margin-bottom: 0;
+  }
+  .markdown-table-scroll th,
+  .markdown-table-scroll td {
+    min-width: 7em;
+    max-width: 20em;
+  }
   table {
-    background-color: #333;
-    color: #fff;
-    margin: 0 auto;
-    border-collapse: collapse;
+    background-color: var(--chatbox-background-primary);
+    margin: 0 auto var(--chatbox-spacing-md);
+    border-collapse: separate;
+    border-spacing: 0;
     font-size: 1em;
-    font-family: Arial, sans-serif;
     line-height: 1.2;
-    border: 1px solid #666;
+    border: 1px solid var(--chatbox-border-primary);
+    border-radius: var(--chatbox-radius-lg);
+    overflow: hidden;
   }
   table th,
   table td {
     padding: 0.5em 1.2em;
-    border: 1px solid #666;
+    border-right: 1px solid var(--chatbox-border-primary);
+    border-bottom: 1px solid var(--chatbox-border-primary);
     text-align: center;
   }
+  table th:last-child,
+  table td:last-child {
+    border-right: none;
+  }
+  table tr:last-child td {
+    border-bottom: none;
+  }
   table th {
-    background-color: #555;
+    background-color: var(--chatbox-background-secondary);
     font-weight: bold;
+    color: var(--chatbox-tint-primary);
   }
   table tr:nth-child(even) {
-    background-color: #444;
+    background-color: var(--chatbox-background-gray-secondary);
   }
 }
 
@@ -125,6 +199,31 @@ html[data-theme="dark"] {
   display: inline-block;
   box-sizing: border-box;
   animation: loadingrotation 0.4s linear infinite;
+}
+
+.chatbox-streaming-text-fade,
+[data-streaming-fade-key] {
+  display: inline;
+  position: relative;
+  animation: chatbox-streaming-text-fade 300ms ease-out both;
+}
+
+@keyframes chatbox-streaming-text-fade {
+  from {
+    opacity: 0;
+    top: 2px;
+  }
+  to {
+    opacity: 1;
+    top: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chatbox-streaming-text-fade,
+  [data-streaming-fade-key] {
+    animation: none;
+  }
 }
 
 @keyframes loadingrotation {

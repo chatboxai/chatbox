@@ -1,12 +1,5 @@
 import log from 'electron-log/main'
-import path from 'path'
-
-export function resolveHtmlPath(htmlFileName: string) {
-  if (process.env.NODE_ENV === 'development') {
-    return process.env['ELECTRON_RENDERER_URL']
-  }
-  return `file://${path.resolve(__dirname, '../renderer/', htmlFileName)}`
-}
+import { getChatboxQaPaths, getChatboxQaTaskId } from './qa-runtime'
 
 export function sliceTextWithEllipsis(text: string, maxLength: number) {
   if (text.length <= maxLength) {
@@ -26,7 +19,14 @@ export function sliceTextWithEllipsis(text: string, maxLength: number) {
 
 export function getLogger(logId: string) {
   const logger = log.create({ logId })
-  logger.transports.console.format = '{h}:{i}:{s}.{ms} › [{logId}] › {text}'
-  logger.transports.file.format = '[{y}-{m}-{d} {h}:{i}:{s}.{ms}] [{level}] [{logId}] {text}'
+  const qaTaskId = getChatboxQaTaskId()
+  const qaPrefix = qaTaskId ? `[QA:${qaTaskId}] ` : ''
+  logger.transports.console.format = `${qaPrefix}{h}:{i}:{s}.{ms} › [{logId}] › {text}`
+  logger.transports.file.format = `${qaPrefix}[{y}-{m}-{d} {h}:{i}:{s}.{ms}] [{level}] [{logId}] {text}`
+
+  const qaPaths = getChatboxQaPaths()
+  if (qaPaths) {
+    logger.transports.file.resolvePathFn = () => qaPaths.mainLogFile
+  }
   return logger
 }

@@ -1,8 +1,10 @@
-import { ActionIcon, Flex, Image, Skeleton, Tooltip, UnstyledButton } from '@mantine/core'
+import { ActionIcon, Flex, Image, Skeleton, UnstyledButton } from '@mantine/core'
+import { TestId } from '@shared/automation/testids'
 import { IconPlus, IconX } from '@tabler/icons-react'
 import { useTranslation } from 'react-i18next'
+import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
 import { useBlob } from '@/hooks/useBlob'
-import { blobToDataUrl, MAX_REFERENCE_IMAGES } from './constants'
+import { blobToDataUrl, isDirectImageSource, MAX_REFERENCE_IMAGES } from './constants'
 
 export interface ReferenceImagesPreviewProps {
   images: { storageKey: string }[]
@@ -20,7 +22,7 @@ export function ReferenceImagesPreview({ images, onRemove, onAddClick }: Referen
   return (
     <Flex gap="sm" className="overflow-x-auto pt-2 pb-1 -mt-2" wrap="nowrap">
       {images.map((img) => (
-        <div key={img.storageKey} className="shrink-0 pt-2 pr-2">
+        <div key={img.storageKey} data-testid={TestId.imageCreator.referencePreview} className="shrink-0 pt-2 pr-2">
           <ReferenceImageItem storageKey={img.storageKey} onRemove={onRemove} />
         </div>
       ))}
@@ -29,7 +31,7 @@ export function ReferenceImagesPreview({ images, onRemove, onAddClick }: Referen
           <Tooltip label={t('Add Reference Image')}>
             <UnstyledButton
               onClick={onAddClick}
-              className="w-[64px] h-[64px] rounded-md border border-dashed border-[var(--chatbox-border-primary)] hover:border-[var(--chatbox-tint-tertiary)] flex items-center justify-center transition-colors"
+              className="w-[64px] h-[64px] rounded-lg border border-dashed border-[var(--chatbox-border-primary)] hover:border-[var(--chatbox-tint-tertiary)] flex items-center justify-center transition-colors"
             >
               <IconPlus size={18} className="text-[var(--chatbox-tint-tertiary)]" />
             </UnstyledButton>
@@ -41,9 +43,9 @@ export function ReferenceImagesPreview({ images, onRemove, onAddClick }: Referen
 }
 
 function ReferenceImageItem({ storageKey, onRemove }: { storageKey: string; onRemove: (key: string) => void }) {
-  const isUrl = storageKey.startsWith('http://') || storageKey.startsWith('https://')
-  const { data: blob } = useBlob(isUrl ? undefined : storageKey)
-  const url = isUrl ? storageKey : blob ? blobToDataUrl(blob) : null
+  const isDirectSource = isDirectImageSource(storageKey)
+  const { data: blob } = useBlob(isDirectSource ? undefined : storageKey)
+  const url = isDirectSource ? storageKey : blob ? blobToDataUrl(blob) : null
 
   return (
     <div className="relative group">
@@ -53,17 +55,17 @@ function ReferenceImageItem({ storageKey, onRemove }: { storageKey: string; onRe
           h={64}
           w={64}
           fit="cover"
-          radius="md"
+          radius="lg"
           className="border border-[var(--chatbox-border-primary)]"
         />
       ) : (
-        <Skeleton h={64} w={64} radius="md" />
+        <Skeleton h={64} w={64} radius="lg" />
       )}
       <ActionIcon
         size="xs"
         variant="filled"
         color="dark"
-        radius="xl"
+        radius="lg"
         className="absolute -top-2 -right-2 shadow-md opacity-90"
         onClick={() => onRemove(storageKey)}
       >

@@ -3,11 +3,13 @@
  * Handles message state, API communication, and UI interactions
  */
 
+import { selectIsSignedIn } from '@chatbox/react/stores'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { trackJkClickEvent } from '@/analytics/jk'
 import { JK_EVENTS, JK_PAGE_NAMES } from '@/analytics/jk-events'
 import { cancelConfetti, confetti } from '@/components/Confetti'
+import { navigateToSettings } from '@/modals/settings-navigation'
 import { buildChatboxUrl } from '@/packages/remote'
 import platform from '@/platform'
 import { authInfoStore, useAuthInfoStore } from '@/stores/authInfoStore'
@@ -27,6 +29,8 @@ import type {
 import { parseStreamResponse } from './useStreamParser'
 import {
   checkHasValidConfig,
+  createAutoNewChatLoadingToolPart,
+  createImportConversationsToolPart,
   createNewChatButtonToolPart,
   createSuggestedQuestionsToolPart,
   generateMessageId,
@@ -61,6 +65,8 @@ export function useGuideSession(): UseGuideSessionReturn {
   const [userTypeSelected, setUserTypeSelected] = useState<UserType | null>(null)
   const [onboardingStep, setOnboardingStep] = useState<OnboardingStep>('greeting')
   const [forceSelectionOnce, setForceSelectionOnce] = useState(false)
+  const [isAutoRedirectingToNewChat, setIsAutoRedirectingToNewChat] = useState(false)
+  const [isWaitingForImport, setIsWaitingForImport] = useState(false)
   const [resetKey, setResetKey] = useState(0)
 
   const abortControllerRef = useRef<AbortController | null>(null)
@@ -71,6 +77,7 @@ export function useGuideSession(): UseGuideSessionReturn {
   const claimWaitingShownRef = useRef(false)
   /** celebration message has been pushed once (terminal). */
   const celebrationShownRef = useRef(false)
+  const importChoiceHandledRef = useRef(false)
   const greetingInitializedRef = useRef(false)
   const greetingCancelRef = useRef<(() => void) | null>(null)
   const pendingTimeoutsRef = useRef<Set<ReturnType<typeof setTimeout>>>(new Set())
@@ -78,9 +85,7 @@ export function useGuideSession(): UseGuideSessionReturn {
   const onboardingCompleted = useOnboardingStore((s) => s.completed)
   const language = useSettingsStore((s) => s.language)
   const languageInited = useSettingsStore((s) => s.languageInited)
-  const accessToken = useAuthInfoStore((s) => s.accessToken)
-  const refreshToken = useAuthInfoStore((s) => s.refreshToken)
-  const isLoggedIn = Boolean(accessToken && refreshToken)
+  const isLoggedIn = useAuthInfoStore(selectIsSignedIn)
 
   const isLanguageReady = useMemo(
     () => isGuideLanguageReady(languageInited, language, i18n.language),
@@ -119,8 +124,8 @@ export function useGuideSession(): UseGuideSessionReturn {
 
   // Check if user can send messages (7-round limit for all users)
   const canSendMessage = useMemo(() => {
-    return userMessageCount < GUIDE_CONFIG.maxRounds
-  }, [userMessageCount])
+    return !isAutoRedirectingToNewChat && !isWaitingForImport && userMessageCount < GUIDE_CONFIG.maxRounds
+  }, [isAutoRedirectingToNewChat, isWaitingForImport, userMessageCount])
 
   // Check if guide is in progress (has interactions)
   const isGuideInProgress = useMemo(
@@ -146,8 +151,14 @@ export function useGuideSession(): UseGuideSessionReturn {
   // Initialize with greeting message when entering the guide
   // biome-ignore lint/correctness/useExhaustiveDependencies: greetingInitializedRef prevents re-execution
   useEffect(() => {
-    if (!isLanguageReady || greetingInitializedRef.current) {
+    const signedInDuringSelection = isLoggedIn && onboardingStep === 'selection'
+    if (!isLanguageReady || (greetingInitializedRef.current && !signedInDuringSelection)) {
       return
+    }
+    if (signedInDuringSelection) {
+      greetingCancelRef.current?.()
+      greetingCancelRef.current = null
+      completionTriggeredRef.current = true
     }
     greetingInitializedRef.current = true
 
@@ -165,9 +176,9 @@ export function useGuideSession(): UseGuideSessionReturn {
 
     if (enterCompleted) {
       // User already has valid config, show completion message
-      const configCompleteMsg = String(t(
+      const configCompleteMsg = t(
         "You've already completed the setup and can use Chatbox normally.\n\nIf you have any questions about Chatbox AI, feel free to ask me here."
-      ))
+      )
       setMessages([
         {
           id: generateMessageId(),
@@ -176,7 +187,7 @@ export function useGuideSession(): UseGuideSessionReturn {
           parts: [
             { type: 'text', text: configCompleteMsg },
             createNewChatButtonToolPart(`new-chat-btn-${Date.now()}`, {
-              label: String(t('Click here to start a new chat')),
+              label: t('Click here to start a new chat') ?? undefined,
             }),
             createSuggestedQuestionsToolPart(`suggested-${Date.now()}`),
           ],
@@ -314,7 +325,7 @@ Chatbox is an **all-in-one AI chat client** that supports 30+ mainstream models 
         cancelled = true
       }
     }
-  }, [isLanguageReady, t, resetKey, onboardingCompleted, isLoggedIn, forceSelectionOnce])
+  }, [isLanguageReady, t, resetKey, onboardingCompleted, isLoggedIn, forceSelectionOnce, onboardingStep])
 
   /**
    * Append a fixed message to the conversation (instant, no streaming)
@@ -414,6 +425,7 @@ Chatbox is an **all-in-one AI chat client** that supports 30+ mainstream models 
    */
   const selectUserType = useCallback(
     async (type: UserType) => {
+      if (selectIsSignedIn(authInfoStore.getState())) return
       setUserTypeSelected(type)
 
       trackJkClickEvent(JK_EVENTS.ONBOARDING_CHOICE_CLICK, {
@@ -431,9 +443,13 @@ Chatbox is an **all-in-one AI chat client** that supports 30+ mainstream models 
           ? t(
               'Great! Chatbox AI is our all-in-one service designed for new users - it works out of the box with no complex setup required.\n\nClick the login button below, then enter your email and verification code in the popup to sign in.'
             )
-          : t(
-              "Excellent! You're all set to explore on your own.\n\nClick the **Settings** icon in the sidebar, then go to **Model Providers** to configure your API key. If you need help later, just click the Help button in the bottom left corner. Enjoy!"
-            )
+          : language === 'zh-Hans'
+            ? t(
+                "Excellent! You're ready to explore.\n\nClick the button below to configure your API directly. You can also import your DeepSeek chats into Chatbox. If you need help later, just click the **Help** button in the sidebar. Enjoy!"
+              )
+            : t(
+                "Excellent! You're ready to explore.\n\nClick the button below to configure your API directly. If you need help later, just click the **Help** button in the sidebar. Enjoy!"
+              )
 
       // Create appropriate tool parts based on selection
       let toolParts: GuideToolPart[] = []
@@ -451,10 +467,22 @@ Chatbox is an **all-in-one AI chat client** that supports 30+ mainstream models 
         ]
         setOnboardingStep('login_flow')
       } else {
+        toolParts = [
+          {
+            type: 'tool-show_provider_settings_button',
+            toolCallId: `provider-settings-btn-${Date.now()}`,
+            toolName: 'show_provider_settings_button',
+            state: 'result',
+            result: { displayed: true },
+          },
+        ]
         // Expert/skip users configure on their own - mark as completed
         onboardingStore.getState().markCompleted()
         setOnboardingStep('completed')
         shouldShowConfetti = true
+        if (language === 'zh-Hans') {
+          toolParts.push(createImportConversationsToolPart(`import-${Date.now()}`, false))
+        }
       }
 
       // Stream assistant response with typing effect
@@ -469,49 +497,62 @@ Chatbox is an **all-in-one AI chat client** that supports 30+ mainstream models 
         pendingTimeoutsRef.current.add(timeoutId)
       }
     },
-    [appendFixedMessage, streamFixedMessage, t]
+    [appendFixedMessage, streamFixedMessage, t, language]
   )
 
   /**
    * Stream the terminal "you're all set" celebration message + CTAs + confetti.
    * Idempotent: subsequent calls are no-ops.
    */
-  const renderCelebration = useCallback(async () => {
-    if (celebrationShownRef.current) return
-    celebrationShownRef.current = true
+  const renderCelebration = useCallback(
+    async (options?: { waitForWindowFocusBeforeAutoNavigate?: boolean }) => {
+      if (celebrationShownRef.current) return
+      celebrationShownRef.current = true
 
-    setOnboardingStep('completed')
-    const baseTimestamp = Date.now()
+      setOnboardingStep('completed')
+      const offerImport = language === 'zh-Hans' && userTypeSelected === 'novice'
+      setIsWaitingForImport(offerImport)
+      setIsAutoRedirectingToNewChat(!offerImport)
+      const baseTimestamp = Date.now()
 
-    await streamFixedMessage(
-      t(
-        "Awesome, you're all set! You can now start using Chatbox.\n\nClick **New Chat** below to start chatting, or **View License Details** to check your subscription info. If you have more questions, feel free to click the Help button in the bottom left corner anytime. Enjoy!"
-      ),
-      [
-        createNewChatButtonToolPart(`new-chat-btn-${baseTimestamp}`),
-        {
-          type: 'tool-show_view_license_button',
-          toolCallId: `view-license-btn-${baseTimestamp}`,
-          toolName: 'show_view_license_button',
-          state: 'result',
-          result: { displayed: true },
-        },
-        {
-          type: 'tool-show_suggested_questions',
-          toolCallId: `suggested-questions-${baseTimestamp}`,
-          toolName: 'show_suggested_questions',
-          state: 'result',
-          result: { displayed: true },
-        },
-      ]
-    )
+      await streamFixedMessage(
+        offerImport
+          ? t('Awesome, everything is ready! Would you like to bring your DeepSeek chats with you?')
+          : t("Awesome, everything is ready! Let's start your first Chatbox AI chat."),
+        [
+          offerImport
+            ? createImportConversationsToolPart(`import-${baseTimestamp}`, true)
+            : createAutoNewChatLoadingToolPart(`auto-new-chat-${baseTimestamp}`, {
+                waitForWindowFocusBeforeAutoNavigate: options?.waitForWindowFocusBeforeAutoNavigate,
+              }),
+        ]
+      )
 
-    const timeoutId = setTimeout(() => {
-      pendingTimeoutsRef.current.delete(timeoutId)
-      confetti()
-    }, 200)
-    pendingTimeoutsRef.current.add(timeoutId)
-  }, [streamFixedMessage, t])
+      const timeoutId = setTimeout(() => {
+        pendingTimeoutsRef.current.delete(timeoutId)
+        confetti()
+      }, 200)
+      pendingTimeoutsRef.current.add(timeoutId)
+    },
+    [streamFixedMessage, t, language, userTypeSelected]
+  )
+
+  const skipImport = useCallback(() => {
+    if (!isWaitingForImport || importChoiceHandledRef.current) return
+    importChoiceHandledRef.current = true
+    trackJkClickEvent(JK_EVENTS.ONBOARDING_IMPORT_CHOICE_CLICK, {
+      pageName: JK_PAGE_NAMES.HELP_PAGE,
+      content: 'skip',
+      contentType: userTypeSelected ?? undefined,
+    })
+    onboardingStore.getState().markCompleted()
+    setIsWaitingForImport(false)
+    setIsAutoRedirectingToNewChat(true)
+    appendFixedMessage(t('No need to import'), undefined, 'user')
+    appendFixedMessage(t("Let's start your first Chatbox AI chat."), [
+      createAutoNewChatLoadingToolPart(`auto-new-chat-${Date.now()}`),
+    ])
+  }, [appendFixedMessage, isWaitingForImport, t, userTypeSelected])
 
   /**
    * Mark the guide flow as completed.
@@ -586,13 +627,13 @@ Chatbox is an **all-in-one AI chat client** that supports 30+ mainstream models 
    * the license is real, the user can re-validate via Settings later.
    */
   const onClaimDetected = useCallback(
-    async (license: import('@/packages/remote').UserLicense) => {
+    async (license: import('@/packages/remote').UserLicense, email: string) => {
       try {
-        await premiumActions.activate(license.key, 'login')
+        await premiumActions.activate(license.key, 'login', { accountEmail: email })
       } catch (err) {
         console.error('[guide] auto-activate after free-plan claim failed:', err)
       }
-      await renderCelebration()
+      await renderCelebration({ waitForWindowFocusBeforeAutoNavigate: true })
     },
     [renderCelebration]
   )
@@ -617,7 +658,7 @@ Chatbox is an **all-in-one AI chat client** that supports 30+ mainstream models 
         ),
         [
           createNewChatButtonToolPart(`new-chat-btn-${Date.now()}`, {
-            label: String(t('Click here to start a new chat')),
+            label: t('Click here to start a new chat') ?? undefined,
           }),
           createSuggestedQuestionsToolPart(`suggested-${Date.now()}`),
         ]
@@ -740,7 +781,7 @@ Chatbox is an **all-in-one AI chat client** that supports 30+ mainstream models 
         abortControllerRef.current = null
       }
     },
-    [userMessageCount, hasValidConfig, messages, onboardingStep, streamFixedMessage, markGuideCompleted, t]
+    [userMessageCount, hasValidConfig, messages, onboardingStep, isLoggedIn, streamFixedMessage, markGuideCompleted, t]
   )
 
   /**
@@ -770,14 +811,30 @@ Chatbox is an **all-in-one AI chat client** that supports 30+ mainstream models 
     setUserTypeSelected(null)
     setError(null)
     setIsLoading(false)
+    setIsAutoRedirectingToNewChat(false)
+    setIsWaitingForImport(false)
     setOnboardingStep('greeting')
     completionTriggeredRef.current = false
     claimWaitingShownRef.current = false
     celebrationShownRef.current = false
+    importChoiceHandledRef.current = false
     greetingInitializedRef.current = false
     // Trigger re-initialization
     setResetKey((k) => k + 1)
   }, [])
+
+  const importConversations = useCallback(() => {
+    if (importChoiceHandledRef.current) return
+    trackJkClickEvent(JK_EVENTS.ONBOARDING_IMPORT_CHOICE_CLICK, {
+      pageName: JK_PAGE_NAMES.HELP_PAGE,
+      content: 'import',
+      contentType: userTypeSelected ?? undefined,
+    })
+    onboardingStore.getState().markCompleted()
+    clearSession()
+    importChoiceHandledRef.current = true
+    navigateToSettings('/data')
+  }, [clearSession, userTypeSelected])
 
   /**
    * Debug: Reset guide and force entering selection step once.
@@ -814,39 +871,18 @@ Chatbox is an **all-in-one AI chat client** that supports 30+ mainstream models 
     setUserTypeSelected('novice')
     setHasValidConfig(true)
     setOnboardingStep('completed')
+    setIsAutoRedirectingToNewChat(true)
     completionTriggeredRef.current = true
 
     // Add the success message
-    const successText = t(
-      "Awesome, you're all set! You can now start using Chatbox.\n\nClick **New Chat** below to start chatting, or **View License Details** to check your subscription info. If you have any questions, feel free to click the Help button in the bottom left corner anytime. Enjoy!"
-    )
+    const successText = t("Awesome, everything is ready! Let's start your first Chatbox AI chat.")
     const successMessage: GuideUIMessage = {
       id: generateMessageId(),
       role: 'assistant',
       content: successText,
       parts: [
         { type: 'text', text: successText },
-        {
-          type: 'tool-show_new_chat_button',
-          toolCallId: `new-chat-btn-debug-${Date.now()}`,
-          toolName: 'show_new_chat_button',
-          state: 'result',
-          result: { displayed: true },
-        },
-        {
-          type: 'tool-show_view_license_button',
-          toolCallId: `view-license-btn-debug-${Date.now()}`,
-          toolName: 'show_view_license_button',
-          state: 'result',
-          result: { displayed: true },
-        },
-        {
-          type: 'tool-show_suggested_questions',
-          toolCallId: `suggested-questions-debug-${Date.now()}`,
-          toolName: 'show_suggested_questions',
-          state: 'result',
-          result: { displayed: true },
-        },
+        createAutoNewChatLoadingToolPart(`auto-new-chat-debug-${Date.now()}`),
       ],
     }
 
@@ -906,6 +942,8 @@ Chatbox is an **all-in-one AI chat client** that supports 30+ mainstream models 
     onClaimStart,
     onClaimDetected,
     handleConfigComplete,
+    importConversations,
+    skipImport,
     clearSession,
     debugResetGuide,
     debugSkipToLoginSuccess,

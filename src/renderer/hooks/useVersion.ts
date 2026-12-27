@@ -1,7 +1,8 @@
+import { useQuery } from '@tanstack/react-query'
 import { compareVersions } from 'compare-versions'
 import dayjs from 'dayjs'
 import { useAtomValue } from 'jotai'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useMemo } from 'react'
 import { remoteConfigAtom } from '@/stores/atoms'
 import { CHATBOX_BUILD_CHANNEL, CHATBOX_BUILD_PLATFORM } from '@/variables'
 import * as remote from '../packages/remote'
@@ -28,10 +29,40 @@ export function isFirstDay(): boolean {
   return today.isSame(installDay, 'day')
 }
 
+const UPDATE_CHECK_INTERVAL_MS = 2 * 60 * 60 * 1000
+
+async function checkNeedUpdate(version: string): Promise<boolean> {
+  try {
+    const [config, settings, os] = await Promise.all([
+      platform.getConfig(),
+      platform.getSettings(),
+      platform.getPlatform(),
+    ])
+    return await remote.checkNeedUpdate(version, os, config, settings)
+  } catch (e) {
+    console.error('Failed to check for updates:', e)
+    return false
+  }
+}
+
+/** App version and update availability, checked once per interval for every component that reads it. */
 export default function useVersion() {
   const remoteConfig = useAtomValue(remoteConfigAtom)
-  const [version, _setVersion] = useState('')
-  const [needCheckUpdate, setNeedCheckUpdate] = useState(false)
+  const { data: version = '' } = useQuery({
+    queryKey: ['app-version'],
+    queryFn: () => platform.getVersion(),
+    staleTime: Number.POSITIVE_INFINITY,
+  })
+  const { data: needCheckUpdate = false } = useQuery({
+    queryKey: ['app-update-check', version],
+    queryFn: () => checkNeedUpdate(version),
+    enabled: Boolean(version),
+    staleTime: UPDATE_CHECK_INTERVAL_MS,
+    refetchInterval: UPDATE_CHECK_INTERVAL_MS,
+    refetchIntervalInBackground: true,
+    refetchOnWindowFocus: false,
+    retry: false,
+  })
   const isStoreReviewPlatform =
     CHATBOX_BUILD_PLATFORM === 'ios' ||
     (CHATBOX_BUILD_PLATFORM === 'android' && CHATBOX_BUILD_CHANNEL === 'google_play')
@@ -44,30 +75,6 @@ export default function useVersion() {
       compareVersions(version, remoteConfig.current_version) === 1,
     [version, remoteConfig]
   )
-  const updateCheckTimer = useRef<NodeJS.Timeout>()
-  useEffect(() => {
-    const handler = async () => {
-      const config = await platform.getConfig()
-      const settings = await platform.getSettings()
-      const version = await platform.getVersion()
-      _setVersion(version)
-      try {
-        const os = await platform.getPlatform()
-        const needUpdate = await remote.checkNeedUpdate(version, os, config, settings)
-        setNeedCheckUpdate(needUpdate)
-      } catch (e) {
-        console.error('Failed to check for updates:', e)
-      }
-    }
-    handler()
-    updateCheckTimer.current = setInterval(handler, 2 * 60 * 60 * 1000)
-    return () => {
-      if (updateCheckTimer.current) {
-        clearInterval(updateCheckTimer.current)
-        updateCheckTimer.current = undefined
-      }
-    }
-  }, [])
 
   // True when all async data needed to evaluate isExceeded has loaded.
   // On non-store platforms this is always true (no defense to evaluate).

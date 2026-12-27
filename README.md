@@ -46,18 +46,6 @@
   </a>
 </p>
 
-<div align="center" markdown="1">
-  <strong>Sponsored by Warp</strong>
-  <br>
-  <br>
-  <a href="https://go.warp.dev/chatbox">
-    <img alt="Warp sponsorship" width="400" src="https://raw.githubusercontent.com/warpdotdev/brand-assets/refs/heads/main/Github/Sponsor/Warp-Github-LG-02.png">
-  </a>
-
-### [Warp, built for coding with multiple AI agents.](https://go.warp.dev/chatbox)
-[Available for MacOS, Linux, & Windows](https://go.warp.dev/chatbox)<br>
-</div>
-
 ---
 
 This is the repository for the Chatbox Community Edition, open-sourced under the GPLv3 license.
@@ -342,7 +330,7 @@ chatbox/
 
 ## Star History
 
-[![Star History Chart](https://api.star-history.com/svg?repos=chatboxai/chatbox&type=Date)](https://star-history.com/#chatboxai/chatbox&Date)
+[![Star History Chart](https://star-history.dera.page/svg?repos=chatboxai/chatbox&type=Date)](https://star-history.dera.page/#chatboxai/chatbox&Date)
 
 ## Contact
 
@@ -351,3 +339,7 @@ chatbox/
 ## License
 
 [LICENSE](./LICENSE)
+
+### Development launch options
+
+Skip onboarding and open a page with `CHATBOX_SKIP_GUIDE=1 CHATBOX_START_PAGE=/settings pnpm dev`, or pass `--skip-guide --start-page=/settings` after `pnpm exec electron-vite dev --`. Web development also accepts `?skipGuide=1`.

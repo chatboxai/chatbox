@@ -1,13 +1,15 @@
-import { app } from 'electron'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { getModel } from '../../shared/models'
+import { app } from 'electron'
 import type { ModelInterface } from '../../shared/models/types'
+import { getModel } from '../../shared/providers'
 import { createAfetch } from '../../shared/request/request'
 import type { SessionSettings } from '../../shared/types'
 import type { ApiRequestOptions, ModelDependencies } from '../../shared/types/adapters'
+import { mainFetch } from '../main-fetch'
 import { getConfig, getSettings } from '../store-node'
+import { getMainTokenUsage } from '../token-usage'
 import { sentry } from './sentry'
 
 export async function createModelDependencies(): Promise<ModelDependencies> {
@@ -56,12 +58,13 @@ export async function createModelDependencies(): Promise<ModelDependencies> {
           method: options.method || 'GET',
           headers: options.headers,
           body: options.body,
-          signal: options.signal,
+          signal: options.signal as RequestInit['signal'],
         })
         return response
       },
     },
     sentry,
+    tokenUsage: getMainTokenUsage(),
     getRemoteConfig: () => {
       // Main层的远程配置，暂时不需要用到
       throw new Error('Not implemented')

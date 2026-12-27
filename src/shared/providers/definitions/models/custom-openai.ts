@@ -1,12 +1,20 @@
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { extractReasoningMiddleware, wrapLanguageModel } from 'ai'
 import AbstractAISDKModel from '../../../models/abstract-ai-sdk'
-import { fetchRemoteModels } from '../../../models/openai-compatible'
+import { fetchRemoteModels, getOpenAICompatibleProviderOptionsKey } from '../../../models/openai-compatible'
 import type { CallChatCompletionOptions } from '../../../models/types'
+import { isDeepSeekReasoningModel, normalizeDeepSeekReasoningEffort } from '../../../models/utils/deepseek'
 import { createFetchWithProxy } from '../../../models/utils/fetch-proxy'
+import { createOpenAIChatCompletionSseFetch } from '../../../models/utils/openai-chat-sse-termination'
 import type { ProviderModelInfo } from '../../../types'
 import type { ModelDependencies } from '../../../types/adapters'
 import { normalizeOpenAIApiHostAndPath } from '../../../utils/llm_utils'
+import { pickOpenAICompatibleReasoningOptions } from '../../../utils/reasoning-control'
+import {
+  compatibleImageApiHeaders,
+  createOpenAICompatibleImageModel,
+  getOpenAIImageGenerationOptions,
+} from './openai-compatible-image'
 
 interface Options {
   apiKey: string
@@ -34,12 +42,30 @@ export default class CustomOpenAI extends AbstractAISDKModel {
     this.options = { ...options, apiHost, apiPath }
   }
 
-  protected getCallSettings() {
+  protected getCallSettings(options: CallChatCompletionOptions) {
+    const deepseekOptions = isDeepSeekReasoningModel(this.options.model.modelId)
+      ? options.providerOptions?.deepseek
+      : undefined
+    const thinking = deepseekOptions?.thinking
+    const effort = normalizeDeepSeekReasoningEffort(this.options.model.modelId, deepseekOptions?.reasoningEffort)
+    const openAICompatibleOptions =
+      thinking || effort
+        ? {
+            ...(thinking ? { thinking } : {}),
+            ...(thinking?.type !== 'disabled' && effort ? { reasoningEffort: effort } : {}),
+          }
+        : pickOpenAICompatibleReasoningOptions(this.options.model.modelId, options.providerOptions)
     return {
       temperature: this.options.temperature,
       topP: this.options.topP,
       maxOutputTokens: this.options.maxOutputTokens,
       stream: this.options.stream,
+      providerOptions: openAICompatibleOptions
+        ? {
+            openaiCompatible: openAICompatibleOptions,
+            [getOpenAICompatibleProviderOptionsKey(this.name)]: openAICompatibleOptions,
+          }
+        : undefined,
     }
   }
 
@@ -68,9 +94,10 @@ export default class CustomOpenAI extends AbstractAISDKModel {
 
   protected getChatModel(options: CallChatCompletionOptions) {
     const { apiHost, apiPath } = this.options
-    const provider = this.getProvider(options, async (_input, init) => {
-      return createFetchWithProxy(this.options.useProxy, this.dependencies)(`${apiHost}${apiPath}`, init)
-    })
+    const fetch = createOpenAIChatCompletionSseFetch(async (_input, init) =>
+      createFetchWithProxy(this.options.useProxy, this.dependencies)(`${apiHost}${apiPath}`, init)
+    )
+    const provider = this.getProvider(options, fetch)
     return wrapLanguageModel({
       model: provider.languageModel(this.options.model.modelId),
       middleware: extractReasoningMiddleware({ tagName: 'think' }),
@@ -88,8 +115,31 @@ export default class CustomOpenAI extends AbstractAISDKModel {
     )
   }
 
+  protected getTranscriptionEndpoint() {
+    return {
+      baseURL: this.options.apiHost,
+      apiKey: this.options.apiKey,
+      fetch: createFetchWithProxy(this.options.useProxy, this.dependencies),
+    }
+  }
+
   protected getImageModel() {
-    // Custom OpenAI providers typically don't support image generation
-    return null
+    const modelId = this.options.model.modelId
+    if (!modelId) return null
+    return createOpenAICompatibleImageModel({
+      apiKey: this.options.apiKey,
+      apiHost: this.options.apiHost,
+      modelId,
+      fetch: createFetchWithProxy(this.options.useProxy, this.dependencies),
+      headers: compatibleImageApiHeaders(this.options.apiHost),
+    })
+  }
+
+  protected override getImageGenerationOptions(aspectRatio?: string) {
+    return getOpenAIImageGenerationOptions(this.options.model.modelId, aspectRatio)
+  }
+
+  protected override getMaxImagesPerGenerationRequest() {
+    return 1
   }
 }

@@ -1,3 +1,5 @@
+import type { ModelCapability } from '../models/capability-vocabulary'
+
 // ===== Raw models.dev API response types =====
 
 export interface ModelsDevModelEntry {
@@ -49,7 +51,7 @@ export interface ModelMetadata {
   modelId: string
   name?: string
   type: 'chat' | 'embedding' | 'rerank'
-  capabilities: ('vision' | 'reasoning' | 'tool_use' | 'web_search')[]
+  capabilities: ModelCapability[]
   contextWindow: number
   maxOutput: number
   costInput?: number // per 1M tokens

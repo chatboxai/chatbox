@@ -1,34 +1,65 @@
 import type { EmbeddingModel } from 'ai'
 import { CohereClient } from 'cohere-ai'
-import { getProviderSettings } from '../../shared/models'
+import { getProviderSettings } from '../../shared/providers'
 import { getChatboxAPIOrigin } from '../../shared/request/chatboxai_pool'
 import { parseKnowledgeBaseModelString } from '../../shared/utils/knowledge-base-model-parser'
 import { sentry } from '../adapters/sentry'
 import { cache } from '../cache'
-import { getLogger } from '../util'
+import { DashScopeRerankClient, isDashScopeHost } from '../knowledge-base/dashscope-rerank-client'
 import { createEmbeddingProviderFromModelString } from '../knowledge-base/model-providers'
+import { getDefaultEmbeddingModelString } from '../rag-default-models'
 import { getSettings, store } from '../store-node'
+import { getLogger } from '../util'
 
 const log = getLogger('session-attachment-rag:model-providers')
 
 const SESSION_ATTACHMENT_EMBEDDING_MODEL = 'chatbox-ai:text-embedding-3-small'
 
-export async function getSessionAttachmentEmbeddingProvider(): Promise<EmbeddingModel> {
+export type SessionAttachmentEmbeddingProviderResolution = {
+  provider: EmbeddingModel
+  modelString: string
+  source: 'chatbox-ai-license' | 'default-embedding-model'
+}
+
+export function getSessionAttachmentEmbeddingModelString(): string | undefined {
+  const settings = getSettings()
+  const defaultEmbeddingModel = getDefaultEmbeddingModelString(settings)
+  return defaultEmbeddingModel || (store.get('settings.licenseKey') ? SESSION_ATTACHMENT_EMBEDDING_MODEL : undefined)
+}
+
+export async function getSessionAttachmentEmbeddingProviderWithResolution(): Promise<SessionAttachmentEmbeddingProviderResolution> {
+  const settings = getSettings()
+  const defaultEmbeddingModel = getDefaultEmbeddingModelString(settings)
+  const embeddingModel = getSessionAttachmentEmbeddingModelString()
+  const source: SessionAttachmentEmbeddingProviderResolution['source'] = defaultEmbeddingModel
+    ? 'default-embedding-model'
+    : 'chatbox-ai-license'
+
+  if (!embeddingModel) {
+    throw new Error('session attachment embedding model not set')
+  }
+
   try {
-    return await createEmbeddingProviderFromModelString(SESSION_ATTACHMENT_EMBEDDING_MODEL)
+    const provider = await createEmbeddingProviderFromModelString(embeddingModel)
+    return {
+      provider,
+      modelString: embeddingModel,
+      source,
+    }
   } catch (error) {
-    log.error(
-      `[MODEL] Failed to resolve fixed session attachment embedding provider: ${SESSION_ATTACHMENT_EMBEDDING_MODEL}`,
-      error
-    )
+    log.error(`[MODEL] Failed to resolve session attachment embedding provider: ${embeddingModel}`, error)
     sentry.withScope((scope) => {
       scope.setTag('component', 'session-attachment-rag-model')
       scope.setTag('operation', 'get_embedding_provider')
-      scope.setExtra('embeddingModel', SESSION_ATTACHMENT_EMBEDDING_MODEL)
+      scope.setExtra('embeddingModel', embeddingModel)
       sentry.captureException(error)
     })
     throw error
   }
+}
+
+export async function getSessionAttachmentEmbeddingProvider(): Promise<EmbeddingModel> {
+  return (await getSessionAttachmentEmbeddingProviderWithResolution()).provider
 }
 
 export async function getSessionAttachmentRerankProvider(modelString?: string | null) {
@@ -67,10 +98,12 @@ export async function getSessionAttachmentRerankProvider(modelString?: string | 
           throw new Error(`Missing token for rerank provider: ${providerId}`)
         }
 
-        const client = new CohereClient({
-          environment: apiHost,
-          token,
-        })
+        const client = isDashScopeHost(apiHost)
+          ? new DashScopeRerankClient({ apiHost, token })
+          : new CohereClient({
+              environment: apiHost,
+              token,
+            })
         return { client, modelId }
       } catch (error) {
         log.error(`[MODEL] Failed to resolve session attachment rerank provider: ${modelString}`, error)

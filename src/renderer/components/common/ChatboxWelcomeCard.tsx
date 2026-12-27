@@ -3,7 +3,7 @@ import { useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { trackJkClickEvent } from '@/analytics/jk'
 import { JK_EVENTS } from '@/analytics/jk-events'
-import { navigateToSettings } from '@/modals/Settings'
+import { navigateToSettings } from '@/modals/settings-navigation'
 import { openLinkWithAuth } from '@/packages/openLinkWithAuth'
 import * as remote from '@/packages/remote'
 import { useLanguage } from '@/stores/settingsStore'
@@ -24,7 +24,7 @@ export function ChatboxWelcomeCard(props: { mode: HomeWelcomeCardMode; pageName:
 
   return (
     <Paper
-      radius="md"
+      radius="lg"
       withBorder
       py="md"
       px="sm"
@@ -37,12 +37,20 @@ export function ChatboxWelcomeCard(props: { mode: HomeWelcomeCardMode; pageName:
           </Text>
 
           <Text size="xs" c="chatbox-tertiary" className="text-center">
-            {mode === 'login' ? t('Login to start chatting with AI') : t('No licenses found')}
+            {mode === 'provider-setup'
+              ? t('Configure a model provider to start using Chatbox.')
+              : mode === 'login'
+                ? t('Login to start chatting with AI')
+                : t('No licenses found')}
           </Text>
         </Stack>
 
         <Flex gap="xs" justify="center" align="center" wrap="wrap">
-          {mode === 'expired-license' ? (
+          {mode === 'provider-setup' ? (
+            <Button size="xs" variant="filled" h={32} miw={160} fw={600} onClick={() => navigateToSettings('provider')}>
+              {t('Add provider')}
+            </Button>
+          ) : mode === 'expired-license' ? (
             <>
               <Button
                 size="xs"

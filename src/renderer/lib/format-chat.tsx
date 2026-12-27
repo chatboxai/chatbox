@@ -1,113 +1,23 @@
+import { stripKbCitationLinks } from '@chatbox/core/knowledge-base/citations'
+import {
+  collectToolCallSummaries,
+  type ExportableThread,
+  type ExportThreadSelection,
+  getAttachmentNames,
+  type SessionChatExport,
+  stringifyDataForExport,
+  type ToolCallSummary,
+} from '@chatbox/core/utils/chat-export'
 import { MantineProvider } from '@mantine/core'
+import type { Message } from '@shared/types'
 import { escape as escapeHtml } from 'lodash'
 import ReactDOMServer from 'react-dom/server'
+import { currentBlobStorage } from '@/adapters/CurrentBlobStorage'
 import Markdown, { BlockCodeCollapsedStateProvider } from '@/components/Markdown'
 import * as base64 from '@/packages/base64'
-import storage from '@/storage'
-import type { Message, MessageToolCallPart, SessionThread } from '../../shared/types'
-import { getMessageText } from '../../shared/utils/message'
 
-type ToolCallSummary = {
-  id: string
-  toolName: string
-  state: MessageToolCallPart['state']
-  args?: unknown
-  result?: unknown
-}
-
-function collectToolCallSummaries(message: Message): Map<string, ToolCallSummary> {
-  const summaries = new Map<string, ToolCallSummary>()
-  if (!message.contentParts?.length) {
-    return summaries
-  }
-  for (const part of message.contentParts) {
-    if (part.type !== 'tool-call') {
-      continue
-    }
-    const existing = summaries.get(part.toolCallId) ?? {
-      id: part.toolCallId,
-      toolName: part.toolName,
-      state: part.state,
-    }
-    existing.toolName = part.toolName
-    existing.state = part.state
-    if (part.args !== undefined) {
-      existing.args = part.args
-    }
-    if (part.result !== undefined) {
-      existing.result = part.result
-    }
-    summaries.set(part.toolCallId, existing)
-  }
-  return summaries
-}
-
-function tryParseJsonString(value: string): unknown {
-  const trimmed = value.trim()
-  if (!trimmed) {
-    return value
-  }
-  if ((trimmed.startsWith('{') && trimmed.endsWith('}')) || (trimmed.startsWith('[') && trimmed.endsWith(']'))) {
-    try {
-      return JSON.parse(trimmed)
-    } catch (_error) {
-      return value
-    }
-  }
-  return value
-}
-
-function stringifyDataForExport(value: unknown): string | null {
-  if (value === undefined || value === null) {
-    return null
-  }
-  const normalized = typeof value === 'string' ? tryParseJsonString(value) : value
-  if (typeof normalized === 'string') {
-    return normalized
-  }
-  try {
-    return JSON.stringify(normalized, null, 2)
-  } catch (_error) {
-    return String(normalized)
-  }
-}
-
-function indentMultiline(text: string, indent: string): string {
-  return text
-    .split('\n')
-    .map((line) => `${indent}${line}`)
-    .join('\n')
-}
-
-function getAttachmentNames(message: Message): string[] {
-  return message.files?.map((file) => file.name).filter(Boolean) ?? []
-}
-
-function renderToolCallMarkdown(summary: ToolCallSummary): string {
-  let content = `Tool Call: ${summary.toolName} (state: ${summary.state})\n`
-  const argsText = stringifyDataForExport(summary.args)
-  if (argsText) {
-    content += `Args:\n${indentMultiline(argsText, '  ')}\n`
-  }
-  const resultText = stringifyDataForExport(summary.result)
-  if (resultText) {
-    content += `Result:\n${indentMultiline(resultText, '  ')}\n`
-  }
-  return `${content}\n`
-}
-
-function renderToolCallTxt(summary: ToolCallSummary): string {
-  let content = `    Tool Call: ${summary.toolName} (state: ${summary.state})\n`
-  const argsText = stringifyDataForExport(summary.args)
-  if (argsText) {
-    content += `      Args:\n${indentMultiline(argsText, '        ')}\n`
-  }
-  const resultText = stringifyDataForExport(summary.result)
-  if (resultText) {
-    content += `      Result:\n${indentMultiline(resultText, '        ')}\n`
-  }
-  return `${content}\n`
-}
+// Plain-text Markdown / TXT exporters are shared with the native mobile shell.
+export { formatChatAsMarkdown, formatChatAsTxt } from '@chatbox/core/utils/chat-export'
 
 function renderToolCallHtml(summary: ToolCallSummary): string {
   let html = '<div class="mt-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm">\n'
@@ -126,233 +36,93 @@ function renderToolCallHtml(summary: ToolCallSummary): string {
   return html
 }
 
-export function formatChatAsMarkdown(sessionName: string, threads: SessionThread[]) {
-  let content = `# ${sessionName}\n\n`
-  for (let i = 0; i < threads.length; i++) {
-    const thread = threads[i]
-    content += `## ${i + 1}. ${thread.name}\n\n`
-    for (const msg of thread.messages) {
-      const attachments = getAttachmentNames(msg)
-      const toolCallSummaries = collectToolCallSummaries(msg)
-      const renderedToolCalls = new Set<string>()
-      const textBuffer: string[] = []
-      const flushTextBuffer = () => {
-        if (textBuffer.length === 0) {
-          return
-        }
-        const rawText = textBuffer.join('\n')
-        const sanitized = rawText.replaceAll(/```\w*/g, '')
-        content += '```\n' + sanitized + '\n```\n\n'
-        textBuffer.length = 0
-      }
-      content += `**${msg.role}**: \n\n`
-      if (msg.contentParts?.length) {
-        for (const part of msg.contentParts) {
-          if (part.type === 'tool-call') {
-            if (renderedToolCalls.has(part.toolCallId)) {
-              continue
-            }
-            const summary = toolCallSummaries.get(part.toolCallId)
-            if (!summary) {
-              continue
-            }
-            flushTextBuffer()
-            content += renderToolCallMarkdown(summary)
-            renderedToolCalls.add(part.toolCallId)
-            continue
-          }
-          if (part.type === 'text') {
-            textBuffer.push(part.text)
-            continue
-          }
-          if (part.type === 'image') {
-            textBuffer.push('[image]')
-            continue
-          }
-          if (part.type === 'info') {
-            textBuffer.push(part.text)
-          }
-        }
-        flushTextBuffer()
-      } else {
-        content += '```\n' + getMessageText(msg).replaceAll(/```\w*/g, '') + '\n```\n\n'
-      }
-      if (attachments.length > 0) {
-        content += 'Attachments:\n'
-        for (const name of attachments) {
-          content += `- ${name}\n`
-        }
-        content += '\n'
-      }
-    }
-    content += '\n\n'
+async function renderMessageHtml(message: Message): Promise<string> {
+  const attachments = getAttachmentNames(message)
+  const toolCallSummaries = collectToolCallSummaries(message)
+  const renderedToolCalls = new Set<string>()
+  let content = '<div class="chatbox-export-message mb-4">\n'
+  if (message.role !== 'assistant') {
+    content += `<p class="text-green-500 text-lg"><b>${message.role.toUpperCase()}: </b></p>\n`
+  } else {
+    content += `<p class="text-blue-500 text-lg"><b>${message.role.toUpperCase()}: </b></p>\n`
   }
-  content += '--------------------\n\n'
-  content += `
-<a href="https://chatboxai.app" style="display: flex; align-items: center;">
-<img src='https://chatboxai.app/icon.png' style='width: 40px; height: 40px; padding-right: 6px'>
-<b style='font-size:30px'>Chatbox AI</b>
-</a>
-`
-  return content
-}
-
-export function formatChatAsTxt(sessionName: string, threads: SessionThread[]) {
-  let content = `==================================== [[${sessionName}]] ====================================`
-  for (let i = 0; i < threads.length; i++) {
-    const thread = threads[i]
-    content += `\n\n------------------------------ [${i + 1}. ${thread.name}] ------------------------------\n\n`
-    for (const msg of thread.messages) {
-      const attachments = getAttachmentNames(msg)
-      const toolCallSummaries = collectToolCallSummaries(msg)
-      const renderedToolCalls = new Set<string>()
-      const textBuffer: string[] = []
-      const flushTextBuffer = () => {
-        if (textBuffer.length === 0) {
-          return
-        }
-        content += `${textBuffer.join('\n')}\n\n`
-        textBuffer.length = 0
+  for (const part of message.contentParts) {
+    if (part.type === 'tool-call') {
+      if (renderedToolCalls.has(part.toolCallId)) {
+        continue
       }
-      content += `▶ ${msg.role.toUpperCase()}: \n\n`
-      if (msg.contentParts?.length) {
-        for (const part of msg.contentParts) {
-          if (part.type === 'tool-call') {
-            if (renderedToolCalls.has(part.toolCallId)) {
-              continue
-            }
-            const summary = toolCallSummaries.get(part.toolCallId)
-            if (!summary) {
-              continue
-            }
-            flushTextBuffer()
-            content += renderToolCallTxt(summary)
-            renderedToolCalls.add(part.toolCallId)
-            continue
-          }
-          if (part.type === 'text') {
-            textBuffer.push(part.text)
-            continue
-          }
-          if (part.type === 'image') {
-            textBuffer.push('[image]')
-            continue
-          }
-          if (part.type === 'info') {
-            textBuffer.push(part.text)
-          }
-        }
-        flushTextBuffer()
-      } else {
-        content += `${getMessageText(msg)}\n\n`
+      const summary = toolCallSummaries.get(part.toolCallId)
+      if (!summary) {
+        continue
       }
-      content += '\n'
-      if (attachments.length > 0) {
-        content += '  Attachments:\n'
-        for (const name of attachments) {
-          content += `    - ${name}\n`
-        }
-        content += '\n'
-      }
+      content += renderToolCallHtml(summary)
+      renderedToolCalls.add(part.toolCallId)
+      continue
     }
-    content += '\n\n\n\n'
+    if (part.type === 'text') {
+      content += ReactDOMServer.renderToStaticMarkup(
+        <MantineProvider>
+          <BlockCodeCollapsedStateProvider defaultCollapsed={false}>
+            {/* 导出页面没有 theme，代码块应该总是使用 dark 否则 color scheme 看不清 */}
+            <Markdown hiddenCodeActions forceColorScheme="dark">
+              {stripKbCitationLinks(part.text)}
+            </Markdown>
+          </BlockCodeCollapsedStateProvider>
+        </MantineProvider>
+      )
+    } else if (part.type === 'image' && part.storageKey) {
+      let url = ''
+      const b64 = await currentBlobStorage.get(part.storageKey)
+      if (b64) {
+        let { type, data } = base64.parseImage(b64)
+        if (type === '') {
+          type = 'image/png'
+          data = b64
+        }
+        url = `data:${type};base64,${data}`
+      } else if ('url' in part) {
+        url = part.url as string
+      }
+      content += `<img src="${escapeHtml(url)}" class="my-2" />\n`
+    }
   }
-  content += `========================================================================\n\n`
-  content += `Chatbox AI (https://chatboxai.app)`
-  return content
-}
-
-export async function formatChatAsHtml(sessionName: string, threads: SessionThread[]) {
-  let content = '<div class="prose-sm">\n'
-  for (let i = 0; i < threads.length; i++) {
-    const thread = threads[i]
-    content += `<h2>${i + 1}. ${thread.name}</h2>\n`
-    for (const msg of thread.messages) {
-      const attachments = getAttachmentNames(msg)
-      const toolCallSummaries = collectToolCallSummaries(msg)
-      const renderedToolCalls = new Set<string>()
-      content += '<div class="mb-4">\n'
-      if (msg.role !== 'assistant') {
-        content += `<p class="text-green-500 text-lg"><b>${msg.role.toUpperCase()}: </b></p>\n`
-      } else {
-        content += `<p class="text-blue-500 text-lg"><b>${msg.role.toUpperCase()}: </b></p>\n`
-      }
-      for (const p of msg.contentParts) {
-        if (p.type === 'tool-call') {
-          if (renderedToolCalls.has(p.toolCallId)) {
-            continue
-          }
-          const summary = toolCallSummaries.get(p.toolCallId)
-          if (!summary) {
-            continue
-          }
-          content += renderToolCallHtml(summary)
-          renderedToolCalls.add(p.toolCallId)
-          continue
-        }
-        if (p.type === 'text') {
-          content += ReactDOMServer.renderToStaticMarkup(
-            <MantineProvider>
-              <BlockCodeCollapsedStateProvider defaultCollapsed={false}>
-                {/* 导出页面没有 theme，代码块应该总是使用 dark 否则 color scheme 看不清 */}
-                <Markdown hiddenCodeCopyButton forceColorScheme="dark">
-                  {p.text}
-                </Markdown>
-              </BlockCodeCollapsedStateProvider>
-            </MantineProvider>
-          )
-        } else if (p.type === 'image') {
-          if (p.storageKey) {
-            let url = ''
-            const b64 = await storage.getBlob(p.storageKey)
-            if (b64) {
-              let { type, data } = base64.parseImage(b64)
-              if (type === '') {
-                type = 'image/png'
-                data = b64
-              }
-              url = `data:${type};base64,${data}`
-            } else if ('url' in p) {
-              url = p.url as string
-            }
-            content += `<img src="${url}" class="my-2" />\n`
-          }
-        }
-      }
-      if (attachments.length > 0) {
-        content += '<div class="mt-2">\n'
-        content += '<p class="font-semibold text-sm mb-1">Attachments:</p>\n'
-        content += '<ul class="list-disc pl-6 text-sm text-slate-600">\n'
-        for (const name of attachments) {
-          content += `<li>${escapeHtml(name)}</li>\n`
-        }
-        content += '</ul>\n'
-        content += '</div>\n'
-      }
-      content += '</div>\n'
+  if (attachments.length > 0) {
+    content += '<div class="mt-2">\n'
+    content += '<p class="font-semibold text-sm mb-1">Attachments:</p>\n'
+    content += '<ul class="list-disc pl-6 text-sm text-slate-600">\n'
+    for (const name of attachments) {
+      content += `<li>${escapeHtml(name)}</li>\n`
     }
-    content += '<hr />\n'
+    content += '</ul>\n'
+    content += '</div>\n'
   }
   content += '</div>\n'
+  return content
+}
+
+function renderHtmlDocument(sessionName: string, content: string, interactiveScript = ''): string {
+  const escapedSessionName = escapeHtml(sessionName)
   return `
 <!DOCTYPE html>
 <html>
 <head>
     <meta charset="utf-8">
-    <title>${sessionName}</title>
+    <title>${escapedSessionName}</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://cdn.tailwindcss.com?plugins=typography"></script>
-    <script>
-        tailwind.config = {
-        }
-    </script>
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
     <link rel="shortcut icon" href="https://chatboxai.app/icon.png">
+    <style>
+      .chatbox-fork-navigation { display: flex; justify-content: flex-end; align-items: center; gap: 0.5rem; margin: -0.5rem 1rem 0.75rem; color: #868e96; }
+      .chatbox-fork-navigation button { appearance: none; border: 0; border-radius: 9999px; background: transparent; color: inherit; cursor: pointer; font-size: 1.25rem; line-height: 1; padding: 0.25rem 0.5rem; }
+      .chatbox-fork-navigation button:hover { background: #f1f3f5; color: #495057; }
+      .chatbox-fork-position { min-width: 3.5rem; text-align: center; font-size: 0.75rem; }
+    </style>
 </head>
 <body class='bg-slate-100'>
     <div class='mx-auto max-w-5xl shadow-md prose bg-white px-2 py-4'>
         <h1 class='flex flex-row justify-between items-center my-4 h-8'>
-            <span>${sessionName}</span>
+            <span>${escapedSessionName}</span>
             <a href="https://chatboxai.app" target="_blank" >
                 <img src='https://chatboxai.app/icon.png' class="w-12">
             </a>
@@ -364,9 +134,210 @@ export async function formatChatAsHtml(sessionName: string, threads: SessionThre
             <img src='https://chatboxai.app/icon.png' class="w-12 pr-2">
             <b style='font-size:30px'>Chatbox AI</b>
         </a>
-        <p><a a href="https://chatboxai.app" target="_blank">https://chatboxai.app</a></p>
+        <p><a href="https://chatboxai.app" target="_blank">https://chatboxai.app</a></p>
     </div>
+    ${interactiveScript}
 </body>
 </html>
 `
+}
+
+export async function formatChatAsHtml(
+  sessionName: string,
+  threads: AsyncIterable<ExportableThread> | Iterable<ExportableThread>
+) {
+  let content = '<div class="prose-sm">\n'
+  let i = 0
+  for await (const thread of threads) {
+    i++
+    content += `<h2>${i}. ${escapeHtml(thread.name)}</h2>\n`
+    for await (const msg of thread.messages) {
+      content += await renderMessageHtml(msg)
+    }
+    content += '<hr />\n'
+  }
+  content += '</div>\n'
+  return renderHtmlDocument(sessionName, content)
+}
+
+function serializeHtmlJson(value: unknown): string {
+  return JSON.stringify(value)
+    .replaceAll('<', '\\u003c')
+    .replaceAll('>', '\\u003e')
+    .replaceAll('&', '\\u0026')
+    .replaceAll('\u2028', '\\u2028')
+    .replaceAll('\u2029', '\\u2029')
+}
+
+const interactiveHtmlController = `
+<script>
+(() => {
+  const dataElement = document.getElementById('chatbox-export-data')
+  const root = document.getElementById('chatbox-export-root')
+  if (!dataElement || !root) return
+
+  const data = JSON.parse(dataElement.textContent || '{}')
+  const messages = new Map(data.messages.map((message) => [message.id, message]))
+  const forks = new Map(data.forks.map((fork) => [fork.id, fork]))
+  const threads = data.threads
+
+  const forkTailStartIndex = (messageIds, forkMessageIndex) => {
+    let index = forkMessageIndex + 1
+    while (index < messageIds.length && messages.get(messageIds[index])?.isSummary) index += 1
+    return index
+  }
+
+  const renderThread = (threadIndex) => {
+    const thread = threads[threadIndex]
+    const section = document.createElement('section')
+    section.dataset.threadIndex = String(threadIndex)
+
+    const title = document.createElement('h2')
+    title.textContent = String(threadIndex + 1) + '. ' + thread.name
+    section.appendChild(title)
+
+    for (const messageId of thread.messages) {
+      const message = messages.get(messageId)
+      if (!message) continue
+
+      const wrapper = document.createElement('div')
+      wrapper.dataset.messageId = messageId
+      wrapper.innerHTML = message.html
+      section.appendChild(wrapper)
+
+      const fork = forks.get(messageId)
+      if (!fork || fork.lists.length <= 1) continue
+
+      const navigation = document.createElement('div')
+      navigation.className = 'chatbox-fork-navigation'
+      navigation.dataset.forkId = messageId
+
+      const previous = document.createElement('button')
+      previous.type = 'button'
+      previous.textContent = '‹'
+      previous.setAttribute('aria-label', 'Previous reply')
+      previous.dataset.forkAction = 'prev'
+      previous.dataset.threadIndex = String(threadIndex)
+      previous.dataset.forkId = messageId
+
+      const position = document.createElement('span')
+      position.className = 'chatbox-fork-position'
+      position.textContent = String(fork.position + 1) + ' / ' + String(fork.lists.length)
+
+      const next = document.createElement('button')
+      next.type = 'button'
+      next.textContent = '›'
+      next.setAttribute('aria-label', 'Next reply')
+      next.dataset.forkAction = 'next'
+      next.dataset.threadIndex = String(threadIndex)
+      next.dataset.forkId = messageId
+
+      navigation.append(previous, position, next)
+      section.appendChild(navigation)
+    }
+
+    section.appendChild(document.createElement('hr'))
+    const previousSection = root.querySelector('section[data-thread-index="' + String(threadIndex) + '"]')
+    if (previousSection) previousSection.replaceWith(section)
+    else root.appendChild(section)
+  }
+
+  const switchFork = (threadIndex, forkMessageId, direction) => {
+    const fork = forks.get(forkMessageId)
+    const thread = threads[threadIndex]
+    if (!fork || !thread || fork.lists.length <= 1) return
+
+    const forkMessageIndex = thread.messages.indexOf(forkMessageId)
+    if (forkMessageIndex < 0) return
+
+    const tailStart = forkTailStartIndex(thread.messages, forkMessageIndex)
+    const currentTail = thread.messages.slice(tailStart)
+    const currentPosition = fork.position
+    const isCurrentBranchEmpty = currentTail.length === 0
+    let updatedLists = fork.lists
+    let adjustedCurrentPosition = currentPosition
+
+    if (isCurrentBranchEmpty) {
+      updatedLists = fork.lists.filter((_, index) => index !== currentPosition)
+      if (updatedLists.length <= 1) {
+        thread.messages = thread.messages.slice(0, tailStart).concat(updatedLists[0]?.messages || [])
+        forks.delete(forkMessageId)
+        renderThread(threadIndex)
+        return
+      }
+      adjustedCurrentPosition = currentPosition >= updatedLists.length ? updatedLists.length - 1 : currentPosition
+    }
+
+    const total = updatedLists.length
+    const newPosition = direction === 'next'
+      ? (adjustedCurrentPosition + 1) % total
+      : (adjustedCurrentPosition - 1 + total) % total
+    const branchMessages = updatedLists[newPosition]?.messages || []
+
+    fork.lists = updatedLists.map((list, index) => {
+      if (!isCurrentBranchEmpty && index === adjustedCurrentPosition && adjustedCurrentPosition !== newPosition) {
+        return { ...list, messages: currentTail }
+      }
+      if (index === newPosition) return { ...list, messages: [] }
+      return list
+    })
+    fork.position = newPosition
+    thread.messages = thread.messages.slice(0, tailStart).concat(branchMessages)
+    renderThread(threadIndex)
+  }
+
+  root.addEventListener('click', (event) => {
+    const button = event.target instanceof Element ? event.target.closest('button[data-fork-action]') : null
+    if (!button) return
+    const threadIndex = Number(button.dataset.threadIndex)
+    const forkMessageId = button.dataset.forkId
+    const direction = button.dataset.forkAction
+    if (!forkMessageId || (direction !== 'next' && direction !== 'prev')) return
+    switchFork(threadIndex, forkMessageId, direction)
+  })
+
+  threads.forEach((_, index) => renderThread(index))
+})()
+</script>`
+
+/** Each body is rendered once into the exported document, then released. */
+export async function formatChatAsInteractiveHtml(
+  source: SessionChatExport,
+  selection: ExportThreadSelection
+): Promise<string> {
+  let messages = ''
+  let forks = ''
+  let threads = ''
+  for await (const thread of source.threads(selection)) {
+    let selectedIds = ''
+    for await (const row of source.path(thread))
+      selectedIds += (selectedIds ? ',' : '') + serializeHtmlJson(row.messageId)
+    threads +=
+      (threads ? ',' : '') + `{"name":${serializeHtmlJson(source.threadName(thread))},"messages":[${selectedIds}]}`
+    for await (const { row, message } of source.messagesWithRows(source.allRows(thread))) {
+      messages +=
+        (messages ? ',' : '') +
+        serializeHtmlJson({
+          id: message.id,
+          html: await renderMessageHtml(message),
+          isSummary: Boolean(message.isSummary),
+        })
+      const fork = await source.fork(row)
+      if (!fork) continue
+      let lists = ''
+      for await (const branch of fork.branches) {
+        let ids = ''
+        if (!branch.selected)
+          for await (const child of source.path(thread, branch.firstMessageId))
+            ids += (ids ? ',' : '') + serializeHtmlJson(child.messageId)
+        lists += (lists ? ',' : '') + `{"id":${serializeHtmlJson(branch.branchId)},"messages":[${ids}]}`
+      }
+      forks +=
+        (forks ? ',' : '') + `{"id":${serializeHtmlJson(fork.pivotId)},"position":${fork.position},"lists":[${lists}]}`
+    }
+  }
+  await source.assertCurrent()
+  const data = `{"messages":[${messages}],"forks":[${forks}],"threads":[${threads}]}`
+  const dataScript = `<div id="chatbox-export-root" class="prose-sm"></div>\n<script id="chatbox-export-data" type="application/json">${data}</script>`
+  return renderHtmlDocument(source.header.name, dataScript, interactiveHtmlController)
 }

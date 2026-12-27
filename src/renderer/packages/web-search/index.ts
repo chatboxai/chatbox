@@ -1,15 +1,19 @@
 import { cachified } from '@epic-web/cachified'
+import { resolveNativeWebSearchApiKey } from '@shared/services/native-web-search'
 import type { SearchResultItem } from '@shared/types'
 import { truncate } from 'lodash'
 import platform from '@/platform'
 import { getExtensionSettings, getLanguage, getLicenseKey } from '@/stores/settingActions'
+import { settingsStore } from '@/stores/settingsStore'
 import { ChatboxAIAPIError } from '../../../shared/models/errors'
 import type WebSearch from './base'
 import { BingSearch } from './bing'
 import { BingNewsSearch } from './bing-news'
 import { BochaSearch } from './bocha'
 import { ChatboxSearch } from './chatbox-search'
+import { DeepSeekSearch } from './deepseek'
 import { QueritSearch } from './querit'
+import { normalizeSearxngBaseUrl, SearxngSearch } from './searxng'
 import { TavilySearch } from './tavily'
 
 const MAX_CONTEXT_ITEMS = 10
@@ -39,6 +43,14 @@ function getSearchProviders() {
         selectedProviders.push(new BingNewsSearch()) // 国内和移动端容易被重定向到 Bing 首页
       }
       break
+    case 'deepseek': {
+      const apiKey = resolveNativeWebSearchApiKey(settingsStore.getState(), provider).trim()
+      if (!apiKey) {
+        throw ChatboxAIAPIError.fromCodeName('deepseek_api_key_required', 'deepseek_api_key_required')
+      }
+      selectedProviders.push(new DeepSeekSearch(apiKey))
+      break
+    }
     case 'tavily':
       if (!settings.webSearch.tavilyApiKey) {
         throw ChatboxAIAPIError.fromCodeName('tavily_api_key_required', 'tavily_api_key_required')
@@ -63,6 +75,14 @@ function getSearchProviders() {
         )
       )
       break
+    case 'searxng': {
+      const searxngBaseUrl = normalizeSearxngBaseUrl(settings.webSearch.searxngBaseUrl ?? '')
+      if (!searxngBaseUrl) {
+        throw ChatboxAIAPIError.fromCodeName('searxng_base_url_required', 'searxng_base_url_required')
+      }
+      selectedProviders.push(new SearxngSearch(searxngBaseUrl))
+      break
+    }
     default:
       throw new Error(`Unsupported search provider: ${provider}`)
   }
@@ -77,13 +97,18 @@ async function _searchRelatedResults(query: string, signal?: AbortSignal) {
       try {
         const result = await provider.search(query, signal)
         console.debug(`web search result for "${query}":`, result.items)
-        return result
+        return { result }
       } catch (err) {
         console.error(err)
-        return { items: [] }
+        return { error: err }
       }
     })
   )
+
+  const successfulResults = results.flatMap((entry) => (entry.result ? [entry.result] : []))
+  if (successfulResults.length === 0) {
+    throw results[0]?.error ?? new Error('Web search failed')
+  }
 
   const items: SearchResultItem[] = []
 
@@ -92,7 +117,7 @@ async function _searchRelatedResults(query: string, signal?: AbortSignal) {
   let hasMore = false
   do {
     hasMore = false
-    for (const result of results) {
+    for (const result of successfulResults) {
       const item = result.items[i]
       if (item) {
         hasMore = true
@@ -112,15 +137,23 @@ async function _searchRelatedResults(query: string, signal?: AbortSignal) {
   }))
 }
 
+export async function testWebSearchConnection(signal?: AbortSignal): Promise<void> {
+  await _searchRelatedResults('Chatbox', signal)
+}
+
 const cache = new Map()
 
 export const webSearchExecutor = async (
   { query }: { query: string },
   { abortSignal }: { abortSignal?: AbortSignal }
 ) => {
+  const webSearch = getExtensionSettings().webSearch
+  const provider = webSearch.provider
+  const cacheIdentity =
+    provider === 'searxng' ? `${provider}:${normalizeSearxngBaseUrl(webSearch.searxngBaseUrl ?? '')}` : provider
   const searchResults = await cachified({
     cache,
-    key: `search-context:${query}`,
+    key: `search-context:${cacheIdentity}:${query}`,
     ttl: 1000 * 60 * 5,
     getFreshValue: () => _searchRelatedResults(query, abortSignal),
   })
@@ -131,7 +164,7 @@ export const webSearchExecutor = async (
  * Single source of truth: which configured providers offer the parse_link tool.
  * Keep in sync with the provider classes' `supportsParseLink` flags.
  */
-export const PROVIDERS_WITH_PARSE_LINK: ReadonlySet<string> = new Set(['build-in', 'tavily'])
+export const PROVIDERS_WITH_PARSE_LINK: ReadonlySet<string> = new Set(['build-in', 'deepseek', 'tavily'])
 
 /**
  * Returns the first configured search provider that supports parseLink.

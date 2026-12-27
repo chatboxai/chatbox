@@ -1,6 +1,6 @@
 import { ModelProviderEnum, ModelProviderType } from '@shared/types'
 import { describe, expect, it } from 'vitest'
-import { parseProviderFromJson, validateProviderConfig } from './provider-config'
+import { parseProviderFromJson } from './provider-config'
 
 describe('provider-config', () => {
   describe('parseProviderFromJson', () => {
@@ -295,93 +295,6 @@ describe('provider-config', () => {
       }
       expect(result?.models?.[0].nickname).toBe('Full Model')
       expect(result?.models?.[0].maxOutput).toBe(16384)
-    })
-  })
-
-  describe('validateProviderConfig', () => {
-    it('should validate and return valid provider config', () => {
-      const config = {
-        id: 'valid-provider',
-        name: 'Valid Provider',
-        type: 'openai',
-        settings: {
-          apiHost: 'https://api.valid.com',
-        },
-      }
-
-      const result = validateProviderConfig(config)
-
-      expect(result).toEqual({
-        ...config,
-        isCustom: true, // The schema adds this automatically
-      })
-    })
-
-    it('should return undefined for invalid config', () => {
-      const config = {
-        id: 'invalid-provider',
-        // missing required fields
-      }
-
-      const result = validateProviderConfig(config)
-
-      expect(result).toBeUndefined()
-    })
-
-    it('should validate config with invalid model type', () => {
-      const config = {
-        id: 'invalid-model-type',
-        name: 'Invalid Model Type',
-        type: 'openai',
-        settings: {
-          apiHost: 'https://api.example.com',
-          models: [
-            {
-              modelId: 'model',
-              type: 'invalid-type', // should be chat, embedding, or rerank
-            },
-          ],
-        },
-      }
-
-      const result = validateProviderConfig(config)
-
-      expect(result).toBeUndefined()
-    })
-
-    it('should validate config with invalid capability', () => {
-      const config = {
-        id: 'invalid-capability',
-        name: 'Invalid Capability',
-        type: 'openai',
-        settings: {
-          apiHost: 'https://api.example.com',
-          models: [
-            {
-              modelId: 'model',
-              capabilities: ['invalid-capability'], // should be vision, reasoning, or tool_use
-            },
-          ],
-        },
-      }
-
-      const result = validateProviderConfig(config)
-
-      expect(result).toBeUndefined()
-    })
-
-    it('should reject custom configs that reuse builtin provider ids', () => {
-      const result = validateProviderConfig({
-        isCustom: true,
-        id: ModelProviderEnum.OpenAI,
-        name: 'Conflicting OpenAI Mirror',
-        type: 'openai',
-        settings: {
-          apiHost: 'https://mirror.example.com',
-        },
-      })
-
-      expect(result).toBeUndefined()
     })
   })
 

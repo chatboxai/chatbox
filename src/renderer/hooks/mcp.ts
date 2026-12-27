@@ -2,7 +2,7 @@ import { cloneDeep } from 'lodash'
 import { useCallback, useEffect, useState } from 'react'
 import { BUILTIN_MCP_SERVERS, getBuiltinServerConfig } from '@/packages/mcp/builtin'
 import { mcpController } from '@/packages/mcp/controller'
-import type { MCPServerConfig, MCPServerStatus } from '@/packages/mcp/types'
+import type { MCPServerConfig, MCPServerStatus } from '@chatbox/core/mcp'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { trackEvent } from '@/utils/track'
 
@@ -58,7 +58,10 @@ export function useToggleMCPServer() {
       } else if (effect?.action === 'stop') {
         mcpController.stopServer(effect.id)
       }
-      trackEvent('toggle_mcp_server', { id, enabled })
+      trackEvent('toggle_mcp_server', {
+        server_type: isBuiltin ? 'builtin' : 'custom',
+        enabled,
+      })
     },
     [setSettings]
   )

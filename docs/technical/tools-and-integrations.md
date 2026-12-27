@@ -1,8 +1,8 @@
 # 工具与集成系统
 
-> Last updated: 2026-02
+> Last updated: 2026-08
 
-本文档描述 Chatbox Pro 的工具（Tool）与外部集成系统的产品设计。关于整体架构和进程模型，请参阅 [`./architecture.md`](./architecture.md)。
+本文档描述 Chatbox Pro 的工具（Tool）与外部集成系统的产品设计。关于整体架构和进程模型，请参阅 `./architecture.md`。
 
 ---
 
@@ -32,7 +32,15 @@ MCP 支持两种传输方式，分别解决不同部署场景：
 
 **Stdio 传输**：通过 Main 进程管理子进程。由于浏览器环境无法直接启动子进程，采用 IPC 代理模式——Renderer 侧的 `IPCStdioTransport`（`src/renderer/packages/mcp/ipc-stdio-transport.ts`）通过 Electron IPC 调用 Main 进程中的 `StdioClientTransport`（`src/main/mcp/ipc-stdio-transport.ts`），Main 进程负责子进程的生命周期管理、stderr 日志采集和编码检测。
 
-**HTTP 传输**：直接从 Renderer 发起 HTTP 请求。优先尝试 Streamable HTTP 协议，失败后自动降级为 SSE（Server-Sent Events）。此模式不依赖 Main 进程，因此在 Web 端和移动端同样可用。
+**HTTP 传输**：直接从 Renderer 发起 HTTP 请求并优先使用 Streamable HTTP。Legacy 模式保留现有 SSE（Server-Sent Events）降级；Auto 模式仅在端点明确返回 404 / 405 时尝试 SSE，认证错误、服务端错误和网络故障不会被误判为协议不兼容。此模式不依赖 Main 进程，因此在 Web 端和移动端同样可用。
+
+### MCP 协议版本策略
+
+- 内置 MCP 固定使用 legacy 初始化流程，保持现有云端服务行为不变。
+- 新建、推荐列表安装和 JSON 导入的自定义 MCP 默认使用 **Auto**：先通过 `server/discover` 协商 2026-07-28 协议；服务端不支持时回退到 legacy `initialize`。
+- 升级前已保存且没有 `protocolMode` 的自定义 MCP 按 **Legacy** 处理。用户可以在编辑服务器时手动切换 Auto / Legacy，切换后运行时会重连。
+- 2026-07-28 路径当前覆盖工具发现与工具调用主链路。`input_required` 交互、现代订阅以及浏览器环境下的 `x-mcp-header` 参数头镜像暂未接入。
+- 少数 stdio 服务收到未知的 `server/discover` 后会直接退出，无法在同一子进程上回退；此类服务应显式选择 Legacy。
 
 ### 服务器管理
 
@@ -48,7 +56,6 @@ MCP 支持两种传输方式，分别解决不同部署场景：
 Chatbox Pro 预置了一组云端 MCP 服务器（`src/renderer/packages/mcp/builtin.ts`），通过 HTTP 传输连接到 `mcp.chatboxai.app`：
 
 - **Fetch**：网页内容抓取与 HTML 转 Markdown
-- **Sequential Thinking**：结构化思维推理辅助
 - **EdgeOne Pages**：HTML 内容部署与公开 URL 获取
 - **arXiv**：学术论文检索
 - **Context7**：编程库文档与代码示例检索
@@ -112,14 +119,13 @@ Web Search 采用抽象基类模式（`src/renderer/packages/web-search/base.ts`
 
 ### 知识库工具集（`toolsets/knowledge-base.ts`）
 
-与本地 RAG 知识库交互，提供四个工具：
+与本地 RAG 知识库交互，提供单个 `knowledge_base` 工具，由 `command` 选择操作：
 
-- **query_knowledge_base**：语义搜索，模型被要求对每个新问题都先执行搜索
-- **get_files_meta**：获取文件元数据
-- **read_file_chunks**：按块读取文档内容
-- **list_files**：分页列出所有文件
+- **search**：语义搜索，结果带文件 ID、块序号和文件的索引状态
+- **read**：从指定块起连续读取若干块；文件未完成索引时说明只有部分块可读
+- **list**：分页列出已完成索引的文件及其 ID
 
-工具集的 `description` 动态生成，包含知识库名称和文件列表，使模型了解可检索的内容范围。
+工具的 `description` 在每次生成时按知识库名称和已完成索引的文件列表生成，文件不变时保持不变，使模型了解可检索的内容范围。
 
 ### Web Search 工具集（`toolsets/web-search.ts`）
 
@@ -171,26 +177,52 @@ ToolCallPartUI (ParseLinkUI / WebSearchGroupUI / GeneralToolCallUI)
 
 ## Tool 构建与注入
 
-工具在 AI 生成调用前被动态组装。当前的构建逻辑分散在 `stream-text.ts` 中，按以下规则决定启用哪些工具：
+工具在 AI 生成调用前由 `buildToolsForSession()`（`src/renderer/stores/session/tools-builder.ts`）动态组装，调用方（`agent-harness.ts` 与 `adapters/CurrentGenerationService.ts`）把结果传给模型：
 
-1. **模型能力检查**：检查模型是否支持 Tool Use（`isSupportToolUse()`）
-2. **MCP 工具**：从 `mcpController.getAvailableTools()` 获取所有运行中 MCP 服务器的工具
-3. **文件工具**：当消息包含附件文件/链接，且模型支持 `read-file` 能力时启用
-4. **Web Search 工具**：当会话启用网页浏览，且模型支持 `web-browsing` 能力时启用
-5. **知识库工具**：当会话关联了知识库，且模型支持 `knowledge-base` 能力时启用
-6. **工具说明注入**：各工具集的 `description` 被收集并注入到系统提示词中
+1. **模型能力检查**：Agent 工具需要模型支持 `agent` scope；Web Search 使用独立的 `web-browsing` scope。
+2. **Web Search 工具**：当会话启用网页浏览且模型支持 `web-browsing` 时启用，独立于 Agent Mode。
+3. **文件工具**：没有 code execution provider 时，为附件文件/链接注入轻量读取工具。
+4. **Session Attachment RAG**：当会话已有 attachment ids 且模型支持 `read-file` 时注入。
+5. **Agent 工具**：编排层把 Auto 解析为有效的 On/Off；仅当有效模式为 On 且模型支持 `agent` scope 时，注入 code execution、文件系统、MCP、知识库、Skills 和 `user_exec`。
+6. **工具说明注入**：各工具集的 `description` 和 Skill 元数据被收集并注入到系统提示词中。
 
 ## Agent Skills 与 Tool 构建
 
 Skills 集成沿用 `buildToolsForSession()` 返回的 `{ tools, instructions }` 模式：
 
-1. 在 `instructions` 中注入 `<available_skills>` 元数据
+1. 在 `instructions` 中注入启用的技能元数据列表
 2. 在模型支持 Tool Use 时注册 `load_skill` 工具
 3. 由模型在命中场景时再加载技能全文（渐进披露）
 
 这样既保留了技能扩展能力，也避免在每次请求中注入所有技能正文带来的 token 膨胀。
 
-`buildToolsForSession()` 函数（`src/renderer/stores/session/tools-builder.ts`）已实现，统一封装上述逻辑，返回 `{ tools, instructions }` 结构。调用方通过 `orchestration.ts` 使用该函数完成工具组装。
+`buildToolsForSession()` 函数（`src/renderer/stores/session/tools-builder.ts`）已实现，统一封装上述逻辑，返回 `{ tools, instructions }` 结构。调用方（`agent-harness.ts` / `adapters/CurrentGenerationService.ts`）使用该函数完成工具组装。
+
+### Skills 相关工具
+
+Agent Mode 下注册 Skills 相关工具：
+
+| 工具 | 说明 | 门控 |
+|------|------|------|
+| `load_skill` | 按名称加载技能全文指令 | 始终可用（auto 模式初始即可调用） |
+| `chatbox_cli` | Chatbox 产品 Skill 的受控虚拟 CLI（账号、只读设置、历史会话、异步生图） | 仅当内置产品 Skill 启用时注入；设置修改由模型引导用户在 UI 中完成；生图使用专属本地化审批卡，批准后等待后台回调而非模型轮询 |
+| `user_exec` | 在用户真实环境执行命令，内置审批机制 | Auto 初始隐藏，加载 Skill 后可用 |
+| `install_skill` | 从沙箱路径安装技能（需 codeExecution） | code execution 可用时注入，Auto 初始可见 |
+
+`user_exec` 不再在 Auto 初始阶段暴露，避免未加载 Skill 时模型直接尝试操作用户真实环境。`install_skill` 保留为可见工具，用于从已准备好的沙箱路径安装新技能。
+
+### Claude Code Skills 发现
+
+`discoverClaudeSkills()`（`src/main/skills/discovery.ts`）扫描 `~/.claude/skills/` 目录：
+
+- 跟随 symlink（`fs.statSync` + `fs.realpathSync`），按真实路径去重
+- 名称规范化为 kebab-case（`normalizeClaudeSkillName`）
+- Chatbox Skills 同名时优先（`excludeNames` 参数）
+- `source.type` 标记为 `'claude-code'`
+
+### Skills 发现缓存
+
+Renderer 侧缓存发现结果 30 秒（`SKILLS_CACHE_TTL`），避免每次生成发起 IPC 调用。安装/删除技能后调用 `resetSkillsCache()` 强制刷新。
 
 ## 已完成的重构
 
@@ -200,17 +232,17 @@ Model Chat Refactor 中的核心部分已落地：
 
 - **chatStream()**：Model 接口已定义 `chatStream()` 方法（`src/shared/models/types.ts`），返回 `AsyncGenerator<ModelStreamPart>`，暴露流式事件（包括工具调用状态和自定义 `status` 事件）
 - **buildToolsForSession()**：统一工具构建函数（`src/renderer/stores/session/tools-builder.ts`），根据会话配置和模型能力组装工具集与系统提示词注入指令
-- **Orchestration 层**：`src/renderer/stores/session/orchestration.ts` 组合 ContextBuilder → buildToolsForSession → chatStream 完成完整的 AI 调用流程
+- **Orchestration 层**：GenerationService（`packages/chatbox-core/src/generation/GenerationService.ts`，renderer 经 `currentGenerationService` 调用）组合 ContextBuilder → buildToolsForSession → chatStream 完成完整的 AI 调用流程
 
-## Sandbox 工具集（Task 模式）
+## Code Execution 工具集（Chat 模式）
 
-Task 模式引入了第四类工具集——Sandbox 工具集（`toolsets/sandbox.ts`），为 AI 提供本地代码执行和文件操作能力。与其他工具集不同，Sandbox 工具通过 Electron IPC 调用 Main 进程中的沙箱管理器执行，所有操作在 OS 级沙箱中隔离运行。
+Chat 模式引入了第五类工具集——Code Execution 工具集（`toolsets/code-execution.ts`），为 Chat 对话中的 AI 提供代码执行、文件读取和文件生成能力。包含 3 个核心工具：`code_execution`（代码执行）、`read_file`（文件读取，支持行级分页）、`create_download`（文件下载）。另有 3 个 Skills 相关辅助工具：`load_skill`、`user_exec`（用户环境命令执行，含审批机制）、`install_skill`（沙箱安装技能）。
 
-包含 7 个工具：`sandbox_bash`（Shell 执行）、`sandbox_read`（文件读取）、`sandbox_write`（文件写入）、`sandbox_edit`（精确替换）、`sandbox_grep`（内容搜索）、`sandbox_ls`（目录列表）、`sandbox_find`（文件查找）。
+Code Execution 面向 Chat 用户（隐藏底层沙箱细节、自动临时目录、文件上传注入、产物展示），通过 Agent Mode 控制注入。旧的 `sandbox_*` toolset 已移除，历史消息由通用 tool-call UI 按工具名继续渲染。
 
-通过 `stream-text.ts` 的 `sandboxEnabled` 参数控制注入，仅在 Task 会话中启用，不影响普通 Chat 会话。
+文件读取和单目录列表通过结构化 Node helper 完成；递归发现和内容搜索使用应用内置 ripgrep；本地产物下载直接走持久化接口。因此核心文件工具在 Windows 上不依赖 Bash 或 WSL。
 
-详细技术设计参见 [`./task-mode.md`](./task-mode.md)。
+详细技术设计参见 [`./code-execution.md`](./code-execution.md)。
 
 ## 尚未实现的方向
 

@@ -1,7 +1,6 @@
-import { isTextFilePath } from '@shared/file-extensions'
-import { v4 as uuidv4 } from 'uuid'
-import platform from '@/platform'
-import * as remote from '../packages/remote'
+import { isHtmlFilePath, isPdfFilePath, isTextFilePath } from '@shared/file-extensions'
+import { htmlNodeToText } from '@shared/html-to-text'
+import { parsePdfFileLocally } from '@/packages/pdf-parser'
 
 export async function parseTextFileLocally(file: File): Promise<{ text: string; isSupported: boolean }> {
   if (!isTextFilePath(file.name)) {
@@ -9,12 +8,27 @@ export async function parseTextFileLocally(file: File): Promise<{ text: string; 
     return { text: '', isSupported: false }
   }
   const text = await file.text()
+  if (isHtmlFilePath(file.name)) {
+    const { documentElement } = new DOMParser().parseFromString(text, 'text/html')
+    return { text: htmlNodeToText(documentElement) || text, isSupported: true }
+  }
   return { text, isSupported: true }
 }
 
-export async function parseUrlContentFree(url: string) {
-  const result = await remote.parseUserLinkFree({ url })
-  const key = `parseUrl-` + uuidv4()
-  await platform.setStoreBlob(key, result.text)
-  return { key, title: result.title }
+export async function parseFileLocallyInBrowser(
+  file: File
+): Promise<{ text: string; isSupported: boolean; errorCode?: string }> {
+  if (isTextFilePath(file.name)) {
+    return parseTextFileLocally(file)
+  }
+
+  if (!isPdfFilePath(file.name)) {
+    return { text: '', isSupported: false }
+  }
+
+  try {
+    return { text: await parsePdfFileLocally(file), isSupported: true }
+  } catch (error) {
+    return { text: '', isSupported: false, errorCode: error instanceof Error ? error.message : undefined }
+  }
 }

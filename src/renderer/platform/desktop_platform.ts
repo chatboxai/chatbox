@@ -1,7 +1,15 @@
-/** biome-ignore-all lint/suspicious/noExplicitAny: <any> */
-
+import type { FileEditRequest, FileEditResult } from '@shared/file-edits'
+import type { SessionRowStorePort } from '@chatbox/core/ports'
+import type { AnalyticsEventParams } from '@shared/analytics'
 import type { ElectronIPC } from '@shared/electron-types'
+import type {
+  SandboxExecLanguage,
+  SandboxExecResult,
+  SandboxOperationResult,
+  SandboxReadResult,
+} from '@shared/sandbox-provider'
 import type { Config, Settings, ShortcutSetting } from '@shared/types'
+import type { WorkspaceInstructionsResult } from '@shared/types/workspace-instructions'
 import { cache } from '@shared/utils/cache'
 import localforage from 'localforage'
 import { v4 as uuidv4 } from 'uuid'
@@ -9,13 +17,17 @@ import { parseLocale } from '@/i18n/parser'
 import { getLogger } from '@/lib/utils'
 import { type ImageGenerationStorage, IndexedDBImageGenerationStorage } from '@/storage/ImageGenerationStorage'
 import { IndexedDBSessionMetaStorage, type SessionMetaStorage } from '@/storage/SessionMetaStorage'
-import { IndexedDBTaskSessionStorage, type TaskSessionStorage } from '@/storage/TaskSessionStorage'
+import { IndexedDBSessionRowStore } from '@/storage/SessionRowStorage'
 import { rememberFileNativePath } from '@/utils/file-native-path'
 import { getOS } from '../packages/navigator'
-import type { Platform, PlatformType } from './interfaces'
+import DesktopExporter from './desktop_exporter'
+import { DesktopOnDeviceEmbedding } from './desktop_on_device_embedding'
+import { DesktopSystemSpeech } from './desktop_system_speech'
+import { DesktopBuiltInBrowser } from './desktop-built-in-browser'
+import { desktopResourceFiles } from './desktop-resource-files'
+import type { Exporter, Platform, PlatformType } from './interfaces'
 import DesktopKnowledgeBaseController from './knowledge-base/desktop-controller'
 import DesktopSessionAttachmentRagController from './session-attachment-rag/desktop-controller'
-import WebExporter from './web_exporter'
 import { parseTextFileLocally } from './web_platform_utils'
 
 const log = getLogger('desktop-platform')
@@ -24,18 +36,28 @@ const store = localforage.createInstance({ name: 'chatboxstore' })
 
 export default class DesktopPlatform implements Platform {
   public type: PlatformType = 'desktop'
+  public readonly isDesktopLike = true
 
-  public exporter = new WebExporter()
+  public exporter: Exporter
+  public resourceFiles: ReturnType<typeof desktopResourceFiles>
+  public builtInBrowser?: DesktopBuiltInBrowser
+  public systemSpeech?: DesktopSystemSpeech
+  public onDeviceEmbedding?: DesktopOnDeviceEmbedding
 
   private _kbController?: DesktopKnowledgeBaseController
   private _sessionAttachmentRagController?: DesktopSessionAttachmentRagController
   private _imageGenerationStorage: ImageGenerationStorage | null = null
-  private _taskSessionStorage: TaskSessionStorage | null = null
   private _sessionMetaStorage: SessionMetaStorage | null = null
+  private _sessionRowStore: SessionRowStorePort | null = null
 
   public ipc: ElectronIPC
   constructor(ipc: ElectronIPC) {
     this.ipc = ipc
+    this.exporter = new DesktopExporter(ipc)
+    this.resourceFiles = desktopResourceFiles(ipc)
+    this.builtInBrowser = new DesktopBuiltInBrowser(ipc)
+    this.systemSpeech = new DesktopSystemSpeech(ipc)
+    this.onDeviceEmbedding = new DesktopOnDeviceEmbedding(ipc)
   }
 
   public getStorageType(): string {
@@ -63,8 +85,8 @@ export default class DesktopPlatform implements Platform {
   public onWindowFocused(callback: () => void): () => void {
     return this.ipc.onWindowFocused(callback)
   }
-  public onUpdateDownloaded(callback: () => void): () => void {
-    return this.ipc.onUpdateDownloaded(callback)
+  public async isWindowFocused(): Promise<boolean> {
+    return this.ipc.invoke('window:is-focused')
   }
   public onUpdaterChecking(callback: () => void): () => void {
     return this.ipc.onUpdaterChecking(callback)
@@ -130,7 +152,7 @@ export default class DesktopPlatform implements Platform {
     return key === 'configs' || key === 'settings' || key === 'configVersion'
   }
 
-  public async setStoreValue(key: string, value: any) {
+  public async setStoreValue(key: string, value: unknown) {
     // 为什么序列化成 JSON？
     // 因为 IndexedDB 作为底层驱动时，可以直接存储对象，但是如果对象中包含函数或引用，将会直接报错
     let valueJson: string
@@ -167,8 +189,8 @@ export default class DesktopPlatform implements Platform {
       return await store.removeItem(key)
     }
   }
-  public async getAllStoreValues(): Promise<{ [key: string]: any }> {
-    const ret: { [key: string]: any } = {}
+  public async getAllStoreValues(): Promise<{ [key: string]: unknown }> {
+    const ret: { [key: string]: unknown } = {}
     await store.iterate((json, key) => {
       const value = typeof json === 'string' ? JSON.parse(json) : null
       ret[key] = value
@@ -186,7 +208,7 @@ export default class DesktopPlatform implements Platform {
     const ipcKeys: string[] = await this.ipc.invoke('getAllStoreKeys')
     return [...keys, ...ipcKeys]
   }
-  public async setAllStoreValues(data: { [key: string]: any }): Promise<void> {
+  public async setAllStoreValues(data: { [key: string]: unknown }): Promise<void> {
     for (const [key, value] of Object.entries(data)) {
       await this.setStoreValue(key, value)
     }
@@ -206,13 +228,19 @@ export default class DesktopPlatform implements Platform {
   }
 
   public initTracking(): void {
-    setTimeout(() => {
-      this.trackingEvent('user_engagement', {})
-    }, 4000) // 怀疑应用初始化后需要一段时间才能正常工作
+    // Desktop events are sent through the main-process Measurement Protocol bridge.
   }
-  public trackingEvent(name: string, params: { [key: string]: string }) {
-    const dataJson = JSON.stringify({ name, params })
-    this.ipc.invoke('analysticTrackingEvent', dataJson)
+  public async trackingEvent(name: string, params: AnalyticsEventParams): Promise<void> {
+    const chatboxPlatform = await this.getPlatform()
+    const dataJson = JSON.stringify({
+      name,
+      params: {
+        ...params,
+        chatbox_platform_type: 'desktop',
+        chatbox_platform: chatboxPlatform,
+      },
+    })
+    await this.ipc.invoke('analysticTrackingEvent', dataJson)
   }
 
   public async shouldShowAboutDialogWhenStartUp(): Promise<boolean> {
@@ -237,8 +265,8 @@ export default class DesktopPlatform implements Platform {
     return this.ipc.invoke('ensureAutoLaunch', enable)
   }
 
-  async parseFileLocally(file: File): Promise<{ key?: string; isSupported: boolean }> {
-    let result: { text: string; isSupported: boolean }
+  async parseFileLocally(file: File): Promise<{ key?: string; isSupported: boolean; errorCode?: string }> {
+    let result: { text: string; isSupported: boolean; errorCode?: string }
     const filePath = this.getLocalFilePath(file)
     if (!filePath) {
       // 复制长文本粘贴的文件是没有 path 的
@@ -248,8 +276,10 @@ export default class DesktopPlatform implements Platform {
       result = JSON.parse(resultJSON)
     }
     if (!result.isSupported) {
-      log.error(`parseFileLocally: unsupported file "${file.name}" (path=${filePath || 'none'})`)
-      return { isSupported: false }
+      log.error(
+        `parseFileLocally: unsupported file "${file.name}" (path=${filePath || 'none'}, errorCode=${result.errorCode || 'none'})`
+      )
+      return { isSupported: false, errorCode: result.errorCode }
     }
     const key = `parseFile-` + uuidv4()
     await this.setStoreBlob(key, result.text)
@@ -267,6 +297,34 @@ export default class DesktopPlatform implements Platform {
       return null
     }
     return result.text || null
+  }
+
+  async fsRead(params: { filePath: string; offset?: number; limit?: number }) {
+    return this.ipc.invoke('fs:read', params)
+  }
+
+  async fsReadImage(params: { filePath: string }): Promise<{ success: boolean; bytes?: ArrayBuffer; error?: string }> {
+    return this.ipc.invoke('fs:read-image', params)
+  }
+
+  async readWorkspaceInstructions(directories: string[]): Promise<WorkspaceInstructionsResult> {
+    return this.ipc.invoke('workspace:read-instructions', directories)
+  }
+
+  async fsList(params: { dirPath: string }) {
+    return this.ipc.invoke('fs:list', params)
+  }
+
+  async fsSearch(params: { pattern: string; dirPath: string; regex?: boolean; include?: string }) {
+    return this.ipc.invoke('fs:search', params)
+  }
+
+  async fsWrite(params: { filePath: string; content: string }) {
+    return this.ipc.invoke('fs:write', params)
+  }
+
+  async fsEdit(params: FileEditRequest): Promise<FileEditResult> {
+    return this.ipc.invoke('fs:edit', params)
   }
 
   async parseFileWithMineru(
@@ -289,11 +347,6 @@ export default class DesktopPlatform implements Platform {
 
   async cancelMineruParse(filePath: string): Promise<{ success: boolean; error?: string }> {
     return this.ipc.invoke('parser:cancel-mineru-parse', filePath)
-  }
-
-  public async parseUrl(url: string): Promise<{ key: string; title: string }> {
-    const json = await this.ipc.invoke('parseUrl', url)
-    return JSON.parse(json)
   }
 
   public async isFullscreen() {
@@ -333,13 +386,6 @@ export default class DesktopPlatform implements Platform {
     return this._imageGenerationStorage
   }
 
-  public getTaskSessionStorage(): TaskSessionStorage {
-    if (!this._taskSessionStorage) {
-      this._taskSessionStorage = new IndexedDBTaskSessionStorage()
-    }
-    return this._taskSessionStorage
-  }
-
   public getSessionMetaStorage(): SessionMetaStorage {
     if (!this._sessionMetaStorage) {
       this._sessionMetaStorage = new IndexedDBSessionMetaStorage()
@@ -347,56 +393,147 @@ export default class DesktopPlatform implements Platform {
     return this._sessionMetaStorage
   }
 
-  public async sandboxInit(config: { workingDirectory: string }) {
-    return this.ipc.invoke('sandbox:init', config)
+  public getSessionRowStore(): SessionRowStorePort {
+    if (!this._sessionRowStore) {
+      this._sessionRowStore = new IndexedDBSessionRowStore()
+    }
+    return this._sessionRowStore
   }
 
-  public async sandboxExec(params: { command: string; timeout?: number }) {
-    return this.ipc.invoke('sandbox:exec', params)
+  public async sandboxExecCode(params: {
+    code: string
+    language: SandboxExecLanguage
+    timeout?: number
+    sessionId?: string
+    toolCallId?: string
+  }): Promise<SandboxExecResult> {
+    return this.ipc.invoke('sandbox:exec-code', params)
   }
 
-  public async sandboxRead(params: { filePath: string }) {
+  public async sandboxRunCommand(params: {
+    command: string
+    shell: 'bash' | 'powershell'
+    workdir?: string
+    timeout?: number
+    sessionId?: string
+    toolCallId: string
+  }): Promise<import('@shared/sandbox-provider').SandboxRunCommandResult> {
+    return this.ipc.invoke('sandbox:run-command', params)
+  }
+
+  public async sandboxRead(params: {
+    filePath: string
+    offset?: number
+    limit?: number
+    sessionId?: string
+  }): Promise<SandboxReadResult> {
     return this.ipc.invoke('sandbox:read', params)
   }
 
-  public async sandboxWrite(params: { filePath: string; content: string }) {
+  public async sandboxWrite(params: { filePath: string; content: string; sessionId?: string }) {
     return this.ipc.invoke('sandbox:write', params)
   }
 
-  public async sandboxEdit(params: { filePath: string; search: string; replace: string }) {
+  public async sandboxEdit(params: FileEditRequest & { sessionId?: string }): Promise<FileEditResult> {
     return this.ipc.invoke('sandbox:edit', params)
   }
 
-  public async sandboxLs(params: { dirPath: string }) {
+  public async sandboxLs(params: { dirPath: string; sessionId?: string }): Promise<SandboxOperationResult> {
     return this.ipc.invoke('sandbox:ls', params)
   }
 
-  public async sandboxGrep(params: { pattern: string; dirPath?: string; include?: string }) {
-    return this.ipc.invoke('sandbox:grep', params)
+  public async sandboxSearch(params: {
+    pattern: string
+    path: string
+    regex?: boolean
+    include?: string
+    sessionId?: string
+  }): Promise<SandboxOperationResult> {
+    return this.ipc.invoke('sandbox:search', {
+      ...params,
+      dirPath: params.path,
+    })
   }
 
-  public async sandboxFind(params: { dirPath: string; pattern?: string }) {
-    return this.ipc.invoke('sandbox:find', params)
+  public async sandboxKill(params?: { sessionId?: string; toolCallId?: string }) {
+    return this.ipc.invoke('sandbox:kill', params)
   }
 
-  public async sandboxKill() {
-    return this.ipc.invoke('sandbox:kill')
+  public async sandboxReset(params?: { sessionId?: string }) {
+    return this.ipc.invoke('sandbox:reset', params)
   }
 
-  public async sandboxReset() {
-    return this.ipc.invoke('sandbox:reset')
+  public async sandboxStatus(params?: { sessionId?: string }) {
+    return this.ipc.invoke('sandbox:status', params)
   }
 
-  public async sandboxStatus() {
-    return this.ipc.invoke('sandbox:status')
+  public async sandboxResolveWorkingDir(params: { sessionId: string }) {
+    return this.ipc.invoke('sandbox:resolve-working-dir', params)
   }
 
   public async sandboxCheckAvailability() {
     return this.ipc.invoke('sandbox:check-availability')
   }
 
+  public async sandboxInitTemp(params: { sessionId: string; workingDirectories?: string[] }) {
+    return this.ipc.invoke('sandbox:init-temp', params)
+  }
+
+  public async sandboxCopyFile(params: { content: string; targetFilename: string; sessionId?: string }) {
+    return this.ipc.invoke('sandbox:copy-file', params)
+  }
+
+  public async sandboxCopyBlob(params: { blobKey: string; targetFilename: string; sessionId?: string }) {
+    return this.ipc.invoke('sandbox:copy-blob', params)
+  }
+
+  public async sandboxSeedBlobs(params: {
+    items: Array<{ blobKey: string; targetFilename: string }>
+    sessionId?: string
+  }) {
+    return this.ipc.invoke('sandbox:seed-blobs', params)
+  }
+
+  public async sandboxExportFile(params: { sandboxPath: string; suggestedName?: string }) {
+    return this.ipc.invoke('sandbox:export-file', params)
+  }
+
+  public async sandboxPersistArtifact(params: { sandboxPath: string; sessionId: string; displayName?: string }) {
+    return this.ipc.invoke('sandbox:persist-artifact', params)
+  }
+
+  public async sandboxHasArtifacts(params: { sessionId: string }) {
+    return this.ipc.invoke('sandbox:has-artifacts', params)
+  }
+
+  public async sandboxRemoveArtifacts(params: { sessionId: string }) {
+    return this.ipc.invoke('sandbox:remove-artifacts', params)
+  }
+
+  public async sandboxReadFileBase64(params: {
+    filePath: string
+    maxBytes?: number
+  }): Promise<{ success: boolean; base64?: string; error?: string }> {
+    return this.ipc.invoke('sandbox:read-file-base64', params)
+  }
+
+  public async sandboxReadFileBytes(params: {
+    filePath: string
+    maxBytes?: number
+  }): Promise<{ success: boolean; bytes?: ArrayBuffer; error?: string }> {
+    return this.ipc.invoke('sandbox:read-file-bytes', params)
+  }
+
+  public async sandboxCreateHtmlPreview(params: { filePath: string }) {
+    return this.ipc.invoke('sandbox:create-html-preview', params)
+  }
+
   public async openDirectoryDialog() {
     return this.ipc.invoke('dialog:openDirectory')
+  }
+
+  public async scanLocalAgentMemories() {
+    return this.ipc.invoke('agent-persona:scan-local-memories')
   }
 
   public minimize() {
@@ -409,6 +546,18 @@ export default class DesktopPlatform implements Platform {
 
   public unmaximize() {
     return this.ipc.invoke('window:unmaximize')
+  }
+
+  public setTaskCloseProtection(active: boolean): Promise<void> {
+    return this.ipc.invoke('task-operation:set-active', active)
+  }
+
+  public onTaskCloseRequest(callback: () => void): () => void {
+    return this.ipc.onTaskCloseRequest(callback)
+  }
+
+  public finishTaskClose(confirmed: boolean): Promise<void> {
+    return this.ipc.invoke('task-operation:finish-close', confirmed)
   }
 
   public closeWindow() {

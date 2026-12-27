@@ -16,33 +16,30 @@ import {
   Title,
   UnstyledButton,
 } from '@mantine/core'
-import WindowControls from '@/components/layout/WindowControls'
 import type { Language } from '@shared/types'
 import {
+  IconArrowUp,
   IconBug,
   IconCheck,
   IconChevronRight,
   IconLanguage,
-  IconLayoutSidebarLeftExpand,
-  IconMenu2,
   IconPlayerSkipForward,
   IconPlayerStopFilled,
-  IconArrowUp,
   IconRefresh,
   IconUserCheck,
 } from '@tabler/icons-react'
 import { createFileRoute, useBlocker } from '@tanstack/react-router'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import Divider from '@/components/common/Divider'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
 import Disclaimer from '@/components/Disclaimer'
+import { SEND_BUTTON_BLOCKED_CLASS } from '@/components/InputBox/inputSurface'
 import ProviderImageIcon from '@/components/icons/ProviderImageIcon'
-import useNeedRoomForWinControls from '@/hooks/useNeedRoomForWinControls'
+import { PageHeader } from '@/components/layout/Page'
+import { getShowGuideDevButtonsFlag } from '@/dev/devToolsFlags'
 import { useIsSmallScreen } from '@/hooks/useScreenChange'
 import { languageNameMap, languages } from '@/i18n/locales'
 import { useSettingsStore } from '@/stores/settingsStore'
-import { useUIStore } from '@/stores/uiStore'
 import { GuideMessage } from './-components/GuideMessage'
 import { useGuideSession } from './-hooks/useGuideSession'
 
@@ -69,6 +66,8 @@ function GuidePage() {
     onClaimStart,
     onClaimDetected,
     handleConfigComplete,
+    importConversations,
+    skipImport,
     clearSession,
     debugResetGuide,
     debugSkipToLoginSuccess,
@@ -78,11 +77,8 @@ function GuidePage() {
     isGuideInProgress,
   } = useGuideSession()
 
-  const { needRoomForMacWindowControls } = useNeedRoomForWinControls()
   const isSmallScreen = useIsSmallScreen()
-  const showDebug = useMemo(() => new URLSearchParams(window.location.search).get('debug') === 'true', [])
-  const showSidebar = useUIStore((s) => s.showSidebar)
-  const setShowSidebar = useUIStore((s) => s.setShowSidebar)
+  const showDebug = getShowGuideDevButtonsFlag()
 
   // Language switcher state
   const { i18n } = useTranslation()
@@ -167,14 +163,15 @@ function GuidePage() {
   const { proceed, reset, status } = useBlocker({
     condition: isGuideInProgress && !hasValidConfig && onboardingStep !== 'completed',
   })
+  const showInputArea = onboardingStep === 'completed' && canSendMessage
 
   // Handle send message
   const handleSend = useCallback(() => {
     const trimmed = inputValue.trim()
-    if (!trimmed || isLoading) return
+    if (!trimmed || isLoading || !canSendMessage) return
     setInputValue('')
     sendMessage(trimmed)
-  }, [inputValue, isLoading, sendMessage])
+  }, [inputValue, isLoading, canSendMessage, sendMessage])
 
   // Handle keyboard shortcuts
   const handleKeyDown = useCallback(
@@ -237,73 +234,62 @@ function GuidePage() {
 
   return (
     <Stack h="100%" gap={0} className="bg-chatbox-background-primary">
-      {/* Header */}
-      <Flex h={48} align="center" px="md" className="flex-none title-bar">
-        {(!showSidebar || isSmallScreen) && (
-          <Flex align="center" className={needRoomForMacWindowControls ? 'pl-20' : ''}>
-            <ActionIcon
-              className="controls"
-              variant="subtle"
-              size={isSmallScreen ? 24 : 20}
-              color={isSmallScreen ? 'chatbox-secondary' : 'chatbox-tertiary'}
-              mr="xs"
-              onClick={() => setShowSidebar(!showSidebar)}
-            >
-              {isSmallScreen ? <IconMenu2 /> : <IconLayoutSidebarLeftExpand />}
-            </ActionIcon>
+      <PageHeader
+        title={t('Getting Started')}
+        right={
+          <Flex align="center" gap="xs" className="controls">
+            {languageSwitcher}
+            {showDebug && (
+              <Text size="xs" c="chatbox-tertiary">
+                debug info: {onboardingStep}
+              </Text>
+            )}
+            {showDebug && (
+              <Menu position="bottom-end" shadow="md">
+                <Menu.Target>
+                  <ActionIcon variant="subtle" size="sm" aria-label="Guide debug actions">
+                    <ScalableIcon icon={IconBug} size={16} />
+                  </ActionIcon>
+                </Menu.Target>
+                <Menu.Dropdown>
+                  <Menu.Label>Debug Actions</Menu.Label>
+                  <Menu.Item
+                    leftSection={<ScalableIcon icon={IconUserCheck} size={14} />}
+                    onClick={debugSkipToLoginSuccess}
+                  >
+                    Skip to Login Success
+                  </Menu.Item>
+                  <Menu.Item
+                    leftSection={<ScalableIcon icon={IconPlayerSkipForward} size={14} />}
+                    onClick={debugTriggerRoundLimit}
+                  >
+                    Trigger Round Limit
+                  </Menu.Item>
+                  <Menu.Divider />
+                  <Menu.Item leftSection={<ScalableIcon icon={IconRefresh} size={14} />} onClick={debugResetGuide}>
+                    Reset Guide
+                  </Menu.Item>
+                </Menu.Dropdown>
+              </Menu>
+            )}
           </Flex>
-        )}
+        }
+      />
 
-        <Flex align="center" gap="xxs" flex={1} {...(isSmallScreen ? { justify: 'center', pl: 28, pr: 8 } : {})}>
-          <Title order={4} fz={!isSmallScreen ? 20 : undefined} lineClamp={1}>
-            {t('Getting Started')}
-          </Title>
-        </Flex>
-
-        <Flex align="center" gap="xs" className="controls">
-          {languageSwitcher}
-          {showDebug && (
-            <Text size="xs" c="chatbox-tertiary">
-              debug info: {onboardingStep}
-            </Text>
-          )}
-          {showDebug && (
-            <Menu position="bottom-end" shadow="md">
-              <Menu.Target>
-                <ActionIcon variant="subtle" size="sm" style={{ opacity: 0 }}>
-                  <ScalableIcon icon={IconBug} size={16} />
-                </ActionIcon>
-              </Menu.Target>
-              <Menu.Dropdown>
-                <Menu.Label>Debug Actions</Menu.Label>
-                <Menu.Item
-                  leftSection={<ScalableIcon icon={IconUserCheck} size={14} />}
-                  onClick={debugSkipToLoginSuccess}
-                >
-                  Skip to Login Success
-                </Menu.Item>
-                <Menu.Item
-                  leftSection={<ScalableIcon icon={IconPlayerSkipForward} size={14} />}
-                  onClick={debugTriggerRoundLimit}
-                >
-                  Trigger Round Limit
-                </Menu.Item>
-                <Menu.Divider />
-                <Menu.Item leftSection={<ScalableIcon icon={IconRefresh} size={14} />} onClick={debugResetGuide}>
-                  Reset Guide
-                </Menu.Item>
-              </Menu.Dropdown>
-            </Menu>
-          )}
-        </Flex>
-
-        <WindowControls className="-mr-3 ml-2" />
-      </Flex>
-      <Divider />
+      {import.meta.env.MODE !== 'production' && (
+        <Stack gap={4} px="md" py="xs">
+          <Button variant="light" color="chatbox-brand" size="xs" onClick={debugResetGuide}>
+            {t('Clear onboarding data')}
+          </Button>
+          <Text size="xs" c="chatbox-secondary" ta="center">
+            {t('Clears login and API settings. Keeps chats.')}
+          </Text>
+        </Stack>
+      )}
 
       {/* Messages */}
-      <ScrollArea viewportRef={viewportRef} className="flex-1" type="scroll">
-        <Stack gap={0} py="md" maw={800} mx="auto">
+      <ScrollArea viewportRef={viewportRef} className="chatbox-scroll-top-fade flex-1" type="scroll">
+        <Stack gap={0} pt="md" pb="md" mb={showInputArea ? 0 : 120} maw={800} mx="auto">
           {messages.map((message, index) => (
             <GuideMessage
               key={message.id}
@@ -313,6 +299,8 @@ function GuidePage() {
               onQuestionClick={sendMessage}
               onClaimStart={onClaimStart}
               onClaimDetected={onClaimDetected}
+              onImportConversations={importConversations}
+              onSkipImport={skipImport}
               isLastMessage={index === messages.length - 1}
             />
           ))}
@@ -328,98 +316,88 @@ function GuidePage() {
         </Stack>
       </ScrollArea>
 
-      {/* Input Area - matches chat session InputBox styling */}
-      <Box px="sm" pb="md" pt="sm" className="flex-shrink-0">
-        <Stack gap="xs" maw="56rem" mx="auto">
-          <Stack
-            className="bg-chatbox-background-secondary rounded-md p-3"
-            style={{ border: '1px solid var(--chatbox-border-primary)' }}
-            gap="xs"
-          >
-            {/* Input Row */}
-            <Flex align="flex-end" gap={4}>
-              <Textarea
-                ref={textareaRef}
-                unstyled={true}
-                classNames={{
-                  root: 'flex-1',
-                  wrapper: 'flex-1',
-                  input:
-                    'block w-full outline-none border-none px-2 py-1 resize-none bg-transparent text-chatbox-tint-primary',
-                }}
-                size="sm"
-                value={inputValue}
-                onChange={(e) => setInputValue(e.target.value)}
-                onKeyDown={handleKeyDown}
-                placeholder={
-                  canSendMessage
-                    ? t('Type your question here...') || ''
-                    : hasValidConfig
-                      ? t('Chatbox is ready. To save resources, please start a new chat to continue.') || ''
-                      : t('Please complete setup to continue chatting') || ''
-                }
-                disabled={!canSendMessage || isLoading}
-                autosize
-                minRows={2}
-                maxRows={6}
-                autoFocus={!isSmallScreen}
-              />
+      {showInputArea && (
+        <Box px="sm" pb="md" pt="sm" className="flex-shrink-0">
+          <Stack gap="xs" maw="56rem" mx="auto">
+            <Stack
+              className="bg-chatbox-background-secondary rounded-lg p-3"
+              style={{ border: '1px solid var(--chatbox-border-primary)' }}
+              gap="xs"
+            >
+              {/* Input Row */}
+              <Flex align="flex-end" gap={4}>
+                <Textarea
+                  ref={textareaRef}
+                  unstyled={true}
+                  classNames={{
+                    root: 'flex-1',
+                    wrapper: 'flex-1',
+                    input:
+                      'block w-full outline-none border-none px-2 py-1 resize-none bg-transparent text-chatbox-tint-primary',
+                  }}
+                  size="sm"
+                  value={inputValue}
+                  onChange={(e) => setInputValue(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                  placeholder={t('Type your Chatbox AI-related question here') || ''}
+                  disabled={!canSendMessage || isLoading}
+                  autosize
+                  minRows={2}
+                  maxRows={6}
+                  autoFocus={!isSmallScreen}
+                />
 
-              {/* Send Button */}
-              <ActionIcon
-                disabled={(!inputValue.trim() || !canSendMessage) && !isLoading}
-                size={32}
-                variant="filled"
-                color={isLoading ? 'dark' : 'chatbox-brand'}
-                radius="xl"
-                onClick={isLoading ? stopGeneration : handleSend}
-                className={`shrink-0 mb-1 ${(!inputValue.trim() || !canSendMessage) && !isLoading ? 'disabled:!opacity-100 !text-white' : ''}`}
-                style={
-                  (!inputValue.trim() || !canSendMessage) && !isLoading
-                    ? { backgroundColor: 'rgba(222, 226, 230, 1)' }
-                    : undefined
-                }
-              >
-                {isLoading ? (
-                  <ScalableIcon icon={IconPlayerStopFilled} size={16} />
-                ) : (
-                  <ScalableIcon icon={IconArrowUp} size={16} />
-                )}
-              </ActionIcon>
-            </Flex>
+                {/* Send Button */}
+                <ActionIcon
+                  disabled={(!inputValue.trim() || !canSendMessage) && !isLoading}
+                  size={32}
+                  variant="filled"
+                  color={isLoading ? 'dark' : 'chatbox-brand'}
+                  radius="xl"
+                  onClick={isLoading ? stopGeneration : handleSend}
+                  className={`shrink-0 mb-1 ${(!inputValue.trim() || !canSendMessage) && !isLoading ? SEND_BUTTON_BLOCKED_CLASS : ''}`}
+                >
+                  {isLoading ? (
+                    <ScalableIcon icon={IconPlayerStopFilled} size={16} />
+                  ) : (
+                    <ScalableIcon icon={IconArrowUp} size={16} />
+                  )}
+                </ActionIcon>
+              </Flex>
 
-            {/* Bottom toolbar */}
-            <Flex justify="flex-end" align="center">
-              {/* Model Selector */}
-              <Menu position="top-end" shadow="md" transitionProps={{ transition: 'fade-up', duration: 200 }}>
-                <Menu.Target>
-                  <UnstyledButton className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--chatbox-background-tertiary)] transition-colors">
-                    <ProviderImageIcon provider="chatbox-ai" size={18} />
-                    <Text size="sm" className="text-[var(--chatbox-tint-secondary)]">
+              {/* Bottom toolbar */}
+              <Flex justify="flex-end" align="center">
+                {/* Model Selector */}
+                <Menu position="top-end" shadow="md" transitionProps={{ transition: 'fade-up', duration: 200 }}>
+                  <Menu.Target>
+                    <UnstyledButton className="flex items-center gap-1 px-2 py-1 rounded-lg hover:bg-[var(--chatbox-background-tertiary)] transition-colors">
+                      <ProviderImageIcon provider="chatbox-ai" size={18} />
+                      <Text size="sm" className="text-[var(--chatbox-tint-secondary)]">
+                        Chatbox Guide
+                      </Text>
+                      <ScalableIcon
+                        icon={IconChevronRight}
+                        size={14}
+                        className="text-chatbox-tint-tertiary rotate-90 flex-shrink-0"
+                      />
+                    </UnstyledButton>
+                  </Menu.Target>
+                  <Menu.Dropdown>
+                    <Menu.Item
+                      leftSection={<ProviderImageIcon provider="chatbox-ai" size={16} />}
+                      rightSection={<ScalableIcon icon={IconCheck} size={14} className="text-chatbox-tint-brand" />}
+                    >
                       Chatbox Guide
-                    </Text>
-                    <ScalableIcon
-                      icon={IconChevronRight}
-                      size={14}
-                      className="text-chatbox-tint-tertiary rotate-90 flex-shrink-0"
-                    />
-                  </UnstyledButton>
-                </Menu.Target>
-                <Menu.Dropdown>
-                  <Menu.Item
-                    leftSection={<ProviderImageIcon provider="chatbox-ai" size={16} />}
-                    rightSection={<ScalableIcon icon={IconCheck} size={14} className="text-chatbox-tint-brand" />}
-                  >
-                    Chatbox Guide
-                  </Menu.Item>
-                </Menu.Dropdown>
-              </Menu>
-            </Flex>
-          </Stack>
+                    </Menu.Item>
+                  </Menu.Dropdown>
+                </Menu>
+              </Flex>
+            </Stack>
 
-          <Disclaimer />
-        </Stack>
-      </Box>
+            <Disclaimer />
+          </Stack>
+        </Box>
+      )}
 
       {/* Leave Confirmation Dialog */}
       {status === 'blocked' && (

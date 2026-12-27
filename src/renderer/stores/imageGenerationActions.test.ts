@@ -1,201 +1,189 @@
+import type { ImageGenerationServiceOptions } from '@chatbox/core/application/image-generation'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const submitImageGenerationMock = vi.fn()
-const pollTaskUntilCompleteMock = vi.fn()
-const createRecordMock = vi.fn()
-const updateRecordMock = vi.fn()
-const setQueryDataMock = vi.fn()
-const invalidateQueriesMock = vi.fn()
-const getImageMock = vi.fn()
-const setCurrentGeneratingIdMock = vi.fn()
-const setCurrentRecordIdMock = vi.fn()
-const trackEventMock = vi.fn()
-
-vi.mock('@/adapters', () => ({
-  createModelDependencies: vi.fn(async () => ({
-    storage: {
-      getImage: getImageMock,
-    },
-  })),
+const mocks = vi.hoisted(() => ({
+  options: undefined as ImageGenerationServiceOptions | undefined,
+  service: {
+    subscribe: vi.fn(),
+    subscribeRecords: vi.fn(),
+    getSnapshot: vi.fn(),
+    start: vi.fn(),
+    cancel: vi.fn(),
+    getRecord: vi.fn(),
+    resume: vi.fn(),
+    retry: vi.fn(),
+  },
+  bridge: {},
+  setCurrentRecordId: vi.fn(),
+  submit: vi.fn(),
+  authorize: vi.fn(),
+  refreshLicense: vi.fn(),
+  licenseKey: 'license',
+  poll: vi.fn(),
+  getModel: vi.fn(),
+  getImage: vi.fn(),
+  capabilities: vi.fn(),
+  normalize: vi.fn(async (data: string) => data),
+  track: vi.fn(),
+  storage: {},
+  blobs: {},
+  config: { uuid: 'config' },
+  settings: { providers: {} },
 }))
 
-vi.mock('@/packages/remote', () => ({
-  submitImageGeneration: submitImageGenerationMock,
-  pollTaskUntilComplete: pollTaskUntilCompleteMock,
-  pollImageTask: vi.fn(),
+vi.mock('@chatbox/core/application/image-generation', () => ({
+  ImageGenerationService: class {
+    constructor(options: ImageGenerationServiceOptions) {
+      mocks.options = options
+      Object.assign(this, mocks.service)
+    }
+  },
 }))
-
+vi.mock('@chatbox/react', () => ({ getImageGenerationQueryBridge: () => mocks.bridge }))
+vi.mock('@shared/providers', () => ({ getModel: mocks.getModel }))
+vi.mock('@/adapters', () => ({ createModelDependencies: async () => ({ storage: { getImage: mocks.getImage } }) }))
+vi.mock('@/adapters/CurrentBlobStorage', () => ({ currentBlobStorage: mocks.blobs }))
+vi.mock('@/packages/image-model-catalog', () => ({ getImageModelCapabilities: mocks.capabilities }))
+vi.mock('@/packages/image-points-billing', () => ({
+  authorizeImagePoints: mocks.authorize,
+  refreshImageLicense: mocks.refreshLicense,
+}))
+vi.mock('@/i18n', () => ({ default: { t: (key: string) => key } }))
+vi.mock('@/packages/normalizeReferenceImage', () => ({ normalizeReferenceImage: mocks.normalize }))
+vi.mock('@/packages/remote', () => ({ submitImageGeneration: mocks.submit, pollImageTask: mocks.poll }))
+vi.mock('@/platform', () => ({
+  default: { getConfig: async () => mocks.config, getImageGenerationStorage: () => mocks.storage },
+}))
+vi.mock('@/storage/StoreStorage', () => ({ StorageKeyGenerator: { picture: (key: string) => `picture:${key}:uuid` } }))
 vi.mock('./imageGenerationStore', () => ({
-  IMAGE_GEN_LIST_QUERY_KEY: 'image-gen-list',
-  IMAGE_GEN_QUERY_KEY: 'image-gen',
-  createRecord: createRecordMock,
-  updateRecord: updateRecordMock,
-  addGeneratedImage: vi.fn(),
   imageGenerationStore: {
     getState: () => ({
-      currentGeneratingId: null,
       currentRecordId: null,
-      setCurrentGeneratingId: setCurrentGeneratingIdMock,
-      setCurrentRecordId: setCurrentRecordIdMock,
+      setCurrentRecordId: mocks.setCurrentRecordId,
     }),
   },
 }))
-
-vi.mock('./queryClient', () => ({
-  queryClient: {
-    setQueryData: setQueryDataMock,
-    invalidateQueries: invalidateQueriesMock,
-  },
-}))
-
+vi.mock('./queryClient', () => ({ queryClient: {} }))
 vi.mock('./settingsStore', () => ({
-  settingsStore: {
-    getState: () => ({
-      licenseKey: 'license-key',
-    }),
-  },
+  settingsStore: { getState: () => ({ licenseKey: mocks.licenseKey, getSettings: () => mocks.settings }) },
 }))
-
-vi.mock('@/utils/track', () => ({
-  trackEvent: trackEventMock,
+vi.mock('@/analytics/plausible', () => ({
+  normalizePlausibleProvider: (provider: string) => provider,
+  normalizePlausibleModel: (_provider: string, model: string) => model,
 }))
+vi.mock('@/utils/track', () => ({ trackEvent: mocks.track }))
+vi.mock('@/lib/utils', () => ({ getLogger: () => ({ error: vi.fn() }) }))
 
-vi.mock('@/lib/utils', () => ({
-  getLogger: () => ({
-    debug: vi.fn(),
-    error: vi.fn(),
-    warn: vi.fn(),
-    info: vi.fn(),
-  }),
-}))
+import {
+  cancelGeneration,
+  createAndGenerate,
+  getImageGenerationQueries,
+  getImageGenerationService,
+  isGenerating,
+  resumeGeneration,
+  retryGeneration,
+  startImageGeneration,
+} from './imageGenerationActions'
 
-vi.mock('@/platform', () => ({
-  default: {},
-}))
+const params = { prompt: 'bird', referenceImages: [], model: { provider: 'chatbox-ai', modelId: 'gpt-image-1' } }
 
-vi.mock('@/storage', () => ({
-  default: {},
-}))
-
-vi.mock('@/storage/StoreStorage', () => ({
-  StorageKeyGenerator: {},
-}))
-
-describe('imageGenerationActions reference image payload', () => {
+describe('renderer image-generation facade', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-
-    createRecordMock.mockResolvedValue({ id: 'record-1' })
-    updateRecordMock.mockImplementation(async (id: string, patch: Record<string, unknown>) => ({ id, ...patch }))
-    submitImageGenerationMock.mockResolvedValue({
-      task_id: 'task-1',
-      items: [{ status: 'pending' }],
-    })
-    pollTaskUntilCompleteMock.mockResolvedValue({
-      items: [
-        {
-          status: 'completed',
-          image_url: 'https://example.com/output.png',
-        },
-      ],
-    })
-    getImageMock.mockResolvedValue('data:image/png;base64,AAAA')
+    mocks.licenseKey = 'license'
+    mocks.authorize.mockResolvedValue(undefined)
+    mocks.refreshLicense.mockResolvedValue(undefined)
+    mocks.service.getSnapshot.mockReturnValue({ currentGeneratingId: null, phase: 'idle' })
+    mocks.service.start.mockResolvedValue({ recordId: 'record', startedAt: 123, completion: Promise.resolve(null) })
   })
 
-  it('sends reference images as image_url entries for both URLs and stored images', async () => {
-    const { createAndGenerate } = await import('./imageGenerationActions')
-
-    await createAndGenerate({
-      prompt: 'make a variation',
-      referenceImages: ['https://example.com/reference.png', 'storage-key-1'],
-      model: {
-        provider: 'chatbox-ai',
-        modelId: 'gpt-image-1',
-      },
-      imageGenerateNum: 1,
-    })
-
-    await vi.waitFor(() => {
-      expect(submitImageGenerationMock).toHaveBeenCalledTimes(1)
-    })
-
-    expect(submitImageGenerationMock).toHaveBeenCalledWith(
-      expect.objectContaining({
-        images: [{ image_url: 'https://example.com/reference.png' }, { image_url: 'data:image/png;base64,AAAA' }],
-      }),
-      'license-key'
-    )
-    expect(trackEventMock).toHaveBeenCalledWith('generate_image', expect.objectContaining({ has_reference: true }))
+  it('shares one service and query bridge for renderer and CLI entry points', () => {
+    expect(getImageGenerationService()).toBe(getImageGenerationService())
+    expect(getImageGenerationQueries()).toBe(mocks.bridge)
+    expect(mocks.options?.storage).toBe(mocks.storage)
+    expect(mocks.options?.blobStorage).toBe(mocks.blobs)
   })
 
-  it('stores structured error codes from Chatbox AI image generation failures', async () => {
-    const { BaseError } = await import('@shared/models/errors')
-    class StructuredImageGenerationError extends BaseError {
-      public code = 20004
+  it('forwards source, the durable-record callback and completion without changing the CLI contract', async () => {
+    const onRecordCreated = vi.fn()
+    const source = { type: 'chatbox_cli' as const, sessionId: 'session', toolCallId: 'tool' }
+    const handle = await startImageGeneration({ ...params, source }, { interactive: false, onRecordCreated })
+    expect(mocks.service.start).toHaveBeenCalledWith({ ...params, source }, { interactive: false, onRecordCreated })
+    expect(mocks.setCurrentRecordId).toHaveBeenCalledWith('record')
+    expect(handle.completion).toBeInstanceOf(Promise)
+    await expect(createAndGenerate(params)).resolves.toBe('record')
+    expect(mocks.service.start).toHaveBeenLastCalledWith(params, { interactive: true })
+  })
+
+  it('delegates stop, retry and resume without replacing the active job', async () => {
+    getImageGenerationService()
+    mocks.service.getRecord.mockResolvedValue({ id: 'history' })
+    mocks.service.resume.mockResolvedValue({ id: 'task', status: 'done' })
+    cancelGeneration()
+    await retryGeneration('retry')
+    await expect(resumeGeneration('task')).resolves.toEqual({ id: 'task', status: 'done' })
+    expect(mocks.service.cancel).toHaveBeenCalledOnce()
+    expect(mocks.service.retry).toHaveBeenCalledWith('retry', { interactive: true })
+    mocks.service.getSnapshot.mockReturnValue({ currentGeneratingId: 'task', phase: 'generating' })
+    expect(isGenerating()).toBe(true)
+  })
+
+  it('adapts shared requests to current host credentials and forwards the poll signal', async () => {
+    getImageGenerationService()
+    const request = {
+      model: 'image',
+      prompt: 'bird',
+      response_format: 'b64_json' as const,
+      style: 'vivid' as const,
+      quantity: 1,
     }
-    submitImageGenerationMock.mockRejectedValueOnce(new StructuredImageGenerationError('license not found'))
-
-    const { createAndGenerate } = await import('./imageGenerationActions')
-
-    await createAndGenerate({
-      prompt: 'make an image',
-      referenceImages: [],
-      model: {
-        provider: 'chatbox-ai',
-        modelId: 'gpt-image-1',
-      },
-      imageGenerateNum: 1,
-    })
-
-    await vi.waitFor(() => {
-      expect(updateRecordMock).toHaveBeenCalledWith(
-        'record-1',
-        expect.objectContaining({
-          status: 'error',
-          error: 'license not found',
-          errorCode: 20004,
-        })
-      )
-    })
+    const signal = new AbortController().signal
+    await mocks.options?.authorizeRequest?.(params, signal, true)
+    expect(mocks.authorize).toHaveBeenCalledWith(params, signal, true)
+    await mocks.options?.asyncClient.submit(request)
+    await mocks.options?.asyncClient.poll('task', signal)
+    expect(mocks.submit).toHaveBeenCalledWith(request, 'license')
+    expect(mocks.poll).toHaveBeenCalledWith('task', 'license', signal)
+    mocks.licenseKey = 'another-license'
+    expect(() => mocks.options?.asyncClient.submit(request)).toThrow('The active license changed')
+    expect(mocks.submit).toHaveBeenCalledOnce()
   })
 
-  it('stores failed item error messages from async image generation results', async () => {
-    pollTaskUntilCompleteMock.mockResolvedValueOnce({
-      task_id: 'task-1',
-      is_finished: true,
-      items: [
-        {
-          uuid: 'item-1',
-          status: 'failed',
-          created_at: '2026-05-08T15:23:34.442+08:00',
-          error_code: 'image_content_moderation_blocked',
-          error_message: 'Content rejected by content moderation',
-        },
-      ],
-    })
+  it('prepares stored reference images for image generation', async () => {
+    getImageGenerationService()
+    mocks.normalize.mockResolvedValueOnce('data:image/png;base64,cG5n')
+    await expect(mocks.options?.prepareReferenceImage?.('data:image/bmp;base64,Ym1w')).resolves.toBe(
+      'data:image/png;base64,cG5n'
+    )
+    expect(mocks.normalize).toHaveBeenCalledWith('data:image/bmp;base64,Ym1w')
+  })
 
-    const { createAndGenerate } = await import('./imageGenerationActions')
+  it('reports unreadable stored references with a localized error', async () => {
+    getImageGenerationService()
+    mocks.normalize.mockRejectedValueOnce(new Error('invalid bytes'))
+    await expect(mocks.options?.prepareReferenceImage?.('data:image/png;base64,YmFk')).rejects.toThrow(
+      'Unable to open file'
+    )
+  })
 
-    await createAndGenerate({
-      prompt: 'make an image',
-      referenceImages: [],
-      model: {
-        provider: 'chatbox-ai',
-        modelId: 'gpt-image-1',
-      },
-      imageGenerateNum: 1,
-    })
-
-    await vi.waitFor(() => {
-      expect(updateRecordMock).toHaveBeenCalledWith(
-        'record-1',
-        expect.objectContaining({
-          status: 'error',
-          error: 'Content rejected by content moderation',
-          errorCode: 'image_content_moderation_blocked',
-          errorItemUuid: 'item-1',
-        })
-      )
-    })
+  it('uses the renderer model factory, storage resolver and current catalog validation', async () => {
+    getImageGenerationService()
+    await mocks.options?.createModel(params.model)
+    expect(mocks.getModel).toHaveBeenCalledWith(
+      params.model,
+      mocks.settings,
+      mocks.config,
+      expect.objectContaining({ storage: expect.objectContaining({ getImage: mocks.getImage }) })
+    )
+    await mocks.options?.resolveReferenceImage('reference')
+    expect(mocks.getImage).toHaveBeenCalledWith('reference')
+    const signal = new AbortController().signal
+    await mocks.options?.validateRequest?.(params, signal)
+    expect(mocks.capabilities).toHaveBeenCalledWith(params.model, mocks.settings, signal)
+    mocks.options?.onGenerate?.(params, 'direct')
+    expect(mocks.track).toHaveBeenCalledWith(
+      'generate_image',
+      expect.objectContaining({ path: 'direct', num_images: 1 })
+    )
   })
 })

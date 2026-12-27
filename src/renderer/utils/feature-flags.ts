@@ -1,8 +1,8 @@
 import platform from '@/platform'
 
 export const featureFlags = {
-  mcp: platform.type === 'desktop',
-  knowledgeBase: platform.type === 'desktop',
-  skills: false,
-  taskMode: false,
+  mcp: platform.isDesktopLike || platform.type === 'mobile',
+  knowledgeBase: platform.isDesktopLike,
+  skills: platform.isDesktopLike,
+  agentMode: platform.isDesktopLike || platform.type === 'mobile',
 }

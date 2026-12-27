@@ -1,3 +1,24 @@
+export {
+  enrichModelFromRegistry,
+  findModelInRegistry,
+  getAnyRegistryModelMeta,
+  getRegistryModelMeta,
+  setRuntimeRegistry,
+} from './enrich'
+
+export {
+  getChatboxProviderIds,
+  getModelsDevProviderGroups,
+  getModelsDevProviderId,
+} from './provider-mapping'
+
+export {
+  extractContextWindows,
+  isNonChatMediaModel,
+  transformFullResponse,
+  transformModelEntry,
+  transformProviderModels,
+} from './transform'
 export type {
   ModelMetadata,
   ModelRegistryData,
@@ -6,14 +27,3 @@ export type {
   ModelsDevResponse,
   ProviderModelRegistry,
 } from './types'
-
-export {
-  PROVIDER_ID_MAP,
-  REVERSE_PROVIDER_MAP,
-  getChatboxProviderIds,
-  getModelsDevProviderId,
-} from './provider-mapping'
-
-export { extractContextWindows, transformFullResponse, transformModelEntry, transformProviderModels } from './transform'
-
-export { enrichModelFromRegistry, findModelInRegistry, setRuntimeRegistry } from './enrich'

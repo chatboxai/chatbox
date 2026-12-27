@@ -6,7 +6,8 @@ export enum ModelProviderEnum {
   OpenAI = 'openai',
   OpenAIResponses = 'openai-responses',
   Azure = 'azure',
-  ChatGLM6B = 'chatglm-6b',
+  // Persisted provider ID used by saved settings, sessions, and backups.
+  GLM = 'chatglm-6b',
   Claude = 'claude',
   Gemini = 'gemini',
   Qwen = 'qwen',
@@ -28,6 +29,13 @@ export enum ModelProviderEnum {
   OpenRouter = 'openrouter',
   Bedrock = 'bedrock',
   VercelAIGateway = 'vercel-ai-gateway',
+  OpenCodeGo = 'opencode-go',
+  OpenCodeZen = 'opencode-zen',
+  TencentHunyuan = 'tencent-hunyuan',
+  XiaomiMiMo = 'xiaomi-mimo',
+  LongCat = 'longcat',
+  ZhipuGLMCodingPlan = 'zhipu-glm-coding-plan',
+  FishAudio = 'fish-audio',
   Custom = 'custom',
 }
 

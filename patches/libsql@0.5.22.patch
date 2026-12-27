@@ -1,8 +1,8 @@
 diff --git a/index.js b/index.js
-index e24987954ec427320f51fd8037f9754b60ffa363..6c73d898462a0ecd2b0a34070bc6da9424f34350 100644
+index e249879..b756e64 100644
 --- a/index.js
 +++ b/index.js
-@@ -23,7 +23,17 @@ function requireNative() {
+@@ -23,7 +23,23 @@ function requireNative() {
    if (target === "linux-arm-gnueabihf" && familySync() == MUSL) {
        target = "linux-arm-musleabihf";
    }
@@ -13,8 +13,14 @@ index e24987954ec427320f51fd8037f9754b60ffa363..6c73d898462a0ecd2b0a34070bc6da94
 +    const isMissingTarget =
 +      e?.code === "MODULE_NOT_FOUND" &&
 +      typeof e?.message === "string" &&
-+      e.message.includes(`@libsql/${target}`);
++      (e.message.includes(`@libsql/${target}`) || e.message.includes(`@libsql\\${target}`));
 +    if (!isMissingTarget) throw e;
++    const bundledBinary = process.resourcesPath
++      ? require("path").join(process.resourcesPath, "libsql", `${target}.node`)
++      : null;
++    if (bundledBinary && require("fs").existsSync(bundledBinary)) {
++      return require(bundledBinary);
++    }
 +    console.error(`[libsql] Native module @libsql/${target} not found`);
 +    return {};
 +  }
@@ -22,26 +28,28 @@ index e24987954ec427320f51fd8037f9754b60ffa363..6c73d898462a0ecd2b0a34070bc6da94
  
  const {
 diff --git a/promise.js b/promise.js
-index 111d8257015acd8c9870433d9e863d1bc675b7d6..981082fbfea4d5ea52ad78a48e046b862ef3b003 100644
+index 111d825..a9a6632 100644
 --- a/promise.js
 +++ b/promise.js
-@@ -38,7 +38,21 @@ function requireNative() {
+@@ -38,7 +38,23 @@ function requireNative() {
    if (target === "linux-arm-gnueabihf" && familySync() == MUSL) {
        target = "linux-arm-musleabihf";
    }
 -  return require(`@libsql/${target}`);
-+  if (target === "win32-arm64-msvc") {
-+    console.log("[libsql] Windows ARM64 detected - native module not available");
-+    return {};
-+  }
 +  try {
 +    return require(`@libsql/${target}`);
 +  } catch (e) {
 +    const isMissingTarget =
 +      e?.code === "MODULE_NOT_FOUND" &&
 +      typeof e?.message === "string" &&
-+      e.message.includes(`@libsql/${target}`);
++      (e.message.includes(`@libsql/${target}`) || e.message.includes(`@libsql\\${target}`));
 +    if (!isMissingTarget) throw e;
++    const bundledBinary = process.resourcesPath
++      ? require("path").join(process.resourcesPath, "libsql", `${target}.node`)
++      : null;
++    if (bundledBinary && require("fs").existsSync(bundledBinary)) {
++      return require(bundledBinary);
++    }
 +    console.error(`[libsql] Native module @libsql/${target} not found`);
 +    return {};
 +  }

@@ -1,30 +1,52 @@
-import * as Sentry from '@sentry/react'
+import { compactionFailureError, SessionNotFoundError } from '@chatbox/core'
 import {
-  AIProviderNoImplementedPaintError,
-  ApiError,
-  BaseError,
-  ChatboxAIAPIError,
-  NetworkError,
-} from '@shared/models/errors'
+  createGenerationSegmentSplitWriter,
+  type SessionService,
+  StreamingWriteCoordinator,
+  snapshotStreamingMessage,
+} from '@chatbox/core/application/session'
+import { finishAbortedGeneration, withSessionGenerationLock } from '@chatbox/core/generation'
+import type { MessageRemovalScope } from '@chatbox/core/ports'
+import { SessionActionBlockedError } from '@chatbox/core/session/action-gates'
+import { isExpectedGenerationError } from '@shared/models/error-classification'
+import { BaseError, ChatboxAIAPIError } from '@shared/models/errors'
+import { extractStreamErrorMessage } from '@shared/models/utils/stream-error-message'
+import { supportsSessionGeneration } from '@shared/session/capabilities'
 import { createMessage, type Message } from '@shared/types'
 import { countMessageWords } from '@shared/utils/message'
+import { normalizeErrorForSentry } from '@shared/utils/sentry_policy'
+import { t } from 'i18next'
 import { createModel } from '@/adapters'
+import { rendererApplication, sessionRepository } from '@/app/renderer-application'
 import { getLogger } from '@/lib/utils'
 import { runCompactionWithUIState } from '@/packages/context-management'
-import { getModelDisplayName } from '@/packages/model-setting-utils'
-import { estimateTokensFromMessages } from '@/packages/token'
+import { isCompactionInProgress } from '@/packages/context-management/compaction-progress'
+import { getMessageProviderName, getModelDisplayName } from '@/packages/model-setting-utils'
+import { estimateTokensFromMessages, type TokenModel } from '@/packages/token'
 import platform from '@/platform'
+import { clearMessageGenerationStopOperation } from '@/stores/generationStopOperations'
+import { reportError } from '@/utils/sentry'
+import { notifySessionLockBlocked } from '@/utils/session-lock-copy'
 import { SESSION_ATTACHMENT_RAG_LOG_PREFIX } from '../../../shared/session-attachment-rag/logging'
-import * as chatStore from '../chatStore'
+import { markSessionReplyFailed } from '../sessionActivityStore'
 import { ensureMessageFileSessionAttachment } from '../sessionAttachmentRagIndexing'
 import * as settingActions from '../settingActions'
 import { settingsStore } from '../settingsStore'
+import { guardSessionAction } from './action-guard'
+import { cleanupSessionAttachments } from './attachment-cleanup'
+import { getSessionHeader, getSessionSettings, getSessionTokenModel } from './session-settings'
 import { getSessionWebBrowsing } from './utils'
 
 const log = getLogger('session-messages')
+const streamingWriteCoordinator = new StreamingWriteCoordinator()
 
-async function attachLargeFileRagMetadata(sessionId: string, message: Message): Promise<Message> {
-  if (platform.type !== 'desktop' || !message.files?.length) {
+export const splitStreamingMessage = createGenerationSegmentSplitWriter({
+  sessions: rendererApplication.sessions,
+  streamingWrites: streamingWriteCoordinator,
+})
+
+export async function attachLargeFileRagMetadata(sessionId: string, message: Message): Promise<Message> {
+  if (!platform.isDesktopLike || !message.files?.length) {
     return message
   }
 
@@ -62,8 +84,26 @@ async function attachLargeFileRagMetadata(sessionId: string, message: Message): 
   log.debug(
     `${SESSION_ATTACHMENT_RAG_LOG_PREFIX} Attachment metadata attached to message: session=${sessionId}, message=${message.id}`
   )
-  await chatStore.updateMessage(sessionId, message.id, updatedMessage)
+  await rendererApplication.sessions.updateMessage(sessionId, message.id, updatedMessage)
   return updatedMessage
+}
+
+/**
+ * Refreshes a message's word and token counts. `dropTokenCaches` clears cached
+ * token entries first, because the estimate trusts a carried map entry that new
+ * text invalidates.
+ */
+function applyMessageCounts(
+  message: Message,
+  tokenModel: TokenModel | undefined,
+  options: { dropTokenCaches?: boolean } = {}
+) {
+  message.wordCount = countMessageWords(message)
+  if (options.dropTokenCaches) {
+    message.tokenCountMap = undefined
+    message.tokenCountApproximate = undefined
+  }
+  message.tokenCount = estimateTokensFromMessages([message], 'output', tokenModel)
 }
 
 /**
@@ -72,13 +112,14 @@ async function attachLargeFileRagMetadata(sessionId: string, message: Message): 
  * @param msg
  */
 export async function insertMessage(sessionId: string, msg: Message) {
-  const session = await chatStore.getSession(sessionId)
+  const session = await getSessionHeader(sessionId)
   if (!session) {
     return
   }
-  msg.wordCount = countMessageWords(msg)
-  msg.tokenCount = estimateTokensFromMessages([msg])
-  return await chatStore.insertMessage(session.id, msg)
+  // The session model addresses both the tokenizer and the draft worker's
+  // remembered exact count for a long draft being sent.
+  applyMessageCounts(msg, getSessionTokenModel(session))
+  return await rendererApplication.sessions.insertMessage(session.id, msg)
 }
 
 /**
@@ -87,15 +128,21 @@ export async function insertMessage(sessionId: string, msg: Message) {
  * @param msg
  * @param afterMsgId
  */
-export async function insertMessageAfter(sessionId: string, msg: Message, afterMsgId: string) {
-  const session = await chatStore.getSession(sessionId)
+export async function insertMessageAfter(
+  sessionId: string,
+  msg: Message,
+  afterMsgId: string,
+  options: Parameters<SessionService['insertMessage']>[3] = {}
+) {
+  const session = await getSessionHeader(sessionId)
   if (!session) {
-    return
+    // A caller that requires the anchor cannot treat a missing session as a
+    // successful write; let insertMessage raise the same error it always does.
+    if (!options.requireAnchor) return
   }
-  msg.wordCount = countMessageWords(msg)
-  msg.tokenCount = estimateTokensFromMessages([msg])
+  applyMessageCounts(msg, session ? getSessionTokenModel(session) : undefined)
 
-  await chatStore.insertMessage(sessionId, msg, afterMsgId)
+  await rendererApplication.sessions.insertMessage(sessionId, msg, afterMsgId, options)
 }
 
 /**
@@ -110,22 +157,20 @@ export async function modifyMessage(
   refreshCounting?: boolean,
   updateOnlyCache?: boolean
 ) {
-  const session = await chatStore.getSession(sessionId)
+  const session = await getSessionHeader(sessionId)
   if (!session) {
     return
   }
   if (refreshCounting) {
-    updated.wordCount = countMessageWords(updated)
-    updated.tokenCount = estimateTokensFromMessages([updated])
-    updated.tokenCountMap = undefined
+    applyMessageCounts(updated, getSessionTokenModel(session), { dropTokenCaches: true })
   }
 
   // 更新消息时间戳
   updated.timestamp = Date.now()
   if (updateOnlyCache) {
-    await chatStore.updateMessageCache(sessionId, updated.id, updated)
+    await rendererApplication.sessionQueryBridge.updateMessageCache(sessionId, updated.id, updated)
   } else {
-    await chatStore.updateMessage(sessionId, updated.id, updated)
+    await rendererApplication.sessions.updateMessage(sessionId, updated.id, updated)
   }
 }
 
@@ -135,9 +180,17 @@ export async function modifyMessage(
  */
 export function updateStreamingCache(sessionId: string, message: Message): void {
   message.timestamp = Date.now()
-  chatStore.updateMessageCache(sessionId, message.id, message).catch((err) => {
-    console.error('Failed to update streaming cache:', err)
-  })
+  const snapshot = snapshotStreamingMessage(message)
+  const key = `${sessionId}\u0000${message.id}`
+  streamingWriteCoordinator
+    .runCacheUpdate(key, (isCurrent) =>
+      rendererApplication.sessionQueryBridge.updateMessageCache(sessionId, snapshot.id, snapshot, {
+        shouldApply: isCurrent,
+      })
+    )
+    .catch((err) => {
+      console.error('Failed to update streaming cache:', err)
+    })
 }
 
 /**
@@ -147,15 +200,48 @@ export function updateStreamingCache(sessionId: string, message: Message): void 
 export async function persistStreamingMessage(
   sessionId: string,
   message: Message,
-  options?: { refreshCounting?: boolean }
+  options?: { checkpoint?: boolean; refreshCounting?: boolean; onlyIfGenerating?: boolean }
 ): Promise<void> {
   if (options?.refreshCounting) {
-    message.wordCount = countMessageWords(message)
-    message.tokenCount = estimateTokensFromMessages([message])
-    message.tokenCountMap = undefined
+    applyMessageCounts(message, undefined, { dropTokenCaches: true })
   }
   message.timestamp = Date.now()
-  await chatStore.updateMessage(sessionId, message.id, message)
+  const snapshot = snapshotStreamingMessage(message)
+  const write = () =>
+    rendererApplication.sessions.updateMessage(
+      sessionId,
+      snapshot.id,
+      options?.onlyIfGenerating
+        ? (current) => {
+            if (!current) throw new Error(`Message ${snapshot.id} not found`)
+            return current.generating
+              ? snapshot.generating === false
+                ? finishAbortedGeneration(
+                    { ...current, ...snapshot },
+                    snapshot.contentParts,
+                    snapshot.timestamp ?? Date.now()
+                  )
+                : snapshot
+              : current
+          }
+        : snapshot
+    )
+  const key = `${sessionId}\u0000${message.id}`
+
+  if (options?.checkpoint) {
+    await streamingWriteCoordinator.scheduleCheckpoint(key, write)
+    return
+  }
+  if (message.generating === false) {
+    await streamingWriteCoordinator.persistTerminal(key, write)
+    const stoppingRuntime = rendererApplication.generationRuntime.get(sessionId, message.id)
+    if (stoppingRuntime?.phase === 'stopping') {
+      rendererApplication.generationRuntime.clear(sessionId, message.id, stoppingRuntime)
+    }
+    clearMessageGenerationStopOperation(sessionId, message.id)
+    return
+  }
+  await write()
 }
 
 /**
@@ -163,15 +249,45 @@ export async function persistStreamingMessage(
  * @param sessionId
  * @param messageId
  */
-export async function removeMessage(sessionId: string, messageId: string) {
-  if (platform.type === 'desktop') {
-    try {
-      await platform.getSessionAttachmentRagController().deleteMessageAttachments(messageId)
-    } catch (error) {
-      console.warn('Failed to cleanup session attachment RAG entries for message deletion:', error)
+export async function removeMessage(sessionId: string, messageId: string, scope: MessageRemovalScope = 'message') {
+  let cleanup: Promise<void> | undefined
+  const onCommitted = (result: import('@chatbox/core/ports').SessionStructureResult) => {
+    if (!result.applied) return
+    if (result.cancelMessageIds.includes(messageId) || rendererApplication.generationRuntime.get(sessionId, messageId))
+      rendererApplication.generationRuntime.discard(sessionId, messageId, 'message-deleted')
+    clearMessageGenerationStopOperation(sessionId, messageId)
+    for (const cancelledId of result.cancelMessageIds) {
+      if (cancelledId === messageId) continue
+      rendererApplication.generationRuntime.discard(sessionId, cancelledId, 'message-deleted')
+      clearMessageGenerationStopOperation(sessionId, cancelledId)
     }
+    cleanup = cleanupSessionAttachments(sessionId, messageId)
   }
-  await chatStore.removeMessage(sessionId, messageId)
+  try {
+    const result = await rendererApplication.sessions.executeStructureCommand(
+      sessionId,
+      {
+        action: 'message-remove',
+        messageId,
+        scope,
+        replacementPivotId: createMessage('system', '').id,
+        activeGenerationMessageIds: [...rendererApplication.generationRuntime.getActiveMessageIds(sessionId)],
+        guard: {
+          action: 'delete-summary',
+          compactionRunning: isCompactionInProgress(sessionId),
+          activeGenerationMessageIds: rendererApplication.generationRuntime.getActiveMessageIds(sessionId),
+        },
+      },
+      onCommitted
+    )
+    if (result) return
+  } catch (error) {
+    if (!(error instanceof SessionActionBlockedError)) throw error
+    await notifySessionLockBlocked(error.reason, t)
+    return
+  } finally {
+    await cleanup
+  }
 }
 
 /**
@@ -182,36 +298,86 @@ export async function submitNewUserMessage(
   sessionId: string,
   params: { newUserMsg: Message; needGenerating: boolean; onUserMessageReady?: () => void }
 ) {
-  // Import generate lazily to avoid circular dependency
-  // generate will be moved to generation.ts in US-006, then this import will change
-  const { generate } = await import('../sessionActions.js')
+  // The gate runs inside the session lock so it reads the freshest state:
+  // lock-free alternative replies can start streaming between a pre-lock
+  // check and lock acquisition.
+  return withSessionGenerationLock(sessionId, async () => {
+    if (!(await guardSessionAction(sessionId, 'submit-message'))) {
+      return
+    }
+    const notSent = await submitNewUserMessageUnlocked(sessionId, params)
+    if (notSent === 'busy') await notifySessionLockBlocked('compaction', t)
+  }).catch((error: unknown) => {
+    if (error instanceof SessionNotFoundError) return
+    throw error
+  })
+}
 
-  const session = await chatStore.getSession(sessionId)
-  const settings = await chatStore.getSessionSettings(sessionId)
-  if (!session || !settings) {
+export async function submitNewUserMessageUnlocked(
+  sessionId: string,
+  params: { newUserMsg: Message; needGenerating: boolean; onUserMessageReady?: () => void }
+) {
+  // Import the unlocked generation helper lazily to avoid a circular dependency and
+  // avoid reacquiring the session lock already held by submitNewUserMessage().
+  const { _generateWithoutSessionLock } = await import('./generation.js')
+
+  const session = await getSessionHeader(sessionId)
+  if (!session) {
     return
+  }
+  const settings = await getSessionSettings(sessionId, session)
+  if (!supportsSessionGeneration(session.type)) {
+    return
+  }
+
+  if (platform.type === 'mobile') {
+    const { getSessionAgentModeEntry } = await import('./agent-mode')
+    if (getSessionAgentModeEntry(sessionId, session).value === 'on') {
+      const [{ capacitorWorkspace }, { currentBlobStorage }] = await Promise.all([
+        import('@/packages/mobile-work-mode/runtime'),
+        import('@/adapters/CurrentBlobStorage'),
+      ])
+      const attachments = async function* () {
+        for await (const row of sessionRepository.iterateSessionAttachmentFacts({ sessionId, scope: 'active-path' })) {
+          yield {
+            files: row.files,
+            contentParts: row.imageStorageKeys.map((storageKey) => ({ type: 'image' as const, storageKey })),
+          }
+        }
+        yield params.newUserMsg
+      }
+      await capacitorWorkspace.preflight(sessionId, attachments(), currentBlobStorage)
+    }
   }
 
   // Run compaction check before sending message (blocking)
   // Only for chat sessions with auto-compaction enabled
   if (session.type === 'chat' || session.type === undefined) {
-    const compactionResult = await runCompactionWithUIState(sessionId)
-    if (!compactionResult.success) {
-      throw compactionResult.error ?? new Error('Compaction failed')
+    const compactionResult = await runCompactionWithUIState(sessionId, {
+      kind: 'automatic',
+      pendingMessage: params.newUserMsg,
+    })
+    if (compactionResult.status === 'failed') {
+      throw compactionFailureError(compactionResult.failure)
+    }
+    // Busy work skipped the measurement, so the request may not fit. The message is not sent.
+    if (compactionResult.status === 'skipped' && compactionResult.reason === 'busy') {
+      return compactionResult.reason
     }
   }
-
-  // Invoke callback after compaction succeeds, before user message is inserted
-  // This allows caller to clear draft at the right time
-  params.onUserMessageReady?.()
 
   let { newUserMsg } = params
   const { needGenerating } = params
   const webBrowsing = getSessionWebBrowsing(sessionId, settings.provider)
 
-  // 先在聊天列表中插入发送的用户消息
-  await insertMessage(sessionId, newUserMsg)
-  newUserMsg = await attachLargeFileRagMetadata(sessionId, newUserMsg)
+  const insertTogether = platform.type === 'mobile' && needGenerating
+  if (!insertTogether) {
+    // Invoke callback after compaction succeeds, before user message is inserted
+    // This allows caller to clear draft at the right time
+    params.onUserMessageReady?.()
+    await insertMessage(sessionId, newUserMsg)
+    newUserMsg = await attachLargeFileRagMetadata(sessionId, newUserMsg)
+  }
 
   const globalSettings = settingsStore.getState().getSettings()
   const isPro = settingActions.isPro()
@@ -239,7 +405,15 @@ export async function submitNewUserMessage(
   }
   if (needGenerating) {
     newAssistantMsg.generating = true
-    await insertMessage(sessionId, newAssistantMsg)
+    if (insertTogether) {
+      const tokenModel = getSessionTokenModel(session)
+      for (const message of [newUserMsg, newAssistantMsg]) applyMessageCounts(message, tokenModel)
+      await rendererApplication.sessions.insertMessages(sessionId, [newUserMsg, newAssistantMsg])
+      // Both messages are saved together, so the draft is released only now.
+      params.onUserMessageReady?.()
+    } else {
+      await insertMessage(sessionId, newAssistantMsg)
+    }
   }
 
   try {
@@ -270,15 +444,14 @@ export async function submitNewUserMessage(
     }
   } catch (err: unknown) {
     // 如果文件上传失败，一定会出现带有错误信息的回复消息
-    const error = !(err instanceof Error) ? new Error(`${err}`) : err
-    if (
-      !(
-        error instanceof ApiError ||
-        error instanceof NetworkError ||
-        error instanceof AIProviderNoImplementedPaintError
-      )
-    ) {
-      Sentry.captureException(error) // unexpected error should be reported
+    const error = normalizeErrorForSentry(err)
+    const userFacingErrorMessage = extractStreamErrorMessage(err)
+    if (!isExpectedGenerationError(err)) {
+      reportError(error, {
+        domain: 'session',
+        operation: 'submit_message',
+        priority: 'high',
+      })
     }
     let errorCode: number | undefined
     if (err instanceof BaseError) {
@@ -288,11 +461,13 @@ export async function submitNewUserMessage(
     newAssistantMsg = {
       ...newAssistantMsg,
       generating: false,
-      cancel: undefined,
+      aiProvider: settings.provider,
+      aiProviderName: getMessageProviderName(settings, globalSettings),
       model: await getModelDisplayName(settings, globalSettings, 'chat'),
+      modelId: settings.modelId,
       contentParts: [{ type: 'text', text: '' }],
       errorCode,
-      error: `${error.message}`, // 这么写是为了避免类型问题
+      error: userFacingErrorMessage,
       status: [],
     }
     if (needGenerating) {
@@ -300,10 +475,11 @@ export async function submitNewUserMessage(
     } else {
       await insertMessage(sessionId, newAssistantMsg)
     }
+    markSessionReplyFailed(sessionId, newAssistantMsg)
     return // 文件上传失败，不再继续生成回复
   }
   // 根据需要，生成这条回复消息
   if (needGenerating) {
-    return generate(sessionId, newAssistantMsg, { operationType: 'send_message' })
+    return _generateWithoutSessionLock(sessionId, newAssistantMsg, { operationType: 'send_message' })
   }
 }

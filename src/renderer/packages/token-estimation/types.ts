@@ -1,3 +1,5 @@
+import type { SessionTextTokenSource } from '@chatbox/core/ports'
+
 /**
  * Token Estimation System Types
  *
@@ -24,10 +26,15 @@ export type TokenizerType = 'default' | 'deepseek'
 export type ContentMode = 'full' | 'preview'
 
 /**
- * Token cache key combining tokenizer type and content mode
- * Matches TokenCacheKey from @shared/types/session
+ * An exact draft text count from the tokenizer worker, addressed by the draft
+ * projection it was computed against so a consumer can verify it still
+ * describes the text at hand.
  */
-export type TokenCacheKey = 'default' | 'deepseek' | 'default_preview' | 'deepseek_preview'
+export interface ExactDraftTokens {
+  text: string
+  tokenizerType: TokenizerType
+  tokens: number
+}
 
 // ============================================================================
 // Computation Task Types
@@ -51,6 +58,7 @@ export type AttachmentType = 'file' | 'link'
  * A computation task for token estimation
  */
 export interface ComputationTask {
+  textSource?: SessionTextTokenSource | 'read-current'
   /** Unique task identifier */
   id: string
   /** Type of computation */
@@ -65,6 +73,12 @@ export interface ComputationTask {
   attachmentType?: AttachmentType
   /** Tokenizer to use */
   tokenizerType: TokenizerType
+  /** Digest of the message text projection this task describes. */
+  textDigest?: string
+  /** Exact analyzed text projection, held only in the in-memory queue and bound to textDigest. */
+  textSnapshot?: string
+  /** Number of accepted sampling fallbacks for this text projection. */
+  retryAttempt?: number
   /** Content mode (full or preview, for attachments) */
   contentMode?: ContentMode
   /** Task priority (lower = more urgent, 0 is highest) */
@@ -83,12 +97,15 @@ export interface ComputationTask {
 export interface TaskResult {
   /** Whether the computation succeeded */
   success: boolean
+  /** Transient reads may retry within the queue's bounded attempt budget. */
+  retryable?: boolean
   /** Error message if failed */
   error?: string
   /** Whether to suppress error logging */
   silent?: boolean
   /** Computation result (if successful) */
   result?: {
+    textSource?: SessionTextTokenSource
     /** Type of computation */
     type: ComputationTaskType
     /** Session ID */
@@ -99,12 +116,25 @@ export interface TaskResult {
     attachmentId?: string
     /** Attachment type (for attachment tasks) */
     attachmentType?: AttachmentType
+    sourceStorageKey?: string
+    sourceName?: string
     /** Tokenizer used */
     tokenizerType: TokenizerType
     /** Content mode used */
     contentMode?: ContentMode
     /** Computed token count */
     tokens: number
+    /**
+     * Digest of the text projection the count was computed against
+     * (message-text tasks). The persister verifies it against the message's
+     * current text at apply time and drops the result on mismatch.
+     */
+    textDigest?: string
+    /**
+     * The count is a sampling fallback rather than an exact encode
+     * (message-text tasks whose worker attempt failed).
+     */
+    approximate?: boolean
     /** Line count (for attachments) */
     lineCount?: number
     /** Byte length (for attachments) */
@@ -112,22 +142,6 @@ export interface TaskResult {
     /** Timestamp when calculation completed */
     calculatedAt: number
   }
-}
-
-// ============================================================================
-// Queue State Types
-// ============================================================================
-
-/**
- * State of the computation queue
- */
-export interface QueueState {
-  /** Tasks waiting to be processed */
-  pending: ComputationTask[]
-  /** Tasks currently being processed */
-  running: Map<string, ComputationTask>
-  /** IDs of completed tasks */
-  completed: Set<string>
 }
 
 // ============================================================================
@@ -142,6 +156,8 @@ export interface TokenBreakdown {
   text: number
   /** Tokens from attachments (files + links) */
   attachments: number
+  /** Tokens from tool-call parts (args + inline results), estimated synchronously */
+  toolCalls: number
 }
 
 /**
@@ -156,8 +172,26 @@ export interface TokenEstimationResult {
   totalTokens: number
   /** Whether any calculations are in progress */
   isCalculating: boolean
-  /** Number of pending computation tasks */
+  /** Whether long-draft text tokenization is in progress */
+  isDraftCalculating: boolean
+  /** Whether the current input token count is an estimate rather than an exact result */
+  isCurrentInputApproximate: boolean
+  /** Whether the total token count includes any estimated values */
+  isTotalApproximate: boolean
+  /** Whether the context token count includes persisted sampling fallbacks */
+  isContextApproximate: boolean
+  /** Whether any context message calculations are in progress */
+  isContextCalculating: boolean
+  /** Number of pending computation tasks, including draft tokenization */
   pendingTasks: number
+  /** Number of distinct context messages with unfinished calculations */
+  pendingContextMessages: number
+  /**
+   * The worker's exact count for the current draft, for seeding the outgoing
+   * message at submit (`seedExactDraftTokens`); null while the draft is short,
+   * still being counted, or fell back to an approximation.
+   */
+  exactDraftTokens: ExactDraftTokens | null
   /** Detailed breakdown of token sources */
   breakdown: {
     /** Breakdown for current input */
@@ -165,43 +199,4 @@ export interface TokenEstimationResult {
     /** Breakdown for context messages */
     context: TokenBreakdown
   }
-}
-
-// ============================================================================
-// Cache Types
-// ============================================================================
-
-/**
- * Cache entry for computed token values
- */
-export interface TokenCacheEntry {
-  /** Computed token count */
-  tokens: number
-  /** Timestamp when calculated */
-  calculatedAt: number
-  /** Content hash for validation (optional) */
-  contentHash?: string
-}
-
-/**
- * Token cache map keyed by cache key
- */
-export type TokenCache = Partial<Record<TokenCacheKey, TokenCacheEntry>>
-
-// ============================================================================
-// Configuration Types
-// ============================================================================
-
-/**
- * Configuration for the token estimation system
- */
-export interface TokenEstimationConfig {
-  /** Maximum concurrent computation tasks */
-  maxConcurrency: number
-  /** Debounce delay for input changes (ms) */
-  debounceDelay: number
-  /** Number of lines for preview mode */
-  previewLines: number
-  /** Line count threshold for using preview mode */
-  previewThreshold: number
 }

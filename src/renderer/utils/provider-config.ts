@@ -1,3 +1,4 @@
+import { MODEL_CAPABILITIES } from '@shared/models/capability-vocabulary'
 import { isBuiltinProviderId } from '@shared/providers'
 import type { ProviderInfo, ProviderSettings } from '@shared/types'
 import { ModelProviderEnum, ModelProviderType } from '@shared/types'
@@ -8,8 +9,8 @@ export const CUSTOM_PROVIDER_ID_CONFLICT = 'builtin-provider-id-conflict'
 const modelInfoSchema = z.object({
   modelId: z.string(),
   nickname: z.string().optional(),
-  type: z.enum(['chat', 'embedding', 'rerank', 'image']).optional().default('chat'),
-  capabilities: z.array(z.enum(['vision', 'reasoning', 'tool_use'])).optional(),
+  type: z.enum(['chat', 'embedding', 'rerank', 'image', 'transcription']).optional().default('chat'),
+  capabilities: z.array(z.enum(MODEL_CAPABILITIES)).optional(),
   contextWindow: z.number().optional(),
   maxOutput: z.number().optional(),
 })
@@ -125,27 +126,6 @@ export function parseProviderFromJson(
     // In test environment, don't log expected errors
     if (process.env.NODE_ENV !== 'test') {
       console.error('Failed to parse provider config:', err)
-    }
-    return undefined
-  }
-}
-
-export function validateProviderConfig(config: unknown): ProviderConfig | undefined {
-  try {
-    if (config && typeof config === 'object' && 'isCustom' in config && config.isCustom === true) {
-      const parsed = CustomProviderConfigSchema.parse(config)
-      assertCustomProviderIdIsAvailable(parsed.id)
-      return parsed
-    }
-    const parsed = ProviderConfigSchema.parse(config)
-    if (!Object.values(ModelProviderEnum).includes(parsed.id as ModelProviderEnum)) {
-      assertCustomProviderIdIsAvailable(parsed.id)
-    }
-    return parsed
-  } catch (err) {
-    // In test environment, don't log expected errors
-    if (process.env.NODE_ENV !== 'test') {
-      console.error('Provider config validation failed:', err)
     }
     return undefined
   }

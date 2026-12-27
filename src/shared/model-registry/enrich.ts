@@ -1,3 +1,4 @@
+import { applyRegistryOverlays } from './legacy-overrides'
 import { MODELS_DEV_SNAPSHOT } from './snapshot.generated'
 import type { ModelMetadata, ModelRegistryData, ProviderModelRegistry } from './types'
 
@@ -12,7 +13,7 @@ let runtimeRegistry: ModelRegistryData | null = null
  * Called by the renderer layer after fetching fresh data from models.dev.
  * This allows the shared-layer enrichment to use the freshest available data.
  */
-export function setRuntimeRegistry(registry: ModelRegistryData): void {
+export function setRuntimeRegistry(registry: ModelRegistryData | null): void {
   runtimeRegistry = registry
 }
 
@@ -23,9 +24,8 @@ export function setRuntimeRegistry(registry: ModelRegistryData): void {
  * The renderer layer calls setRuntimeRegistry() on startup after loading
  * from platform-specific blob storage (file on desktop, IndexedDB on web/mobile).
  */
-function getRegistry(): ModelRegistryData {
-  if (runtimeRegistry) return runtimeRegistry
-  return MODELS_DEV_SNAPSHOT
+export function getRegistry(): ModelRegistryData {
+  return applyRegistryOverlays(runtimeRegistry ?? MODELS_DEV_SNAPSHOT)
 }
 
 /**
@@ -71,20 +71,64 @@ export function findModelInRegistry(modelId: string, registry: ProviderModelRegi
  * - nickname: only filled when missing (user may have customized it)
  * - type: only filled when missing
  */
+/**
+ * Look up registry metadata for a model under a given Chatbox provider id.
+ * Useful for providers excluded from automatic enrichment (e.g. ChatboxAI,
+ * which serves upstream vendor model ids but has no registry section of its own).
+ */
+export function getRegistryModelMeta(chatboxProviderId: string, modelId: string): ModelMetadata | undefined {
+  const providerRegistry = getRegistry()[chatboxProviderId]
+  if (!providerRegistry) return undefined
+  return findModelInRegistry(modelId, providerRegistry)
+}
+
+/** Find model metadata across providers when the host cannot resolve a provider-specific entry. */
+export function getAnyRegistryModelMeta(modelId: string): ModelMetadata | undefined {
+  let bestMatch: ModelMetadata | undefined
+  for (const providerRegistry of Object.values(getRegistry())) {
+    const match = findModelInRegistry(modelId, providerRegistry)
+    if (!match) continue
+    if (!bestMatch || match.modelId.length > bestMatch.modelId.length) {
+      bestMatch = match
+    }
+  }
+  return bestMatch
+}
+
+/** Matches for a model id in every provider section of a registry. */
+export function findModelAcrossRegistry(modelId: string, registry: ModelRegistryData): ModelMetadata[] {
+  return Object.values(registry)
+    .map((providerRegistry) => findModelInRegistry(modelId, providerRegistry))
+    .filter((match): match is ModelMetadata => Boolean(match))
+}
+
+/** A cross-provider context window, known only when the most specific matches agree. */
+export function pickUnambiguousContextWindow(matches: readonly ModelMetadata[]): number | undefined {
+  const bestMatchLength = matches.reduce((best, match) => Math.max(best, match.modelId.length), 0)
+  const contextWindows = new Set(
+    matches
+      .filter((match) => match.modelId.length === bestMatchLength && match.contextWindow > 0)
+      .map((match) => match.contextWindow)
+  )
+  return contextWindows.size === 1 ? contextWindows.values().next().value : undefined
+}
+
 export function enrichModelFromRegistry<T extends { modelId: string; [key: string]: unknown }>(
   model: T,
   chatboxProviderId: string
 ): T {
-  const registry = getRegistry()
-  const providerRegistry = registry[chatboxProviderId]
-  if (!providerRegistry) return model
+  return mergeRegistryModelMetadata(model, getRegistryModelMeta(chatboxProviderId, model.modelId))
+}
 
-  const meta = findModelInRegistry(model.modelId, providerRegistry)
+/** Merge catalog facts while preserving user-facing names and explicitly chosen model types. */
+export function mergeRegistryModelMetadata<T extends { modelId: string; [key: string]: unknown }>(
+  model: T,
+  meta: ModelMetadata | undefined
+): T {
   if (!meta) return model
-
   return {
     ...model,
-    capabilities: meta.capabilities.length > 0 ? meta.capabilities : model.capabilities,
+    capabilities: meta.capabilities,
     contextWindow: meta.contextWindow > 0 ? meta.contextWindow : model.contextWindow,
     maxOutput: meta.maxOutput > 0 ? meta.maxOutput : model.maxOutput,
     nickname: model.nickname || meta.name,

@@ -1,18 +1,5 @@
-import {
-  ActionIcon,
-  Badge,
-  Box,
-  Button,
-  Flex,
-  Loader,
-  Paper,
-  SimpleGrid,
-  Switch,
-  Text,
-  TextInput,
-  Tooltip,
-} from '@mantine/core'
-import type { SkillInfo } from '@shared/types/skills'
+import { ActionIcon, Badge, Box, Button, Flex, Loader, Switch, Text, TextInput } from '@mantine/core'
+import { DEFAULT_ENABLED_BUILTIN_SKILL_NAMES, type SkillInfo } from '@shared/types/skills'
 import {
   IconBrandGithub,
   IconDots,
@@ -22,168 +9,136 @@ import {
   IconSearch,
   IconTrash,
   IconWand,
+  IconX,
 } from '@tabler/icons-react'
 import { type FC, useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import ActionMenu, { type ActionMenuItemProps } from '@/components/ActionMenu'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
+import { SettingRow, SettingsListItem, SettingsSection } from '@/components/settings/SettingsLayout'
+import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
 import { useSkillTranslation } from '@/hooks/useSkillTranslation'
-import { skillsController } from '@/packages/skills/controller'
+import { notifySkillsChanged, skillsController } from '@/packages/skills/controller'
 import { toastError } from '@/packages/toast'
 import { settingsStore, useSettingsStore } from '@/stores/settingsStore'
 import GitHubInstallModal, { type DetectedSkill } from './GitHubInstallModal'
 import SkillsSpotlight, { skillsSpotlight } from './SkillsSpotlight'
 
-const SkillCard: FC<{
+const SkillRow: FC<{
   skill: SkillInfo
   translatedName?: string
   enabled: boolean
   onToggle: (name: string, enabled: boolean) => void
   actionItems?: ActionMenuItemProps[]
 }> = ({ skill, translatedName, enabled, onToggle, actionItems }) => {
+  const { t } = useTranslation()
   const [menuOpened, setMenuOpened] = useState(false)
+  const source =
+    skill.source?.repo ?? (skill.source?.type && skill.source.type !== 'local' ? skill.source.type : undefined)
 
   return (
-    <Paper
-      shadow="xs"
-      radius="md"
-      withBorder
-      p="sm"
-      className="transition-all duration-150 hover:shadow-md"
-      style={{ opacity: enabled ? 1 : 0.72 }}
-    >
-      <Flex justify="space-between" align="flex-start" gap={8}>
-        <Box style={{ minWidth: 0, flex: 1 }}>
-          <Text size="sm" fw={600} lineClamp={1}>
-            {skill.name}
-          </Text>
-          {translatedName && (
-            <Text size="xs" c="chatbox-tertiary" lineClamp={1} mt={2}>
-              {translatedName}
-            </Text>
-          )}
-        </Box>
-
-        <Flex align="center" gap={4} style={{ flexShrink: 0 }}>
+    <SettingRow
+      label={<span className="block truncate">{skill.name}</span>}
+      description={
+        <Tooltip label={skill.description} multiline withArrow w={420} openDelay={400}>
+          <span className="line-clamp-2 cursor-help">{skill.description}</span>
+        </Tooltip>
+      }
+      status={
+        (translatedName || source) && (
+          <Flex align="center" gap={6} wrap="wrap" mt={2}>
+            {translatedName && (
+              <Text fz={12} lh="18px" c="chatbox-secondary" truncate>
+                {translatedName}
+              </Text>
+            )}
+            {source && (
+              <Badge size="xs" variant="light" color="gray" radius="lg">
+                {source}
+              </Badge>
+            )}
+          </Flex>
+        )
+      }
+      control={(fieldId) => (
+        <Flex align="center" gap={4}>
           {actionItems && actionItems.length > 0 && (
             <ActionMenu
               type="desktop"
               items={actionItems}
-              position="bottom-start"
+              position="bottom-end"
               opened={menuOpened}
               onChange={(opened) => setMenuOpened(opened)}
             >
               <ActionIcon
-                variant="transparent"
-                size="sm"
+                variant="subtle"
+                size="md"
                 color="chatbox-tertiary"
+                aria-label={t('More')}
                 onClick={(event) => {
                   event.stopPropagation()
                   event.preventDefault()
                 }}
               >
-                <ScalableIcon icon={IconDots} size={14} />
+                <ScalableIcon icon={IconDots} size={16} />
               </ActionIcon>
             </ActionMenu>
           )}
-          <Switch size="xs" checked={enabled} onChange={(e) => onToggle(skill.name, e.currentTarget.checked)} />
-        </Flex>
-      </Flex>
-
-      <Tooltip
-        label={skill.description}
-        multiline
-        withArrow
-        w={420}
-        openDelay={400}
-        events={{ hover: true, focus: true, touch: true }}
-      >
-        <Text size="xs" mt={8} c="chatbox-tertiary" lineClamp={2} className="cursor-help leading-relaxed">
-          {skill.description}
-        </Text>
-      </Tooltip>
-
-      {(skill.bodyTokenEstimate != null || skill.source?.repo) && (
-        <Flex mt={8} gap={6} wrap="wrap">
-          {skill.bodyTokenEstimate != null && (
-            <Badge size="xs" variant="light" color="chatbox-brand" radius="sm">
-              ~{skill.bodyTokenEstimate.toLocaleString()} tokens
-            </Badge>
-          )}
-          {skill.source?.repo && (
-            <Badge size="xs" variant="light" color="gray" radius="sm">
-              {skill.source.repo}
-            </Badge>
-          )}
+          <Switch
+            id={fieldId}
+            size="md"
+            aria-label={skill.name}
+            checked={enabled}
+            onChange={(e) => onToggle(skill.name, e.currentTarget.checked)}
+          />
         </Flex>
       )}
-    </Paper>
+    />
   )
 }
 
-const SectionHeader: FC<{
-  title: string
-  count?: number
-  right?: React.ReactNode
-  className?: string
-}> = ({ title, count, right, className }) => (
-  <Flex justify="space-between" align="center" className={className}>
-    <Flex align="center" gap={8}>
-      <Text size="sm" fw={600}>
-        {title}
-      </Text>
-      {count != null && (
-        <Badge size="xs" variant="light" color="gray" radius="sm">
-          {count}
-        </Badge>
-      )}
-    </Flex>
-    {right && (
-      <Flex align="center" gap="xs">
-        {right}
-      </Flex>
-    )}
-  </Flex>
+const CountBadge: FC<{ count: number }> = ({ count }) => (
+  <Badge size="sm" variant="light" color="chatbox-secondary">
+    {count}
+  </Badge>
 )
 
 const EmptyState: FC<{ onAddClick: () => void; onOpenFolder: () => void }> = ({ onAddClick, onOpenFolder }) => {
   const { t } = useTranslation()
 
   return (
-    <Paper radius="md" p="xl" className="border border-dashed border-chatbox-border-primary">
-      <Flex direction="column" align="center" gap={12} py="md">
-        <Box className="rounded-full p-3 bg-chatbox-background-gray-secondary">
-          <ScalableIcon icon={IconWand} size={24} className="text-chatbox-tint-tertiary" />
-        </Box>
-        <Box className="text-center">
-          <Text size="sm" fw={500}>
-            {t('No custom skills yet')}
-          </Text>
-          <Text size="xs" c="chatbox-tertiary" mt={4}>
-            {t('Add skills from the marketplace or install from a GitHub repository.')}
-          </Text>
-        </Box>
-        <Flex gap="xs" mt={4}>
-          <Button
-            variant="light"
-            size="xs"
-            leftSection={<ScalableIcon icon={IconSearch} size={14} />}
-            onClick={onAddClick}
-          >
-            {t('Browse Skills')}
-          </Button>
-          <Button
-            variant="subtle"
-            size="xs"
-            leftSection={<ScalableIcon icon={IconFolderOpen} size={14} />}
-            onClick={onOpenFolder}
-          >
-            {t('Open Skills Folder')}
-          </Button>
-        </Flex>
+    <SettingsListItem className="!flex-col !items-center !py-6 text-center">
+      <Box className="rounded-full p-3 bg-chatbox-background-gray-secondary">
+        <ScalableIcon icon={IconWand} size={24} className="text-chatbox-tint-tertiary" />
+      </Box>
+      <Box>
+        <Text size="sm" fw={500}>
+          {t('No custom skills yet')}
+        </Text>
+        <Text size="xs" c="chatbox-tertiary" mt={4}>
+          {t('Add skills from the marketplace or install from a GitHub repository.')}
+        </Text>
+      </Box>
+      <Flex gap="xs" mt={4}>
+        <Button
+          variant="light"
+          size="xs"
+          leftSection={<ScalableIcon icon={IconSearch} size={14} />}
+          onClick={onAddClick}
+        >
+          {t('Browse Skills')}
+        </Button>
+        <Button
+          variant="subtle"
+          size="xs"
+          leftSection={<ScalableIcon icon={IconFolderOpen} size={14} />}
+          onClick={onOpenFolder}
+        >
+          {t('Open Skills Folder')}
+        </Button>
       </Flex>
-    </Paper>
+    </SettingsListItem>
   )
 }
 
@@ -197,6 +152,7 @@ export const SkillsSection: FC = () => {
   const [installModalOpen, setInstallModalOpen] = useState(false)
   const [repoInfo, setRepoInfo] = useState({ owner: '', repo: '' })
   const [showGithubInput, setShowGithubInput] = useState(false)
+  const [searchQuery, setSearchQuery] = useState('')
   const skillSettings = useSettingsStore((state) => state.skills)
   const { translatedSkills, getTranslatedName, isTranslating, translationEnabled, toggleTranslation } =
     useSkillTranslation(skills)
@@ -205,7 +161,76 @@ export const SkillsSection: FC = () => {
     setLoading(true)
     try {
       const discovered = await skillsController.discoverSkills()
-      setSkills(discovered)
+      const defaultEnabledBuiltinSkillNames = discovered
+        .filter(
+          (skill) =>
+            skill.isBuiltin &&
+            DEFAULT_ENABLED_BUILTIN_SKILL_NAMES.includes(
+              skill.name as (typeof DEFAULT_ENABLED_BUILTIN_SKILL_NAMES)[number]
+            )
+        )
+        .map((skill) => skill.name)
+      const discoveredNames = new Set(discovered.map((skill) => skill.name))
+      const currentSkillSettings = settingsStore.getState().skills
+      const appliedDefaultBuiltinSkillNames =
+        currentSkillSettings.appliedDefaultBuiltinSkillNames ??
+        (currentSkillSettings.builtinDefaultsInitialized ? ['chatbox-product-info'] : [])
+      const newlyAddedDefaultSkillNames = defaultEnabledBuiltinSkillNames.filter(
+        (name) => !appliedDefaultBuiltinSkillNames.includes(name)
+      )
+      const enabledSkillNames = [
+        ...new Set([
+          ...currentSkillSettings.enabledSkillNames,
+          ...(currentSkillSettings.builtinDefaultsInitialized
+            ? newlyAddedDefaultSkillNames
+            : defaultEnabledBuiltinSkillNames),
+        ]),
+      ]
+      const enabledNameSet = new Set(enabledSkillNames)
+      const originalIndexByName = new Map(discovered.map((skill, index) => [skill.name, index]))
+      const sortedDiscovered = [...discovered].sort((a, b) => {
+        const aEnabled = enabledNameSet.has(a.name)
+        const bEnabled = enabledNameSet.has(b.name)
+        if (aEnabled !== bEnabled) {
+          return aEnabled ? -1 : 1
+        }
+        return (originalIndexByName.get(a.name) ?? 0) - (originalIndexByName.get(b.name) ?? 0)
+      })
+      setSkills(sortedDiscovered)
+      settingsStore.setState((state) => {
+        const appliedDefaultBuiltinSkillNames =
+          state.skills.appliedDefaultBuiltinSkillNames ??
+          (state.skills.builtinDefaultsInitialized ? ['chatbox-product-info'] : [])
+        const newlyAddedDefaultSkillNames = defaultEnabledBuiltinSkillNames.filter(
+          (name) => !appliedDefaultBuiltinSkillNames.includes(name)
+        )
+        const enabledSkillNames = (
+          state.skills.builtinDefaultsInitialized
+            ? [...new Set([...state.skills.enabledSkillNames, ...newlyAddedDefaultSkillNames])]
+            : [...new Set([...state.skills.enabledSkillNames, ...defaultEnabledBuiltinSkillNames])]
+        ).filter((name) => discoveredNames.has(name))
+        const nextAppliedDefaultBuiltinSkillNames = [
+          ...new Set([...appliedDefaultBuiltinSkillNames, ...defaultEnabledBuiltinSkillNames]),
+        ]
+        if (
+          state.skills.builtinDefaultsInitialized &&
+          enabledSkillNames.length === state.skills.enabledSkillNames.length &&
+          enabledSkillNames.every((name, index) => name === state.skills.enabledSkillNames[index]) &&
+          nextAppliedDefaultBuiltinSkillNames.length === appliedDefaultBuiltinSkillNames.length &&
+          nextAppliedDefaultBuiltinSkillNames.every((name, index) => name === appliedDefaultBuiltinSkillNames[index])
+        ) {
+          return state
+        }
+        return {
+          skills: {
+            ...state.skills,
+            enabledSkillNames,
+            builtinDefaultsInitialized: true,
+            appliedDefaultBuiltinSkillNames: nextAppliedDefaultBuiltinSkillNames,
+          },
+        }
+      })
+      notifySkillsChanged()
     } catch (err) {
       console.error('Failed to discover skills:', err)
     } finally {
@@ -217,17 +242,35 @@ export const SkillsSection: FC = () => {
     fetchSkills()
   }, [fetchSkills])
 
-  const originalUserSkillByPath = useMemo(() => {
+  const originalSkillByPath = useMemo(() => {
     return new Map(skills.filter((skill) => !skill.isBuiltin).map((skill) => [skill.path, skill]))
   }, [skills])
 
-  const userSkills = translatedSkills.filter((skill) => !skill.isBuiltin)
+  const normalizedQuery = searchQuery.trim().toLowerCase()
+  const matchesQuery = useCallback(
+    (skill: SkillInfo) => {
+      if (!normalizedQuery) return true
+      return [skill.name, skill.description, getTranslatedName(skill), skill.source?.repo]
+        .filter(Boolean)
+        .some((field) => String(field).toLowerCase().includes(normalizedQuery))
+    },
+    [normalizedQuery, getTranslatedName]
+  )
+
+  const filteredSkills = useMemo(() => translatedSkills.filter(matchesQuery), [translatedSkills, matchesQuery])
+
+  const builtinSkills = filteredSkills.filter((skill) => skill.isBuiltin)
+  const userSkills = filteredSkills.filter(
+    (skill) => !skill.isBuiltin && skill.source?.type !== 'claude-code' && skill.source?.type !== 'agents'
+  )
+  const claudeCodeSkills = filteredSkills.filter((skill) => skill.source?.type === 'claude-code')
+  const agentSkills = filteredSkills.filter((skill) => skill.source?.type === 'agents')
 
   const getOriginalUserSkill = useCallback(
     (skill: SkillInfo) => {
-      return originalUserSkillByPath.get(skill.path) ?? skill
+      return originalSkillByPath.get(skill.path) ?? skill
     },
-    [originalUserSkillByPath]
+    [originalSkillByPath]
   )
 
   const handleUserToggle = useCallback((name: string, enabled: boolean) => {
@@ -329,9 +372,23 @@ export const SkillsSection: FC = () => {
     [t]
   )
 
+  const renderLocalSkills = (list: SkillInfo[]) =>
+    list.map((skill) => {
+      const originalSkill = getOriginalUserSkill(skill)
+      return (
+        <SkillRow
+          key={originalSkill.path}
+          skill={skill}
+          translatedName={getTranslatedName(skill)}
+          enabled={skillSettings.enabledSkillNames.includes(originalSkill.name)}
+          onToggle={(name, enabled) => handleUserToggle(originalSkill.name || name, enabled)}
+        />
+      )
+    })
+
   return (
     <>
-      <Flex justify="space-between" align="center" mb="lg" wrap="wrap" gap="xs">
+      <Flex justify="space-between" align="center" wrap="wrap" gap="xs">
         <Flex align="center" gap="xs">
           <Button
             variant="light"
@@ -359,63 +416,108 @@ export const SkillsSection: FC = () => {
       </Flex>
 
       {showGithubInput && (
-        <Paper radius="md" withBorder p="sm" mb="lg" className="bg-chatbox-background-gray-secondary/30">
-          <Flex align="center" gap={8} mb={8}>
-            <ScalableIcon icon={IconBrandGithub} size={16} className="text-chatbox-tint-tertiary" />
-            <Text size="xs" fw={500}>
-              {t('Install from GitHub Repository')}
-            </Text>
-          </Flex>
-          <Flex gap="xs">
-            <TextInput
-              size="xs"
-              value={githubUrl}
-              placeholder="https://github.com/owner/repo"
-              onChange={(event) => setGithubUrl(event.currentTarget.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault()
-                  void handleScanRepo()
-                }
-              }}
-              flex={1}
-            />
-            <Button size="xs" loading={scanning} onClick={() => void handleScanRepo()}>
-              {t('Scan')}
-            </Button>
-          </Flex>
-        </Paper>
+        <SettingsSection>
+          <SettingRow
+            label={t('Install from GitHub Repository')}
+            controlLayout="block"
+            control={(fieldId) => (
+              <Flex gap="xs">
+                <TextInput
+                  id={fieldId}
+                  size="sm"
+                  value={githubUrl}
+                  aria-label={t('Install from GitHub Repository') ?? undefined}
+                  placeholder="https://github.com/owner/repo"
+                  onChange={(event) => setGithubUrl(event.currentTarget.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') {
+                      event.preventDefault()
+                      void handleScanRepo()
+                    }
+                  }}
+                  flex={1}
+                />
+                <Button size="sm" loading={scanning} onClick={() => void handleScanRepo()}>
+                  {t('Scan')}
+                </Button>
+              </Flex>
+            )}
+          />
+        </SettingsSection>
       )}
 
-      <SectionHeader
-        title={t('User Skills')}
-        count={userSkills.length}
-        className="mb-3"
-        right={
-          <>
+      {skills.length > 0 && (
+        <TextInput
+          size="sm"
+          value={searchQuery}
+          onChange={(event) => setSearchQuery(event.currentTarget.value)}
+          placeholder={String(t('Search skills...'))}
+          leftSection={<ScalableIcon icon={IconSearch} size={14} />}
+          rightSection={
+            searchQuery ? (
+              <ActionIcon variant="subtle" size="sm" color="gray" onClick={() => setSearchQuery('')}>
+                <ScalableIcon icon={IconX} size={14} />
+              </ActionIcon>
+            ) : null
+          }
+        />
+      )}
+
+      {builtinSkills.length > 0 && (
+        <SettingsSection title={t('Built-in Skills')} action={<CountBadge count={builtinSkills.length} />}>
+          {builtinSkills.map((skill) => (
+            <SkillRow
+              key={skill.path}
+              skill={skill}
+              translatedName={getTranslatedName(skill)}
+              enabled={skillSettings.enabledSkillNames.includes(skill.name)}
+              onToggle={handleUserToggle}
+            />
+          ))}
+        </SettingsSection>
+      )}
+
+      <SettingsSection
+        title={t('Installed Skills')}
+        action={
+          <Flex align="center" gap="xs">
+            <CountBadge count={userSkills.length} />
             <Tooltip label={t('Open Skills Folder')} withArrow openDelay={300}>
-              <ActionIcon variant="subtle" size="sm" color="gray" onClick={() => void handleOpenFolder()}>
+              <ActionIcon
+                variant="subtle"
+                size="sm"
+                color="gray"
+                aria-label={t('Open Skills Folder') ?? undefined}
+                onClick={() => void handleOpenFolder()}
+              >
                 <ScalableIcon icon={IconFolderOpen} size={16} />
               </ActionIcon>
             </Tooltip>
             <Button
               variant="subtle"
-              size="xs"
+              color="chatbox-gray"
+              size="compact-sm"
               leftSection={<ScalableIcon icon={IconRefresh} size={14} />}
               loading={loading}
               onClick={fetchSkills}
             >
               {t('Refresh')}
             </Button>
-          </>
+          </Flex>
         }
-      />
-
-      {userSkills.length === 0 ? (
-        <EmptyState onAddClick={skillsSpotlight.open} onOpenFolder={() => void handleOpenFolder()} />
-      ) : (
-        <SimpleGrid type="container" cols={{ base: 1, '450px': 2, '800px': 3, '1200px': 4 }}>
-          {userSkills.map((skill) => {
+      >
+        {userSkills.length === 0 ? (
+          normalizedQuery ? (
+            <SettingsListItem>
+              <Text fz={14} c="chatbox-tertiary">
+                {t('No skills match "{{query}}"', { query: searchQuery.trim() })}
+              </Text>
+            </SettingsListItem>
+          ) : (
+            <EmptyState onAddClick={skillsSpotlight.open} onOpenFolder={() => void handleOpenFolder()} />
+          )
+        ) : (
+          userSkills.map((skill) => {
             const originalSkill = getOriginalUserSkill(skill)
             const actionItems: ActionMenuItemProps[] = [
               {
@@ -440,7 +542,7 @@ export const SkillsSection: FC = () => {
             ]
 
             return (
-              <SkillCard
+              <SkillRow
                 key={originalSkill.path}
                 skill={skill}
                 translatedName={getTranslatedName(skill)}
@@ -449,8 +551,28 @@ export const SkillsSection: FC = () => {
                 actionItems={actionItems}
               />
             )
-          })}
-        </SimpleGrid>
+          })
+        )}
+      </SettingsSection>
+
+      {claudeCodeSkills.length > 0 && (
+        <SettingsSection
+          title={t('Claude Code Skills')}
+          description={<span className="font-mono">~/.claude/skills</span>}
+          action={<CountBadge count={claudeCodeSkills.length} />}
+        >
+          {renderLocalSkills(claudeCodeSkills)}
+        </SettingsSection>
+      )}
+
+      {agentSkills.length > 0 && (
+        <SettingsSection
+          title={t('Local Agent Skills')}
+          description={<span className="font-mono">~/.agents/skills</span>}
+          action={<CountBadge count={agentSkills.length} />}
+        >
+          {renderLocalSkills(agentSkills)}
+        </SettingsSection>
       )}
 
       <GitHubInstallModal
@@ -464,10 +586,7 @@ export const SkillsSection: FC = () => {
         }}
       />
 
-      <SkillsSpotlight
-        installedSkillNames={skills.filter((s) => !s.isBuiltin).map((s) => s.name)}
-        onInstallComplete={fetchSkills}
-      />
+      <SkillsSpotlight installedSkills={skills.filter((s) => !s.isBuiltin)} onInstallComplete={fetchSkills} />
     </>
   )
 }

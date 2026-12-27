@@ -1,4 +1,4 @@
-import { createBearerOAuthFetch, createOAuthCredentialManager } from '../../oauth'
+import { createBearerOAuthFetch, createOAuthCredentialManager, isUsingOAuth } from '../../oauth'
 import { ModelProviderEnum, ModelProviderType } from '../../types'
 import { defineProvider } from '../registry'
 import OpenAI from './models/openai'
@@ -25,25 +25,50 @@ function createMiniMaxProvider(config: {
       apiHost: config.apiHost,
       models: [
         {
+          modelId: 'MiniMax-M4',
+          capabilities: ['vision', 'reasoning', 'tool_use'],
+          contextWindow: 1_000_000,
+        },
+        {
+          modelId: 'MiniMax-M4-Highspeed',
+          capabilities: ['vision', 'reasoning', 'tool_use'],
+          contextWindow: 1_000_000,
+        },
+        {
+          modelId: 'MiniMax-M3.1-Flash',
+          capabilities: ['vision', 'reasoning', 'tool_use'],
+          contextWindow: 1_000_000,
+        },
+        {
           modelId: 'MiniMax-M3',
+          capabilities: ['vision', 'reasoning', 'tool_use'],
+          contextWindow: 1_000_000,
         },
         {
           modelId: 'MiniMax-M2.7',
+          capabilities: ['reasoning', 'tool_use'],
+          contextWindow: 204_800,
         },
         {
           modelId: 'MiniMax-M2.7-highspeed',
+          capabilities: ['reasoning', 'tool_use'],
+          contextWindow: 204_800,
         },
         {
           modelId: 'MiniMax-M2.5',
+          capabilities: ['reasoning', 'tool_use'],
+          contextWindow: 204_800,
         },
         {
           modelId: 'MiniMax-M2.5-highspeed',
+          capabilities: ['reasoning', 'tool_use'],
+          contextWindow: 204_800,
         },
+        { modelId: 'asr-1.0', type: 'transcription' },
       ],
     },
     createModel: (createConfig) => {
-      const isOAuth =
-        createConfig.providerSetting.activeAuthMode === 'oauth' && !!createConfig.providerSetting.oauth?.accessToken
+      const isOAuth = isUsingOAuth(createConfig.providerSetting, createConfig.dependencies.platformType || 'desktop')
       const credentialManager = createOAuthCredentialManager(
         config.id,
         createConfig.providerSetting,
@@ -67,6 +92,7 @@ function createMiniMaxProvider(config: {
               ? createBearerOAuthFetch(createConfig.dependencies, credentialManager)
               : undefined,
           listModelsFallback: createConfig.providerSetting.models || provider.defaultSettings?.models,
+          transcriptionApi: 'minimax',
         },
         createConfig.dependencies
       )

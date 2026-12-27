@@ -12,6 +12,7 @@ import { cn } from '@/lib/utils'
 import type { UserLicense } from '@/packages/remote'
 import type { GuideToolPart, GuideUIMessage, UserType } from '../-hooks/useGuideSession'
 import {
+  AutoNewChatLoading,
   FreeTrialLink,
   LoginButton,
   NewChatButton,
@@ -20,6 +21,7 @@ import {
   ViewLicenseButton,
 } from './ActionButton'
 import { ClaimWaitingCard } from './ClaimWaitingCard'
+import { ImportConversationsCard } from './ImportConversationsCard'
 import { SuggestedQuestions } from './SuggestedQuestions'
 import { UserTypeCards } from './UserTypeCards'
 
@@ -29,7 +31,9 @@ interface GuideMessageProps {
   onLoginSuccess?: () => void
   onQuestionClick?: (question: string) => void
   onClaimStart?: () => void
-  onClaimDetected?: (license: UserLicense) => void
+  onClaimDetected?: (license: UserLicense, email: string) => void
+  onImportConversations?: () => void
+  onSkipImport?: () => void
   isLastMessage?: boolean
 }
 
@@ -43,6 +47,8 @@ function ToolPartRenderer({
   onQuestionClick,
   onClaimStart,
   onClaimDetected,
+  onImportConversations,
+  onSkipImport,
   disabled,
 }: {
   part: GuideToolPart
@@ -50,10 +56,19 @@ function ToolPartRenderer({
   onLoginSuccess?: () => void
   onQuestionClick?: (question: string) => void
   onClaimStart?: () => void
-  onClaimDetected?: (license: UserLicense) => void
+  onClaimDetected?: (license: UserLicense, email: string) => void
+  onImportConversations?: () => void
+  onSkipImport?: () => void
   disabled?: boolean
 }) {
   switch (part.toolName) {
+    case 'show_import_conversations':
+      return onImportConversations ? (
+        <ImportConversationsCard
+          onImport={onImportConversations}
+          onSkip={part.result?.allowSkip === true ? onSkipImport : undefined}
+        />
+      ) : null
     case 'show_user_type_cards':
       if (!onSelectUserType) return null
       return <UserTypeCards onSelect={onSelectUserType} disabled={disabled} />
@@ -68,6 +83,14 @@ function ToolPartRenderer({
     case 'show_new_chat_button': {
       const label = typeof part.result?.label === 'string' ? part.result.label : undefined
       return <NewChatButton label={label} />
+    }
+
+    case 'show_auto_new_chat_loading': {
+      return (
+        <AutoNewChatLoading
+          waitForWindowFocusBeforeAutoNavigate={part.result?.waitForWindowFocusBeforeAutoNavigate === true}
+        />
+      )
     }
 
     case 'show_new_chat_tip':
@@ -104,6 +127,8 @@ export function GuideMessage({
   onQuestionClick,
   onClaimStart,
   onClaimDetected,
+  onImportConversations,
+  onSkipImport,
   isLastMessage,
 }: GuideMessageProps) {
   const isUser = message.role === 'user'
@@ -154,7 +179,7 @@ export function GuideMessage({
                         {part.text}
                       </p>
                     ) : (
-                      <Markdown key={key} generating={isStreaming}>
+                      <Markdown key={key} uniqueId={key} generating={isStreaming}>
                         {part.text}
                       </Markdown>
                     )
@@ -196,6 +221,8 @@ export function GuideMessage({
                       onQuestionClick={onQuestionClick}
                       onClaimStart={onClaimStart}
                       onClaimDetected={onClaimDetected}
+                      onImportConversations={onImportConversations}
+                      onSkipImport={onSkipImport}
                       disabled={shouldDisable}
                     />
                   )

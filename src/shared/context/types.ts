@@ -3,7 +3,7 @@
  * Platform abstraction for attachment handling
  */
 
-import type { CompactionPoint } from '@shared/types'
+import type { CompactionPoint, MessageFile } from '../types'
 
 /**
  * Platform abstraction for reading attachments
@@ -19,32 +19,29 @@ export interface AttachmentResolver {
 }
 
 /**
+ * Options for {@link selectContextMessages} — the which-messages half of
+ * context building (ordering, eligibility, compaction slicing, error filter,
+ * message-count limit) without any content rewriting.
+ */
+export interface ContextSelectionOptions {
+  compactionPoints?: CompactionPoint[]
+  maxContextMessageCount?: number
+}
+
+/** The model-facing send window: selection plus its projection. */
+export interface ContextPreparationOptions extends ContextSelectionOptions {
+  /** App language code (`Settings['language']`) for the wording the projection adds. */
+  language?: string
+}
+
+/**
  * Options for context building
  */
-export interface ContextBuilderOptions {
+export interface ContextBuilderOptions extends ContextPreparationOptions {
   /**
    * Resolver for accessing attachments
    */
   attachmentResolver: AttachmentResolver
-
-  /**
-   * Maximum number of messages to include in context (optional)
-   * When set, limits the context to the most recent N messages
-   */
-  maxContextMessageCount?: number
-
-  /**
-   * Compaction points for history compression (optional)
-   * When provided, context starts from the latest compaction point
-   */
-  compactionPoints?: CompactionPoint[]
-
-  /**
-   * Number of recent tool call rounds to keep intact (optional)
-   * Older tool calls are cleaned up to reduce context size
-   * Default: 2
-   */
-  keepToolCallRounds?: number
 
   /**
    * Whether the model supports tool use for file reading (optional)
@@ -52,4 +49,17 @@ export interface ContextBuilderOptions {
    * Default: false
    */
   modelSupportToolUseForFile?: boolean
+
+  /**
+   * When true, inject <ATTACHMENT_FILE> metadata instead of file content.
+   * Files are available in the sandbox for read_file and script tools.
+   * Default: false
+   */
+  sandboxMode?: boolean
+
+  /**
+   * Where the host's workspace tools find an uploaded file. A compaction
+   * summary points its references to covered files there.
+   */
+  workspacePath?: (file: MessageFile) => string | undefined
 }

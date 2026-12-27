@@ -1,22 +1,38 @@
-import { Alert, Button, Flex, Group, Paper, Pill, Stack, Text, Title, Tooltip } from '@mantine/core'
+import { Alert, Button, Flex, Group, Pill, Progress, Stack, Text } from '@mantine/core'
 import { SystemProviders } from '@shared/defaults'
-import type { KnowledgeBase, ProviderModelInfo } from '@shared/types'
+import { supportsModelVision } from '@shared/models/capabilities'
+import { ON_DEVICE_EMBEDDING_MODEL, ON_DEVICE_PROVIDER_ID } from '@shared/on-device-embedding'
+import type {
+  KnowledgeBase,
+  KnowledgeBaseRebuildEstimate,
+  KnowledgeBaseRebuildMode,
+  KnowledgeBaseRebuildState,
+  ProviderModelInfo,
+} from '@shared/types'
 import type { DocumentParserConfig, DocumentParserType } from '@shared/types/settings'
 import { parseKnowledgeBaseModelString } from '@shared/utils/knowledge-base-model-parser'
-import { IconAlertTriangle, IconInfoCircle, IconLogin, IconPlus } from '@tabler/icons-react'
-import compact from 'lodash/compact'
-import flatten from 'lodash/flatten'
+import { IconAlertTriangle, IconCheck, IconInfoCircle, IconLogin, IconPlus } from '@tabler/icons-react'
 import type React from 'react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Modal } from '@/components/layout/Overlay'
+import { SettingsListItem, SettingsPage, SettingsSection } from '@/components/settings/SettingsLayout'
+import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
+import { useKnowledgeBaseFilesActions } from '@/hooks/knowledge-base'
 import { useProviders } from '@/hooks/useProviders'
-import { navigateToSettings } from '@/modals/Settings'
+import { navigateToSettings } from '@/modals/settings-navigation'
+import {
+  isOnDeviceModelString,
+  onDeviceEmbeddingOptionGroups,
+  useOnDeviceEmbeddingStatus,
+} from '@/packages/local-models/on-device-embedding'
+import { getLocalService, getServiceLocation } from '@/packages/local-models/services'
 import * as remote from '@/packages/remote'
 import { toastError } from '@/packages/toast'
 import platform from '@/platform'
 import { useAuthInfoStore } from '@/stores/authInfoStore'
 import { useSettingsStore } from '@/stores/settingsStore'
+import { uiStore } from '@/stores/uiStore'
 import { trackEvent } from '@/utils/track'
 import { ScalableIcon } from '../common/ScalableIcon'
 import KnowledgeBaseDocuments from './KnowledgeBaseDocuments'
@@ -29,6 +45,7 @@ import {
   KnowledgeBaseNameInput,
   KnowledgeBaseProviderModeSelect,
 } from './KnowledgeBaseForm'
+import { ServiceModelNotice } from './ServiceModelNotice'
 
 interface ModelPillProps {
   modelValue: string | null | undefined
@@ -117,6 +134,8 @@ const KnowledgeBasePage: React.FC = () => {
   const [kbList, setKbList] = useState<KnowledgeBase[]>([])
   const [newKbName, setNewKbName] = useState('')
   const [showCreate, setShowCreate] = useState(false)
+  const [creatingKb, setCreatingKb] = useState(false)
+  const [createError, setCreateError] = useState<string | null>(null)
   const licenseKey = useSettingsStore((state) => state.licenseKey)
   const customProviders = useSettingsStore((state) => state.customProviders)
   const accessToken = useAuthInfoStore((state) => state.accessToken)
@@ -128,10 +147,27 @@ const KnowledgeBasePage: React.FC = () => {
   const [newVisionModel, setNewVisionModel] = useState<string | null>(null)
   const [newDocumentParser, setNewDocumentParser] = useState<DocumentParserConfig>({ type: 'local' })
   const [editKb, setEditKb] = useState<(Partial<KnowledgeBase> & { id: number }) | null>(null)
+  const [editEmbeddingModel, setEditEmbeddingModel] = useState<string | null>(null)
+  const [editOriginalEmbeddingModel, setEditOriginalEmbeddingModel] = useState<string | null>(null)
   const [editRerankModel, setEditRerankModel] = useState<string | null>(null)
   const [editVisionModel, setEditVisionModel] = useState<string | null>(null)
   const [deleteConfirmKb, setDeleteConfirmKb] = useState<(Partial<KnowledgeBase> & { id: number }) | null>(null)
-  const [isUnsupportedPlatform, setIsUnsupportedPlatform] = useState(false)
+  const [rebuildStates, setRebuildStates] = useState<Record<number, KnowledgeBaseRebuildState>>({})
+  const [rebuildConfirm, setRebuildConfirm] = useState<{
+    kbId: number
+    kbName: string
+    mode: KnowledgeBaseRebuildMode
+    currentEmbeddingModel?: string
+    nextEmbeddingModel?: string
+    pendingMetadata?: { name?: string; rerankModel?: string; visionModel?: string }
+    estimate: KnowledgeBaseRebuildEstimate
+  } | null>(null)
+  const [startingRebuild, setStartingRebuild] = useState(false)
+  const [rebuildStartError, setRebuildStartError] = useState<string | null>(null)
+  const [deletingKb, setDeletingKb] = useState(false)
+  const prevRebuildStatusesRef = useRef<Record<number, KnowledgeBaseRebuildState['status']>>({})
+  const dismissedNoticesRef = useRef<Map<number, number | undefined>>(new Map())
+  const { invalidateFiles } = useKnowledgeBaseFilesActions()
 
   const [chatboxAIModels, setChatboxAIModels] = useState<{
     embedding: string
@@ -177,34 +213,47 @@ const KnowledgeBasePage: React.FC = () => {
 
   const { providers } = useProviders()
 
+  // One group per provider; Ollama and LM Studio groups also say whether the service runs on this device.
   const getModelList = useCallback(
     (filter: (model: ProviderModelInfo) => boolean) => {
-      return compact(
-        flatten(
-          providers.map((provider) => {
-            return provider.models?.filter(filter).map((model) => {
-              return {
-                label: `${provider.name} | ${model.nickname || model.modelId}`,
-                value: `${provider.id}:${model.modelId}`,
-              }
-            })
-          })
-        )
-      )
+      return providers
+        .map((provider) => {
+          const service = getLocalService(provider.id)
+          const location = service ? getServiceLocation(provider.apiHost || service.defaultApiHost) : undefined
+          const locationLabel =
+            location === 'local' ? t('This device') : location === 'remote' ? t('Remote server') : undefined
+          return {
+            group: locationLabel ? `${provider.name} · ${locationLabel}` : provider.name,
+            items: (provider.models ?? []).filter(filter).map((model) => ({
+              label: `${provider.name} | ${model.nickname || model.modelId}`,
+              value: `${provider.id}:${model.modelId}`,
+            })),
+          }
+        })
+        .filter((group) => group.items.length > 0)
     },
-    [providers]
+    [providers, t]
   )
 
+  const { data: onDeviceEmbeddingStatus } = useOnDeviceEmbeddingStatus()
+
   const embeddingModelList = useMemo(() => {
-    return getModelList((model) => !!model.type && model.type === 'embedding')
-  }, [getModelList])
+    return [
+      ...onDeviceEmbeddingOptionGroups(
+        onDeviceEmbeddingStatus,
+        kbList.map((kb) => kb.embeddingModel),
+        t('Downloaded by Chatbox')
+      ),
+      ...getModelList((model) => !!model.type && model.type === 'embedding'),
+    ]
+  }, [getModelList, onDeviceEmbeddingStatus, kbList, t])
 
   const rerankModelList = useMemo(() => {
     return getModelList((model) => model.type === 'rerank')
   }, [getModelList])
 
   const visionModelList = useMemo(() => {
-    return getModelList((model) => !!model.capabilities?.includes('vision'))
+    return getModelList((model) => supportsModelVision(model))
   }, [getModelList])
 
   const knowledgeBaseController = useMemo(() => {
@@ -213,6 +262,7 @@ const KnowledgeBasePage: React.FC = () => {
 
   const getProviderName = useCallback(
     (providerId: string) => {
+      if (providerId === ON_DEVICE_PROVIDER_ID) return t('Downloaded by Chatbox')
       if (SystemProviders().some((it) => it.id === providerId)) {
         return SystemProviders().find((it) => it.id === providerId)?.name
       }
@@ -224,11 +274,14 @@ const KnowledgeBasePage: React.FC = () => {
 
       return providerId
     },
-    [customProviders]
+    [customProviders, t]
   )
 
   const getModelName = useCallback(
     (providerId: string, modelId: string) => {
+      if (providerId === ON_DEVICE_PROVIDER_ID && modelId === ON_DEVICE_EMBEDDING_MODEL.id) {
+        return ON_DEVICE_EMBEDDING_MODEL.name
+      }
       const provider = providers.find((it) => it.id === providerId)
       if (provider) {
         const model = provider.models?.find((it) => it.modelId === modelId)
@@ -244,9 +297,11 @@ const KnowledgeBasePage: React.FC = () => {
     (modelString: string) => {
       const parsed = parseKnowledgeBaseModelString(modelString)
       if (!parsed) return false
+      // Until its status loads, the downloaded model is not flagged.
+      if (parsed.providerId === ON_DEVICE_PROVIDER_ID) return onDeviceEmbeddingStatus?.installed ?? true
       return providers.some((provider) => provider.id === parsed.providerId)
     },
-    [providers]
+    [providers, onDeviceEmbeddingStatus]
   )
 
   function formatModelName(model: string) {
@@ -264,14 +319,12 @@ const KnowledgeBasePage: React.FC = () => {
         return 'Chatbox AI'
       case 'mineru':
         return 'MinerU'
-      case 'local':
       default:
         return t('Local')
     }
   }
 
   const fetchKbList = useCallback(async () => {
-    if (isUnsupportedPlatform) return
     try {
       const list = await knowledgeBaseController.list()
       if (list) {
@@ -280,26 +333,11 @@ const KnowledgeBasePage: React.FC = () => {
     } catch (error) {
       toastError(t('Failed to fetch knowledge base list, Error: {{error}}', { error: error }))
     }
-  }, [knowledgeBaseController, isUnsupportedPlatform, t])
+  }, [knowledgeBaseController, t])
 
   useEffect(() => {
-    fetchKbList()
+    void fetchKbList()
   }, [fetchKbList])
-
-  // Check platform compatibility
-  useEffect(() => {
-    const checkPlatform = async () => {
-      try {
-        const platformName = await platform.getPlatform()
-        const arch = await platform.getArch()
-        const isWin32Arm64 = platformName === 'win32' && arch === 'arm64'
-        setIsUnsupportedPlatform(isWin32Arm64)
-      } catch (error) {
-        console.error('Failed to check platform compatibility:', error)
-      }
-    }
-    checkPlatform()
-  }, [])
 
   // Fetch Chatbox AI models configuration
   useEffect(() => {
@@ -313,7 +351,7 @@ const KnowledgeBasePage: React.FC = () => {
         toastError(t('Failed to fetch Chatbox AI models config, Error: {{error}}', { error: error }))
       }
     }
-    fetchChatboxAIModels()
+    void fetchChatboxAIModels()
   }, [t])
 
   const createKb = async () => {
@@ -341,6 +379,8 @@ const KnowledgeBasePage: React.FC = () => {
       documentParser = newDocumentParser
     }
 
+    setCreatingKb(true)
+    setCreateError(null)
     try {
       await knowledgeBaseController.create({
         name: newKbName,
@@ -353,35 +393,68 @@ const KnowledgeBasePage: React.FC = () => {
 
       trackEvent('knowledge_base_created', {
         provider_mode: newProviderMode,
-        embedding_model: embeddingModel,
-        rerank_model: rerankModel || null,
-        vision_model: visionModel || null,
         document_parser: documentParser?.type || 'global',
-        knowledge_base_name: newKbName,
+        has_rerank_model: Boolean(rerankModel),
+        has_vision_model: Boolean(visionModel),
       })
 
-      // Reset form
       setNewKbName('')
       setNewProviderMode('chatbox-ai')
       setNewEmbeddingModel(null)
       setNewRerankModel(null)
       setNewVisionModel(null)
       setNewDocumentParser({ type: 'local' })
+      setCreateError(null)
       setShowCreate(false)
-      fetchKbList()
+      await fetchKbList()
     } catch (e) {
-      toastError(t('Failed to create knowledge base, Error: {{error}}', { error: e }))
+      const errorMessage = e instanceof Error ? e.message : String(e)
+      setCreateError(errorMessage)
+      toastError(t('Failed to create knowledge base, Error: {{error}}', { error: errorMessage }))
+    } finally {
+      setCreatingKb(false)
     }
   }
 
   const handleEditKb = (kb: KnowledgeBase) => {
     setEditKb(kb)
+    setEditEmbeddingModel(kb.embeddingModel ? `${kb.embeddingModel}` : null)
+    setEditOriginalEmbeddingModel(kb.embeddingModel ? `${kb.embeddingModel}` : null)
     setEditRerankModel(kb.rerankModel ? `${kb.rerankModel}` : null)
     setEditVisionModel(kb.visionModel ? `${kb.visionModel}` : null)
   }
 
   const handleSaveEditKb = async () => {
     if (!editKb) return
+
+    const isCustom = !isChatboxAIKnowledgeBase(editKb as KnowledgeBase)
+    const embeddingChanged =
+      isCustom && Boolean(editEmbeddingModel) && editEmbeddingModel !== editOriginalEmbeddingModel
+
+    if (embeddingChanged && editEmbeddingModel) {
+      try {
+        const estimate = await knowledgeBaseController.getRebuildEstimate(editKb.id, 'change-embedding')
+        setRebuildStartError(null)
+        setRebuildConfirm({
+          kbId: editKb.id,
+          kbName: editKb.name || '',
+          mode: 'change-embedding',
+          currentEmbeddingModel: editOriginalEmbeddingModel || undefined,
+          nextEmbeddingModel: editEmbeddingModel,
+          pendingMetadata: {
+            name: editKb.name,
+            rerankModel: editRerankModel || '',
+            visionModel: editVisionModel || '',
+          },
+          estimate,
+        })
+      } catch (e) {
+        toastError(
+          t('Failed to prepare index rebuild, Error: {{error}}', { error: e instanceof Error ? e.message : e })
+        )
+      }
+      return
+    }
 
     try {
       await knowledgeBaseController.update({
@@ -391,62 +464,265 @@ const KnowledgeBasePage: React.FC = () => {
         visionModel: editVisionModel || '',
       })
       setEditKb(null)
+      setEditEmbeddingModel(null)
+      setEditOriginalEmbeddingModel(null)
       setEditRerankModel(null)
       setEditVisionModel(null)
-      fetchKbList()
+      await fetchKbList()
     } catch (e) {
       toastError(t('Failed to update knowledge base, Error: {{error}}', { error: e }))
     }
   }
 
-  const handleDeleteKb = async () => {
-    if (!deleteConfirmKb) return
+  const handleRequestUpgradeLegacy = useCallback(
+    async (kb: KnowledgeBase) => {
+      try {
+        const estimate = await knowledgeBaseController.getRebuildEstimate(kb.id, 'upgrade-legacy')
+        setRebuildStartError(null)
+        setRebuildConfirm({
+          kbId: kb.id,
+          kbName: kb.name,
+          mode: 'upgrade-legacy',
+          currentEmbeddingModel: kb.embeddingModel,
+          estimate,
+        })
+      } catch (e) {
+        toastError(
+          t('Failed to prepare index rebuild, Error: {{error}}', { error: e instanceof Error ? e.message : e })
+        )
+      }
+    },
+    [knowledgeBaseController, t]
+  )
+
+  const handleConfirmRebuild = async () => {
+    if (!rebuildConfirm || startingRebuild) return
+    setStartingRebuild(true)
+    setRebuildStartError(null)
     try {
-      await knowledgeBaseController.delete(deleteConfirmKb.id)
+      let nextState: KnowledgeBaseRebuildState
+      let metadataUpdated = false
+      if (rebuildConfirm.mode === 'change-embedding' && rebuildConfirm.nextEmbeddingModel) {
+        nextState = await knowledgeBaseController.changeEmbeddingModel(
+          rebuildConfirm.kbId,
+          rebuildConfirm.nextEmbeddingModel
+        )
+        if (rebuildConfirm.pendingMetadata) {
+          try {
+            await knowledgeBaseController.update({
+              id: rebuildConfirm.kbId,
+              name: rebuildConfirm.pendingMetadata.name,
+              rerankModel: rebuildConfirm.pendingMetadata.rerankModel,
+              visionModel: rebuildConfirm.pendingMetadata.visionModel,
+            })
+            metadataUpdated = true
+          } catch (updateError) {
+            toastError(t('Failed to update knowledge base, Error: {{error}}', { error: updateError }))
+          }
+        }
+        setEditKb(null)
+        setEditEmbeddingModel(null)
+        setEditOriginalEmbeddingModel(null)
+        setEditRerankModel(null)
+        setEditVisionModel(null)
+      } else {
+        nextState = await knowledgeBaseController.upgradeLegacyIndex(rebuildConfirm.kbId)
+      }
+      dismissedNoticesRef.current.delete(rebuildConfirm.kbId)
+      setRebuildStates((prev) => ({ ...prev, [rebuildConfirm.kbId]: nextState }))
+      setRebuildConfirm(null)
+      if (metadataUpdated || nextState.status === 'completed') {
+        await fetchKbList()
+      }
+      if (nextState.status === 'completed') {
+        invalidateFiles(rebuildConfirm.kbId)
+      }
+    } catch (e) {
+      const errorMessage = e instanceof Error ? e.message : String(e)
+      setRebuildStartError(errorMessage)
+    } finally {
+      setStartingRebuild(false)
+    }
+  }
+
+  const handleCancelRebuild = useCallback(
+    async (kbId: number) => {
+      try {
+        const nextState = await knowledgeBaseController.cancelRebuild(kbId)
+        dismissedNoticesRef.current.delete(kbId)
+        setRebuildStates((prev) => ({ ...prev, [kbId]: nextState }))
+      } catch (e) {
+        toastError(t('Failed to cancel rebuild, Error: {{error}}', { error: e instanceof Error ? e.message : e }))
+      }
+    },
+    [knowledgeBaseController, t]
+  )
+
+  const dismissRebuildNotice = useCallback((kbId: number) => {
+    setRebuildStates((prev) => {
+      const current = prev[kbId]
+      dismissedNoticesRef.current.set(kbId, current?.finishedAt)
+      const next = { ...prev }
+      delete next[kbId]
+      return next
+    })
+  }, [])
+
+  useEffect(() => {
+    if (kbList.length === 0) return
+    let cancelled = false
+    const syncInitialStatuses = async () => {
+      const entries = await Promise.all(
+        kbList.map(async (kb) => {
+          const status = await knowledgeBaseController.getRebuildStatus(kb.id).catch(() => null)
+          if (!status || status.status === 'idle') return null
+          const isRunning = status.status === 'running' || status.status === 'cancelling'
+          if (!isRunning && dismissedNoticesRef.current.has(kb.id)) {
+            const dismissedAt = dismissedNoticesRef.current.get(kb.id)
+            if (dismissedAt === status.finishedAt) {
+              return null
+            }
+          }
+          return [kb.id, status] as const
+        })
+      )
+      if (cancelled) return
+      const activeEntries = entries.filter((entry): entry is readonly [number, KnowledgeBaseRebuildState] =>
+        Boolean(entry)
+      )
+      if (activeEntries.length > 0) {
+        setRebuildStates((prev) => {
+          const next = { ...prev }
+          for (const [id, status] of activeEntries) {
+            next[id] = status
+          }
+          return next
+        })
+      }
+    }
+    void syncInitialStatuses()
+    return () => {
+      cancelled = true
+    }
+  }, [kbList, knowledgeBaseController])
+
+  const activeRebuildKey = useMemo(
+    () =>
+      Object.values(rebuildStates)
+        .filter((state) => state.status === 'running' || state.status === 'cancelling')
+        .map((state) => state.kbId)
+        .sort((a, b) => a - b)
+        .join(','),
+    [rebuildStates]
+  )
+
+  useEffect(() => {
+    if (!activeRebuildKey) return
+    const kbIds = activeRebuildKey
+      .split(',')
+      .map((value) => Number(value))
+      .filter((id) => Number.isInteger(id) && id > 0)
+    if (kbIds.length === 0) return
+    let cancelled = false
+    const poll = async () => {
+      const updates = await Promise.all(
+        kbIds.map(async (kbId) => {
+          const status = await knowledgeBaseController.getRebuildStatus(kbId).catch(() => null)
+          return status ? ([kbId, status] as const) : null
+        })
+      )
+      if (cancelled) return
+      const validUpdates = updates.filter((u): u is readonly [number, KnowledgeBaseRebuildState] => Boolean(u))
+      if (validUpdates.length === 0) return
+      setRebuildStates((prev) => {
+        const next = { ...prev }
+        for (const [kbId, status] of validUpdates) {
+          next[kbId] = status
+        }
+        return next
+      })
+    }
+    const timer = setInterval(() => {
+      void poll()
+    }, 1000)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [activeRebuildKey, knowledgeBaseController])
+
+  useEffect(() => {
+    const prevStatuses = prevRebuildStatusesRef.current
+    for (const state of Object.values(rebuildStates)) {
+      const prevStatus = prevStatuses[state.kbId]
+      if ((prevStatus === 'running' || prevStatus === 'cancelling') && state.status === 'completed') {
+        void fetchKbList()
+        invalidateFiles(state.kbId)
+      }
+      prevStatuses[state.kbId] = state.status
+    }
+  }, [fetchKbList, invalidateFiles, rebuildStates])
+
+  const handleDeleteKb = async () => {
+    if (!deleteConfirmKb || deletingKb) return
+    const targetId = deleteConfirmKb.id
+    setDeletingKb(true)
+    try {
+      await knowledgeBaseController.delete(targetId)
+      uiStore.getState().pruneDeletedKnowledgeBase(targetId)
+      dismissedNoticesRef.current.delete(targetId)
+      delete prevRebuildStatusesRef.current[targetId]
+      setRebuildStates((prev) => {
+        const next = { ...prev }
+        delete next[targetId]
+        return next
+      })
       setDeleteConfirmKb(null)
-      setEditKb(null) // Close edit modal if it's open
-      fetchKbList()
+      setEditKb(null)
+      await fetchKbList()
     } catch (error) {
       console.error('Failed to delete knowledge base:', error)
+      toastError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setDeletingKb(false)
     }
   }
 
   return (
-    <Stack p="md" gap="xl">
-      <Group justify="space-between" align="center">
-        <Title order={5}>{t('Knowledge Base')}</Title>
-        <Button variant="outline" onClick={() => setShowCreate(true)} disabled={isUnsupportedPlatform}>
-          <Group gap="xs">
-            <ScalableIcon icon={IconPlus} size={16} />
-            <Text size="sm" c="chatbox-brand" fw={400}>
-              {t('Add')}
-            </Text>
-          </Group>
-        </Button>
-      </Group>
-
-      {isUnsupportedPlatform && (
-        <Alert
+    <SettingsPage
+      title={t('Knowledge Base')}
+      description={t('Documents the model can search when a knowledge base is attached to a chat.')}
+      action={
+        <Button
           variant="light"
-          color="orange"
-          title={t('Platform Not Supported')}
-          icon={<ScalableIcon icon={IconInfoCircle} size={16} />}
+          size="compact-sm"
+          leftSection={<ScalableIcon icon={IconPlus} size={14} />}
+          onClick={() => setShowCreate(true)}
         >
-          <Text size="sm">
-            {t(
-              'Knowledge Base functionality is not available on Windows ARM64 due to library compatibility issues. This feature is supported on Windows x64, macOS, and Linux.'
-            )}
-          </Text>
-        </Alert>
-      )}
-
-      <Modal opened={showCreate} onClose={() => setShowCreate(false)} title={t('Create Knowledge Base')} centered>
+          {t('Add')}
+        </Button>
+      }
+    >
+      <Modal
+        opened={showCreate}
+        onClose={() => {
+          if (!creatingKb) {
+            setCreateError(null)
+            setShowCreate(false)
+          }
+        }}
+        title={t('Create Knowledge Base')}
+        centered
+      >
         <Stack gap="md">
           <KnowledgeBaseNameInput value={newKbName} onChange={setNewKbName} autoFocus />
 
           <KnowledgeBaseProviderModeSelect
             value={newProviderMode}
-            onChange={setNewProviderMode}
+            onChange={(mode) => {
+              setCreateError(null)
+              setNewProviderMode(mode)
+            }}
             isChatboxAIDisabled={!canUseChatboxAIProvider}
           />
 
@@ -462,17 +738,30 @@ const KnowledgeBasePage: React.FC = () => {
                 embeddingModel={newEmbeddingModel}
                 rerankModel={newRerankModel}
                 visionModel={newVisionModel}
-                onEmbeddingModelChange={setNewEmbeddingModel}
+                onEmbeddingModelChange={(value) => {
+                  setCreateError(null)
+                  setNewEmbeddingModel(value)
+                }}
                 onRerankModelChange={setNewRerankModel}
                 onVisionModelChange={setNewVisionModel}
               />
             </>
           )}
 
+          {createError && (
+            <Alert variant="light" color="chatbox-error" icon={<IconAlertTriangle size={16} />}>
+              <Text size="xs">{createError}</Text>
+            </Alert>
+          )}
+
           <KnowledgeBaseFormActions
-            onCancel={() => setShowCreate(false)}
+            onCancel={() => {
+              setCreateError(null)
+              setShowCreate(false)
+            }}
             onConfirm={createKb}
             confirmText={t('Create')}
+            isConfirmLoading={creatingKb}
             isConfirmDisabled={
               !newKbName || (newProviderMode === 'chatbox-ai' ? !canUseChatboxAIProvider : !newEmbeddingModel)
             }
@@ -495,13 +784,19 @@ const KnowledgeBasePage: React.FC = () => {
                 embeddingModelList={embeddingModelList}
                 rerankModelList={rerankModelList}
                 visionModelList={visionModelList}
-                embeddingModel={editKb ? `${editKb.embeddingModel}` : ''}
+                embeddingModel={editEmbeddingModel}
                 rerankModel={editRerankModel}
                 visionModel={editVisionModel}
+                onEmbeddingModelChange={setEditEmbeddingModel}
                 onRerankModelChange={setEditRerankModel}
                 onVisionModelChange={setEditVisionModel}
-                isEmbeddingDisabled
+                isEmbeddingDisabled={Boolean(
+                  editKb &&
+                    (rebuildStates[editKb.id]?.status === 'running' ||
+                      rebuildStates[editKb.id]?.status === 'cancelling')
+                )}
               />
+              <ServiceModelNotice embeddingModel={editEmbeddingModel || editKb?.embeddingModel} />
             </>
           )}
           <KnowledgeBaseFormActions
@@ -515,8 +810,128 @@ const KnowledgeBasePage: React.FC = () => {
       </Modal>
       {/* Delete Confirmation Modal */}
       <Modal
+        opened={!!rebuildConfirm}
+        onClose={() => {
+          if (!startingRebuild) {
+            setRebuildStartError(null)
+            setRebuildConfirm(null)
+          }
+        }}
+        title={
+          rebuildConfirm?.mode === 'upgrade-legacy'
+            ? t('Upgrade Knowledge Base Index')
+            : t('Change Embedding Model & Rebuild Index')
+        }
+        centered
+      >
+        {rebuildConfirm && (
+          <Stack gap="sm">
+            <Text size="sm">
+              {rebuildConfirm.mode === 'upgrade-legacy'
+                ? t(
+                    'Upgrade {{count}} older document(s) in "{{name}}" to the new structured index to get the best search and citation experience:',
+                    { count: rebuildConfirm.estimate.fileCount, name: rebuildConfirm.kbName }
+                  )
+                : t(
+                    'Switching the embedding model for "{{name}}" will rebuild vectors in the background using existing text blocks.',
+                    { name: rebuildConfirm.kbName }
+                  )}
+            </Text>
+            {rebuildConfirm.mode === 'upgrade-legacy' && (
+              <Alert variant="light" color="chatbox-brand" p="xs">
+                <Stack gap={4}>
+                  <Text size="xs">
+                    •{' '}
+                    {t(
+                      'Higher search accuracy: preserves headings, tables, formulas, and code blocks instead of splitting mid-section.'
+                    )}
+                  </Text>
+                  <Text size="xs">
+                    •{' '}
+                    {t(
+                      'Richer citations & navigation: enables chapter paths, PDF page numbers, and outline jump in the citation viewer.'
+                    )}
+                  </Text>
+                  <Text size="xs">
+                    •{' '}
+                    {t(
+                      'Zero downtime: your existing index remains searchable during the upgrade and you can cancel anytime.'
+                    )}
+                  </Text>
+                </Stack>
+              </Alert>
+            )}
+            {rebuildConfirm.mode === 'change-embedding' && rebuildConfirm.nextEmbeddingModel && (
+              <Alert variant="light" color="chatbox-brand" p="xs">
+                <Text size="xs">
+                  {rebuildConfirm.currentEmbeddingModel
+                    ? `${formatModelName(rebuildConfirm.currentEmbeddingModel)} → ${formatModelName(rebuildConfirm.nextEmbeddingModel)}`
+                    : formatModelName(rebuildConfirm.nextEmbeddingModel)}
+                </Text>
+              </Alert>
+            )}
+            <Stack gap={4}>
+              <Text size="xs" c="dimmed">
+                {t('Documents to re-index: {{count}}', { count: rebuildConfirm.estimate.fileCount })}
+              </Text>
+              <Text size="xs" c="dimmed">
+                {t('Text blocks: {{count}}', { count: rebuildConfirm.estimate.blockCount })}
+              </Text>
+              <Text size="xs" c="dimmed">
+                {t('Estimated tokens: ~{{tokens}}', {
+                  tokens: rebuildConfirm.estimate.estimatedTokens.toLocaleString(),
+                })}
+              </Text>
+            </Stack>
+            <Text size="xs" c="dimmed">
+              {t(
+                'Your existing index stays searchable during the rebuild. Remote embedding providers may incur API usage charges.'
+              )}
+            </Text>
+            {rebuildConfirm.estimate.processingFileCount > 0 && (
+              <Alert variant="light" color="chatbox-warning" p="xs" icon={<IconAlertTriangle size={14} />}>
+                <Text size="xs">
+                  {t('Please wait for files currently being indexed to finish or pause them before rebuilding.')}
+                </Text>
+              </Alert>
+            )}
+            {rebuildStartError && (
+              <Alert variant="light" color="chatbox-error" p="xs" icon={<IconAlertTriangle size={14} />}>
+                <Text size="xs">{rebuildStartError}</Text>
+              </Alert>
+            )}
+            <Group justify="flex-end" mt="xs">
+              <Button
+                variant="default"
+                disabled={startingRebuild}
+                onClick={() => {
+                  setRebuildStartError(null)
+                  setRebuildConfirm(null)
+                }}
+              >
+                {t('Cancel')}
+              </Button>
+              <Button
+                loading={startingRebuild}
+                disabled={
+                  rebuildConfirm.estimate.processingFileCount > 0 ||
+                  (rebuildConfirm.mode === 'upgrade-legacy' && rebuildConfirm.estimate.fileCount === 0)
+                }
+                onClick={() => void handleConfirmRebuild()}
+              >
+                {rebuildConfirm.mode === 'upgrade-legacy' ? t('Start Upgrade') : t('Start Rebuild')}
+              </Button>
+            </Group>
+          </Stack>
+        )}
+      </Modal>
+      <Modal
         opened={!!deleteConfirmKb}
-        onClose={() => setDeleteConfirmKb(null)}
+        onClose={() => {
+          if (!deletingKb) {
+            setDeleteConfirmKb(null)
+          }
+        }}
         title={t('Delete Knowledge Base')}
         centered
         size="sm"
@@ -529,144 +944,246 @@ const KnowledgeBasePage: React.FC = () => {
             {t('This action cannot be undone. All documents and their embeddings will be permanently deleted.')}
           </Text>
           <Group justify="flex-end">
-            <Button variant="default" onClick={() => setDeleteConfirmKb(null)}>
+            <Button variant="default" disabled={deletingKb} onClick={() => setDeleteConfirmKb(null)}>
               {t('Cancel')}
             </Button>
-            <Button color="red" onClick={handleDeleteKb}>
+            <Button color="red" loading={deletingKb} onClick={handleDeleteKb}>
               {t('Delete')}
             </Button>
           </Group>
         </Stack>
       </Modal>
-      {!isUnsupportedPlatform && (
-        <Stack gap="xl">
-          {chatboxAIKbNeedsLogin && (
-            <Alert
+      {chatboxAIKbNeedsLogin && (
+        <Alert variant="light" color="orange" icon={<IconAlertTriangle size={16} />} title={t('Sign in to Chatbox AI')}>
+          <Text size="sm">
+            {t(
+              'Your Chatbox AI knowledge base requires an active login. Please sign in to Chatbox AI to use this knowledge base.'
+            )}
+          </Text>
+          <Group mt="sm">
+            <Button
+              size="xs"
               variant="light"
-              color="orange"
-              icon={<IconAlertTriangle size={16} />}
-              title={t('Sign in to Chatbox AI')}
+              leftSection={<IconLogin size={14} />}
+              onClick={() => navigateToSettings('chatbox-ai')}
             >
-              <Text size="sm">
+              {t('Log in to Chatbox AI')}
+            </Button>
+          </Group>
+        </Alert>
+      )}
+      {kbList.length === 0 && (
+        <SettingsSection>
+          <SettingsListItem className="!flex-col !items-center !py-8 text-center">
+            <ScalableIcon icon={IconInfoCircle} size={40} color="var(--chatbox-tint-tertiary)" />
+            <Stack gap="xs" align="center">
+              <Text fw={500}>{t('No Knowledge Base Yet')}</Text>
+              <Text size="sm" c="chatbox-tertiary" maw={400}>
                 {t(
-                  'Your Chatbox AI knowledge base requires an active login. Please sign in to Chatbox AI to use this knowledge base.'
+                  'Create your first knowledge base to start adding documents and enhance your AI conversations with contextual information.'
                 )}
               </Text>
-              <Group mt="sm">
-                <Button
-                  size="xs"
-                  variant="light"
-                  leftSection={<IconLogin size={14} />}
-                  onClick={() => navigateToSettings('chatbox-ai')}
-                >
-                  {t('Log in to Chatbox AI')}
-                </Button>
-              </Group>
-            </Alert>
-          )}
-          {kbList.length === 0 ? (
-            <Paper withBorder p="xl" style={{ textAlign: 'center' }}>
-              <Stack gap="md" align="center">
-                <ScalableIcon icon={IconInfoCircle} size={48} color="var(--chatbox-tint-tertiary)" />
-                <Stack gap="xs" align="center">
-                  <Text fw={500} size="lg">
-                    {t('No Knowledge Base Yet')}
-                  </Text>
-                  <Text size="sm" c="dimmed" style={{ maxWidth: 400 }}>
-                    {t(
-                      'Create your first knowledge base to start adding documents and enhance your AI conversations with contextual information.'
-                    )}
-                  </Text>
-                </Stack>
-                <Button variant="outline" onClick={() => setShowCreate(true)} size="sm">
-                  <Group gap="xs">
-                    <ScalableIcon icon={IconPlus} size={16} />
-                    {t('Create First Knowledge Base')}
-                  </Group>
-                </Button>
-              </Stack>
-            </Paper>
-          ) : (
-            kbList.map((kb) => (
-              <Paper key={kb.id} withBorder p="md">
-                <Stack gap="md">
-                  <Stack gap="0">
-                    <Group justify="space-between" align="center">
-                      <Text fw={600} size="lg">
-                        {kb.name}
-                      </Text>
-                      <Button size="xs" variant="subtle" onClick={() => handleEditKb(kb)}>
-                        {t('Edit')}
-                      </Button>
-                    </Group>
-                    <Group gap="xs" wrap="wrap" align="center">
-                      {isChatboxAIKnowledgeBase(kb) ? (
-                        <>
-                          <Text size="xs" c="dimmed">
-                            {t('Models')}:
-                          </Text>
-                          <ModelPill
-                            modelValue={'Chatbox AI'}
-                            formatModelName={() => 'Chatbox AI'}
-                            isProviderAvailable={() => canUseChatboxAIProvider}
-                            type="embedding"
-                            t={t}
-                            unavailableTooltip={
-                              !isLoggedIn
-                                ? String(t('Sign in to Chatbox AI to use this knowledge base'))
-                                : String(t('Provider unavailable'))
-                            }
-                            onUnavailableClick={!isLoggedIn ? () => navigateToSettings('chatbox-ai') : undefined}
-                          />
-                        </>
-                      ) : (
-                        <>
-                          <Text size="xs" c="dimmed">
-                            {t('Parser')}:
-                          </Text>
-                          <Pill>{formatParserType(kb.documentParser?.type)}</Pill>
-                          <Text size="xs" c="dimmed">
-                            {t('Embedding')}:
-                          </Text>
-                          <ModelPill
-                            modelValue={kb.embeddingModel}
-                            formatModelName={formatModelName}
-                            isProviderAvailable={isProviderAvailable}
-                            type="embedding"
-                            t={t}
-                          />
-                          <Text size="xs" c="dimmed">
-                            {t('Rerank')}:
-                          </Text>
-                          <ModelPill
-                            modelValue={kb.rerankModel}
-                            formatModelName={formatModelName}
-                            isProviderAvailable={isProviderAvailable}
-                            type="rerank"
-                            t={t}
-                          />
-                          <Text size="xs" c="dimmed">
-                            {t('Vision')}:
-                          </Text>
-                          <ModelPill
-                            modelValue={kb.visionModel}
-                            formatModelName={formatModelName}
-                            isProviderAvailable={isProviderAvailable}
-                            type="vision"
-                            t={t}
-                          />
-                        </>
-                      )}
-                    </Group>
-                  </Stack>
-                  <KnowledgeBaseDocuments knowledgeBase={kb} />
-                </Stack>
-              </Paper>
-            ))
-          )}
-        </Stack>
+            </Stack>
+            <Button
+              variant="light"
+              size="sm"
+              leftSection={<ScalableIcon icon={IconPlus} size={16} />}
+              onClick={() => setShowCreate(true)}
+            >
+              {t('Create First Knowledge Base')}
+            </Button>
+          </SettingsListItem>
+        </SettingsSection>
       )}
-    </Stack>
+      {kbList.map((kb) => (
+        <SettingsSection
+          key={kb.id}
+          title={kb.name}
+          description={
+            <Group gap="xs" wrap="wrap" align="center" mt={4}>
+              {isChatboxAIKnowledgeBase(kb) ? (
+                <>
+                  <Text span size="xs" c="chatbox-tertiary">
+                    {t('Models')}:
+                  </Text>
+                  <ModelPill
+                    modelValue={'Chatbox AI'}
+                    formatModelName={() => 'Chatbox AI'}
+                    isProviderAvailable={() => canUseChatboxAIProvider}
+                    type="embedding"
+                    t={t}
+                    unavailableTooltip={
+                      !isLoggedIn
+                        ? String(t('Sign in to Chatbox AI to use this knowledge base'))
+                        : String(t('Provider unavailable'))
+                    }
+                    onUnavailableClick={!isLoggedIn ? () => navigateToSettings('chatbox-ai') : undefined}
+                  />
+                </>
+              ) : (
+                <>
+                  <Text span size="xs" c="chatbox-tertiary">
+                    {t('Parser')}:
+                  </Text>
+                  <Pill>{formatParserType(kb.documentParser?.type)}</Pill>
+                  <Text span size="xs" c="chatbox-tertiary">
+                    {t('Embedding')}:
+                  </Text>
+                  <ModelPill
+                    modelValue={kb.embeddingModel}
+                    formatModelName={formatModelName}
+                    isProviderAvailable={isProviderAvailable}
+                    type="embedding"
+                    t={t}
+                    unavailableTooltip={
+                      isOnDeviceModelString(kb.embeddingModel)
+                        ? String(
+                            t('Download {{name}} in Local Models to use this knowledge base', {
+                              name: ON_DEVICE_EMBEDDING_MODEL.name,
+                            })
+                          )
+                        : undefined
+                    }
+                    onUnavailableClick={
+                      isOnDeviceModelString(kb.embeddingModel) ? () => navigateToSettings('local-models') : undefined
+                    }
+                  />
+                  <Text span size="xs" c="chatbox-tertiary">
+                    {t('Rerank')}:
+                  </Text>
+                  <ModelPill
+                    modelValue={kb.rerankModel}
+                    formatModelName={formatModelName}
+                    isProviderAvailable={isProviderAvailable}
+                    type="rerank"
+                    t={t}
+                  />
+                  <Text span size="xs" c="chatbox-tertiary">
+                    {t('Vision')}:
+                  </Text>
+                  <ModelPill
+                    modelValue={kb.visionModel}
+                    formatModelName={formatModelName}
+                    isProviderAvailable={isProviderAvailable}
+                    type="vision"
+                    t={t}
+                  />
+                </>
+              )}
+            </Group>
+          }
+          action={
+            <Button size="compact-sm" variant="subtle" color="chatbox-gray" onClick={() => handleEditKb(kb)}>
+              {t('Edit')}
+            </Button>
+          }
+        >
+          <SettingsListItem className="!block">
+            {(() => {
+              const rebuildState = rebuildStates[kb.id]
+              if (!rebuildState || rebuildState.status === 'idle') return null
+              const isActive = rebuildState.status === 'running' || rebuildState.status === 'cancelling'
+              const percent =
+                rebuildState.totalChunks > 0
+                  ? Math.min(100, Math.round((rebuildState.processedChunks / rebuildState.totalChunks) * 100))
+                  : rebuildState.status === 'completed'
+                    ? 100
+                    : 0
+              if (isActive) {
+                return (
+                  <Alert variant="light" color="chatbox-brand" mb="sm" p="xs">
+                    <Stack gap={6}>
+                      <Group justify="space-between" gap="xs" wrap="nowrap">
+                        <Text size="xs" fw={500}>
+                          {rebuildState.mode === 'upgrade-legacy'
+                            ? t('Upgrading knowledge base index...')
+                            : t('Rebuilding index with new embedding model...')}
+                        </Text>
+                        <Button
+                          size="compact-xs"
+                          variant="subtle"
+                          color="chatbox-error"
+                          loading={rebuildState.status === 'cancelling'}
+                          onClick={() => void handleCancelRebuild(kb.id)}
+                        >
+                          {t('Cancel')}
+                        </Button>
+                      </Group>
+                      <Progress value={percent} size="xs" animated />
+                      <Group justify="space-between" gap="xs">
+                        <Text size="xs" c="dimmed">
+                          {t('Files: {{done}}/{{total}} · Chunks: {{chunksDone}}/{{chunksTotal}}', {
+                            done: rebuildState.processedFiles,
+                            total: rebuildState.totalFiles,
+                            chunksDone: rebuildState.processedChunks,
+                            chunksTotal: rebuildState.totalChunks,
+                          })}
+                        </Text>
+                        <Text size="xs" c="dimmed">
+                          {percent}%
+                        </Text>
+                      </Group>
+                    </Stack>
+                  </Alert>
+                )
+              }
+              if (rebuildState.status === 'failed') {
+                return (
+                  <Alert
+                    variant="light"
+                    color="chatbox-error"
+                    mb="sm"
+                    p="xs"
+                    withCloseButton
+                    onClose={() => dismissRebuildNotice(kb.id)}
+                    icon={<IconAlertTriangle size={14} />}
+                  >
+                    <Text size="xs">
+                      {t('Index rebuild failed; previous index preserved. {{error}}', {
+                        error: rebuildState.error || '',
+                      })}
+                    </Text>
+                  </Alert>
+                )
+              }
+              if (rebuildState.status === 'cancelled') {
+                return (
+                  <Alert
+                    variant="light"
+                    color="chatbox-warning"
+                    mb="sm"
+                    p="xs"
+                    withCloseButton
+                    onClose={() => dismissRebuildNotice(kb.id)}
+                  >
+                    <Text size="xs">{t('Index rebuild cancelled. Previous index has been preserved.')}</Text>
+                  </Alert>
+                )
+              }
+              return (
+                <Alert
+                  variant="light"
+                  color="chatbox-success"
+                  mb="sm"
+                  p="xs"
+                  withCloseButton
+                  onClose={() => dismissRebuildNotice(kb.id)}
+                  icon={<IconCheck size={14} />}
+                >
+                  <Text size="xs">{t('Index rebuild completed.')}</Text>
+                </Alert>
+              )
+            })()}
+            <KnowledgeBaseDocuments
+              knowledgeBase={kb}
+              isRebuilding={rebuildStates[kb.id]?.status === 'running' || rebuildStates[kb.id]?.status === 'cancelling'}
+              onUpgradeLegacy={() => void handleRequestUpgradeLegacy(kb)}
+              onFilesMutated={() => void fetchKbList()}
+            />
+          </SettingsListItem>
+        </SettingsSection>
+      ))}
+    </SettingsPage>
   )
 }
 

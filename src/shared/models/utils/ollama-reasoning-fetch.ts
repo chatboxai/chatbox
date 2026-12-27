@@ -1,8 +1,12 @@
-/** Ollama replays assistant thinking from `reasoning`, while the SDK emits `reasoning_content`. */
+/**
+ * Ollama replays assistant thinking from `reasoning`, while the SDK emits `reasoning_content`.
+ * Ollama releases that predate `reasoning_effort: none` reject it, so such a request is sent
+ * again without it.
+ */
 export function createOllamaReasoningFetch(fetchFunction: typeof globalThis.fetch): typeof globalThis.fetch {
-  return (input, init) => {
+  return async (input, init) => {
     if (typeof init?.body !== 'string') return fetchFunction(input, init)
-    let body: { messages?: unknown[] }
+    let body: { messages?: unknown[]; reasoning_effort?: unknown }
     try {
       body = JSON.parse(init.body)
     } catch {
@@ -18,6 +22,10 @@ export function createOllamaReasoningFetch(fetchFunction: typeof globalThis.fetc
       changed = true
       return { ...rest, reasoning: rest.reasoning ?? reasoning_content }
     })
-    return fetchFunction(input, changed ? { ...init, body: JSON.stringify(body) } : init)
+    const request = changed ? { ...init, body: JSON.stringify(body) } : init
+    const response = await fetchFunction(input, request)
+    if (response.status !== 400 || body.reasoning_effort !== 'none') return response
+    const { reasoning_effort: _reasoningEffort, ...rest } = body
+    return fetchFunction(input, { ...init, body: JSON.stringify(rest) })
   }
 }

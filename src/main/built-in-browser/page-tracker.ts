@@ -1,10 +1,12 @@
 import { randomBytes } from 'node:crypto'
-import type {
-  BuiltInBrowserNavigation,
-  BuiltInBrowserNavigationSource,
-  BuiltInBrowserPageEvents,
-  BuiltInBrowserRunResult,
-  BuiltInBrowserSettledOperation,
+import {
+  BUILT_IN_BROWSER_LOAD_FAILED,
+  BUILT_IN_BROWSER_PAGE_CRASHED,
+  type BuiltInBrowserNavigation,
+  type BuiltInBrowserNavigationSource,
+  type BuiltInBrowserPageEvents,
+  type BuiltInBrowserRunResult,
+  type BuiltInBrowserSettledOperation,
 } from '@shared/built-in-browser'
 import type { WebContents } from 'electron'
 import { PageDownloads } from './page-downloads'
@@ -122,7 +124,7 @@ export class PageTracker {
     contents.on('did-fail-load', (_event, errorCode, description, url, isMainFrame) => {
       // ERR_ABORTED (-3) is a navigation replaced by another one, not a failed page.
       if (!isMainFrame || errorCode === -3) return
-      this.fail(`Failed to load ${url}: ${description} (${errorCode})`)
+      this.fail(`${BUILT_IN_BROWSER_LOAD_FAILED} ${url}: ${description} (${errorCode})`)
     })
     // `replaceState` without a new URL also fires this; the page a reference names is unchanged then.
     contents.on('did-navigate-in-page', (_event, _url, isMainFrame) => {
@@ -134,7 +136,9 @@ export class PageTracker {
       this.lastInputAt = Date.now()
       this.downloads.endLingeringCapture()
     })
-    contents.on('render-process-gone', (_event, details) => this.fail(`The page crashed (${details.reason})`))
+    contents.on('render-process-gone', (_event, details) =>
+      this.fail(`${BUILT_IN_BROWSER_PAGE_CRASHED} (${details.reason})`)
+    )
   }
 
   /** The document shown is ready and no navigation is replacing it. */

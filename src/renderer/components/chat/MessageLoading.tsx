@@ -5,6 +5,7 @@ import { IconLoader } from '@tabler/icons-react'
 import { useAtomValue } from 'jotai'
 import { Loader } from 'lucide-react'
 import { Trans, useTranslation } from 'react-i18next'
+import { formatElapsedTime, MIN_STEP_DURATION_MS, useThinkingTimer } from '@/hooks/useThinkingTimer'
 import { buildChatboxUrl } from '@/packages/remote'
 import { getToolName } from '@/packages/tools'
 import * as atoms from '@/stores/atoms'
@@ -108,8 +109,16 @@ export function PreparingToolCallStatus(props: {
 }) {
   const { status } = props
   const { t } = useTranslation()
-  const label = status.toolName ? `${t('Preparing')} ${getToolName(status.toolName)}` : t('Preparing tool call')
-  const progress = formatPreparingProgress(status.progress, t)
+  const label = !status.toolName
+    ? t('Preparing tool call')
+    : COMMAND_TOOL_NAMES.has(status.toolName)
+      ? t('Writing command')
+      : `${t('Preparing')} ${getToolName(status.toolName)}`
+  const elapsed = useThinkingTimer(status.startedAt, true)
+  const details = [
+    formatPreparingProgress(status.progress, t),
+    elapsed >= MIN_STEP_DURATION_MS ? formatElapsedTime(elapsed) : null,
+  ].filter((detail): detail is string => detail !== null)
 
   return (
     <Group gap={6} align="center" wrap="nowrap" mt={6} mb={2} className="max-w-full">
@@ -120,11 +129,14 @@ export function PreparingToolCallStatus(props: {
         style={{ display: 'block' }}
       />
       <Text size="xs" c="chatbox-secondary" lh="16px" truncate="end">
-        {progress ? `${label} · ${progress}` : label}
+        {[label, ...details].join(' · ')}
       </Text>
     </Group>
   )
 }
+
+// The model is still streaming the command text; execution starts once the tool call arrives.
+const COMMAND_TOOL_NAMES = new Set(['run_command', 'user_exec'])
 
 function formatPreparingProgress(
   progress: Extract<NonNullable<Message['status']>[number], { type: 'preparing_tool_call' }>['progress'],

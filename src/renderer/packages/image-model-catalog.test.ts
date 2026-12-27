@@ -286,6 +286,20 @@ describe('image model catalog', () => {
 })
 
 describe('targeted image capabilities', () => {
+  it('allows Chatbox AI generation to validate with a legacy AbortSignal', async () => {
+    const controller = new AbortController()
+    Object.defineProperty(controller.signal, 'throwIfAborted', { value: undefined })
+    const model = { provider: ModelProviderEnum.ChatboxAI, modelId: 'gpt-image-2' }
+    const settings = createSettings()
+
+    await expect(getImageModelCapabilities(model, settings, controller.signal)).resolves.toBeUndefined()
+
+    controller.abort()
+    await expect(getImageModelCapabilities(model, settings, controller.signal)).rejects.toMatchObject({
+      name: 'AbortError',
+    })
+  })
+
   it('rotates the cache identity on logout and relogin between catalog consumers', () => {
     const providers = { openrouter: { apiKey: 'relogin-key' } }
     settingsStore.setState({ providers })

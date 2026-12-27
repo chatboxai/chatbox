@@ -1,5 +1,6 @@
-import { describe, expect, test, vi } from 'vitest'
+import { sessionFileResources } from '@chatbox/core/session/resource-library'
 import { InMemorySessionRepository } from '@chatbox/core/testing'
+import { describe, expect, test, vi } from 'vitest'
 
 vi.mock('@/platform', () => ({
   default: {
@@ -8,10 +9,11 @@ vi.mock('@/platform', () => ({
   },
 }))
 
+import { readFileSchema, uploadedFilePath } from '@shared/uploaded-file-tools'
 import { asSchema } from 'ai'
 import platform from '@/platform'
 import { buildFileTools } from './file'
-import { uploadedFilePath, readFileSchema } from '@shared/uploaded-file-tools'
+
 const fileToolSet = buildFileTools([
   {
     id: 'm',
@@ -61,6 +63,47 @@ describe('uploaded file contract', () => {
       { file_path: uploadedFilePath('report'), offset: 0 },
     ])
       expect((await schema.validate?.(input))?.success).toBe(false)
+  })
+
+  test.each([
+    ['an offloaded object result', JSON.stringify({ content: [{ type: 'text', text: `${'a'.repeat(31_000)}END` }] })],
+    ['a long string without newlines', `${'a'.repeat(31_000)}END`],
+  ])('reads every character of %s through offset paging', async (_label, stored) => {
+    vi.mocked(platform.getStoreBlob).mockResolvedValue(stored)
+    const output = (await read({ file_path: uploadedFilePath('report'), offset: 1, limit: 2000 })) as {
+      content: string
+    }
+    const text = output.content
+      .split('\n')
+      .map((line) => line.slice(line.indexOf('\t') + 1))
+      .join('')
+    expect(text).toBe(stored)
+  })
+
+  test('finds a match across a wrapped line and reports the line read_file shows it on', async () => {
+    vi.mocked(platform.getStoreBlob).mockResolvedValue(`${'a'.repeat(299)}NEEDLE\n${'b'.repeat(4500)}NEEDLE`)
+    const tool = fileToolSet.tools.search_file_content
+    if (!tool.execute) throw new Error('Missing executor')
+    const output = (await tool.execute(
+      { file_path: uploadedFilePath('report'), query: 'NEEDLE' },
+      { toolCallId: 'search-test', messages: [], context: undefined }
+    )) as { results: Array<{ lineNumber: number }> }
+
+    expect(output.results.map((result) => result.lineNumber)).toEqual([1, 18])
+    const read18 = (await read({ file_path: uploadedFilePath('report'), offset: 18, limit: 1 })) as { content: string }
+    expect(read18.content).toContain('NEEDLE')
+  })
+
+  test('finds each wrapped line of a long line that contains a match', async () => {
+    vi.mocked(platform.getStoreBlob).mockResolvedValue(`NEEDLE NEEDLE${'a'.repeat(450)}NEEDLE`)
+    const tool = fileToolSet.tools.search_file_content
+    if (!tool.execute) throw new Error('Missing executor')
+    const output = (await tool.execute(
+      { file_path: uploadedFilePath('report'), query: 'NEEDLE' },
+      { toolCallId: 'search-test', messages: [], context: undefined }
+    )) as { results: Array<{ lineNumber: number }> }
+
+    expect(output.results.map((result) => result.lineNumber)).toEqual([1, 2])
   })
 
   test('reads an inclusive 1-based range and returns an executable continuation hint', async () => {
@@ -173,8 +216,9 @@ test('resolves an attachment omitted by the real compacted repository source on 
   expect(source?.mode).toBe('compacted')
   expect(source?.candidateMessages.flatMap((message) => message.files ?? [])).toEqual([])
   const readBodies = vi.spyOn(repo.rowStore, 'readMessages')
-  const tool = buildFileTools(source?.candidateMessages ?? [], undefined, source?.beforeTarget.fileResourceKeys).tools
-    .read_file
+  // Readable keys as the send path builds them: the session library united with the path's keys.
+  const fileResourceKeys = sessionFileResources(source?.resources, source?.beforeTarget).keys
+  const tool = buildFileTools(source?.candidateMessages ?? [], undefined, fileResourceKeys).tools.read_file
   vi.mocked(platform.getStoreBlob).mockResolvedValue('archived attachment')
   const input = { file_path: uploadedFilePath('older') }
   const options = { toolCallId: 'old', messages: [], context: undefined }

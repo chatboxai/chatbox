@@ -1,3 +1,4 @@
+import { isChatboxAIPlanFree } from '@chatbox/core/domain/settings'
 import { Alert, Button, Flex, Paper, PasswordInput, Stack, Text, Title, UnstyledButton } from '@mantine/core'
 import {
   IconArrowLeft,
@@ -13,7 +14,6 @@ import { ScalableIcon } from '@/components/common/ScalableIcon'
 import { trackingEvent } from '@/packages/event'
 import { buildChatboxUrl } from '@/packages/remote'
 import platform from '@/platform'
-import { isChatboxAIPlanFree } from '@/stores/licensePlan'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { LicenseDetailCard } from './LicenseDetailCard'
 import { useLicenseActivation } from './useLicenseActivation'

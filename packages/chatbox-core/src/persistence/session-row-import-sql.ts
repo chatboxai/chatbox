@@ -1,26 +1,27 @@
 import type { SessionRowCommit } from '../ports/session-row-store'
 import {
-  sessionImportCandidateId,
-  type SessionRowImportWriter,
   type SessionRowImportIssueHandler,
   type SessionRowImportPreparation,
+  type SessionRowImportWriter,
   type SessionStoredRow,
+  sessionImportCandidateId,
 } from '../ports/session-row-transfer'
 import { deriveMessageFacts } from '../session/message-facts'
 import type { MessageRow, MessageRowMetadata, SessionRecordV2, ThreadRow } from '../session/session-tree/types'
+import { invalidateResourceLibraryStatement } from './session-resource-library-sql'
 import { prepareImportIndex, type SessionImportIndex } from './session-row-import-plan'
 import { rowExtra } from './session-row-projection-sql'
 import {
   messageStatements,
+  type SessionRowSqlBindValue,
   type SessionRowSqlDatabase,
   type SessionRowSqlStatement,
-  type SessionRowSqlBindValue,
   threadStatement,
   validateMessageRow,
   validateThreadRow,
-} from './session-row-sql'
-import { stageSqlRow, transferColumns } from './session-row-transfer-sql'
+} from './session-row-sql-encoding'
 import { sqlTextSlices } from './session-row-sql-text'
+import { stageSqlRow, transferColumns } from './session-row-transfer-sql'
 
 type Phase = 'collecting' | 'ready' | 'published' | 'failed' | 'disposed'
 type ImportIndex = SessionImportIndex
@@ -91,10 +92,68 @@ function coalesceCandidateInserts(statements: SessionRowSqlStatement[]): Session
   return result
 }
 
+const importBatchLimit = (db: SessionRowSqlDatabase) => Math.min(384 * 1024, db.maxStatementBytes ?? 384 * 1024)
+const MAX_GROUP_CANDIDATES = 16
+const MAX_PENDING_COMMITS = 2
+
+/** Shares one atomic native batch between candidates whose complete statements fit in it. */
+export interface SqlImportGroup {
+  readonly limit: number
+  /** Resolves once the statements are committed. */
+  add(statements: SessionRowSqlStatement[], bytes: number): Promise<void>
+  commit(): Promise<void>
+  /** Waits until storage has room for another batch, bounding statements held in memory. */
+  ready(): Promise<void>
+}
+
+export function createSqlImportGroup(db: SessionRowSqlDatabase): SqlImportGroup {
+  const limit = importBatchLimit(db) - 1024
+  const open = () => {
+    let resolve!: () => void, reject!: (error: unknown) => void
+    const done = new Promise<void>((onResolve, onReject) => {
+      resolve = onResolve
+      reject = onReject
+    })
+    return { statements: [] as SessionRowSqlStatement[], bytes: 0, members: 0, done, resolve, reject }
+  }
+  let pending = open()
+  const commits = new Set<Promise<void>>()
+  const commit = async () => {
+    const current = pending
+    if (!current.members) return
+    pending = open()
+    const run = db.executeBatch(current.statements)
+    const settled = run.then(
+      () => current.resolve(),
+      (error: unknown) => current.reject(error)
+    )
+    commits.add(settled)
+    void settled.finally(() => commits.delete(settled))
+    await run
+  }
+  return {
+    limit,
+    add(statements, bytes) {
+      if (pending.members && (pending.members >= MAX_GROUP_CANDIDATES || pending.bytes + bytes > limit))
+        // Members observe the outcome through their own promise.
+        commit().catch(() => {})
+      pending.statements.push(...statements)
+      pending.bytes += bytes
+      pending.members++
+      return pending.done
+    },
+    commit,
+    async ready() {
+      while (commits.size >= MAX_PENDING_COMMITS) await Promise.race(commits)
+    },
+  }
+}
+
 export async function createSqlImportWriter(
   db: SessionRowSqlDatabase,
   input: SessionRecordV2,
-  jobId: string
+  jobId: string,
+  group?: SqlImportGroup
 ): Promise<SessionRowImportWriter> {
   const record = structuredClone(input)
   if (!jobId || !record.id || !record.activeThreadId || record.rowFormatVersion !== 3)
@@ -129,7 +188,26 @@ export async function createSqlImportWriter(
     return index
   }
   // Keep native batches within the transport envelope.
-  const batchLimit = Math.min(384 * 1024, db.maxStatementBytes ?? 384 * 1024)
+  const batchLimit = importBatchLimit(db)
+  // Grouped candidates hold their statements until publication; `wrote` marks rows already on disk.
+  let held: SessionRowSqlStatement[][] | null = group ? [] : null,
+    heldBytes = 0,
+    wrote = false
+  const release = async () => {
+    const batches = held ?? []
+    held = null
+    for (const batch of batches) await db.executeBatch(batch)
+  }
+  const write = async (statements: SessionRowSqlStatement[], bytes: number) => {
+    if (held && heldBytes + bytes <= group!.limit) {
+      held.push(statements)
+      heldBytes += bytes
+      return
+    }
+    wrote = true
+    await release()
+    await db.executeBatch(statements)
+  }
   const batchWriter = () => {
     const available = batchLimit - 1024
     let statements: SessionRowSqlStatement[] = [],
@@ -137,7 +215,7 @@ export async function createSqlImportWriter(
       slicedRows = 0
     const flush = async () => {
       if (!statements.length) return
-      await db.executeBatch(coalesceCandidateInserts(statements))
+      await write(coalesceCandidateInserts(statements), bytes)
       statements = []
       bytes = 0
     }
@@ -376,32 +454,41 @@ export async function createSqlImportWriter(
           return
         }
         if (currentPhase !== 'ready') throw new Error('Import candidate is not prepared')
+        const statements: SessionRowSqlStatement[] = [
+          {
+            sql: "INSERT INTO session_row_revision_guard(value) SELECT 1 FROM session_row_heads WHERE session_id=? AND (revision>=? OR revision<1 OR typeof(revision)<>'integer')",
+            params: [sessionId, Number.MAX_SAFE_INTEGER],
+          },
+          {
+            sql: 'INSERT INTO session_row_heads(session_id,revision,mutation_id) VALUES (?,1,?) ON CONFLICT(session_id) DO UPDATE SET revision=session_row_heads.revision+1,mutation_id=excluded.mutation_id',
+            params: [sessionId, id],
+          },
+          ...(['threads', 'messages'] as const).flatMap((table) => [
+            { sql: `DELETE FROM session_${table} WHERE session_id=?`, params: [sessionId] },
+            {
+              sql: `INSERT INTO session_${table}(${transferColumns[table]}) SELECT ${transferColumns[table]} FROM session_${table}_staging WHERE mutation_id=? AND session_id=?`,
+              params: [id, sessionId],
+            },
+          ]),
+          {
+            sql: 'UPDATE session_threads SET commit_revision=(SELECT revision FROM session_row_heads WHERE session_id=?) WHERE session_id=? AND threadOrder=-1',
+            params: [sessionId, sessionId],
+          },
+          // Imported rows replace the session; its library is verified again on next use.
+          invalidateResourceLibraryStatement(sessionId),
+          ...candidateRows(id),
+        ]
         try {
-          await db.executeBatch(
-            [
-              {
-                sql: "INSERT INTO session_row_revision_guard(value) SELECT 1 FROM session_row_heads WHERE session_id=? AND (revision>=? OR revision<1 OR typeof(revision)<>'integer')",
-                params: [sessionId, Number.MAX_SAFE_INTEGER],
-              },
-              {
-                sql: 'INSERT INTO session_row_heads(session_id,revision,mutation_id) VALUES (?,1,?) ON CONFLICT(session_id) DO UPDATE SET revision=session_row_heads.revision+1,mutation_id=excluded.mutation_id',
-                params: [sessionId, id],
-              },
-              ...(['threads', 'messages'] as const).flatMap((table) => [
-                { sql: `DELETE FROM session_${table} WHERE session_id=?`, params: [sessionId] },
-                {
-                  sql: `INSERT INTO session_${table}(${transferColumns[table]}) SELECT ${transferColumns[table]} FROM session_${table}_staging WHERE mutation_id=? AND session_id=?`,
-                  params: [id, sessionId],
-                },
-              ]),
-              {
-                sql: 'UPDATE session_threads SET commit_revision=(SELECT revision FROM session_row_heads WHERE session_id=?) WHERE session_id=? AND threadOrder=-1',
-                params: [sessionId, sessionId],
-              },
-              ...candidateRows(id),
-            ],
-            { sessionId, mode: 'local-diff' }
-          )
+          const bytes = sizeOf(statements)
+          if (held && heldBytes + bytes <= group!.limit) {
+            const own = held.flat()
+            held = null
+            await group!.add([...own, ...statements], heldBytes + bytes)
+          } else {
+            wrote = true
+            await release()
+            await db.executeBatch(statements, { sessionId, mode: 'local-diff' })
+          }
         } catch (error) {
           const receipt = await db
             .query<{ mutation_id: string }>('SELECT mutation_id FROM session_row_heads WHERE session_id=?', [sessionId])
@@ -415,7 +502,8 @@ export async function createSqlImportWriter(
     dispose: () =>
       enqueue(async () => {
         if (phase === 'disposed') return
-        if (phase !== 'published') await disposeSqlImportRows(db, id)
+        held = null
+        if (phase !== 'published' && (wrote || !group)) await disposeSqlImportRows(db, id)
         phase = 'disposed'
         index = undefined
       }),

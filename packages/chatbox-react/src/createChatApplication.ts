@@ -10,9 +10,11 @@ import {
   type SettingsServiceOptions,
   type SettingsStoragePort,
 } from '@chatbox/core'
+import type { SessionBranchPageRequest } from '@chatbox/core/ports'
 import type { QueryClient } from '@tanstack/react-query'
 import type { ChatboxReactApplication } from './application-context'
 import { createGenerationHooks } from './generation-hooks'
+import { ForkSwitchProgress } from './query/fork-switch-progress'
 import { createChatQueryClient } from './query/query-client'
 import { createSessionHooks } from './query/session-hooks'
 import { SessionQueryBridge } from './query/session-query-bridge'
@@ -41,6 +43,7 @@ export interface ChatApplication extends ChatboxReactApplication {
   readonly sessionEvents: SessionEventBus
   readonly sessionWrites: SessionWriteCoordinator
   readonly sessionQueryBridge: SessionQueryBridge
+  readonly forkSwitches: ForkSwitchProgress
   readonly sessionHooks: ReturnType<typeof createSessionHooks>
   readonly settings: SettingsService
   readonly settingsStore: ReturnType<typeof createSettingsStore>
@@ -66,6 +69,8 @@ export function createChatApplication(options: CreateChatApplicationOptions): Ch
   const sessions = new SessionService(options.sessionRepository, sessionWrites, sessionEvents, {
     ...options.session,
     getActiveGenerationMessageIds: (sessionId) => generationRuntime.getActiveMessageIds(sessionId),
+    getBranchPageRequest: (sessionId: string): SessionBranchPageRequest | undefined =>
+      sessionQueryBridge.branchPageRequest(sessionId),
     getLastUsedModels:
       options.session.getLastUsedModels ??
       (() => {
@@ -86,6 +91,7 @@ export function createChatApplication(options: CreateChatApplicationOptions): Ch
     sessionEvents,
     sessionWrites,
     sessionQueryBridge,
+    forkSwitches: new ForkSwitchProgress(),
     sessionHooks: createSessionHooks(sessionQueryBridge.definitions),
     settings,
     settingsStore,

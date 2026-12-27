@@ -1,4 +1,4 @@
-import { getModel } from '@shared/models'
+import { getModel } from '@shared/providers'
 import type { CallChatCompletionOptions, ModelInterface } from '@shared/models/types'
 import type { Config, Settings } from '@shared/types'
 import type { ModelDependencies } from '@shared/types/adapters'

@@ -2,13 +2,16 @@
 
 import type { Message } from '@shared/types'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
-import { type ComponentType, type ReactNode, Suspense } from 'react'
+import { type ComponentType, type ReactNode, Suspense, useLayoutEffect } from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import type { InputBoxPayload } from '@/components/InputBox/InputBox'
 
 const h = vi.hoisted(() => ({
   sessionId: 'session-a',
   missing: false,
+  fullscreen: false,
+  latestReply: { id: 'failed-reply', role: 'assistant', error: 'Request failed', contentParts: [] } as Message,
+  setFloatingChat: vi.fn().mockResolvedValue(undefined),
   lastUserMessageId: 'previous-message',
   topMode: false,
   onSubmit: null as ((payload: InputBoxPayload) => Promise<void>) | null,
@@ -34,7 +37,9 @@ vi.mock('@mantine/core', () => ({
 }))
 vi.mock('zustand', () => ({ useStore: () => vi.fn() }))
 vi.mock('@/analytics/jk-events', () => ({ JK_PAGE_NAMES: {} }))
-vi.mock('@/app/renderer-application', () => ({ rendererApplication: { sessions: {} } }))
+vi.mock('@/app/renderer-application', () => ({
+  rendererApplication: { sessions: {}, sessionHooks: { useSessionMessage: () => ({ message: h.latestReply }) } },
+}))
 vi.mock('@/components/chat/MessageList', async () => {
   const { forwardRef, useImperativeHandle } = await import('react')
   return {
@@ -80,18 +85,36 @@ vi.mock('@/components/session/MissingSessionActions', () => ({
 }))
 vi.mock('@/components/session/SessionRecoveryDetails', () => ({ SessionRecoveryDetails: () => null }))
 vi.mock('@/components/session/SessionSheet', () => ({ SessionSheet: () => null }))
-vi.mock('@/components/session/SessionSidePanel', () => ({ closeSessionPanel: vi.fn(), SessionSidePanel: () => null }))
+vi.mock('@/components/session/SessionSidePanel', () => ({
+  closeSessionPanel: vi.fn(),
+  SessionSidePanel: ({ onBrowserViewportChange }: { onBrowserViewportChange: (viewport: unknown) => void }) => {
+    useLayoutEffect(() => {
+      onBrowserViewportChange({ visible: true, bounds: { x: 0, y: 0, width: 900, height: 600 } })
+    }, [onBrowserViewportChange])
+    return null
+  },
+}))
 vi.mock('@/hooks/useGenerationStop', () => ({ useGenerationStop: () => ({}) }))
+vi.mock('@/hooks/useHomeWelcomeCardMode', () => ({ useHomeWelcomeCardMode: () => 'none' }))
 vi.mock('@/hooks/useProviders', () => ({ useProviders: () => ({ providers: [] }) }))
-vi.mock('@/hooks/useScreenChange', () => ({ useIsSmallScreen: () => true }))
+vi.mock('@/hooks/useScreenChange', () => ({ useIsSmallScreen: () => !h.fullscreen }))
+vi.mock('@/hooks/useSessionLockState', () => ({ useSessionControls: () => ({ data: {} }) }))
 vi.mock('@/hooks/useSessionPresentation', () => ({
   useSessionPresentation: () => ({
     header: h.missing ? null : { id: h.sessionId, type: 'chat' },
-    read: h.missing ? null : { summary: { lastUserMessageId: h.lastUserMessageId } },
+    read: h.missing
+      ? null
+      : { summary: { lastUserMessageId: h.lastUserMessageId, lastConversationMessageId: h.latestReply.id } },
     isFetching: false,
     isError: false,
   }),
-  useSessionTranscript: () => ({ rows: [], firstWindowReady: true }),
+  useSessionTranscript: () => ({
+    rows: [
+      { message: { id: 'older', role: 'assistant', contentParts: [{ type: 'text', text: 'Earlier reply' }] } },
+      { message: h.latestReply },
+    ],
+    firstWindowReady: true,
+  }),
 }))
 vi.mock('@/hooks/useVersion', () => ({ default: () => ({ isExceeded: false, isExceededResolved: true }) }))
 vi.mock('@/packages/initial_data', () => ({ defaultSessionsForCN: [], defaultSessionsForEN: [] }))
@@ -102,12 +125,19 @@ vi.mock('@/packages/session-startup-recovery', () => ({
   useSessionStartupLoadTarget: (id: string) => id,
   useSessionStartupQueryFailure: vi.fn(),
 }))
-vi.mock('@/platform', () => ({ default: { type: 'mobile' } }))
+vi.mock('@/platform', () => ({
+  default: {
+    get type() {
+      return h.fullscreen ? 'desktop' : 'mobile'
+    },
+    builtInBrowser: { forSession: () => ({ setFloatingChat: h.setFloatingChat }) },
+  },
+}))
 vi.mock('@/presentation/session/session-archive-notification', () => ({ showSessionArchiveUndo: vi.fn() }))
 vi.mock('@/stores/authInfoStore', () => ({ useAuthInfoStore: () => false }))
 vi.mock('@/stores/defaultChatModel', () => ({ applyChatboxLicenseDefaultModelToSession: vi.fn() }))
 vi.mock('@/stores/lastUsedModelStore', () => ({ lastUsedModelStore: {} }))
-vi.mock('@/stores/session/agent-mode', () => ({ useSessionAgentMode: () => ({ value: 'off' }) }))
+vi.mock('@/stores/session/agent-mode', () => ({ useSessionAgentMode: () => ({ value: h.fullscreen ? 'on' : 'off' }) }))
 vi.mock('@/stores/session/crud', () => ({ switchCurrentSession: vi.fn() }))
 vi.mock('@/stores/session/messages', () => ({ submitNewUserMessage: h.submit }))
 vi.mock('@/stores/session/threads', () => ({ startNewThread: vi.fn() }))
@@ -115,13 +145,28 @@ vi.mock('@/stores/session-search-target', () => ({
   clearSessionSearchTarget: vi.fn(),
   getSessionSearchTarget: () => null,
 }))
-vi.mock('@/stores/sessionActivityStore', () => ({ clearSessionActivity: vi.fn(), setOnScreenSession: vi.fn() }))
+vi.mock('@/stores/sessionActivityStore', () => ({
+  clearSessionActivity: vi.fn(),
+  setOnScreenSession: vi.fn(),
+  useSessionActivity: () => 'idle',
+}))
 vi.mock('@/stores/settingsStore', () => ({
-  useSettingsStore: (select: (settings: { autoScrollNewMessagesToTop: boolean }) => unknown) =>
-    select({ autoScrollNewMessagesToTop: h.topMode }),
+  useSettingsStore: (select: (settings: unknown) => unknown) =>
+    select({
+      autoScrollNewMessagesToTop: h.topMode,
+      shortcuts: { inputBoxSendMessage: 'Enter', inputBoxSendMessageWithoutResponse: '' },
+    }),
 }))
 vi.mock('@/stores/toastActions', () => ({ add: vi.fn() }))
-vi.mock('@/stores/uiStore', () => ({ uiStore: {}, useUIStore: () => false }))
+vi.mock('@/stores/uiStore', () => ({
+  uiStore: {
+    getState: () => ({ collapseSidebarForBrowserFullscreen: vi.fn(), restoreSidebarAfterBrowserFullscreen: vi.fn() }),
+  },
+  useUIStore: (select: (state: unknown) => unknown) =>
+    select({
+      sessionPanels: h.fullscreen ? { [h.sessionId]: { open: true, tab: 'web', browserFullscreen: true } } : {},
+    }),
+}))
 vi.mock('@/utils/homeWelcomeCard', () => ({ getHomeWelcomeCardMode: () => 'none' }))
 
 import { Route } from './$sessionId'
@@ -147,6 +192,7 @@ describe('session send scroll intent', () => {
     vi.clearAllMocks()
     h.sessionId = 'session-a'
     h.missing = false
+    h.fullscreen = false
     h.lastUserMessageId = 'previous-message'
     h.topMode = false
     h.onSubmit = null
@@ -164,6 +210,14 @@ describe('session send scroll intent', () => {
     render(<Page />)
     expect(await screen.findByText('Conversation not found')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'Delete Current Session' })).toBeTruthy()
+  })
+
+  test('shows the current fullscreen reply failure even when this conversation has no unread activity', async () => {
+    h.fullscreen = true
+    await renderRoute()
+    expect(h.setFloatingChat).toHaveBeenCalledWith(
+      expect.objectContaining({ visible: true, activity: 'failed', statusText: 'Generation Failed' })
+    )
   })
 
   test('waits for the submitted user message to commit before scrolling', async () => {

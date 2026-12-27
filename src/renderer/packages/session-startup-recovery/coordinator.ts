@@ -102,12 +102,15 @@ export class SessionStartupRecoveryCoordinator {
   settle(sessionId: string) {
     if (!isRecoverableSessionId(sessionId)) return
     this.abandon(sessionId)
-    this.diagnostics.delete(sessionId)
-    writeJson(
-      FAILED_KEY,
-      this.readFailedSessionIds().filter((id) => id !== sessionId)
-    )
-    if (!this.clearRetry(sessionId)) this.publish()
+    const hadDiagnostic = this.diagnostics.delete(sessionId)
+    const failed = this.readFailedSessionIds()
+    const wasFailed = failed.includes(sessionId)
+    if (wasFailed)
+      writeJson(
+        FAILED_KEY,
+        failed.filter((id) => id !== sessionId)
+      )
+    if (!this.clearRetry(sessionId) && (wasFailed || hadDiagnostic)) this.publish()
   }
 
   getDiagnostic(sessionId: string) {

@@ -1,8 +1,16 @@
+import { mergeTokenUsageLedgers, type TokenUsageLedger, TokenUsageLedgerSchema } from '@shared/token-usage/ledger'
+import { readTokenUsageLedger, TOKEN_USAGE_STORAGE_KEY, tokenUsageStorageValues } from '@shared/token-usage/storage'
 import { ImageSourceSchema, SessionFolderSchema, SessionSettingsSchema } from '@shared/types'
 import deepmerge from 'deepmerge'
 import { z } from 'zod'
 import { projectSettingsForExport } from '../application/settings/export-projection'
-import type { BackupBusinessRecord, BackupImportContext, BackupManifest, BackupSelection } from '../backup-v3/types'
+import type {
+  BackupBusinessRecord,
+  BackupExportErrorPolicy,
+  BackupImportContext,
+  BackupManifest,
+  BackupSelection,
+} from '../backup-v3/types'
 import { createDefaultSettings, mergeSettingsWithDefaults, SettingsSchema } from '../domain/settings'
 import type { KeyValueStoragePort } from '../ports/key-value-storage'
 import {
@@ -15,7 +23,7 @@ import {
   type SessionPromptContextSnapshot,
 } from '../types/agent-persona'
 import type { Message, SessionHeader } from '../types/session'
-import { throwIfAborted } from '../utils/abort'
+import { isAbortError, throwIfAborted } from '../utils/abort'
 import type { BackupHostOptions } from './types'
 
 export const GLOBAL_KEYS = {
@@ -27,6 +35,7 @@ export const GLOBAL_KEYS = {
   copilotMemories: 'copilot-memories',
   owners: 'copilot-memory-owners',
   tokens: 'copilot-memory-state-tokens',
+  tokenUsage: TOKEN_USAGE_STORAGE_KEY,
 } as const
 const SHARED_KEYS = ['chat-session-settings', 'picture-session-settings']
 const MAX_GLOBAL_BYTES = 32 * 1024 * 1024
@@ -78,6 +87,8 @@ function globalStorageKey(record: Global): string {
       return record.id.startsWith('owner:') ? GLOBAL_KEYS.owners : GLOBAL_KEYS.tokens
     case 'session-settings':
       return record.id
+    case 'token-usage':
+      return GLOBAL_KEYS.tokenUsage
   }
 }
 const row = (category: Global['category'], id: string, value: unknown): Global => ({
@@ -182,13 +193,17 @@ export function validateBackupGlobal(record: Global): void {
       else if (record.id.startsWith('token:')) tokenSchema.parse(record.value)
       else throw new Error('Invalid memory identity record')
       break
+    case 'token-usage':
+      TokenUsageLedgerSchema.parse(record.value)
+      break
   }
 }
 
 export async function* exportGlobals(
   options: BackupHostOptions,
   selection: BackupSelection,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  onConversationError: BackupExportErrorPolicy = 'abort'
 ): AsyncIterable<Global> {
   const sourceBudget = new GlobalDataBudget()
   const get = async (key: string) => {
@@ -210,6 +225,8 @@ export async function* exportGlobals(
       const soul = await get(GLOBAL_KEYS.soul)
       if (soul !== null) yield row('soul', GLOBAL_KEYS.soul, soul)
       for (const memory of list(await get(GLOBAL_KEYS.memories))) yield row('global-memory', id(memory), memory)
+      const { ledger: tokenUsage } = await readTokenUsageLedger(get)
+      if (Object.keys(tokenUsage.devices).length > 0) yield row('token-usage', GLOBAL_KEYS.tokenUsage, tokenUsage)
     }
     if (selection.copilots) {
       for (const copilot of list(await get(GLOBAL_KEYS.copilots))) yield row('copilot', id(copilot), copilot)
@@ -230,9 +247,13 @@ export async function* exportGlobals(
         selectedFolderIds = new Set<string>()
         for (const sessionId of selection.sessionIds) {
           throwIfAborted(signal)
-          const commit = await options.ensureRows(sessionId)
-          if (!commit) throw new Error(`Conversation is unavailable: ${sessionId}`)
-          if (commit.record.folderId) selectedFolderIds.add(commit.record.folderId)
+          try {
+            const commit = await options.ensureRows(sessionId)
+            if (!commit) throw new Error(`Conversation is unavailable: ${sessionId}`)
+            if (commit.record.folderId) selectedFolderIds.add(commit.record.folderId)
+          } catch (error) {
+            if (isAbortError(error) || signal?.aborted || onConversationError !== 'skip') throw error
+          }
         }
       }
       for (const folder of list(await get(GLOBAL_KEYS.folders))) {
@@ -317,6 +338,7 @@ export class ImportedGlobals {
       tokens: unknown[] = []
     const copilotMemories = Object.create(null) as Record<string, unknown>
     const folders: unknown[] = []
+    let tokenUsage: TokenUsageLedger | undefined
     for (const record of this.records) {
       switch (record.category) {
         case 'settings':
@@ -353,6 +375,10 @@ export class ImportedGlobals {
         case 'folder':
           if (id(record.value) !== record.id) throw new Error('Invalid folder identity')
           folders.push(record.value)
+          break
+        case 'token-usage':
+          if (record.id !== GLOBAL_KEYS.tokenUsage || tokenUsage) throw new Error('Invalid token usage record')
+          tokenUsage = TokenUsageLedgerSchema.parse(record.value)
           break
       }
     }
@@ -406,6 +432,12 @@ export class ImportedGlobals {
         ...previousTokens.filter((value) => !affected.has(value.id)),
         ...[...this.finalTokens].map(([id, token]) => ({ id, token, retirementToken: token })),
       ])
+    }
+    if (tokenUsage && this.includes(GLOBAL_KEYS.tokenUsage)) {
+      const previous = await readTokenUsageLedger(getPrevious)
+      const merged = mergeTokenUsageLedgers(previous.ledger, tokenUsage)
+      for (const [key, value] of tokenUsageStorageValues(merged, previous.months, previous.eventIds))
+        values.set(key, value)
     }
     if (this.manifest.selection.sessions && folders.length) {
       const existing = list(await getPrevious(GLOBAL_KEYS.folders))

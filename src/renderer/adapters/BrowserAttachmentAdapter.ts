@@ -1,4 +1,5 @@
 import type { PickedAsset, PickedAssetContentPort } from '@chatbox/core/application/attachments'
+import { bytesToBase64 } from '@shared/utils/base64'
 import { getFileUniqKey } from '@/storage/file-uniq-key'
 
 /**
@@ -41,13 +42,7 @@ export class BrowserAttachmentAdapter implements PickedAssetContentPort {
 
   async readDataUrl(asset: PickedAsset): Promise<string> {
     const bytes = await this.readBytes(asset)
-    const chunks: string[] = []
-    const chunkSize = 8192
-    for (let index = 0; index < bytes.length; index += chunkSize) {
-      const chunk = bytes.subarray(index, Math.min(index + chunkSize, bytes.length))
-      chunks.push(String.fromCharCode(...chunk))
-    }
-    return `data:${asset.mimeType || 'application/octet-stream'};base64,${btoa(chunks.join(''))}`
+    return `data:${asset.mimeType || 'application/octet-stream'};base64,${bytesToBase64(bytes)}`
   }
 
   release(asset: PickedAsset): void {

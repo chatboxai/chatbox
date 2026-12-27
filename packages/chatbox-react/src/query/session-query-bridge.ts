@@ -7,7 +7,13 @@ import type {
   SessionMetaRecord,
   Updater,
 } from '@chatbox/core'
-import type { SessionCommandDelta, SessionHeaderRead } from '@chatbox/core/ports'
+import type {
+  SessionBranchPageRequest,
+  SessionCommandDelta,
+  SessionHeaderRead,
+  SessionThreadSummariesPage,
+  SessionTranscriptThread,
+} from '@chatbox/core/ports'
 import { getSessionListGroupRank, sortSessionRecords, uniqueSessionRecords } from '@chatbox/core/utils/session-sort'
 import type { InfiniteData, QueryClient } from '@tanstack/react-query'
 import { QueryKeys } from './query-keys'
@@ -20,6 +26,34 @@ import {
 import type { SessionTranscriptWindowController } from './session-transcript-window'
 
 export type InfiniteSessionData = InfiniteData<SessionMetaPage, number>
+
+function committedHeaderRead(delta: SessionCommandDelta): SessionHeaderRead | null {
+  const active = delta.diff.threads.upsert.find((thread) => thread.threadId === delta.record.activeThreadId)
+  if (!active?.summary || !active.control) return null
+  return {
+    header: delta.header,
+    revision: delta.revision,
+    activeThreadId: delta.record.activeThreadId,
+    summary: active.summary,
+    control: active.control,
+  }
+}
+
+function summaryThread(thread: SessionCommandDelta['diff']['threads']['upsert'][number]): SessionTranscriptThread {
+  const { sessionId, threadId, threadOrder, name, createdAt, rootMessageId, activeLeafMessageId, summary, control } =
+    thread
+  return {
+    sessionId,
+    threadId,
+    threadOrder,
+    name,
+    createdAt,
+    rootMessageId,
+    activeLeafMessageId,
+    ...(summary ? { summary } : {}),
+    ...(control ? { control } : {}),
+  }
+}
 
 export function applySessionListUpdate(
   old: InfiniteSessionData,
@@ -93,6 +127,11 @@ export class SessionQueryBridge {
       controllers.delete(controller)
       if (!controllers.size) this.windows.delete(sessionId)
     }
+  }
+
+  branchPageRequest(sessionId: string): SessionBranchPageRequest | undefined {
+    const [controller] = this.windows.get(sessionId) ?? []
+    return controller?.branchPageRequest()
   }
 
   subscribeCommits(sessionId: string, listener: (delta: SessionCommandDelta) => void): () => void {
@@ -197,6 +236,7 @@ export class SessionQueryBridge {
       for (const controller of this.windows.get(sessionId) ?? [])
         removedThreads.push(...controller.getSnapshot().threads.map((thread) => thread.threadId))
     for (const controller of this.windows.get(sessionId) ?? []) {
+      controller.observeCommit(delta)
       if ((controller.getSnapshot().revision ?? 0) > revision) continue
       if (
         ranges.messages.delete.length &&
@@ -293,9 +333,10 @@ export class SessionQueryBridge {
       }
     )
     if (structural || ranges.threads.upsert.length) {
+      const threadListPatched = !structural && this.patchThreadList(delta)
       for (const key of [
         QueryKeys.ChatSessionThread(sessionId),
-        QueryKeys.ChatSessionThreads(sessionId),
+        ...(threadListPatched ? [] : [QueryKeys.ChatSessionThreads(sessionId)]),
         ...(structural ? [QueryKeys.ChatSessionMessage(sessionId), QueryKeys.ChatSessionForks(sessionId)] : []),
       ]) {
         void this.queryClient.invalidateQueries({ queryKey: key })
@@ -303,13 +344,14 @@ export class SessionQueryBridge {
     }
     const headerKey = QueryKeys.ChatSessionHeader(sessionId)
     const hasHeaderQuery = this.queryClient.getQueryState(headerKey) !== undefined
+    const committedHeader = committedHeaderRead(delta)
     await this.queryClient.cancelQueries({ queryKey: headerKey, exact: true })
-    this.queryClient.setQueryData<SessionHeaderRead | null>(headerKey, (read) =>
-      read && read.revision <= revision
-        ? { ...read, header: delta.header, activeThreadId: delta.record.activeThreadId, revision }
-        : read
-    )
-    if (hasHeaderQuery) {
+    this.queryClient.setQueryData<SessionHeaderRead | null>(headerKey, (read) => {
+      if (read && read.revision > revision) return read
+      if (committedHeader && hasHeaderQuery) return committedHeader
+      return read ? { ...read, header: delta.header, activeThreadId: delta.record.activeThreadId, revision } : read
+    })
+    if (hasHeaderQuery && !committedHeader) {
       const read = await this.source.getSessionHeader(sessionId)
       if (this.commandRevisions.get(sessionId) === revision)
         this.queryClient.setQueryData<SessionHeaderRead | null>(headerKey, (previous) =>
@@ -317,6 +359,34 @@ export class SessionQueryBridge {
         )
     }
     return this.commandRevisions.get(sessionId) === revision
+  }
+
+  private patchThreadList(delta: SessionCommandDelta): boolean {
+    const key = QueryKeys.ChatSessionThreads(delta.sessionId)
+    const state = this.queryClient.getQueryState(key)
+    const data = this.queryClient.getQueryData<InfiniteData<SessionThreadSummariesPage | null, unknown>>(key)
+    if (!state || state.fetchStatus !== 'idle' || !data) return false
+    const pages = data.pages
+    if (pages.some((page) => !page || page.revision > delta.revision)) return false
+    const upserts = new Map(delta.diff.threads.upsert.map((thread) => [thread.threadId, thread]))
+    const listed = new Map(pages.flatMap((page) => page!.threads.map((thread) => [thread.threadId, thread] as const)))
+    for (const thread of upserts.values()) {
+      const current = listed.get(thread.threadId)
+      if (!thread.summary || !current || current.threadOrder !== thread.threadOrder) return false
+    }
+    this.queryClient.setQueryData<InfiniteData<SessionThreadSummariesPage | null, unknown>>(key, {
+      ...data,
+      pages: pages.map((page) => ({
+        ...page!,
+        revision: delta.revision,
+        activeThreadId: delta.record.activeThreadId,
+        threads: page!.threads.map((thread) => {
+          const committed = upserts.get(thread.threadId)
+          return committed ? summaryThread(committed) : thread
+        }),
+      })),
+    })
+    return true
   }
 
   updateSessionListData(updater: (items: SessionMetaRecord[]) => SessionMetaRecord[]): void {

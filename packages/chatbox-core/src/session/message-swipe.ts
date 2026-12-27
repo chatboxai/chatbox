@@ -1,7 +1,8 @@
 /**
- * Swipe-right-to-reply-again on small screens, shared by the React Native app and small-screen Web/Capacitor.
- * Distances are in CSS px / dp. Thresholds are measured in finger travel; the message itself only follows the finger
- * a little, and the avatar slot and name row carry the feedback. The helpers carry the `'worklet'` directive so
+ * Swipe a message right on small screens, shared by the React Native app and small-screen Web/Capacitor: an assistant
+ * reply replies again, a user message opens its editor. Distances are in CSS px / dp. Thresholds are measured in finger
+ * travel; the message itself only follows the finger a little, and the cue (the reply's avatar slot and name row, or a
+ * pencil ring beside the user bubble) carries the feedback. The helpers carry the `'worklet'` directive so
  * Reanimated can run them on the UI thread; elsewhere the directive is an inert string.
  */
 export const MESSAGE_SWIPE = {
@@ -9,11 +10,11 @@ export const MESSAGE_SWIPE = {
   activateDistance: 12,
   /** Leftward travel that gives the touch back to other gestures. */
   failLeftDistance: 8,
-  /** Finger travel at which releasing replies again. */
+  /** Finger travel at which releasing replies again or opens the editor. */
   armDistance: 96,
-  /** Furthest finger travel that counts while retry is available. */
+  /** Furthest finger travel that counts while the action is available. */
   maxDistance: 144,
-  /** Furthest finger travel that counts while retry is unavailable (a reply is streaming, the session is busy). */
+  /** Furthest finger travel that counts while the action is unavailable (a reply is streaming, the session is busy). */
   disabledMaxDistance: 16,
   /** Share of the finger's travel the message follows. */
   follow: 0.2,
@@ -23,12 +24,21 @@ export const MESSAGE_SWIPE = {
   iconTurn: -180,
   /** Touches that start this close to the left screen edge belong to system back and the sessions drawer. */
   edgeZone: 32,
-  /** Duration of the spring back after release; the retry runs once the message has settled. */
+  /** Duration of the spring back after release; the action runs once the message has settled. */
   settleMs: 180,
 } as const
 
-/** `retry`: swiping replies again; `unavailable`: a short resisted nudge that never arms; `none`: no swipe. */
-export type MessageSwipeMode = 'retry' | 'unavailable' | 'none'
+/**
+ * `retry`: swiping replies again; `edit`: swiping opens the message editor; `unavailable`: a short resisted nudge that
+ * never arms; `none`: no swipe.
+ */
+export type MessageSwipeMode = 'retry' | 'edit' | 'unavailable' | 'none'
+
+/** Whether swiping in `mode` can arm and run its action. */
+export function canMessageSwipeAct(mode: MessageSwipeMode): boolean {
+  'worklet'
+  return mode === 'retry' || mode === 'edit'
+}
 
 /** What the avatar slot and name row show: the message at rest, a swipe short of the threshold, armed, or refused. */
 export type MessageSwipeState = 'idle' | 'dragging' | 'armed' | 'unavailable'
@@ -114,10 +124,34 @@ export function getMessageSwipeCuePinProgress(pin: number): number {
 }
 
 /**
- * A message can be swiped when its long-press menu entries (ids of `MessageMenuEntryId`) offer "Reply Again"; any
- * other assistant reply with a menu shows the swipe as unavailable. User and system messages have no swipe.
+ * The swipe follows the message's long-press menu entries (ids of `MessageMenuEntryId`): an assistant reply swipes to
+ * "Reply Again", a user message to "Edit". A message with a menu that lacks its entry shows the swipe as unavailable.
+ * System messages and messages without a menu have no swipe.
  */
 export function getMessageSwipeMode(role: string, entries: readonly string[]): MessageSwipeMode {
-  if (role !== 'assistant' || entries.length === 0) return 'none'
-  return entries.includes('retry') ? 'retry' : 'unavailable'
+  if (entries.length === 0) return 'none'
+  if (role === 'assistant') return entries.includes('retry') ? 'retry' : 'unavailable'
+  if (role === 'user') return entries.includes('edit') ? 'edit' : 'unavailable'
+  return 'none'
+}
+
+/**
+ * The edit cue: a pencil ring in the empty space left of a user bubble, at the height of the finger, so neither the
+ * thumb nor the avatar covers it.
+ */
+export const MESSAGE_SWIPE_EDIT_RING = {
+  /** Diameter of the ring. */
+  size: 24,
+  /** Space between the ring and the bubble's left edge. */
+  gap: 8,
+} as const
+
+/**
+ * Top of the edit ring for a finger `fingerY` px below the top of the message, centred on the finger and kept within
+ * the message's `height`.
+ */
+export function getMessageSwipeEditRingTop(fingerY: number, height: number): number {
+  'worklet'
+  const { size } = MESSAGE_SWIPE_EDIT_RING
+  return Math.max(0, Math.min(fingerY - size / 2, height - size))
 }

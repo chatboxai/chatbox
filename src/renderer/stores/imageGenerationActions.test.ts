@@ -15,7 +15,6 @@ const mocks = vi.hoisted(() => ({
   },
   bridge: {},
   setCurrentRecordId: vi.fn(),
-  setCurrentGeneratingId: vi.fn(),
   submit: vi.fn(),
   authorize: vi.fn(),
   refreshLicense: vi.fn(),
@@ -24,6 +23,7 @@ const mocks = vi.hoisted(() => ({
   getModel: vi.fn(),
   getImage: vi.fn(),
   capabilities: vi.fn(),
+  normalize: vi.fn(async (data: string) => data),
   track: vi.fn(),
   storage: {},
   blobs: {},
@@ -49,6 +49,7 @@ vi.mock('@/packages/image-points-billing', () => ({
   refreshImageLicense: mocks.refreshLicense,
 }))
 vi.mock('@/i18n', () => ({ default: { t: (key: string) => key } }))
+vi.mock('@/packages/normalizeReferenceImage', () => ({ normalizeReferenceImage: mocks.normalize }))
 vi.mock('@/packages/remote', () => ({ submitImageGeneration: mocks.submit, pollImageTask: mocks.poll }))
 vi.mock('@/platform', () => ({
   default: { getConfig: async () => mocks.config, getImageGenerationStorage: () => mocks.storage },
@@ -59,7 +60,6 @@ vi.mock('./imageGenerationStore', () => ({
     getState: () => ({
       currentRecordId: null,
       setCurrentRecordId: mocks.setCurrentRecordId,
-      setCurrentGeneratingId: mocks.setCurrentGeneratingId,
     }),
   },
 }))
@@ -76,12 +76,10 @@ vi.mock('@/lib/utils', () => ({ getLogger: () => ({ error: vi.fn() }) }))
 
 import {
   cancelGeneration,
-  clearCurrentRecord,
   createAndGenerate,
   getImageGenerationQueries,
   getImageGenerationService,
   isGenerating,
-  loadRecord,
   resumeGeneration,
   retryGeneration,
   startImageGeneration,
@@ -117,18 +115,15 @@ describe('renderer image-generation facade', () => {
     expect(mocks.service.start).toHaveBeenLastCalledWith(params, { interactive: true })
   })
 
-  it('delegates stop, retry, resume, loading and browsing without replacing the active job', async () => {
+  it('delegates stop, retry and resume without replacing the active job', async () => {
     getImageGenerationService()
     mocks.service.getRecord.mockResolvedValue({ id: 'history' })
     mocks.service.resume.mockResolvedValue({ id: 'task', status: 'done' })
     cancelGeneration()
     await retryGeneration('retry')
     await expect(resumeGeneration('task')).resolves.toEqual({ id: 'task', status: 'done' })
-    await loadRecord('history')
-    clearCurrentRecord()
     expect(mocks.service.cancel).toHaveBeenCalledOnce()
     expect(mocks.service.retry).toHaveBeenCalledWith('retry', { interactive: true })
-    expect(mocks.setCurrentRecordId.mock.calls).toEqual([['history'], [null]])
     mocks.service.getSnapshot.mockReturnValue({ currentGeneratingId: 'task', phase: 'generating' })
     expect(isGenerating()).toBe(true)
   })
@@ -152,6 +147,23 @@ describe('renderer image-generation facade', () => {
     mocks.licenseKey = 'another-license'
     expect(() => mocks.options?.asyncClient.submit(request)).toThrow('The active license changed')
     expect(mocks.submit).toHaveBeenCalledOnce()
+  })
+
+  it('prepares stored reference images for image generation', async () => {
+    getImageGenerationService()
+    mocks.normalize.mockResolvedValueOnce('data:image/png;base64,cG5n')
+    await expect(mocks.options?.prepareReferenceImage?.('data:image/bmp;base64,Ym1w')).resolves.toBe(
+      'data:image/png;base64,cG5n'
+    )
+    expect(mocks.normalize).toHaveBeenCalledWith('data:image/bmp;base64,Ym1w')
+  })
+
+  it('reports unreadable stored references with a localized error', async () => {
+    getImageGenerationService()
+    mocks.normalize.mockRejectedValueOnce(new Error('invalid bytes'))
+    await expect(mocks.options?.prepareReferenceImage?.('data:image/png;base64,YmFk')).rejects.toThrow(
+      'Unable to open file'
+    )
   })
 
   it('uses the renderer model factory, storage resolver and current catalog validation', async () => {

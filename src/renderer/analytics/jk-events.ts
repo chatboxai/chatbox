@@ -1,4 +1,6 @@
 export const JK_EVENTS = {
+  BUTTON_CLICK: 'button_click',
+  DEEPSEEK_CHAT_IMPORT_SUCCESS: 'deepseek_chat_import_success',
   ONBOARDING_CHOICE_CLICK: 'onboarding_choice_click',
   ONBOARDING_IMPORT_CHOICE_CLICK: 'onboarding_import_choice_click',
   LOGIN_BUTTON_CLICK: 'login_button_click',

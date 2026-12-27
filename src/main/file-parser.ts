@@ -2,12 +2,13 @@ import * as chardet from 'chardet'
 import Epub from 'epub'
 import * as fs from 'fs-extra'
 import * as iconv from 'iconv-lite'
-import { isEpubFilePath, isOfficeFilePath, isPdfFilePath } from '../shared/file-extensions'
+import { isEpubFilePath, isHtmlFilePath, isOfficeFilePath, isPdfFilePath } from '../shared/file-extensions'
 import {
   LOCAL_PARSER_FILE_TOO_LARGE_ERROR,
   LOCAL_PARSER_MAX_PDF_FILE_SIZE,
   LOCAL_PARSER_PDF_PASSWORD_PROTECTED_ERROR,
 } from '../shared/file-parse-errors'
+import { htmlToText } from './html-to-text'
 import { getLogger } from './util'
 
 const log = getLogger('file-parser')
@@ -121,7 +122,7 @@ export async function parseFile(filePath: string) {
   // Read full file as buffer and convert with detected encoding
   const fileBuffer = await fs.readFile(filePath)
   const data = iconv.decode(fileBuffer, encoding)
-  return data
+  return isHtmlFilePath(filePath) ? htmlToText(data) || data : data
 }
 
 async function loadPdfjs() {

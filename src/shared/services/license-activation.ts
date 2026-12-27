@@ -1,4 +1,4 @@
-import type { Settings, ChatboxAILicenseDetail } from '../types'
+import type { ChatboxAILicenseDetail, Settings } from '../types'
 
 interface LicenseActivationPorts {
   activate(key: string): Promise<{ valid: boolean; instanceId?: string; error?: string }>
@@ -22,6 +22,13 @@ export async function prepareLicenseActivation(key: string, ports: LicenseActiva
   return { valid: true as const, licenseKey, instanceId: activation.instanceId, detail: result.detail }
 }
 
+/** Settings fields that mirror a fetched licence detail. */
+export function licenseDetailSettings(
+  detail: ChatboxAILicenseDetail
+): Pick<Settings, 'licenseDetail' | 'licensePlanName'> {
+  return { licenseDetail: detail, licensePlanName: detail.name }
+}
+
 export function licenseActivationSettings(
   settings: Settings,
   activation: { licenseKey: string; instanceId: string; detail: ChatboxAILicenseDetail },
@@ -35,8 +42,7 @@ export function licenseActivationSettings(
     licenseKey,
     licenseActivationMethod: method,
     licenseInstances: { ...instances, [licenseKey]: instanceId },
-    licenseDetail: detail,
-    licensePlanName: detail.name,
+    ...licenseDetailSettings(detail),
     hasExpiredLicense: false,
     defaultEmbeddingModel: undefined,
     defaultRerankModel: undefined,

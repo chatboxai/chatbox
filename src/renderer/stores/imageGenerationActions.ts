@@ -8,6 +8,9 @@ import { getImageGenerationQueryBridge, type ImageGenerationQueryBridge } from '
 import { getModel } from '@shared/providers'
 import { validateImageGenerationRequest } from '@shared/providers/definitions/image-models'
 import type { ImageGeneration } from '@shared/types'
+import { useInfiniteQuery, useQueries, useQuery } from '@tanstack/react-query'
+import { t } from 'i18next'
+import { useSyncExternalStore } from 'react'
 import { createModelDependencies } from '@/adapters'
 import { currentBlobStorage } from '@/adapters/CurrentBlobStorage'
 import { normalizePlausibleModel, normalizePlausibleProvider } from '@/analytics/plausible'
@@ -15,6 +18,7 @@ import i18n from '@/i18n'
 import { getLogger } from '@/lib/utils'
 import { getImageModelCapabilities } from '@/packages/image-model-catalog'
 import { authorizeImagePoints, refreshImageLicense } from '@/packages/image-points-billing'
+import { normalizeReferenceImage } from '@/packages/normalizeReferenceImage'
 import { pollImageTask, submitImageGeneration } from '@/packages/remote'
 import platform from '@/platform'
 import { StorageKeyGenerator } from '@/storage/StoreStorage'
@@ -59,6 +63,13 @@ export function getImageGenerationService(): ImageGenerationService {
           await createModelDependencies()
         ),
       resolveReferenceImage: async (key) => (await createModelDependencies()).storage.getImage(key),
+      prepareReferenceImage: async (data) => {
+        try {
+          return await normalizeReferenceImage(data)
+        } catch {
+          throw new Error(t('Unable to open file') || 'Unable to open file')
+        }
+      },
       validateRequest: async (params, signal) => {
         if (params.model.provider === 'chatbox-ai') getLicenseKey()
         const capabilities = await getImageModelCapabilities(
@@ -88,13 +99,13 @@ export function getImageGenerationService(): ImageGenerationService {
         }),
       onError: (error) => log.error('Image generation failed:', error),
     })
+    let wasGenerating = false
     instance.subscribe(() => {
-      const wasGenerating = imageGenerationStore.getState().currentGeneratingId !== null
-      const currentId = instance.getSnapshot().currentGeneratingId
-      imageGenerationStore.getState().setCurrentGeneratingId(currentId)
-      if (wasGenerating && currentId === null && authorizedLicense) {
+      const isGeneratingNow = instance.getSnapshot().currentGeneratingId !== null
+      if (wasGenerating && !isGeneratingNow && authorizedLicense) {
         void refreshImageLicense(authorizedLicense).catch(() => undefined)
       }
+      wasGenerating = isGeneratingNow
     })
     instance.subscribeRecords((event) => {
       if (event.type === 'deleted') {
@@ -115,8 +126,36 @@ export function getImageGenerationQueries(): ImageGenerationQueryBridge {
   return queries
 }
 
+export function getCurrentGeneratingId(): string | null {
+  return getImageGenerationService().getSnapshot().currentGeneratingId
+}
+
 export function isGenerating(): boolean {
-  return getImageGenerationService().getSnapshot().currentGeneratingId !== null
+  return getCurrentGeneratingId() !== null
+}
+
+export function useCurrentGeneratingId(): string | null {
+  const instance = getImageGenerationService()
+  return useSyncExternalStore(instance.subscribe, getCurrentGeneratingId, getCurrentGeneratingId)
+}
+
+export function useImageGenerationHistory(pageSize = 20) {
+  return useInfiniteQuery(getImageGenerationQueries().historyOptions(pageSize))
+}
+
+export function useImageGenerationRecord(id: string | null) {
+  return useQuery(getImageGenerationQueries().recordOptions(id))
+}
+
+export function useImageGenerationRecords(ids: string[]) {
+  return useQueries({
+    queries: ids.map((id) => getImageGenerationQueries().recordOptions(id)),
+    combine: (results) => results.map((result) => result.data ?? null),
+  })
+}
+
+export function deleteRecord(id: string): Promise<void> {
+  return getImageGenerationService().deleteRecord(id)
 }
 
 export async function startImageGeneration(
@@ -137,16 +176,6 @@ export async function createAndGenerate(
 
 export function cancelGeneration(): void {
   getImageGenerationService().cancel()
-}
-
-export async function loadRecord(recordId: string): Promise<ImageGeneration | null> {
-  const record = await getImageGenerationService().getRecord(recordId)
-  if (record) imageGenerationStore.getState().setCurrentRecordId(record.id)
-  return record
-}
-
-export function clearCurrentRecord(): void {
-  imageGenerationStore.getState().setCurrentRecordId(null)
 }
 
 export function resumeGeneration(recordId: string): Promise<ImageGeneration | null> {

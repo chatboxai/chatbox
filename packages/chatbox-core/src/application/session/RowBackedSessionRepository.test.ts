@@ -1,12 +1,14 @@
 import { describe, expect, it, vi } from 'vitest'
-import { SESSION_TEXT_TOKEN_VERSION, type SessionTextTokenResult } from '../../ports/session-text-tokens'
+import { InMemorySessionRecordStore } from '../../persistence/memory-session-record-store'
+import { InMemorySessionRowStore } from '../../persistence/memory-session-row-store'
 import { SessionWriteConflictError } from '../../ports/session-repository'
 import { SessionRowConflictError } from '../../ports/session-row-store'
-import { InMemorySessionRecordStore } from '../../testing/InMemorySessionRecordStore'
-import { InMemorySessionRowStore } from '../../testing/InMemorySessionRowStore'
+import { SESSION_TEXT_TOKEN_VERSION, type SessionTextTokenResult } from '../../ports/session-text-tokens'
+import { SESSION_TOKEN_CACHE_VERSION } from '../../ports/session-token-cache'
 import type { Message, SessionHeader } from '../../types'
 import { RowBackedSessionRepository } from './RowBackedSessionRepository'
 import { SessionRowWriteQueue } from './SessionRowWriteQueue'
+import { SessionNotFoundError } from './SessionWriteCoordinator'
 
 const message = (id: string, role: Message['role'] = 'user'): Message => ({
   id,
@@ -31,6 +33,115 @@ function deferred() {
 }
 
 describe('row-only session repository', () => {
+  it('reads a published session without re-reading its commit to gate each read', async () => {
+    const { repository, rows } = setup()
+    await repository.createSessionRows({ id: 's', name: 'Rows' }, [message('user')])
+    await repository.readSessionThread({ sessionId: 's' })
+    const readCommit = vi.spyOn(rows, 'readCommit')
+    await repository.readSessionThread({ sessionId: 's' })
+    await repository.readSessionThreadSummariesPage({ sessionId: 's', limit: 5 })
+    expect(readCommit).not.toHaveBeenCalled()
+    await repository.deleteSession('s')
+    await expect(repository.readSessionThread({ sessionId: 's' })).resolves.toBeNull()
+  })
+
+  it('reads only the context bodies a local commit changed since the previous context read', async () => {
+    const { repository, rows } = setup()
+    const history = Array.from({ length: 6 }, (_, index) => message(`turn-${index}`, index % 2 ? 'assistant' : 'user'))
+    await repository.createSessionRows({ id: 's', name: 'Rows' }, history)
+    const read = vi.spyOn(rows, 'readMessages')
+    const first = await repository.getSessionContextSource({ sessionId: 's' })
+    expect(first?.candidateMessages.map((entry) => entry.id)).toEqual(history.map((entry) => entry.id))
+    await repository.executeSessionCommand('s', {
+      type: 'update',
+      messageId: 'turn-5',
+      updater: { contentParts: [{ type: 'text', text: 'edited' }] },
+    })
+    await repository.executeSessionCommand('s', { type: 'append', messages: [message('turn-6')] })
+    read.mockClear()
+    const second = await repository.getSessionContextSource({ sessionId: 's' })
+    expect(read.mock.calls.flatMap(([request]) => request.messageIds).sort()).toEqual(['turn-5', 'turn-6'])
+    expect(second?.candidateMessages.at(-2)?.contentParts).toEqual([{ type: 'text', text: 'edited' }])
+    expect(second?.candidateMessages.map((entry) => entry.id)).toEqual([...history.map((entry) => entry.id), 'turn-6'])
+    second!.candidateMessages[0].contentParts = []
+    const external = new RowBackedSessionRepository({
+      records: new InMemorySessionRecordStore(),
+      rows,
+      writes: new SessionRowWriteQueue((_id, operation) => operation()),
+    })
+    await external.executeSessionCommand('s', {
+      type: 'update',
+      messageId: 'turn-0',
+      updater: { contentParts: [{ type: 'text', text: 'external' }] },
+    })
+    read.mockClear()
+    const third = await repository.getSessionContextSource({ sessionId: 's' })
+    expect(read.mock.calls.flatMap(([request]) => request.messageIds)).toHaveLength(7)
+    expect(third?.candidateMessages[0].contentParts).toEqual([{ type: 'text', text: 'external' }])
+    expect(third?.candidateMessages[1].contentParts).toEqual([{ type: 'text', text: 'turn-1' }])
+  })
+
+  it('reads only the token cache entries a local commit changed since the previous token page', async () => {
+    const { repository, rows } = setup()
+    const history = Array.from({ length: 6 }, (_, index) => message(`turn-${index}`, index % 2 ? 'assistant' : 'user'))
+    await repository.createSessionRows({ id: 's', name: 'Rows' }, history)
+    const cacheKey = `${SESSION_TOKEN_CACHE_VERSION}:default:0:0`
+    const page = async () => {
+      const plan = await repository.createSessionTokenPlan({ sessionId: 's' })
+      return repository.readSessionTokenPage({ plan: plan!, offset: 0, limit: 100, cacheKey })
+    }
+    const cold = await page()
+    expect(cold.messages.map((entry) => entry.id)).toEqual(history.map((entry) => entry.id))
+    await repository.acceptSessionTokenCacheResults(
+      's',
+      cold.entries.map((identity, index) => ({
+        identity,
+        cacheKey,
+        value: { text: index + 1, attachments: 0, toolCalls: 0, approximate: false },
+      }))
+    )
+    const read = vi.spyOn(rows, 'readTokenCache')
+    const warm = await page()
+    expect(warm.entries.map((entry) => entry.value?.text)).toEqual([1, 2, 3, 4, 5, 6])
+    await repository.executeSessionCommand('s', {
+      type: 'update',
+      messageId: 'turn-5',
+      updater: { contentParts: [{ type: 'text', text: 'edited' }] },
+    })
+    await repository.executeSessionCommand('s', { type: 'append', messages: [message('turn-6')] })
+    read.mockClear()
+    const next = await page()
+    expect(read.mock.calls.flatMap(([request]) => request.messageIds)).toEqual(['turn-5', 'turn-6'])
+    expect(next.entries.map((entry) => entry.value?.text)).toEqual([1, 2, 3, 4, 5, undefined, undefined])
+    expect(next.messages.map((entry) => entry.id)).toEqual(['turn-5', 'turn-6'])
+    next.entries[0].value!.text = 99
+    read.mockClear()
+    const repeated = await page()
+    expect(repeated.entries[0].value?.text).toBe(1)
+    const external = new RowBackedSessionRepository({
+      records: new InMemorySessionRecordStore(),
+      rows,
+      writes: new SessionRowWriteQueue((_id, operation) => operation()),
+    })
+    await external.executeSessionCommand('s', {
+      type: 'update',
+      messageId: 'turn-0',
+      updater: { contentParts: [{ type: 'text', text: 'external' }] },
+    })
+    read.mockClear()
+    const afterExternal = await page()
+    expect(read.mock.calls.flatMap(([request]) => request.messageIds)).toHaveLength(7)
+    expect(afterExternal.entries.map((entry) => entry.value?.text)).toEqual([
+      undefined,
+      2,
+      3,
+      4,
+      5,
+      undefined,
+      undefined,
+    ])
+  })
+
   it('creates an independent header and a committed selected row path', async () => {
     const { repository, records } = setup()
     const result = await repository.createSessionRows({ id: 's', name: 'Rows' }, [
@@ -152,7 +263,7 @@ describe('row-only session repository', () => {
     expect(readTranscript).not.toHaveBeenCalled()
   })
 
-  it('resolves inactive generation ownership through revision-fenced ancestry pages', async () => {
+  it('resolves inactive generation ownership through one revision-fenced branch origin read', async () => {
     const { repository, rows } = setup()
     const replies = Array.from({ length: 205 }, (_, index) => message(`reply-${index}`, 'assistant'))
     replies[204].generating = true
@@ -176,13 +287,11 @@ describe('row-only session repository', () => {
     expect(control?.cancellableMessages).toEqual([
       { messageId: 'reply-204', threadId: 's', branchId: 'fork_list_original', forkPivotId: 'pivot' },
     ])
-    expect(relations).toHaveBeenCalledTimes(2)
-    for (const [request] of relations.mock.calls)
-      expect(request).toMatchObject({
-        selector: { kind: 'ancestors', messageId: 'reply-204' },
-        limit: 200,
-        expectedRevision: 2,
-      })
+    expect(relations).toHaveBeenCalledOnce()
+    expect(relations.mock.calls[0][0]).toMatchObject({
+      selector: { kind: 'branch-origin', messageId: 'reply-204' },
+      expectedRevision: 2,
+    })
     expect(points.mock.calls.length).toBeLessThanOrEqual(3)
   })
 
@@ -351,5 +460,15 @@ describe('row-only session repository', () => {
     expect(events).toEqual(['old-meta-deleted', 'created'])
     expect(await records.getRecord('s')).toBeNull()
     expect((await repository.getSessionHeader('s'))?.header.name).toBe('After')
+  })
+
+  it('names a deleted session when its attachment facts are scanned', async () => {
+    const { repository } = setup()
+    const scan = async () => {
+      for await (const _row of repository.iterateSessionAttachmentFacts({ sessionId: 'gone', scope: 'session' })) {
+        // A deleted session yields nothing.
+      }
+    }
+    await expect(scan()).rejects.toBeInstanceOf(SessionNotFoundError)
   })
 })

@@ -6,6 +6,7 @@ import {
   type SessionThreadPageCursor,
 } from '../../ports/session-row-store'
 import { throwIfAborted } from '../../utils/abort'
+import { SessionNotFoundError } from './SessionWriteCoordinator'
 
 /** Workspace checks and ownership maintenance consume stored references, never message payloads. */
 export async function* iterateRowAttachmentFacts(
@@ -15,7 +16,8 @@ export async function* iterateRowAttachmentFacts(
   const { sessionId, signal, scope } = request
   throwIfAborted(signal)
   const commit = await rows.readCommit(sessionId)
-  if (!commit) throw new Error('Attachment source session is unavailable')
+  // A session deleted between the caller's check and this read is reported the same way.
+  if (!commit) throw new SessionNotFoundError(sessionId)
   const { revision } = commit
   let threadCursor: SessionThreadPageCursor | undefined
   do {

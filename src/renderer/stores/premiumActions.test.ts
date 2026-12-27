@@ -157,7 +157,7 @@ vi.mock('./authInfoStore', () => ({
 
 import {
   activate,
-  useAutoValidate,
+  useLicenseAutoValidation,
   initLoginLicenseStateReconciliation,
   reconcileLoginLicenseState,
 } from './premiumActions'
@@ -317,7 +317,7 @@ it('ignores invalid validation for a replaced license', async () => {
         complete = resolve
       })
   )
-  renderHook(() => useAutoValidate())
+  renderHook(() => useLicenseAutoValidation())
   resetSettings({ licenseKey: 'new', licenseInstances: { new: 'new-instance' } })
   await act(async () => complete({ valid: false }))
   expect(stateControls.current).toMatchObject({ licenseKey: 'new', licenseInstances: { new: 'new-instance' } })

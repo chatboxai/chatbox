@@ -59,7 +59,13 @@ export function getToolName(toolName: string, input?: unknown): string {
   }
   if (toolName === KNOWLEDGE_BASE_TOOL_NAME) {
     const command = knowledgeBaseCommandOf(input)
-    return command === 'read' ? t('Read File Chunks') : command === 'list' ? t('List Files') : t('Query Knowledge Base')
+    return command === 'read'
+      ? t('Read File Chunks')
+      : command === 'list'
+        ? t('List Files')
+        : command === 'outline'
+          ? t('File Outline')
+          : t('Query Knowledge Base')
   }
   // Use translation keys that i18next cli can detect
   const toolNames: Record<string, string> = {
@@ -98,6 +104,9 @@ export function getToolName(toolName: string, input?: unknown): string {
     user_exec: t('Run Command'),
     parse_file: t('Parse File'),
     view_image: t('View Image'),
+    tool_search: t('Search Tools'),
+    tool_inspect: t('Inspect Tool'),
+    tool_invoke: t('Call Tool'),
   }
 
   return toolNames[toolName] || toolName

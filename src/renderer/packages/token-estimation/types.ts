@@ -26,12 +26,6 @@ export type TokenizerType = 'default' | 'deepseek'
 export type ContentMode = 'full' | 'preview'
 
 /**
- * Token cache key combining tokenizer type and content mode
- * Matches TokenCacheKey from @shared/types/session
- */
-export type TokenCacheKey = 'default' | 'deepseek' | 'default_preview' | 'deepseek_preview'
-
-/**
  * An exact draft text count from the tokenizer worker, addressed by the draft
  * projection it was computed against so a consumer can verify it still
  * describes the text at hand.
@@ -151,22 +145,6 @@ export interface TaskResult {
 }
 
 // ============================================================================
-// Queue State Types
-// ============================================================================
-
-/**
- * State of the computation queue
- */
-export interface QueueState {
-  /** Tasks waiting to be processed */
-  pending: ComputationTask[]
-  /** Tasks currently being processed */
-  running: Map<string, ComputationTask>
-  /** IDs of completed tasks */
-  completed: Set<string>
-}
-
-// ============================================================================
 // Hook Result Types
 // ============================================================================
 
@@ -221,43 +199,4 @@ export interface TokenEstimationResult {
     /** Breakdown for context messages */
     context: TokenBreakdown
   }
-}
-
-// ============================================================================
-// Cache Types
-// ============================================================================
-
-/**
- * Cache entry for computed token values
- */
-export interface TokenCacheEntry {
-  /** Computed token count */
-  tokens: number
-  /** Timestamp when calculated */
-  calculatedAt: number
-  /** Content hash for validation (optional) */
-  contentHash?: string
-}
-
-/**
- * Token cache map keyed by cache key
- */
-export type TokenCache = Partial<Record<TokenCacheKey, TokenCacheEntry>>
-
-// ============================================================================
-// Configuration Types
-// ============================================================================
-
-/**
- * Configuration for the token estimation system
- */
-export interface TokenEstimationConfig {
-  /** Maximum concurrent computation tasks */
-  maxConcurrency: number
-  /** Debounce delay for input changes (ms) */
-  debounceDelay: number
-  /** Number of lines for preview mode */
-  previewLines: number
-  /** Line count threshold for using preview mode */
-  previewThreshold: number
 }

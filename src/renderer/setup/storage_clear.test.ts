@@ -58,6 +58,10 @@ vi.mock('../storage/blob-write-tracker', () => ({
 vi.mock('@/app/renderer-application', async () => {
   const { collectHeaderResourceReferences, collectMessageReferences } = await import('@chatbox/core/resources')
   return {
+    getMetaStorage: async () => ({
+      getAllIncludingHidden: async () => [...metaRecords],
+      getById: async (id: string) => metaRecords.find((record) => record.id === id) ?? null,
+    }),
     sessionRepository: {
       getAllSessionIds: vi.fn(async () => sessionRecordIds()),
       listSessionRecordIds: vi.fn(async () => sessionRecordIds()),
@@ -77,13 +81,6 @@ vi.mock('@/app/renderer-application', async () => {
     },
   }
 })
-
-vi.mock('@/stores/sessionHelpers', () => ({
-  getMetaStorage: async () => ({
-    getAllIncludingHidden: async () => [...metaRecords],
-    getById: async (id: string) => metaRecords.find((record) => record.id === id) ?? null,
-  }),
-}))
 
 vi.mock('@/stores/settingsStore', () => ({
   settingsStore: {

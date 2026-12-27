@@ -1,0 +1,1 @@
+export const PROVIDER_DIRECTORY_BROWSE_ENABLED = false

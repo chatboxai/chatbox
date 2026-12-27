@@ -1,5 +1,6 @@
 import type { SessionRowCommit } from '@chatbox/core/ports'
-import type { SessionRecordV2, ThreadRow } from '@chatbox/core/session/session-tree'
+import type { MessageRowMetadata, SessionRecordV2, ThreadRow } from '@chatbox/core/session/session-tree'
+import { SESSION_RESOURCE_STATE_STORE, SESSION_RESOURCE_STORE } from './session-row-idb-resources'
 
 export const SESSION_ROW_DB_NAME = 'chatbox-messages'
 export const SESSION_ROW_THREAD_STORE = 'threads'
@@ -15,6 +16,8 @@ export const ROW_STORES = [
   SESSION_ROW_MESSAGE_STORE,
   SESSION_ROW_TOKEN_CACHE_STORE,
   'messageTree',
+  SESSION_RESOURCE_STORE,
+  SESSION_RESOURCE_STATE_STORE,
 ]
 export const REVISION_HEAD_THREAD_ID = '__chatbox_internal_revision_head__'
 
@@ -70,4 +73,12 @@ export function readStoredCommit(
     throw new Error(`session ${sessionId} commit metadata does not match its active thread`)
   }
   return { record, revision }
+}
+
+/** Physical index fields are not part of a logical message row. */
+export function messageMetadata(
+  value: MessageRowMetadata & { tokenPayloadId?: string; payloadBytes?: number }
+): MessageRowMetadata {
+  const { tokenPayloadId: _tokenPayloadId, selected: _selected, payloadBytes: _bytes, ...metadata } = value
+  return metadata
 }

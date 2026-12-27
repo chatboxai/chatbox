@@ -1,3 +1,4 @@
+import { selectIsSignedIn } from '@chatbox/react/stores'
 import NiceModal, { useModal } from '@ebay/nice-modal-react'
 import { ActionIcon, Button, CopyButton, Flex, SegmentedControl, Stack, Text, TextInput } from '@mantine/core'
 import { IconCheck, IconCopy, IconExternalLink, IconWorldUpload } from '@tabler/icons-react'
@@ -61,7 +62,7 @@ const VibedropPublish = NiceModal.create(({ html, uniqueId, sessionId }: Vibedro
   const modal = useModal()
   const { t } = useTranslation()
 
-  const isLoggedIn = useAuthInfoStore((state) => Boolean(state.accessToken && state.refreshToken))
+  const isLoggedIn = useAuthInfoStore(selectIsSignedIn)
   const publicationTargets = useMemo(() => {
     const storedSlug = getStoredSlug(uniqueId)
     const publications = getSessionVibedropPublications(sessionId)

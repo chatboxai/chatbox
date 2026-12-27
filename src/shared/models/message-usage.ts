@@ -12,3 +12,13 @@ export function toMessageUsage(usage: LanguageModelUsage): MessageUsage {
   }
   return Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== undefined))
 }
+
+/** Sums two usage records field by field, keeping only fields reported by either side. */
+export function addMessageUsage(left: MessageUsage | undefined, right: MessageUsage): MessageUsage {
+  if (!left) return right
+  const sum: MessageUsage = { ...left }
+  for (const key of Object.keys(right) as (keyof MessageUsage)[]) {
+    sum[key] = (left[key] ?? 0) + (right[key] ?? 0)
+  }
+  return sum
+}

@@ -1,14 +1,21 @@
 import type { PickedAsset, PreparedAttachment } from '@chatbox/core/application/attachments'
 import i18n from '@/i18n'
 import { isTextFilePath, textExts } from '@shared/file-extensions'
-import { isWorkDocument, WORK_DOCUMENT_EXTENSIONS } from '@shared/mobile-work/document-parser'
+import {
+  isWorkArchive,
+  isWorkDocument,
+  WORK_ARCHIVE_EXTENSIONS,
+  WORK_DOCUMENT_EXTENSIONS,
+} from '@shared/mobile-work/document-parser'
 
-export const LOCAL_WORK_ATTACHMENT_ACCEPT = [...textExts, ...WORK_DOCUMENT_EXTENSIONS].join(',')
+export const LOCAL_WORK_ATTACHMENT_ACCEPT = [...textExts, ...WORK_DOCUMENT_EXTENSIONS, ...WORK_ARCHIVE_EXTENSIONS].join(
+  ','
+)
 
 export const LOCAL_WORK_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024
 
 export function isLocalWorkAttachment(name: string): boolean {
-  return isTextFilePath(name) || isWorkDocument(name)
+  return isTextFilePath(name) || isWorkDocument(name) || isWorkArchive(name)
 }
 
 export async function prepareLocalWorkAttachment(

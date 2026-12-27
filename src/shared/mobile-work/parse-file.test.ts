@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
+import { base64ToText } from '../utils/base64'
 import { LocalWorkMode } from './LocalWorkMode'
 import { MobileExecutionService } from './MobileExecutionService'
-import { base64ToText, type WorkspaceFiles } from './workspace-path'
+import type { WorkspaceFiles } from './workspace-path'
 
 describe('parse_file', () => {
   it('stores full text in workspace and returns only a compact reference without loading a skill', async () => {

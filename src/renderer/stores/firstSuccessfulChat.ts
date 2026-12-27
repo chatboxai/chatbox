@@ -2,7 +2,7 @@ import type { SessionTranscriptCursor } from '@chatbox/core/ports'
 import { isEmptyMessage } from '@shared/utils/message'
 import { defaultSessionsForCN, defaultSessionsForEN } from '@/packages/initial_data'
 import { rendererApplication } from '@/app/renderer-application'
-import { isSuccessfulAssistantReply } from './session/message-success'
+import { isSuccessfulAssistantReply } from '@chatbox/core/session/message-success'
 
 export const FIRST_SUCCESSFUL_CHAT_KEY = 'chatbox:first-successful-chat:v1'
 

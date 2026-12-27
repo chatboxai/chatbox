@@ -11,6 +11,7 @@ import {
 } from '../../domain/settings'
 import type { LoggerPort, SettingsRepositoryPort, SettingsStoragePort, SettingsUpdate } from '../../ports'
 import { createMemoryStateToken } from '../../types/agent-persona'
+import { describeError } from '../../utils/describe-error'
 
 export type SettingsListener = (settings: Settings, previousSettings: Settings) => void
 
@@ -24,17 +25,6 @@ export interface SettingsServiceOptions extends Omit<SettingsHostDefaults, 'isDe
   isDesktopLike: boolean | (() => boolean)
   initialSettings?: Settings
   logger?: LoggerPort
-}
-
-function describeError(error: unknown): unknown {
-  if (!(error instanceof Error)) return error
-  const cause = 'cause' in error ? error.cause : undefined
-  return {
-    name: error.name,
-    message: error.message,
-    stack: error.stack,
-    ...(cause === undefined ? {} : { cause: describeError(cause) }),
-  }
 }
 
 /**

@@ -192,4 +192,36 @@ describe('native browser snapshot handoff', () => {
     await nextFrame()
     expect(view.container.querySelector('img')).toBeNull()
   })
+
+  it('hands off to a still when a Mantine popover dropdown intersects the browser viewport', async () => {
+    const view = setup()
+    const popover = document.createElement('div')
+    popover.className = 'mantine-Popover-dropdown'
+    await settle(() => {
+      document.body.append(popover)
+    })
+    await nextFrame()
+    expect(view.setView).toHaveBeenLastCalledWith({
+      visible: true,
+      bounds: { x: 0, y: 0, width: 400, height: 600 },
+      snapshot: true,
+    })
+    popover.remove()
+  })
+
+  it('detects dynamic data-native-view-overlay attribute changes on mounted elements', async () => {
+    const view = setup()
+    const host = document.createElement('div')
+    document.body.append(host)
+    await settle(() => {
+      host.setAttribute('data-native-view-overlay', '')
+    })
+    await nextFrame()
+    expect(view.setView).toHaveBeenLastCalledWith({
+      visible: true,
+      bounds: { x: 0, y: 0, width: 400, height: 600 },
+      snapshot: true,
+    })
+    host.remove()
+  })
 })

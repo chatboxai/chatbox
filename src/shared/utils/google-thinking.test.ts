@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   getDefaultGoogleThinkingLevel,
+  getGoogleOpenAIReasoningEfforts,
   getGoogleThinkingMode,
   getSupportedGoogleThinkingLevels,
   normalizeGoogleThinkingConfig,
@@ -11,7 +12,21 @@ describe('google-thinking utils', () => {
     expect(getGoogleThinkingMode('gemini-2.5-flash')).toBe('budget')
     expect(getGoogleThinkingMode('gemini-3-pro-preview')).toBe('level')
     expect(getGoogleThinkingMode('gemini-3.5-flash')).toBe('level')
+    expect(getGoogleThinkingMode('gemini-helium')).toBe('level')
     expect(getGoogleThinkingMode('gemini-2.0-flash')).toBe('none')
+  })
+
+  it('recognizes gemini-helium thinking levels and reasoning efforts', () => {
+    expect(getGoogleThinkingMode('google/gemini-helium')).toBe('level')
+    expect(getSupportedGoogleThinkingLevels('gemini-helium')).toEqual(['low', 'medium', 'high'])
+    expect(getDefaultGoogleThinkingLevel('gemini-helium')).toBe('high')
+    expect(getGoogleOpenAIReasoningEfforts('gemini-helium')).toEqual(['minimal', 'low', 'medium', 'high', 'xhigh'])
+    expect(normalizeGoogleThinkingConfig('gemini-helium', { thinkingLevel: 'minimal', includeThoughts: true })).toEqual(
+      {
+        thinkingLevel: 'low',
+        includeThoughts: true,
+      }
+    )
   })
 
   it('treats image generation models as non-thinking', () => {

@@ -1,11 +1,11 @@
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
 import { extractReasoningMiddleware, wrapLanguageModel } from 'ai'
-import type { ProviderModelInfo, ToolUseScope } from '../types'
+import type { ProviderModelInfo } from '../types'
 import type { ModelDependencies } from '../types/adapters'
 import AbstractAISDKModel from './abstract-ai-sdk'
 import { ApiError } from './errors'
+import { looksLikeEmbeddingModel } from './model-type'
 import type { CallChatCompletionOptions, ModelInterface } from './types'
-import { isDeepSeekWeakToolUse } from './utils/deepseek'
 import { createFetchWithProxy } from './utils/fetch-proxy'
 import { createOpenAIChatCompletionSseFetch } from './utils/openai-chat-sse-termination'
 
@@ -19,6 +19,7 @@ export interface OpenAICompatibleSettings {
   maxOutputTokens?: number
   stream?: boolean
   customFetch?: typeof globalThis.fetch
+  headers?: Record<string, string>
   listModelsFallback?: ProviderModelInfo[]
 }
 
@@ -52,10 +53,6 @@ export default abstract class OpenAICompatible extends AbstractAISDKModel implem
   static isSupportTextEmbedding() {
     return true
   }
-  isSupportToolUse(scope?: ToolUseScope) {
-    if (isDeepSeekWeakToolUse(this.options.model.modelId, scope)) return false
-    return super.isSupportToolUse()
-  }
 
   protected getProvider() {
     const fetch = this.options.customFetch || createFetchWithProxy(this.options.useProxy, this.dependencies)
@@ -65,6 +62,15 @@ export default abstract class OpenAICompatible extends AbstractAISDKModel implem
       baseURL: this.options.apiHost,
       fetch: createOpenAIChatCompletionSseFetch(fetch),
     })
+  }
+
+  protected getTranscriptionEndpoint() {
+    return {
+      baseURL: this.options.apiHost,
+      apiKey: this.options.apiKey,
+      headers: this.options.headers,
+      fetch: this.options.customFetch || createFetchWithProxy(this.options.useProxy, this.dependencies),
+    }
   }
 
   protected getChatModel() {
@@ -163,7 +169,7 @@ export async function fetchRemoteModels(
   return json.data.map((item) => {
     const modelInfo: ProviderModelInfo = {
       modelId: item.id,
-      type: 'chat',
+      type: looksLikeEmbeddingModel(item.id) ? 'embedding' : 'chat',
     }
 
     // Add nickname from OpenRouter name field
@@ -176,36 +182,31 @@ export async function fetchRemoteModels(
       modelInfo.contextWindow = item.context_length
     }
 
-    // Add capabilities based on architecture
-    if (item.architecture) {
-      const capabilities: ProviderModelInfo['capabilities'] = []
-
-      // Check for vision capability
-      if (item.architecture.input_modalities?.includes('image')) {
+    // A catalog entry is complete when it declares both input modalities and supported parameters;
+    // an explicit empty list then means the model advertises none of them.
+    const inputModalities = item.architecture?.input_modalities
+    const supportedParameters = item.supported_parameters
+    if (Array.isArray(inputModalities) && Array.isArray(supportedParameters)) {
+      const capabilities: NonNullable<ProviderModelInfo['capabilities']> = []
+      if (inputModalities.includes('image')) {
         capabilities.push('vision')
       }
-
-      // Check for web search capability (OpenRouter specific)
+      // OpenRouter specific
       if (item.pricing?.web_search && item.pricing.web_search !== '0') {
         capabilities.push('web_search')
       }
-
-      // Check for reasoning capability (OpenRouter specific)
       if (
         (item.pricing?.internal_reasoning && item.pricing.internal_reasoning !== '0') ||
-        item.supported_parameters?.includes('reasoning') ||
-        item.supported_parameters?.includes('include_reasoning') ||
-        item.supported_parameters?.includes('reasoning_effort')
+        supportedParameters.includes('reasoning') ||
+        supportedParameters.includes('include_reasoning') ||
+        supportedParameters.includes('reasoning_effort')
       ) {
         capabilities.push('reasoning')
       }
-
-      // Note: tool_use capability cannot be determined from OpenRouter response
-      // It would need to be added from local defaults
-
-      if (capabilities.length > 0) {
-        modelInfo.capabilities = capabilities
+      if (supportedParameters.includes('tools')) {
+        capabilities.push('tool_use')
       }
+      modelInfo.capabilities = capabilities
     }
 
     return modelInfo

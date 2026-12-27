@@ -12,6 +12,9 @@ vi.mock('../command-output-capture', () => ({
 }))
 vi.mock('../util', () => ({ getLogger: () => ({ info: vi.fn(), warn: vi.fn(), error: vi.fn() }) }))
 vi.mock('../sandbox/login-shell-env', () => ({ getLoginShellPathIfReady: () => undefined }))
+vi.mock('../windows-powershell', () => ({
+  resolveWindowsPowerShell: () => ({ kind: 'windows-powershell', cmd: 'powershell.exe', args: [] }),
+}))
 
 import { cancelUserExecCommand, executeUserExecCommand } from './user-exec-runner'
 
@@ -63,6 +66,70 @@ afterEach(() => {
 })
 
 describe('user exec lifecycle', () => {
+  it('decodes multi-byte UTF-8 split across output chunks and flushes on close', async () => {
+    const execution = executeUserExecCommand(params)
+    const text = Buffer.from('中文', 'utf8')
+    child.stdout.write(text.subarray(0, 1))
+    child.stdout.write(text.subarray(1, 4))
+    child.stdout.write(text.subarray(4))
+    child.stderr.write(text.subarray(0, 2))
+    child.stderr.write(text.subarray(2))
+    child.stderr.write(text.subarray(0, 2))
+    await vi.advanceTimersByTimeAsync(0)
+    child.emit('close', 0, null)
+    await expect(execution).resolves.toMatchObject({ stdout: '中文', stderr: '中文\uFFFD' })
+  })
+
+  it('truncates the preview at the raw byte limit without flushing a split character', async () => {
+    const execution = executeUserExecCommand(params)
+    const out = Buffer.from(`${'a'.repeat(5_998)}中tail`)
+    child.stdout.write(out.subarray(0, 6_000))
+    child.stdout.write(out.subarray(6_000))
+    const err = Buffer.from(`${'b'.repeat(5_997)}中中`)
+    child.stderr.write(err.subarray(0, 5_998))
+    child.stderr.write(err.subarray(5_998))
+    await vi.advanceTimersByTimeAsync(0)
+    child.emit('close', 0, null)
+    const result = await execution
+    expect(result.stdout).toBe('a'.repeat(5_998))
+    expect(result.stderr).toBe(`${'b'.repeat(5_997)}中`)
+    expect(Buffer.byteLength(result.stdout)).toBeLessThanOrEqual(6_000)
+    expect(Buffer.byteLength(result.stderr)).toBeLessThanOrEqual(6_000)
+    expect(captured).toContain('tail')
+  })
+
+  it('keeps a split character that completes exactly at the preview limit', async () => {
+    const execution = executeUserExecCommand(params)
+    const out = Buffer.from(`${'a'.repeat(5_997)}中`)
+    child.stdout.write(out.subarray(0, 5_998))
+    child.stdout.write(out.subarray(5_998))
+    child.stderr.write(Buffer.from(`${'b'.repeat(5_998)}中`).subarray(0, 6_000))
+    await vi.advanceTimersByTimeAsync(0)
+    child.emit('close', 0, null)
+    await expect(execution).resolves.toMatchObject({
+      stdout: `${'a'.repeat(5_997)}中`,
+      stderr: `${'b'.repeat(5_998)}\uFFFD`,
+    })
+  })
+
+  it.each([
+    { platform: 'win32', expected: '1' },
+    { platform: 'darwin', expected: undefined },
+  ])('sets PYTHONUTF8 only on Windows ($platform)', async ({ platform, expected }) => {
+    vi.stubEnv('PYTHONUTF8', undefined)
+    const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform')
+    Object.defineProperty(process, 'platform', { value: platform })
+    try {
+      const execution = executeUserExecCommand(params)
+      expect(mocks.spawn.mock.calls[0][2].env.PYTHONUTF8).toBe(expected)
+      child.emit('close', 0, null)
+      await execution
+    } finally {
+      if (originalPlatform) Object.defineProperty(process, 'platform', originalPlatform)
+      vi.unstubAllEnvs()
+    }
+  })
+
   it('preserves output held behind capture backpressure after wrapper exit', async () => {
     const execution = executeUserExecCommand(params)
     backpressure = true

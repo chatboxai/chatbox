@@ -1,7 +1,7 @@
 import {
-  prepareLicenseActivation,
   licenseActivationSettings,
   licenseDeactivationSettings,
+  prepareLicenseActivation,
 } from '@shared/services/license-activation'
 import omit from 'lodash/omit'
 import { FetchError } from 'ofetch'
@@ -60,11 +60,16 @@ export function initLoginLicenseStateReconciliation() {
   )
 }
 
+/** Whether the current license key has an activated instance on this device. */
+export function useHasValidatedLicense(): boolean {
+  return useSettingsStore((state) => Boolean(state.licenseKey && state.licenseInstances?.[state.licenseKey]))
+}
+
 /**
- * 自动验证当前的 license 是否有效，如果无效则清除相关数据
- * @returns {boolean} whether the user has validated before
+ * Validates the current license whenever the key or its instance changes and clears it when the
+ * server reports it invalid. Mounted once by the root route.
  */
-export function useAutoValidate(): boolean {
+export function useLicenseAutoValidation(): void {
   const licenseKey = useSettingsStore((state) => state.licenseKey)
   const licenseInstances = useSettingsStore((state) => state.licenseInstances)
   const clearValidatedData = (key: string, instance: string) => {
@@ -112,11 +117,6 @@ export function useAutoValidate(): boolean {
       }
     })()
   }, [licenseKey, licenseInstances?.[licenseKey || '']])
-  // licenseKey 且对应的 instanceId 都存在时，表示验证通过
-  if (!licenseKey || !licenseInstances) {
-    return false
-  }
-  return !!licenseInstances[licenseKey]
 }
 
 /**

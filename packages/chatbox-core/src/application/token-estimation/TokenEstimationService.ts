@@ -6,7 +6,7 @@ import {
 } from '../../ports/session-token-cache'
 import { getContextProjectionText, injectAttachments, selectContextMessages } from '@shared/context'
 import { estimateMessageToolCallTokens } from '@shared/context/tool-tokens'
-import { getRegistryModelMeta, getUnambiguousRegistryModelContextWindow } from '@shared/model-registry'
+import { findModelContextWindow, resolveContextWindow } from '@shared/model-registry/context-window'
 import { analyzeAttachmentTokens, estimateImageTokens } from '@shared/token-estimation/attachments'
 import {
   estimateTokensForTokenizerType,
@@ -27,7 +27,6 @@ import type { Message, CompactionPoint, Settings } from '../../types'
 import {
   type CompactionBudget,
   estimateDraftTokensImmediately,
-  FALLBACK_CONTEXT_WINDOW_TOKENS,
   getCompactionBudget,
   LONG_DRAFT_TOKENIZATION_THRESHOLD,
 } from './math'
@@ -35,13 +34,14 @@ export {
   type CompactionBudget,
   DEFAULT_COMPACTION_THRESHOLD,
   estimateDraftTokensImmediately,
-  FALLBACK_CONTEXT_WINDOW_TOKENS,
   getCompactionBudget,
   getRetainedTailTokens,
   LONG_DRAFT_TOKENIZATION_THRESHOLD,
   OUTPUT_RESERVE_TOKENS,
   shouldCompactAtTokens,
 } from './math'
+
+export { FALLBACK_CONTEXT_WINDOW_TOKENS } from '@shared/model-registry/context-window'
 
 export interface TokenEstimationModel {
   provider: string
@@ -103,17 +103,6 @@ function estimateMessageImmediately(message: Message, tokenizerType: TokenizerTy
     attachments: analyzeAttachmentTokens(message, tokenizerType).tokens,
     toolCalls: estimateMessageToolCallTokens(message),
   }
-}
-
-function mergeBreakdowns(messages: Message[], tokenizerType: TokenizerType): TokenBreakdown {
-  const result = emptyBreakdown()
-  for (const message of messages) {
-    const next = estimateMessageImmediately(message, tokenizerType)
-    result.text += next.text
-    result.attachments += next.attachments
-    result.toolCalls += next.toolCalls
-  }
-  return result
 }
 
 function mergeExactBreakdowns(breakdowns: readonly TokenBreakdown[]): TokenBreakdown {
@@ -197,10 +186,13 @@ export function selectTokenEstimationContext(
 
 export function resolveModelContextWindow(model: TokenEstimationModel | undefined): number | null {
   if (!model?.modelId) return null
-  if (model.contextWindow && model.contextWindow > 0) return model.contextWindow
-  const providerMatch = getRegistryModelMeta(model.provider, model.modelId)
-  if (providerMatch?.contextWindow && providerMatch.contextWindow > 0) return providerMatch.contextWindow
-  return getUnambiguousRegistryModelContextWindow(model.modelId) ?? null
+  return (
+    findModelContextWindow({
+      providerId: model.provider,
+      modelId: model.modelId,
+      contextWindow: model.contextWindow,
+    }) ?? null
+  )
 }
 
 export function getCompactionBudgetForModel(options: {
@@ -208,7 +200,8 @@ export function getCompactionBudgetForModel(options: {
   compactionThreshold?: Settings['compactionThreshold']
   maxOutputTokens?: number
 }): CompactionBudget | null {
-  const contextWindow = resolveModelContextWindow(options.model) ?? FALLBACK_CONTEXT_WINDOW_TOKENS
+  const { provider, modelId, contextWindow: configured } = options.model
+  const contextWindow = resolveContextWindow({ providerId: provider, modelId, contextWindow: configured })
   return getCompactionBudget(contextWindow, {
     compactionThreshold: options.compactionThreshold,
     maxOutputTokens: options.maxOutputTokens,
@@ -231,6 +224,15 @@ interface HistoryAggregate {
 
 const HISTORY_AGGREGATE_LIMIT = 16
 const HISTORY_AGGREGATE_MUTABLE_LIMIT = 256
+
+type BackgroundScheduler = {
+  postTask(callback: () => void, options: { priority: 'background' }): Promise<void>
+}
+function yieldToForegroundWork(): Promise<void> {
+  const scheduler = (globalThis as { scheduler?: Partial<BackgroundScheduler> }).scheduler
+  if (typeof scheduler?.postTask === 'function') return scheduler.postTask(() => undefined, { priority: 'background' })
+  return new Promise<void>((resolve) => setTimeout(resolve, 0))
+}
 
 export class TokenEstimationService {
   private readonly historyAggregates = new Map<string, HistoryAggregate>()
@@ -432,7 +434,7 @@ export class TokenEstimationService {
           })
         }
         if (Date.now() - yieldedAt >= 8) {
-          await new Promise<void>((resolve) => setTimeout(resolve, 0))
+          await yieldToForegroundWork()
           yieldedAt = Date.now()
         }
       }
@@ -444,7 +446,7 @@ export class TokenEstimationService {
       check()
       options.onProgress?.(result(page.nextOffset !== null), completed, total)
       offset = page.nextOffset
-      if (offset !== null) await new Promise<void>((resolve) => setTimeout(resolve, 0))
+      if (offset !== null) await yieldToForegroundWork()
     }
     check()
     if (
@@ -465,10 +467,6 @@ export class TokenEstimationService {
         this.historyAggregates.delete(this.historyAggregates.keys().next().value!)
     }
     return result(false)
-  }
-
-  estimateMessagesTokens(messages: Message[], model?: TokenEstimationModel): number {
-    return totalBreakdown(mergeBreakdowns(messages, getTokenizerType(model)))
   }
 
   private async estimateDraftMessages(

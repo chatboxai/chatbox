@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest'
 import type { ImageModelGroup } from '@/hooks/useImageModelGroups'
 import {
   getHistoryImageModelDisplayName,
-  type ImageModelDisplayNameContext,
   getImageModelDisplayName,
+  type ImageModelDisplayNameContext,
 } from './model-display-name'
 
 const context: ImageModelDisplayNameContext = {

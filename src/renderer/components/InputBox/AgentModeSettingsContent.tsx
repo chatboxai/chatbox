@@ -105,8 +105,17 @@ export const WorkingDirectoryContent: FC<{
   disabled?: boolean
   onRemove: (dir: string) => void
   onSelectRecent: (dir: string) => void
+  onRemoveRecent: (dir: string) => void
   onAdd: () => void
-}> = ({ workingDirectories, availableRecentDirectories, disabled = false, onRemove, onSelectRecent, onAdd }) => {
+}> = ({
+  workingDirectories,
+  availableRecentDirectories,
+  disabled = false,
+  onRemove,
+  onSelectRecent,
+  onRemoveRecent,
+  onAdd,
+}) => {
   const { t } = useTranslation()
   return (
     <>
@@ -144,32 +153,48 @@ export const WorkingDirectoryContent: FC<{
         <>
           <Divider my={4} mx="sm" label={t('Recent')} labelPosition="left" />
           {availableRecentDirectories.map((dir) => (
-            <UnstyledButton
-              key={dir}
-              className={`w-full rounded px-3 py-1.5 text-left ${
-                disabled
-                  ? 'cursor-default opacity-50'
-                  : 'hover:bg-[var(--mantine-color-gray-0)] dark:hover:bg-[var(--mantine-color-dark-5)]'
-              }`}
-              disabled={disabled}
-              aria-label={dir}
-              onClick={() => {
-                if (disabled) return
-                onSelectRecent(dir)
-              }}
-            >
-              <Flex gap="xs" align="center" className="min-w-0">
-                <IconFolder size={14} className="text-[var(--chatbox-tint-tertiary)] shrink-0" />
-                <Stack gap={0} className="min-w-0 flex-1">
-                  <Text size="sm" truncate>
-                    {getDirectoryName(dir)}
-                  </Text>
-                  <Text size="xs" c="dimmed" truncate>
-                    {dir}
-                  </Text>
-                </Stack>
-              </Flex>
-            </UnstyledButton>
+            <Flex key={dir} align="center" gap={4} className="min-w-0 px-1">
+              <UnstyledButton
+                className={`min-w-0 flex-1 rounded px-2 py-1.5 text-left ${
+                  disabled
+                    ? 'cursor-default opacity-50'
+                    : 'hover:bg-[var(--mantine-color-gray-0)] dark:hover:bg-[var(--mantine-color-dark-5)]'
+                }`}
+                disabled={disabled}
+                aria-label={dir}
+                onClick={() => {
+                  if (disabled) return
+                  onSelectRecent(dir)
+                }}
+              >
+                <Flex gap="xs" align="center" className="min-w-0">
+                  <IconFolder size={14} className="text-[var(--chatbox-tint-tertiary)] shrink-0" />
+                  <Stack gap={0} className="min-w-0 flex-1">
+                    <Text size="sm" truncate>
+                      {getDirectoryName(dir)}
+                    </Text>
+                    <Text size="xs" c="dimmed" truncate>
+                      {dir}
+                    </Text>
+                  </Stack>
+                </Flex>
+              </UnstyledButton>
+              <Tooltip label={t('Remove from recent')} withArrow zIndex={3000}>
+                <ActionIcon
+                  variant="subtle"
+                  size={20}
+                  color="gray"
+                  disabled={disabled}
+                  aria-label={t('Remove from recent')}
+                  onClick={() => {
+                    if (disabled) return
+                    onRemoveRecent(dir)
+                  }}
+                >
+                  <IconX size={14} />
+                </ActionIcon>
+              </Tooltip>
+            </Flex>
           ))}
         </>
       )}

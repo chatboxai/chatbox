@@ -1,7 +1,7 @@
 import type { SessionPresentationSummary } from '../session/session-tree/types'
 import type { SessionMessageDerivedPatch } from '../application/session/message-derived-data'
 import type { Message } from '../types/session'
-import type { SessionHeader } from './session-read-model'
+import type { SessionHeader } from '../types/session'
 import type { SessionMessagesRequest } from './session-row-store'
 
 export interface SessionMessagesSource {

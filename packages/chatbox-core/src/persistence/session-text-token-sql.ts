@@ -8,7 +8,7 @@ import {
   type SessionTextTokenSource,
 } from '../ports/session-text-tokens'
 import type { Message } from '../types/session'
-import type { SessionRowSqlBindValue, SessionRowSqlDatabase, SessionRowSqlStatement } from './session-row-sql'
+import type { SessionRowSqlBindValue, SessionRowSqlDatabase, SessionRowSqlStatement } from './session-row-sql-encoding'
 
 const encoder = new TextEncoder()
 const BUDGET = 384 * 1024
@@ -114,7 +114,8 @@ interface TokenRecord {
 export class SessionTextTokenSqlCache {
   constructor(
     private readonly database: SessionRowSqlDatabase,
-    private readonly boundedReads = true
+    private readonly boundedReads = true,
+    private readonly sessionsWithNumbers = new Set<string>()
   ) {}
 
   async read(sources: readonly SessionTextTokenSource[], checkPresence = true): Promise<SessionTextTokenResult[]> {
@@ -122,11 +123,18 @@ export class SessionTextTokenSqlCache {
     const present = new Set<string>()
     if (checkPresence) {
       for (const sessionId of new Set(sources.map((source) => source.sessionId))) {
+        if (this.sessionsWithNumbers.has(sessionId)) {
+          present.add(sessionId)
+          continue
+        }
         const found = await this.database.query<{ present: number }>(
           'SELECT 1 AS present FROM session_text_tokens WHERE session_id=? AND calculation_version=? LIMIT 1',
           [sessionId, SESSION_TEXT_TOKEN_VERSION]
         )
-        if (found.length) present.add(sessionId)
+        if (found.length) {
+          present.add(sessionId)
+          this.sessionsWithNumbers.add(sessionId)
+        }
       }
     }
     const values = (source: SessionTextTokenSource) => [source.sessionId, source.messageId, source.payloadId]
@@ -199,7 +207,10 @@ export class SessionTextTokenSqlCache {
           pending.map((source) => [JSON.stringify([source.sessionId, source.messageId, source.payloadId]), source])
         ).values(),
       ]
-      for (const result of await this.read(unique, false)) accepted.push(result)
+      for (const result of await this.read(unique, false)) {
+        accepted.push(result)
+        this.sessionsWithNumbers.add(result.source.sessionId)
+      }
       statements = []
       pending = []
       bytes = 1024

@@ -85,8 +85,19 @@ export class SessionWriteCoordinator {
     return this.enqueue(sessionId, async () => {
       const { delta } = await this.repository.executeSessionCommand(sessionId, command, options.expectedRevision)
       if (options.clearRecoveryArchive) this.pendingRecoveryClear.add(sessionId)
-      return this.projectCommit(delta, options.clearRecoveryArchive)
+      const result = await this.projectCommit(delta, options.clearRecoveryArchive)
+      return delta.branchPage && !(await this.isLatestRevision(delta))
+        ? { ...result, delta: { ...delta, branchPage: undefined } }
+        : result
     })
+  }
+
+  private async isLatestRevision(delta: SessionCommandDelta): Promise<boolean> {
+    try {
+      return (await this.repository.readSessionRevision?.(delta.sessionId)) === delta.revision
+    } catch {
+      return false
+    }
   }
 
   private async projectCommit(

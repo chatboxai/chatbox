@@ -1,6 +1,6 @@
 import type { ModelDependencies } from '@shared/types/adapters'
 import type { SentryScope } from '@shared/utils/sentry_adapter'
-import type { ModelMessage } from 'ai'
+import { type EmbeddingModel, embed, type ModelMessage } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 import OpenRouter from './openrouter'
 
@@ -196,5 +196,70 @@ describe('OpenRouter prompt caching', () => {
       ...Array(resultCount - 1).fill(undefined),
       { type: 'ephemeral' },
     ])
+  })
+})
+
+describe('OpenRouter embedding models', () => {
+  function createListingModel(apiRequest: ModelDependencies['request']['apiRequest']) {
+    const dependencies = createDependencies()
+    dependencies.request.apiRequest = apiRequest
+    return new OpenRouter({ apiKey: 'test-key', model: { modelId: 'openai/gpt-5', type: 'chat' } }, dependencies)
+  }
+
+  it('lists the embedding catalog as embedding models', async () => {
+    const apiRequest = vi.fn<ModelDependencies['request']['apiRequest']>(async ({ url }) =>
+      Response.json({
+        object: 'list',
+        data:
+          url === 'https://openrouter.ai/api/v1/embeddings/models'
+            ? [{ id: 'baai/bge-m3', name: 'BAAI: bge-m3', context_length: 8192 }]
+            : [{ id: 'openai/gpt-5', name: 'OpenAI: GPT-5' }],
+      })
+    )
+
+    expect(await createListingModel(apiRequest).listModels()).toEqual([
+      { modelId: 'openai/gpt-5', nickname: 'OpenAI: GPT-5', type: 'chat' },
+      { modelId: 'baai/bge-m3', nickname: 'BAAI: bge-m3', type: 'embedding', contextWindow: 8192 },
+    ])
+  })
+
+  it('keeps the chat models when the embedding catalog fails', async () => {
+    const apiRequest = vi.fn<ModelDependencies['request']['apiRequest']>(({ url }) =>
+      url === 'https://openrouter.ai/api/v1/embeddings/models'
+        ? Promise.reject(new Error('unavailable'))
+        : Promise.resolve(Response.json({ object: 'list', data: [{ id: 'openai/gpt-5' }] }))
+    )
+
+    expect(await createListingModel(apiRequest).listModels()).toEqual([{ modelId: 'openai/gpt-5', type: 'chat' }])
+  })
+
+  it('embeds through the OpenRouter embeddings endpoint', async () => {
+    const customFetch = vi.fn<typeof globalThis.fetch>(() =>
+      Promise.resolve(
+        Response.json({
+          object: 'list',
+          data: [{ object: 'embedding', embedding: [0.25, 0.5], index: 0 }],
+          model: 'baai/bge-m3',
+          usage: { prompt_tokens: 2, total_tokens: 2 },
+        })
+      )
+    )
+    const model = new OpenRouter(
+      { apiKey: 'test-key', model: { modelId: 'baai/bge-m3', type: 'embedding' }, customFetch },
+      createDependencies()
+    )
+    const embeddingModel = (
+      model as unknown as { getTextEmbeddingModel(options: object): EmbeddingModel | null }
+    ).getTextEmbeddingModel({})
+
+    expect(embeddingModel).not.toBeNull()
+    const result = await embed({ model: embeddingModel as EmbeddingModel, value: 'hello' })
+
+    expect(result.embedding).toEqual([0.25, 0.5])
+    expect(String(customFetch.mock.calls[0]?.[0])).toBe('https://openrouter.ai/api/v1/embeddings')
+    expect(JSON.parse(String(customFetch.mock.calls[0]?.[1]?.body))).toMatchObject({
+      model: 'baai/bge-m3',
+      input: ['hello'],
+    })
   })
 })

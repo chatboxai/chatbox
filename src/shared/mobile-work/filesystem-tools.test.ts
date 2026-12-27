@@ -1,6 +1,9 @@
+import { textTokenCounter } from '@chatbox/core/generation'
+import { attachToolOutputBudget, DEFAULT_TOOL_OUTPUT_BUDGET } from '@chatbox/core/generation/tool-output-budget'
 import { describe, expect, it, vi } from 'vitest'
+import { textToBase64 } from '../utils/base64'
 import { buildLocalFilesystemTools } from './filesystem-tools'
-import { textToBase64, type WorkspaceFiles } from './workspace-path'
+import type { WorkspaceFiles } from './workspace-path'
 
 function fixture() {
   const files: WorkspaceFiles = Object.fromEntries(
@@ -29,6 +32,47 @@ function fixture() {
 }
 
 describe('local filesystem tools', () => {
+  it('stops a read at the call budget and continues from the returned character offset', async () => {
+    const report = Array.from({ length: 260 }, (_, index) => `Report line ${index + 1}: regional summary text.`).join(
+      '\n'
+    )
+    const workspaceFiles: WorkspaceFiles = { 'input/report.txt': { base64: textToBase64(report) } }
+    const tools = buildLocalFilesystemTools(
+      {
+        snapshot: async () => workspaceFiles,
+        readBase64: async (_session, path) => workspaceFiles[path].base64,
+        readText: async () => '',
+        commit: vi.fn(),
+        deliver: vi.fn(),
+      },
+      { sessionId: 's', signal: new AbortController().signal }
+    )
+    const countTokens = textTokenCounter('default')
+    const options = attachToolOutputBudget(
+      { toolCallId: 'r', messages: [], context: undefined },
+      { ...DEFAULT_TOOL_OUTPUT_BUDGET, maxTokens: 600, countTokens }
+    )
+    const read = (offset: number) =>
+      tools.read_file.execute?.({ path: 'input/report.txt', offset, limit: 8000 }, options) as Promise<{
+        text: string
+        totalCharacters: number
+        hint?: string
+      }>
+
+    const first = await read(100)
+    const nextOffset = 100 + first.text.length
+    expect(countTokens(first.text)).toBeLessThanOrEqual(600)
+    expect(first.text).toBe(report.slice(100, nextOffset))
+    expect(first.hint).toBe(`Output limit reached; continue with offset=${nextOffset}.`)
+    const second = await read(nextOffset)
+    expect(report.slice(100, nextOffset + second.text.length)).toBe(first.text + second.text)
+
+    const unbounded = await tools.read_file.execute?.(
+      { path: 'input/report.txt', offset: 100, limit: 8000 },
+      { toolCallId: 'r', messages: [], context: undefined }
+    )
+    expect(unbounded).toEqual({ text: report.slice(100, 8100), totalCharacters: report.length })
+  })
   it('filters directories and reads character ranges with bounds', async () => {
     const { run } = fixture()
     expect(await run('list_files', { path: 'site/' })).toHaveLength(2)

@@ -1,5 +1,5 @@
 import { SessionWriteConflictError } from '../../ports/session-repository'
-import type { SessionHeader } from '../../ports/session-read-model'
+import type { SessionHeader } from '../../types/session'
 import { trySessionGenerationLock, withSessionGenerationLock } from '../../generation/generation-lock'
 import type { GenerationRuntimeStore } from '../../generation/runtime-store'
 import {
@@ -55,11 +55,15 @@ export interface ChatMessageInput {
 export interface SendNewSessionRequest {
   submittedAt?: number
   copilot?: Pick<SessionHeader, 'copilotId' | 'assistantAvatarKey' | 'picUrl' | 'backgroundImage'>
+  /** Project the new session is filed into. */
+  folderId?: string
   idempotencyKey: string
   input: ChatMessageInput
   sessionSettings: SessionSettings
   systemPrompt?: string
   name?: string
+  /** Copilot label used to file the new conversation; independent of `name`. */
+  copilotName?: string
   previousSessionId?: string
   onSessionPersisted?(result: ChatSendResult): void | Promise<void>
 }
@@ -341,12 +345,14 @@ export class ChatMessageService {
         assistantAvatarKey: request.copilot?.assistantAvatarKey,
         picUrl: request.copilot?.picUrl,
         backgroundImage: request.copilot?.backgroundImage,
+        folderId: request.folderId,
         name: request.name?.trim() || defaultSessionName(request.input),
         type: 'chat',
         settings: request.sessionSettings,
         messages,
       },
-      request.previousSessionId
+      request.previousSessionId,
+      { copilotName: request.copilotName }
     )
     this.persistedFirstSends.add(request.idempotencyKey)
     const result = { assistantMessage, session, userMessage }

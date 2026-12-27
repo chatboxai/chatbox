@@ -6,15 +6,15 @@ import {
 } from '@chatbox/core/utils/session-sort'
 import type { Message, SessionHeader } from '@shared/types'
 import { getDefaultStore } from 'jotai'
-import { rendererApplication } from '@/app/renderer-application'
+import { getMetaStorage, rendererApplication } from '@/app/renderer-application'
+import { getRouter, getRouteSessionId, navigateToDynamicPath } from '@/navigation'
 import platform from '@/platform'
-import { navigateToDynamicPath, router } from '@/router'
 import { sortSessionRecords } from '@/storage/SessionMetaStorage'
 import * as atoms from '../atoms'
 import { clearSessionGenerationStopOperations } from '../generationStopOperations'
 import * as scrollActions from '../scrollActions'
 import { clearSessionActivity } from '../sessionActivityStore'
-import { getMetaStorage, initEmptyChatSession } from '../sessionHelpers'
+import { initEmptyChatSession } from '../sessionHelpers'
 import { uiStore } from '../uiStore'
 
 // Lazy import: message-queue.ts imports session modules that lead back here,
@@ -93,8 +93,13 @@ export function createEmpty(type: 'chat') {
 }
 
 /**
- * Copy session and switch to it
+ * Create a new empty chat that uses the given model and switch to it; other sessions keep their models.
  */
+export function createEmptyWithModel(provider: string, modelId: string) {
+  const session = initEmptyChatSession()
+  return create({ ...session, settings: { ...session.settings, provider, modelId } })
+}
+
 const copiesInFlight = new Map<string, Promise<void>>()
 const copyListeners = new Set<() => void>()
 const notifyCopyListeners = () => {
@@ -229,8 +234,7 @@ export async function switchToNext(reversed?: boolean) {
   if (sessions.length === 0) {
     return
   }
-  const store = getDefaultStore()
-  const currentSessionId = store.get(atoms.currentSessionIdAtom)
+  const currentSessionId = getRouteSessionId()
   const currentIndex = sessions.findIndex((s) => s.id === currentSessionId)
   if (currentIndex < 0) {
     switchCurrentSession(sessions[0].id)
@@ -258,10 +262,9 @@ async function archiveSessionList(keepNum: number) {
   }
   await rendererApplication.sessions.archiveSessions(archived.map((s) => s.id))
   // Navigate to home if the current session was archived
-  const store = getDefaultStore()
-  const currentSessionId = store.get(atoms.currentSessionIdAtom)
+  const currentSessionId = getRouteSessionId()
   if (currentSessionId && archived.some((d) => d.id === currentSessionId)) {
-    router.navigate({ to: '/', replace: true })
+    getRouter().navigate({ to: '/', replace: true })
   }
 }
 

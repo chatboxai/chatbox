@@ -64,7 +64,8 @@
     "sync:error-i18n-keys": "node script/sync-error-i18n-keys.mjs",
     "translate": "pnpm run sync:error-i18n-keys && i18next && node script/translate.mjs",
     "storybook": "cross-env NODE_OPTIONS=\"--require=./.storybook/ignore-root-env.cjs\" storybook dev -p 6006",
-    "build-storybook": "cross-env NODE_OPTIONS=\"--require=./.storybook/ignore-root-env.cjs\" storybook build"
+    "build-storybook": "cross-env NODE_OPTIONS=\"--require=./.storybook/ignore-root-env.cjs\" storybook build",
+    "build:speech-helper": "node .erb/scripts/build-speech-helper.cjs"
   },
   "repository": {
     "type": "git",
@@ -76,7 +77,6 @@
     "email": "tohuangbin@gmail.com"
   },
   "devDependencies": {
-    "@cfworker/json-schema": "4.1.1",
     "@ai-sdk/amazon-bedrock": "5.0.76",
     "@ai-sdk/anthropic": "4.0.49",
     "@ai-sdk/azure": "4.0.63",
@@ -90,6 +90,7 @@
     "@ai-sdk/perplexity": "4.0.39",
     "@ai-sdk/provider": "4.0.10",
     "@ai-sdk/provider-utils": "5.0.36",
+    "@anthropic-ai/sandbox-runtime": "^0.0.54",
     "@babel/core": "^7.28.0",
     "@babel/plugin-transform-class-static-block": "^7.27.1",
     "@babel/preset-env": "^7.28.0",
@@ -111,6 +112,7 @@
     "@capacitor/share": "^7.0.0",
     "@capacitor/splash-screen": "^7.0.0",
     "@capacitor/toast": "^7.0.0",
+    "@cfworker/json-schema": "4.1.1",
     "@chatbox/core": "workspace:*",
     "@chatbox/i18n": "workspace:*",
     "@chatbox/react": "workspace:*",
@@ -129,6 +131,7 @@
     "@epic-web/cachified": "^5.5.1",
     "@faker-js/faker": "^8.0.2",
     "@floating-ui/dom": "^1.7.5",
+    "@huggingface/tokenizers": "0.2.0",
     "@jitl/quickjs-singlefile-browser-release-sync": "0.32.0",
     "@lobehub/icons": "^4.12.0",
     "@mantine/core": "^7.17.7",
@@ -250,14 +253,15 @@
     "lucide-react": "^0.419.0",
     "mark.js": "^8.11.1",
     "material-ui-popup-state": "^5.0.4",
-    "mermaid": "^11.13.0",
     "mini-css-extract-plugin": "^2.7.6",
     "msw": "^2.10.5",
     "node-loader": "^2.0.0",
+    "onnxruntime-web": "1.30.0",
     "optics-ts": "^2.4.0",
     "p-map": "^7.0.3",
     "p-timeout": "^6.1.4",
     "pdfjs-dist": "^6.0.227",
+    "pele": "1.12.0",
     "photoswipe": "^5.4.4",
     "postcss": "^8.5.21",
     "postcss-loader": "^7.3.3",
@@ -323,8 +327,7 @@
     "webpack-merge": "^5.9.0",
     "webpack-obfuscator": "^3.5.1",
     "zod": "^4.0.17",
-    "zustand": "^5.0.6",
-    "@anthropic-ai/sandbox-runtime": "^0.0.54"
+    "zustand": "^5.0.6"
   },
   "dependencies": {
     "@libsql/client": "^0.15.6",
@@ -355,6 +358,7 @@
     "uuid": "^9.0.0"
   },
   "optionalDependencies": {
+    "@libsql/win32-arm64-msvc": "link:native/libsql-win32-arm64-msvc",
     "@rollup/rollup-darwin-arm64": "4.48.1",
     "@rollup/rollup-darwin-x64": "4.48.1",
     "@rollup/rollup-linux-x64-gnu": "4.48.1",

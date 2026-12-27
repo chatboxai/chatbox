@@ -7,7 +7,10 @@ export interface GoogleThinkingConfig {
   includeThoughts?: boolean
 }
 
+const GEMINI_LEVEL_MODEL = /^(?:gemini-4-(?:carbon|hydrogen|neon)|gemini-helium)$/i
+
 const GOOGLE_THINKING_LEVELS_BY_MODEL: Array<[RegExp, GoogleThinkingLevel[]]> = [
+  [GEMINI_LEVEL_MODEL, ['low', 'medium', 'high']],
   // https://ai.google.dev/gemini-api/docs/generate-content/thinking
   // Only documented model families opt into minimal; other matched models start at low.
   [/^gemini-3\.?\d*-pro(?!-image)/i, ['low', 'medium', 'high']],
@@ -24,7 +27,7 @@ export function getGoogleThinkingMode(modelId: string): GoogleThinkingMode {
     return 'none'
   }
 
-  if (id.startsWith('gemini-3')) {
+  if (id.startsWith('gemini-3') || GEMINI_LEVEL_MODEL.test(id)) {
     return 'level'
   }
 
@@ -37,7 +40,7 @@ export function getGoogleThinkingMode(modelId: string): GoogleThinkingMode {
 
 // Gemini 2.5 Pro enforces a minimum thinking budget (128): thinkingBudget: 0 is
 // rejected upstream, so thinking cannot be explicitly disabled for these models.
-const GOOGLE_NO_DISABLE_MODELS = [/(?:^|\/)gemini-2\.5[\w.-]*-pro/i]
+const GOOGLE_NO_DISABLE_MODELS = [GEMINI_LEVEL_MODEL, /(?:^|\/)gemini-2\.5[\w.-]*-pro/i]
 
 export function canDisableGoogleThinking(modelId: string): boolean {
   const normalizedModelId = modelId.split('/').at(-1) || modelId
@@ -53,6 +56,25 @@ export function getSupportedGoogleThinkingLevels(modelId: string): GoogleThinkin
   const match = GOOGLE_THINKING_LEVELS_BY_MODEL.find(([pattern]) => pattern.test(normalizedModelId))
 
   return match?.[1] || []
+}
+
+export function getGoogleOpenAIReasoningEfforts(modelId: string): Array<GoogleThinkingLevel | 'none' | 'xhigh'> {
+  const id = modelId.toLowerCase().split('/').at(-1) || modelId.toLowerCase()
+  if (/-(?:image|tts|audio)(?:-|$)/.test(id)) return []
+  if (getGoogleThinkingMode(id) === 'budget') {
+    return [...(canDisableGoogleThinking(id) ? ['none' as const] : []), 'minimal', 'low', 'medium', 'high']
+  }
+  if (/^gemini-4(?:[.-]|$)/.test(id) || id === 'gemini-helium') {
+    return [
+      'minimal',
+      'low',
+      'medium',
+      'high',
+      ...(/^(?:gemini-4-(?:neon|hydrogen)|gemini-helium)(?:-|$)/.test(id) ? ['xhigh' as const] : []),
+    ]
+  }
+  if (/^gemini-3-pro(?:-|$)/.test(id)) return ['low', 'high']
+  return getSupportedGoogleThinkingLevels(id)
 }
 
 export function getDefaultGoogleThinkingLevel(modelId: string): GoogleThinkingLevel | undefined {

@@ -54,15 +54,19 @@ async function saveResponse(
   }
 }
 
+export function validateDeepSeekDownloadUrl(url: string): void {
+  const parsed = new URL(url)
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password)
+    throw new Error('Please enter an HTTPS download link.')
+}
+
 export async function downloadDeepSeekArchive(
   url: string,
   workspace: BackupWorkspace,
   signal: AbortSignal,
   onProgress: (progress: DownloadProgress) => void
 ): Promise<ArchiveSource> {
-  const parsed = new URL(url)
-  if (parsed.protocol !== 'https:' || parsed.username || parsed.password)
-    throw new Error('Please enter an HTTPS download link.')
+  validateDeepSeekDownloadUrl(url)
   throwIfAborted(signal)
   if (platform.type === 'desktop') {
     const ipc = window.electronAPI,

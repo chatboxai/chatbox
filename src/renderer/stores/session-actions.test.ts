@@ -9,7 +9,16 @@ import type {
   SessionPromptContextSnapshot,
   SessionThread,
 } from '../../shared/types'
-import * as sessionActions from './session'
+import {
+  clear,
+  clearConversationList,
+  copyAndSwitchSession,
+  isSessionCopyInFlight,
+  subscribeSessionCopies,
+} from './session/crud'
+import { createNewFork, deleteFork, switchFork } from './session/forks'
+import { regenerateInNewFork, saveAndResendMessage } from './session/generation'
+import { moveCurrentThreadToConversations, moveThreadToConversations } from './session/threads'
 import { sessionActivityStore } from './sessionActivityStore'
 
 const {
@@ -132,11 +141,12 @@ vi.mock('@/packages/token', () => ({
   estimateTokensFromMessages: () => 0,
 }))
 
-vi.mock('@/router', () => ({
-  router: {
+vi.mock('@/navigation', () => ({
+  getRouter: () => ({
     navigate: routerNavigateMock,
-  },
+  }),
   navigateToDynamicPath: routerNavigateMock,
+  getRouteSessionId: () => null,
 }))
 
 vi.mock('@/utils/session-utils', () => ({
@@ -240,7 +250,7 @@ describe('row session actions', () => {
     ])
     const archive = vi.spyOn(sessions, 'archiveSessions').mockResolvedValue()
     const remove = vi.spyOn(sessions, 'deleteSessions')
-    await sessionActions.clearConversationList(2)
+    await clearConversationList(2)
     expect(archive).toHaveBeenCalledOnce()
     expect(archive).toHaveBeenCalledWith(['archive-1', 'archive-2'])
     expect(remove).not.toHaveBeenCalled()
@@ -266,7 +276,7 @@ describe('row session actions', () => {
     await seed(session)
     generationRuntimeStore.start(session.id, forkReply.id)
     sessionActivityStore.setState({ unreadSessionIds: { [session.id]: 'completed' } })
-    await sessionActions.clear(session.id)
+    await clear(session.id)
     expect(generationRuntimeStore.get(session.id, forkReply.id)).toBeUndefined()
     expect(inspect(session.id).messages).toEqual([])
     expect(inspect(session.id).messageForksHash ?? {}).toEqual({})
@@ -285,7 +295,7 @@ describe('row session actions', () => {
 
     await seed(session)
 
-    await sessionActions.createNewFork(session.id, pivot.id)
+    await createNewFork(session.id, pivot.id)
     const updated = inspect(session.id)
 
     expect(session).toEqual(snapshot)
@@ -310,7 +320,7 @@ describe('row session actions', () => {
     const snapshot = cloneSession(session)
     await seed(session)
 
-    await sessionActions.createNewFork(session.id, pivot.id)
+    await createNewFork(session.id, pivot.id)
     const updated = inspect(session.id)
 
     expect(session).toEqual(snapshot)
@@ -339,7 +349,7 @@ describe('row session actions', () => {
     const snapshot = cloneSession(session)
     await seed(session)
 
-    await sessionActions.switchFork(session.id, pivot.id, 'next')
+    await switchFork(session.id, pivot.id, 'next')
     const updated = inspect(session.id)
 
     expect(session).toEqual(snapshot)
@@ -382,7 +392,7 @@ describe('row session actions', () => {
     const snapshot = cloneSession(session)
     await seed(session)
 
-    await sessionActions.switchFork(session.id, pivot.id, 'next')
+    await switchFork(session.id, pivot.id, 'next')
     const updated = inspect(session.id)
 
     expect(session).toEqual(snapshot)
@@ -413,7 +423,7 @@ describe('row session actions', () => {
     const snapshot = cloneSession(session)
     await seed(session)
 
-    await sessionActions.deleteFork(session.id, pivot.id)
+    await deleteFork(session.id, pivot.id)
     const updated = inspect(session.id)
 
     expect(session).toEqual(snapshot)
@@ -437,42 +447,11 @@ describe('row session actions', () => {
     const snapshot = cloneSession(session)
     await seed(session)
 
-    await sessionActions.deleteFork(session.id, pivot.id)
+    await deleteFork(session.id, pivot.id)
     const updated = inspect(session.id)
 
     expect(session).toEqual(snapshot)
     expect(updated!.messages).toEqual([pivot])
-    expect(updated!.messageForksHash ?? {}).toEqual({})
-  })
-  test('expandFork appends all stored branches and clears fork data', async () => {
-    const pivot = makeMessage('pivot', 'user')
-    const current = makeMessage('current', 'assistant')
-    const altA = makeMessage('alt-a', 'assistant')
-    const altB = makeMessage('alt-b', 'assistant')
-    const session: Session = {
-      id: 'session-7',
-      name: 'Test',
-      messages: [pivot, current],
-      messageForksHash: {
-        [pivot.id]: {
-          position: 1,
-          lists: [
-            { id: 'list-0', messages: [altA] },
-            { id: 'list-1', messages: [] },
-            { id: 'list-2', messages: [altB] },
-          ],
-          createdAt: 1,
-        },
-      },
-    }
-    const snapshot = cloneSession(session)
-    await seed(session)
-
-    await sessionActions.expandFork(session.id, pivot.id)
-    const updated = inspect(session.id)
-
-    expect(session).toEqual(snapshot)
-    expect(updated!.messages).toEqual([pivot, current, altA, altB])
     expect(updated!.messageForksHash ?? {}).toEqual({})
   })
   test('regenerateInNewFork creates a new fork for thread messages', async () => {
@@ -493,7 +472,7 @@ describe('row session actions', () => {
     const snapshot = cloneSession(session)
 
     await seed(session)
-    await sessionActions.regenerateInNewFork(session.id, target)
+    await regenerateInNewFork(session.id, target)
     const updated = inspect(session.id)
     const fork = updated.messageForksHash?.[pivot.id]
     expect(fork?.lists).toHaveLength(2)
@@ -518,7 +497,7 @@ describe('row session actions', () => {
     }
 
     await seed(session)
-    await sessionActions.regenerateInNewFork(session.id, target)
+    await regenerateInNewFork(session.id, target)
     const reply = inspect(session.id).messages.at(-1)
     expect(reply).toMatchObject({
       role: 'assistant',
@@ -549,7 +528,7 @@ describe('row session actions', () => {
     }
 
     await seed(session)
-    await sessionActions.regenerateInNewFork(session.id, target)
+    await regenerateInNewFork(session.id, target)
     const updated = inspect(session.id)
     const fork = updated.messageForksHash?.[pivot.id]
     expect(fork?.lists).toHaveLength(2)
@@ -578,7 +557,7 @@ describe('row session actions', () => {
     const update = vi.spyOn(sessions, 'updateMessage')
     const runGenerateMore = vi.fn().mockResolvedValue(undefined)
     const edited = { ...original, contentParts: [{ type: 'text' as const, text: 'edited prompt' }] }
-    await sessionActions.saveAndResendMessage(session.id, edited, { runGenerateMore })
+    await saveAndResendMessage(session.id, edited, { runGenerateMore })
     const updated = inspect(session.id)
     expect(updated.messages.map((message) => message.id)).toEqual(['u1', 'a1', 'replacement-id'])
     expect(updated.messages.at(-1)?.contentParts).toEqual(edited.contentParts)
@@ -601,7 +580,7 @@ describe('row session actions', () => {
     await seed(session)
     const structure = vi.spyOn(sessions, 'executeStructureCommand')
     const update = vi.spyOn(sessions, 'updateMessage')
-    await sessionActions.saveAndResendMessage(session.id, target)
+    await saveAndResendMessage(session.id, target)
     expect(structure).not.toHaveBeenCalled()
     expect(update).toHaveBeenCalledWith(session.id, target.id, expect.objectContaining({ id: target.id }))
     expect(toastMock).toHaveBeenCalledWith('Wait for the current replies to finish', 2500)
@@ -616,7 +595,7 @@ describe('row session actions', () => {
     await seed(session)
     const structure = vi.spyOn(sessions, 'executeStructureCommand')
     const update = vi.spyOn(sessions, 'updateMessage')
-    await sessionActions.saveAndResendMessage(session.id, makeMessage('deleted-target'))
+    await saveAndResendMessage(session.id, makeMessage('deleted-target'))
     expect(structure).not.toHaveBeenCalled()
     expect(update).not.toHaveBeenCalled()
     expect(toastMock).not.toHaveBeenCalled()
@@ -631,7 +610,7 @@ describe('row session actions', () => {
     vi.spyOn(sessions, 'getSessionHeader').mockRejectedValueOnce(new Error('header read failed'))
     const structure = vi.spyOn(sessions, 'executeStructureCommand')
     const edited = { ...makeMessage('target'), contentParts: [{ type: 'text' as const, text: 'edited' }] }
-    await expect(sessionActions.saveAndResendMessage(session.id, edited)).resolves.toBeUndefined()
+    await expect(saveAndResendMessage(session.id, edited)).resolves.toBeUndefined()
     expect(inspect(session.id).messages[0].contentParts).toEqual(edited.contentParts)
     expect(structure).not.toHaveBeenCalled()
     expect(toastMock).not.toHaveBeenCalled()
@@ -640,7 +619,7 @@ describe('row session actions', () => {
     vi.spyOn(sessions, 'getSessionHeader').mockRejectedValue(new Error('header read failed'))
     vi.spyOn(sessions, 'readSessionMessages').mockRejectedValue(new Error('message read failed'))
     const structure = vi.spyOn(sessions, 'executeStructureCommand')
-    await expect(sessionActions.saveAndResendMessage('read-error', makeMessage('target'))).resolves.toBeUndefined()
+    await expect(saveAndResendMessage('read-error', makeMessage('target'))).resolves.toBeUndefined()
     expect(structure).not.toHaveBeenCalled()
     expect(toastMock).not.toHaveBeenCalled()
   })
@@ -695,7 +674,7 @@ describe('row session actions', () => {
       },
     }
     await seed(session)
-    await sessionActions.moveThreadToConversations(session.id, thread.id)
+    await moveThreadToConversations(session.id, thread.id)
     const newSession = inspect('copied-session')
     const updatedSource = inspect(session.id)
     expect(newSession.name).toBe(thread.name)
@@ -736,7 +715,7 @@ describe('row session actions', () => {
       await repository().seedSession({ ...original, threads: [moved, concurrent] })
       return result
     })
-    await expect(sessionActions.moveThreadToConversations(original.id, moved.id)).rejects.toThrow()
+    await expect(moveThreadToConversations(original.id, moved.id)).rejects.toThrow()
     expect(inspect(original.id).threads).toEqual([moved, concurrent])
     expect(inspect('copied-session').messages).toHaveLength(1)
     expect(routerNavigateMock).not.toHaveBeenCalled()
@@ -773,7 +752,7 @@ describe('row session actions', () => {
     }
 
     await seed(session)
-    await sessionActions.moveCurrentThreadToConversations(session.id)
+    await moveCurrentThreadToConversations(session.id)
     const newSession = inspect('copied-session')
     expect(newSession.name).toBe('Current Topic')
     expect(newSession.threads).toBeUndefined()
@@ -832,7 +811,7 @@ describe('row session actions', () => {
     }
 
     await seed(session)
-    await sessionActions.copyAndSwitchSession(session.id)
+    await copyAndSwitchSession(session.id)
     const newSession = inspect('copied-session')
     expect(newSession.messageForksHash).toBeDefined()
     expect(Object.keys(newSession.messageForksHash ?? {})).toHaveLength(2)
@@ -879,7 +858,7 @@ describe('row session actions', () => {
     }
 
     await seed(session)
-    await sessionActions.copyAndSwitchSession(session.id)
+    await copyAndSwitchSession(session.id)
     const newSession = inspect('copied-session')
     const copiedPivotId = newSession.messages[0].id
     const copiedBranch = newSession.messageForksHash?.[copiedPivotId]?.lists[1].messages
@@ -929,7 +908,7 @@ describe('row session actions', () => {
     }
 
     await seed(session)
-    await sessionActions.copyAndSwitchSession(session.id)
+    await copyAndSwitchSession(session.id)
     const newSession = inspect('copied-session')
     const copiedThreadPivotId = newSession.threads?.[0].messages[0].id
     const copiedBranch = newSession.messageForksHash?.[copiedThreadPivotId!]?.lists[1].messages
@@ -968,14 +947,14 @@ describe('copyAndSwitchSession single flight', () => {
     await seed({ id: 'source-b', name: 'B', messages: [makeMessage('b')] })
     const { copy, pending } = deferredCopy()
     const listener = vi.fn()
-    const unsubscribe = sessionActions.subscribeSessionCopies(listener)
+    const unsubscribe = subscribeSessionCopies(listener)
 
-    const first = sessionActions.copyAndSwitchSession('source-a')
-    const repeated = sessionActions.copyAndSwitchSession('source-a')
-    const other = sessionActions.copyAndSwitchSession('source-b')
+    const first = copyAndSwitchSession('source-a')
+    const repeated = copyAndSwitchSession('source-a')
+    const other = copyAndSwitchSession('source-b')
     expect(repeated).toBe(first)
-    expect(sessionActions.isSessionCopyInFlight('source-a')).toBe(true)
-    expect(sessionActions.isSessionCopyInFlight('source-b')).toBe(true)
+    expect(isSessionCopyInFlight('source-a')).toBe(true)
+    expect(isSessionCopyInFlight('source-b')).toBe(true)
     expect(listener).toHaveBeenCalledTimes(2)
 
     await waitForCopies(copy, 2)
@@ -987,11 +966,11 @@ describe('copyAndSwitchSession single flight', () => {
       { to: '/session/copy-a' },
       { to: '/session/copy-b' },
     ])
-    expect(sessionActions.isSessionCopyInFlight('source-a')).toBe(false)
+    expect(isSessionCopyInFlight('source-a')).toBe(false)
     expect(listener).toHaveBeenCalledTimes(4)
     unsubscribe()
 
-    const again = sessionActions.copyAndSwitchSession('source-a')
+    const again = copyAndSwitchSession('source-a')
     expect(again).not.toBe(first)
     await waitForCopies(copy, 3)
     pending[2].resolve('copy-a-2')
@@ -1002,16 +981,16 @@ describe('copyAndSwitchSession single flight', () => {
   test('clears the in-flight copy after a failure', async () => {
     await seed({ id: 'source-a', name: 'A', messages: [makeMessage('a')] })
     const { copy, pending } = deferredCopy()
-    const first = sessionActions.copyAndSwitchSession('source-a')
-    const repeated = sessionActions.copyAndSwitchSession('source-a')
+    const first = copyAndSwitchSession('source-a')
+    const repeated = copyAndSwitchSession('source-a')
     await waitForCopies(copy, 1)
     pending[0].reject(new Error('copy failed'))
     await expect(first).rejects.toThrow('copy failed')
     await expect(repeated).rejects.toThrow('copy failed')
-    expect(sessionActions.isSessionCopyInFlight('source-a')).toBe(false)
+    expect(isSessionCopyInFlight('source-a')).toBe(false)
     expect(routerNavigateMock).not.toHaveBeenCalled()
 
-    const retry = sessionActions.copyAndSwitchSession('source-a')
+    const retry = copyAndSwitchSession('source-a')
     await waitForCopies(copy, 2)
     pending[1].resolve('copy-a')
     await retry

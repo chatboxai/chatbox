@@ -108,6 +108,49 @@ describe('ForkService', () => {
     }
   )
 
+  test('refuses a queued switch when compaction starts before the switch runs', async () => {
+    let session: Session = {
+      id: 'session-1',
+      name: 'Forks',
+      messages: [message('pivot', 'user'), message('current-answer', 'assistant')],
+      messageForksHash: {
+        pivot: {
+          position: 0,
+          createdAt: 1,
+          lists: [
+            { id: 'active', messages: [] },
+            { id: 'saved', messages: [message('saved-answer', 'assistant')] },
+          ],
+        },
+      },
+    }
+    let compacting = false
+    let releasePendingWrite!: () => void
+    const pendingWrite = new Promise<void>((resolve) => {
+      releasePendingWrite = resolve
+    })
+    const service = new ForkService(
+      {
+        async executeStructureCommand(id, operation, onCommitted) {
+          await pendingWrite
+          const fixture = rowChatFixture(() => 'unused', session)
+          const result = await fixture.port.executeStructureCommand(id, operation, onCommitted)
+          session = fixture.sessions.get(id)!
+          return result
+        },
+      },
+      { createId: () => 'unused', now: () => 1 },
+      () => ({ activeGenerationMessageIds: new Set<string>(), compactionRunning: compacting })
+    )
+
+    const switching = service.switch(session.id, 'pivot', 'next')
+    compacting = true
+    releasePendingWrite()
+
+    await expect(switching).rejects.toMatchObject({ reason: 'compaction' })
+    expect(session.messages.map(({ id }) => id)).toEqual(['pivot', 'current-answer'])
+  })
+
   test('applies the shared fork transform through one atomic row command', async () => {
     let session: Session = {
       id: 'session-1',

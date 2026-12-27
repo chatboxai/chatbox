@@ -50,6 +50,23 @@ describe('row-based thread copy', () => {
     expect(repository.inspectSession('copy')?.threads?.[0].name).toBe('Old thread')
   })
 
+  it('registers the copied resources without reading the copy back', async () => {
+    const repository = new InMemorySessionRepository()
+    const session = source()
+    session.messages[0].files = [{ id: 'file-1', name: 'notes.txt', fileType: 'text/plain', storageKey: 'file-key' }]
+    session.messages[0].contentParts.push({ type: 'image', storageKey: 'image-key' })
+    await repository.seedSession(session)
+    const iterate = vi.spyOn(repository.rowStore, 'iterateRows')
+    await repository.copySessionRows({ ...request, scope: { type: 'session' } })
+    const library = await repository.readSessionResourceLibrary('copy')
+    expect(iterate.mock.calls.map(([call]) => call.sessionId)).toEqual(['source'])
+    expect(library?.revision).toBe(1)
+    expect(library?.entries.map((entry) => [entry.kind, entry.storageKey])).toEqual([
+      ['file', 'file-key'],
+      ['image', 'image-key'],
+    ])
+  })
+
   it.each([false, true])(
     'preserves the publication result when cleanup fails (publish failure: %s)',
     async (failPublish) => {

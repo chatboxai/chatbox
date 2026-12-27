@@ -1,16 +1,27 @@
-import NiceModal from '@ebay/nice-modal-react'
-import { Avatar, Button, CloseButton, Flex, ScrollArea, Stack, Text } from '@mantine/core'
+import { Button, CloseButton, Flex, Stack, Text, UnstyledButton } from '@mantine/core'
 import type { CopilotDetail, ImageSource } from '@shared/types'
-import { IconEdit, IconMessageCircle2Filled } from '@tabler/icons-react'
+import {
+  IconCheck,
+  IconChevronDown,
+  IconChevronUp,
+  IconCopy,
+  IconEdit,
+  IconMessageCircle,
+  IconPlus,
+} from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
-import { useCallback, useRef } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Gallery, Item as GalleryItem } from 'react-photoswipe-gallery'
 import { AdaptiveModal } from '@/components/common/AdaptiveModal'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
 import { ImageInStorage } from '@/components/Image'
 import { useFetchBlob } from '@/hooks/useBlob'
+import { useCopied } from '@/hooks/useCopied'
 import { useMyCopilots } from '@/hooks/useCopilots'
+import { useIsSmallScreen } from '@/hooks/useScreenChange'
+import CopilotAvatar from './CopilotAvatar'
+import { addFeaturedCopilot, confirmRemoveFeaturedCopilot, openCopilotEditor } from './copilotActions'
 
 function loadImageSize(src: string): Promise<{ width: number; height: number }> {
   return new Promise((resolve, reject) => {
@@ -79,6 +90,69 @@ function StorageKeyGalleryItem({ storageKey, className }: { storageKey: string; 
   )
 }
 
+/** About six lines of prompt text before the box collapses behind a fade. */
+const PROMPT_COLLAPSED_HEIGHT = 124
+
+function PromptPreview({ prompt }: { prompt: string }) {
+  const { t } = useTranslation()
+  const { copied, copy } = useCopied(prompt)
+  const [expanded, setExpanded] = useState(false)
+  const [overflowing, setOverflowing] = useState(false)
+  const boxRef = useRef<HTMLDivElement>(null)
+
+  useLayoutEffect(() => {
+    if (!prompt) {
+      setOverflowing(false)
+      return
+    }
+    const box = boxRef.current
+    if (box) setOverflowing(box.scrollHeight > PROMPT_COLLAPSED_HEIGHT + 1)
+  }, [prompt])
+
+  const collapsed = overflowing && !expanded
+
+  return (
+    <Stack gap={8}>
+      <Flex align="center">
+        <Text fz={12} fw={600} c="chatbox-tertiary" className="flex-1">
+          {t('Prompt')}
+        </Text>
+        <UnstyledButton onClick={copy} className="flex items-center gap-1 text-chatbox-tint-secondary">
+          <ScalableIcon icon={copied ? IconCheck : IconCopy} size={14} />
+          <Text span fz={12} c="inherit">
+            {copied ? t('Copied') : t('Copy')}
+          </Text>
+        </UnstyledButton>
+      </Flex>
+      <div
+        ref={boxRef}
+        className={`relative rounded-[10px] bg-chatbox-background-secondary px-3.5 py-3 ${
+          collapsed ? 'overflow-hidden' : 'max-h-[40vh] overflow-y-auto'
+        }`}
+        style={collapsed ? { maxHeight: PROMPT_COLLAPSED_HEIGHT } : undefined}
+      >
+        <Text fz={13} lh={1.6} c="chatbox-primary" className="whitespace-pre-wrap break-words">
+          {prompt}
+        </Text>
+        {collapsed && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-b from-transparent to-[var(--chatbox-background-secondary)]" />
+        )}
+      </div>
+      {overflowing && (
+        <UnstyledButton
+          onClick={() => setExpanded((value) => !value)}
+          className="flex items-center gap-0.5 self-start text-chatbox-tint-brand"
+        >
+          <Text span fz={12} c="inherit">
+            {expanded ? t('Collapse') : t('Show all')}
+          </Text>
+          <ScalableIcon icon={expanded ? IconChevronUp : IconChevronDown} size={13} />
+        </UnstyledButton>
+      )}
+    </Stack>
+  )
+}
+
 interface CopilotDetailModalProps {
   opened: boolean
   onClose: () => void
@@ -88,9 +162,12 @@ interface CopilotDetailModalProps {
 }
 
 export function CopilotDetailModal({ opened, onClose, type, copilot, onUse }: CopilotDetailModalProps) {
-  const { t, i18n } = useTranslation()
-  const { addOrUpdate } = useMyCopilots()
+  const { t } = useTranslation()
+  const store = useMyCopilots()
   const galleryOpenRef = useRef(false)
+  const isSmallScreen = useIsSmallScreen()
+  // The drawer already pads its content on small screens.
+  const px = isSmallScreen ? 4 : 20
 
   const handleClose = useCallback(() => {
     if (galleryOpenRef.current) return
@@ -99,195 +176,168 @@ export function CopilotDetailModal({ opened, onClose, type, copilot, onUse }: Co
 
   if (!copilot) return null
 
-  const { name, avatar, picUrl, description, prompt, tags, screenshots, createdAt } = copilot
+  const { name, description, prompt, tags, screenshots } = copilot
+  const added = type === 'remote' && store.copilots.some((item) => item.id === copilot.id)
+  const tagLabels = tags?.map((tag) => t(tag)) ?? []
+  const subtitle = (type === 'remote' ? [t('Chatbox Featured'), ...tagLabels] : tagLabels).join(' · ')
 
-  const formattedDate = createdAt
-    ? new Date(createdAt).toLocaleDateString(i18n.language, {
-        year: 'numeric',
-        month: 'long',
-        day: 'numeric',
-      })
-    : null
+  // Small screens stack full-width actions at touch height.
+  const actionHeight = isSmallScreen ? 44 : undefined
+  const editButton = (
+    <Button
+      variant="default"
+      fullWidth={isSmallScreen}
+      h={actionHeight}
+      leftSection={<ScalableIcon icon={IconEdit} size={16} />}
+      onClick={() => {
+        onClose()
+        openCopilotEditor(copilot, store)
+      }}
+    >
+      {t('Edit')}
+    </Button>
+  )
+  const addedButton = added ? (
+    <Button
+      variant={isSmallScreen ? 'default' : 'light'}
+      color={isSmallScreen ? undefined : 'chatbox-gray'}
+      fullWidth={isSmallScreen}
+      h={actionHeight}
+      aria-pressed
+      leftSection={<ScalableIcon icon={IconCheck} size={16} className="text-chatbox-tint-success" />}
+      onClick={async () => {
+        if (await confirmRemoveFeaturedCopilot(copilot, store)) onClose()
+      }}
+    >
+      {t('Added to My Copilots')}
+    </Button>
+  ) : (
+    <Button
+      variant="default"
+      fullWidth={isSmallScreen}
+      h={actionHeight}
+      aria-pressed={false}
+      leftSection={<ScalableIcon icon={IconPlus} size={16} />}
+      onClick={() => addFeaturedCopilot(copilot, store)}
+    >
+      {t('Add to My Copilots')}
+    </Button>
+  )
+  const startChatButton = (
+    <Button
+      variant="default"
+      fullWidth={isSmallScreen}
+      h={actionHeight}
+      leftSection={<ScalableIcon icon={IconMessageCircle} size={16} />}
+      onClick={() => {
+        onUse?.(copilot)
+        onClose()
+      }}
+    >
+      {t('Start chat')}
+    </Button>
+  )
 
   return (
     <AdaptiveModal
       opened={opened}
       onClose={handleClose}
       centered
-      size="lg"
+      size={560}
+      radius={14}
       trapFocus={false}
       withCloseButton={false}
       padding={0}
     >
-      <Stack gap="xl" p="sm">
-        <Stack gap="md">
-          {/* Header: Avatar + Title + Tags + Date + Close */}
-          <Flex align="center" gap="sm">
-            {avatar?.type === 'storage-key' || avatar?.type === 'url' || picUrl ? (
-              <Avatar
-                src={avatar?.type === 'storage-key' ? '' : avatar?.url || picUrl}
-                alt={name}
-                size={48}
-                radius="lg"
-                className="flex-shrink-0 border border-solid border-chatbox-border-primary"
-              >
-                {avatar?.type === 'storage-key' ? (
-                  <ImageInStorage storageKey={avatar.storageKey} className="object-cover object-center w-full h-full" />
-                ) : (
-                  name?.charAt(0)?.toUpperCase()
-                )}
-              </Avatar>
-            ) : (
-              <Stack
-                w={48}
-                h={48}
-                align="center"
-                justify="center"
-                className="flex-shrink-0 rounded-full bg-chatbox-background-brand-secondary"
-              >
-                <ScalableIcon icon={IconMessageCircle2Filled} size={24} className="text-chatbox-tint-brand" />
-              </Stack>
+      <Stack gap={0}>
+        <Flex gap={14} align="flex-start" px={px} pt={isSmallScreen ? 0 : 20}>
+          <CopilotAvatar copilot={copilot} size={48} radius={12} />
+          <Stack gap={4} className="min-w-0 flex-1">
+            <Text fz={18} fw={600} lh={1.3} lineClamp={2}>
+              {name}
+            </Text>
+            {subtitle && (
+              <Text fz={12} c="chatbox-tertiary">
+                {subtitle}
+              </Text>
             )}
-
-            <Stack gap={0} className="flex-1">
-              <Text fw={600} size="lg" lineClamp={1}>
-                {name}
-              </Text>
-              <Flex align="center" gap="xs" wrap="wrap">
-                {tags?.map((tag) => (
-                  <Text
-                    key={tag}
-                    span
-                    size="xxs"
-                    c="chatbox-brand"
-                    px={8}
-                    py={2}
-                    className="block rounded-full bg-chatbox-background-brand-secondary"
-                  >
-                    {t(tag)}
-                  </Text>
-                ))}
-                {formattedDate && (
-                  <Text size="xxs" c="chatbox-tertiary" className="whitespace-nowrap">
-                    {type === 'remote'
-                      ? t('Published on {{date}}', { date: formattedDate })
-                      : t('Created on {{date}}', { date: formattedDate })}
-                  </Text>
-                )}
-              </Flex>
-            </Stack>
-
-            <CloseButton onClick={onClose} className="self-start max-md:hidden" />
-          </Flex>
-
-          {/* Description */}
-          {description && (
-            <Stack gap="xxs">
-              <Text size="sm" c="chatbox-secondary">
-                {t('Description')}
-              </Text>
-              <Text size="sm" c="chatbox-secondary" py={6} className="whitespace-pre-wrap">
-                {description}
-              </Text>
-            </Stack>
-          )}
-
-          {/* Prompt Content */}
-          {prompt && (
-            <Stack gap="xxs" my="xs">
-              <Text size="sm" c="chatbox-secondary">
-                {t('Prompt Content')}
-              </Text>
-              <ScrollArea.Autosize mah="40vh" className="rounded-lg border border-solid border-chatbox-border-primary ">
-                <Text size="sm" c="chatbox-primary" p="xs" className="whitespace-pre-wrap">
-                  {prompt}
-                </Text>
-              </ScrollArea.Autosize>
-            </Stack>
-          )}
-
-          {/* Screenshots */}
-          {screenshots && screenshots.length > 0 && (
-            <Stack gap="xxs">
-              <Text size="sm" c="chatbox-secondary">
-                {t('Screenshots')}
-              </Text>
-              <Gallery
-                onOpen={(pswp) => {
-                  galleryOpenRef.current = true
-                  pswp.on('close', () => {
-                    setTimeout(() => {
-                      galleryOpenRef.current = false
-                    }, 100)
-                  })
-                }}
-              >
-                <Flex gap="xs" wrap="wrap" className="overflow-x-auto pb-xs">
-                  {screenshots.map((screenshot) => {
-                    const key = screenshot.type === 'storage-key' ? screenshot.storageKey : screenshot.url
-                    return (
-                      <CopilotScreenshotGalleryItem
-                        key={key}
-                        source={screenshot}
-                        alt={name}
-                        className="h-[120px] w-[120px] rounded-lg border border-solid border-chatbox-border-primary object-cover"
-                      />
-                    )
-                  })}
-                </Flex>
-              </Gallery>
-            </Stack>
-          )}
-        </Stack>
-
-        {/* Footer Actions */}
-        <Flex justify="flex-end" gap="xs">
-          {type === 'local' && (
-            <Button
-              variant="outline"
-              leftSection={<ScalableIcon icon={IconEdit} size={16} />}
-              onClick={() => {
-                onClose()
-                void NiceModal.show('copilot-settings', {
-                  copilot,
-                  mode: 'edit',
-                  onSave: (updated: CopilotDetail) => {
-                    addOrUpdate(updated)
-                  },
-                })
-              }}
-            >
-              {t('Edit')}
-            </Button>
-          )}
-          {type === 'remote' && (
-            <Button
-              variant="outline"
-              onClick={() => {
-                addOrUpdate({
-                  id: copilot.id,
-                  name: copilot.name,
-                  prompt: copilot.prompt,
-                  avatar: copilot.avatar,
-                  backgroundImage: copilot.backgroundImage,
-                  description: copilot.description,
-                })
-                onClose()
-              }}
-            >
-              {t('Add to My Copilots')}
-            </Button>
-          )}
-          <Button
-            variant="filled"
-            onClick={() => {
-              onUse?.(copilot)
-              onClose()
-            }}
-          >
-            {t('Use this Copilot')}
-          </Button>
+          </Stack>
+          <CloseButton onClick={onClose} className="max-md:hidden" />
         </Flex>
+
+        {description && (
+          <Text fz={14} lh={1.6} c="chatbox-primary" px={px} pt={14} className="whitespace-pre-wrap">
+            {description}
+          </Text>
+        )}
+
+        {prompt && (
+          <div className="pt-[18px]" style={{ paddingInline: px }}>
+            <PromptPreview prompt={prompt} />
+          </div>
+        )}
+
+        {screenshots && screenshots.length > 0 && (
+          <Stack gap={8} px={px} pt={18}>
+            <Text fz={12} fw={600} c="chatbox-tertiary">
+              {t('Screenshots')}
+            </Text>
+            <Gallery
+              onOpen={(pswp) => {
+                galleryOpenRef.current = true
+                pswp.on('close', () => {
+                  setTimeout(() => {
+                    galleryOpenRef.current = false
+                  }, 100)
+                })
+              }}
+            >
+              <Flex gap="xs" wrap="wrap" className="overflow-x-auto pb-xs">
+                {screenshots.map((screenshot) => {
+                  const key = screenshot.type === 'storage-key' ? screenshot.storageKey : screenshot.url
+                  return (
+                    <CopilotScreenshotGalleryItem
+                      key={key}
+                      source={screenshot}
+                      alt={name}
+                      className="h-[120px] w-[120px] rounded-lg border border-solid border-chatbox-border-primary object-cover"
+                    />
+                  )
+                })}
+              </Flex>
+            </Gallery>
+          </Stack>
+        )}
+
+        {isSmallScreen ? (
+          // Small screens stack full-width actions, as AdaptiveModal.Actions does.
+          <Stack gap={8} px={px} pt={20}>
+            {startChatButton}
+            {type === 'local' && editButton}
+            {type === 'remote' && addedButton}
+            {added && (
+              <Text fz={12} c="chatbox-tertiary" ta="center">
+                {t('Click again to remove it from My Copilots')}
+              </Text>
+            )}
+          </Stack>
+        ) : (
+          // One row: the hint takes the space between the buttons and wraps, so Start chat stays on the right.
+          <Flex align="center" gap={10} p={20} wrap="nowrap">
+            <div className="flex-none">
+              {type === 'local' && editButton}
+              {type === 'remote' && addedButton}
+            </div>
+            <div className="min-w-0 flex-1">
+              {added && (
+                <Text fz={12} lh="16px" c="chatbox-tertiary">
+                  {t('Click again to remove it from My Copilots')}
+                </Text>
+              )}
+            </div>
+            <div className="flex-none">{startChatButton}</div>
+          </Flex>
+        )}
       </Stack>
     </AdaptiveModal>
   )

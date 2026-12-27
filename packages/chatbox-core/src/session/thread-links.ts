@@ -1,5 +1,7 @@
 import type { MessageRowMetadata, SessionMessageFacts, ThreadRow } from './session-tree/types'
 import { addSummaryRow, emptyThreadSummary } from './message-facts'
+import { ContextPathIndex } from './context-path-index'
+import { OverlayMap, OverlaySet } from './overlay-collections'
 
 export type ThreadLink = Omit<MessageRowMetadata, 'selected'> & { facts: SessionMessageFacts }
 
@@ -7,6 +9,8 @@ export type ThreadLink = Omit<MessageRowMetadata, 'selected'> & { facts: Session
 export class ThreadLinks {
   private readonly paths = new Map<string | null, ThreadLink[]>()
   private readonly memberships = new Map<string | null, ReadonlySet<string>>()
+  /** Selected-path indexes, derived on first use and advanced by `withChanges`; null marks a broken path. */
+  private readonly pathIndexes = new Map<string | null, ContextPathIndex | null>()
 
   constructor(
     readonly threadId: string,
@@ -98,6 +102,14 @@ export class ThreadLinks {
     return this.memberships.get(rootId)!
   }
 
+  /** The selected path's context index; built by one walk on first use, then advanced with each change. */
+  pathIndex(rootId: string | null): ContextPathIndex | null {
+    if (this.pathIndexes.has(rootId)) return this.pathIndexes.get(rootId)!
+    const index = ContextPathIndex.build(rootId, (id) => this.get(id))
+    this.pathIndexes.set(rootId, index)
+    return index
+  }
+
   /** Ancestor membership avoids walking an unrelated selected suffix. */
   isOnPath(messageId: string, rootId: string | null): boolean {
     const cached = this.memberships.get(rootId)
@@ -141,8 +153,13 @@ export class ThreadLinks {
   withChanges(upsert: Iterable<ThreadLink>, deleted: Iterable<string> = []): ThreadLinks {
     const changes = [...upsert],
       removed = [...deleted]
-    const next = new Map(this.byId)
-    const parents = new Map(this.byParent)
+    const nextChanges = new Map<string, ThreadLink>()
+    const nextRemoved = new Set<string>()
+    const parentChanges = new Map<string | null, readonly ThreadLink[]>()
+    const parentRemoved = new Set<string | null>()
+    const next = {
+      get: (id: string) => nextChanges.get(id) ?? (nextRemoved.has(id) ? undefined : this.byId.get(id)),
+    }
     let structural = false,
       appendOnly = true
     const affected = new Set<string | null>(),
@@ -153,7 +170,8 @@ export class ThreadLinks {
       const row = next.get(id)
       if (row) {
         affected.add(row.parentMessageId)
-        next.delete(id)
+        nextChanges.delete(id)
+        nextRemoved.add(id)
         structural = true
         appendOnly = false
       }
@@ -170,7 +188,8 @@ export class ThreadLinks {
         structural = true
       if (old) affected.add(old.parentMessageId)
       affected.add(row.parentMessageId)
-      next.set(row.messageId, row)
+      nextRemoved.delete(row.messageId)
+      nextChanges.set(row.messageId, row)
       const group = added.get(row.parentMessageId) ?? []
       group.push(row)
       added.set(row.parentMessageId, group)
@@ -182,10 +201,23 @@ export class ThreadLinks {
         ),
         ...(added.get(parent) ?? []),
       ].sort(compareSiblingOrder)
-      if (siblings.length) parents.set(parent, siblings)
-      else parents.delete(parent)
+      if (siblings.length) {
+        parentRemoved.delete(parent)
+        parentChanges.set(parent, siblings)
+      } else {
+        parentChanges.delete(parent)
+        parentRemoved.add(parent)
+      }
     }
-    const graph = new ThreadLinks(this.threadId, next, parents)
+    const graph = new ThreadLinks(
+      this.threadId,
+      OverlayMap.with(this.byId, nextChanges, nextRemoved),
+      OverlayMap.with(this.byParent, parentChanges, parentRemoved)
+    )
+    for (const [root, index] of this.pathIndexes) {
+      const advanced = index?.advance(changes, removed, (id) => next.get(id))
+      if (advanced) graph.pathIndexes.set(root, advanced)
+    }
     if (!structural) for (const [root, ids] of this.memberships) graph.memberships.set(root, ids)
     else if (appendOnly)
       for (const [root, ids] of this.memberships) {
@@ -212,11 +244,7 @@ export class ThreadLinks {
           }
         }
         if (valid) {
-          if (additions.length) {
-            const updated = new Set(ids)
-            for (const id of additions) updated.add(id)
-            selected = updated
-          }
+          if (additions.length) selected = OverlaySet.with(ids, additions)
           graph.memberships.set(root, selected)
         }
       }

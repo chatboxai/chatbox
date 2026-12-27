@@ -1,5 +1,6 @@
 /** User exec approval assessment and persistent-pause errors. */
 
+import { isAbortError, throwAbortErrorIfAborted } from '@chatbox/core/utils/abort'
 import type { FileMutationApprovalStats } from '@shared/types'
 import type { UserExecApprovalSource } from '@shared/types/user-exec'
 import type { CommandExplanationResult } from '@/packages/model-calls/command-explanation'
@@ -72,9 +73,9 @@ async function generateApprovalAssessment(
   if (!explanationCtx) return {}
 
   try {
-    throwIfAborted(signal)
+    throwAbortErrorIfAborted(signal)
     const result = await explanationCtx.generateExplanation(command, explanationCtx.userContext, undefined, signal)
-    throwIfAborted(signal)
+    throwAbortErrorIfAborted(signal)
     return {
       explanation: result.explanation ? result.explanation.slice(0, MAX_PERSISTED_EXPLANATION_LENGTH) : undefined,
       safe: Boolean(result.explanation) && result.safe,
@@ -102,14 +103,6 @@ export async function requestUserExecApproval(
   if (aiEligibility.eligible && safe) return 'ai'
 
   throw new UserExecApprovalPausedError(toolCallId, command, explanation, explanationError, workdir)
-}
-
-function throwIfAborted(signal?: AbortSignal): void {
-  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
-}
-
-function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === 'AbortError'
 }
 
 export function requestFileMutationApproval(

@@ -1,3 +1,4 @@
+import { selectIsSignedIn } from '@chatbox/react/stores'
 import { CircularProgress, Link } from '@mui/material'
 import { ChatboxAIAPIError } from '@shared/models/errors'
 import { type CSSProperties, type FC, type ReactNode, useRef, useState } from 'react'
@@ -87,7 +88,7 @@ export const ChatboxAIErrorMessage: FC<ChatboxAIErrorMessageProps> = ({
   trackingSource = 'msg_upgrade_required',
   linkStyle,
 }) => {
-  const isLoggedIn = useAuthInfoStore((state) => Boolean(state.accessToken && state.refreshToken))
+  const isLoggedIn = useAuthInfoStore(selectIsSignedIn)
   const isManualLicense = useSettingsStore((state) => state.licenseActivationMethod === 'manual')
   const detail = ChatboxAIAPIError.getDetail(errorCode)
   if (!detail) return null

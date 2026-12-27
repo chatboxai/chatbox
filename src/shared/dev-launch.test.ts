@@ -3,6 +3,7 @@ import {
   applyDevLaunchHashToUrl,
   buildDevLaunchHash,
   hasCommandLineFlag,
+  isCleanScreenshotMode,
   parseDevLaunchOptions,
   parseStartPage,
   readCommandLineOption,
@@ -59,18 +60,22 @@ describe('parseDevLaunchOptions', () => {
     expect(parseDevLaunchOptions({ argv: ['electron', '--skip-guide'] })).toEqual({
       skipGuide: true,
       startPage: null,
+      showTips: false,
     })
     expect(parseDevLaunchOptions({ env: { CHATBOX_SKIP_GUIDE: '1' } })).toEqual({
       skipGuide: true,
       startPage: null,
+      showTips: false,
     })
     expect(parseDevLaunchOptions({ search: 'skipGuide=1' })).toEqual({
       skipGuide: true,
       startPage: null,
+      showTips: false,
     })
     expect(parseDevLaunchOptions({ search: '?skip-guide=true' })).toEqual({
       skipGuide: true,
       startPage: null,
+      showTips: false,
     })
   })
 
@@ -84,6 +89,7 @@ describe('parseDevLaunchOptions', () => {
     ).toEqual({
       skipGuide: true,
       startPage: '/settings',
+      showTips: false,
     })
     expect(
       parseDevLaunchOptions({
@@ -93,41 +99,78 @@ describe('parseDevLaunchOptions', () => {
     ).toEqual({
       skipGuide: true,
       startPage: '/about',
+      showTips: false,
     })
     expect(parseDevLaunchOptions({ search: 'startPage=/dev' })).toEqual({
       skipGuide: true,
       startPage: '/dev',
+      showTips: false,
     })
   })
 
   it('implies skip-guide when a start page is present', () => {
     const options = parseDevLaunchOptions({ argv: ['electron', '--start-page=/settings/mcp'] })
-    expect(options).toEqual({ skipGuide: true, startPage: '/settings/mcp' })
+    expect(options).toEqual({ skipGuide: true, startPage: '/settings/mcp', showTips: false })
     expect(shouldSkipOnboardingGuide(options)).toBe(true)
   })
 
   it('stays inactive without an explicit launch request', () => {
-    expect(parseDevLaunchOptions({})).toEqual({ skipGuide: false, startPage: null })
+    expect(parseDevLaunchOptions({})).toEqual({ skipGuide: false, startPage: null, showTips: false })
     expect(parseDevLaunchOptions({ env: { CHATBOX_SKIP_GUIDE: '0' } })).toEqual({
       skipGuide: false,
       startPage: null,
+      showTips: false,
     })
+  })
+})
+
+describe('isCleanScreenshotMode', () => {
+  it('follows skip-guide and start-page launches', () => {
+    expect(isCleanScreenshotMode(parseDevLaunchOptions({ argv: ['electron', '--skip-guide'] }))).toBe(true)
+    expect(isCleanScreenshotMode(parseDevLaunchOptions({ env: { CHATBOX_SKIP_GUIDE: '1' } }))).toBe(true)
+    expect(isCleanScreenshotMode(parseDevLaunchOptions({ search: 'skipGuide=1' }))).toBe(true)
+    expect(isCleanScreenshotMode(parseDevLaunchOptions({ search: 'startPage=/settings' }))).toBe(true)
+  })
+
+  it('stays off for a normal launch', () => {
+    expect(isCleanScreenshotMode(parseDevLaunchOptions({}))).toBe(false)
+    expect(isCleanScreenshotMode(parseDevLaunchOptions({ env: { CHATBOX_SKIP_GUIDE: '0' } }))).toBe(false)
+  })
+
+  it('keeps tips when showTips is requested', () => {
+    const fromArgv = parseDevLaunchOptions({ argv: ['electron', '--skip-guide', '--show-tips'] })
+    expect(fromArgv).toEqual({ skipGuide: true, startPage: null, showTips: true })
+    expect(isCleanScreenshotMode(fromArgv)).toBe(false)
+    expect(
+      isCleanScreenshotMode(parseDevLaunchOptions({ env: { CHATBOX_SKIP_GUIDE: '1', CHATBOX_SHOW_TIPS: '1' } }))
+    ).toBe(false)
+    expect(isCleanScreenshotMode(parseDevLaunchOptions({ search: 'skipGuide=1&showTips=1' }))).toBe(false)
+  })
+
+  it('does not skip the guide on showTips alone', () => {
+    const options = parseDevLaunchOptions({ search: 'showTips=1' })
+    expect(shouldSkipOnboardingGuide(options)).toBe(false)
+    expect(isCleanScreenshotMode(options)).toBe(false)
   })
 })
 
 describe('buildDevLaunchHash', () => {
   it('returns null when no launch override is present', () => {
-    expect(buildDevLaunchHash({ skipGuide: false, startPage: null })).toBeNull()
+    expect(buildDevLaunchHash({ skipGuide: false, startPage: null, showTips: false })).toBeNull()
   })
 
   it('puts skipGuide on the home hash or the requested page', () => {
-    expect(buildDevLaunchHash({ skipGuide: true, startPage: null })).toBe('/?skipGuide=1')
-    expect(buildDevLaunchHash({ skipGuide: true, startPage: '/settings' })).toBe(
+    expect(buildDevLaunchHash({ skipGuide: true, startPage: null, showTips: false })).toBe('/?skipGuide=1')
+    expect(buildDevLaunchHash({ skipGuide: true, startPage: '/settings', showTips: false })).toBe(
       '/settings?skipGuide=1&startPage=%2Fsettings'
     )
-    expect(buildDevLaunchHash({ skipGuide: true, startPage: '/?settings=/settings/mcp' })).toBe(
+    expect(buildDevLaunchHash({ skipGuide: true, startPage: '/?settings=/settings/mcp', showTips: false })).toBe(
       '/?settings=%2Fsettings%2Fmcp&skipGuide=1&startPage=%2F%3Fsettings%3D%2Fsettings%2Fmcp'
     )
+  })
+
+  it('carries showTips into the renderer hash', () => {
+    expect(buildDevLaunchHash({ skipGuide: true, startPage: null, showTips: true })).toBe('/?skipGuide=1&showTips=1')
   })
 })
 
@@ -156,8 +199,8 @@ describe('shouldNavigateToStartPage', () => {
 })
 
 describe('splitLaunchPath', () => {
-  it('drops skipGuide from the remaining search object', () => {
-    expect(splitLaunchPath('/settings?skipGuide=1&foo=bar')).toEqual({
+  it('drops launch-only flags from the remaining search object', () => {
+    expect(splitLaunchPath('/settings?skipGuide=1&showTips=1&foo=bar')).toEqual({
       pathname: '/settings',
       search: { foo: 'bar' },
     })

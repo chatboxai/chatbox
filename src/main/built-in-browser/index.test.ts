@@ -2,7 +2,10 @@ import { EventEmitter } from 'node:events'
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { BUILT_IN_BROWSER_CHANNELS as channels } from '@shared/built-in-browser'
+import {
+  BUILT_IN_BROWSER_CHANNELS as channels,
+  DEFAULT_BUILT_IN_BROWSER_FLOATING_PLACEMENT,
+} from '@shared/built-in-browser'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
@@ -14,11 +17,26 @@ const mocks = vi.hoisted(() => ({
     dispose: ReturnType<typeof vi.fn>
     getState: ReturnType<typeof vi.fn>
   }>,
-  host: {},
+  host: { isDestroyed: () => false, contentView: { addChildView: vi.fn(), removeChildView: vi.fn() } },
   clearData: vi.fn().mockResolvedValue(undefined),
 }))
 vi.mock('electron', () => ({
   BrowserWindow: { fromWebContents: () => mocks.host },
+  session: { fromPartition: () => ({ webRequest: { onBeforeRequest: vi.fn() } }) },
+  WebContentsView: class {
+    webContents = Object.assign(new EventEmitter(), {
+      id: ++nextOverlayId,
+      send: vi.fn(),
+      isDestroyed: () => false,
+      close: vi.fn(),
+      loadURL: vi.fn().mockResolvedValue(undefined),
+      setWindowOpenHandler: vi.fn(),
+    })
+    setBackgroundColor = vi.fn()
+    setBorderRadius = vi.fn()
+    setBounds = vi.fn()
+    setVisible = vi.fn()
+  },
   ipcMain: {
     handle: (channel: string, handler: (...args: unknown[]) => unknown) => mocks.handlers.set(channel, handler),
   },
@@ -49,6 +67,7 @@ vi.mock('./controller', () => ({
   },
 }))
 const { registerBuiltInBrowserHandlers } = await import('./index')
+let nextOverlayId = 100
 function invoke(channel: string, ...args: unknown[]) {
   return mocks.handlers.get(channel)?.(...args)
 }
@@ -65,6 +84,75 @@ describe('browser IPC conversation ownership', () => {
     mocks.handlers.clear()
     mocks.clearData.mockReset().mockResolvedValue(undefined)
     registerBuiltInBrowserHandlers()
+  })
+
+  function showOverlay(event: ReturnType<typeof owner>, sessionId: string, draft: string) {
+    invoke(channels.setFloatingChat, event, sessionId, {
+      visible: true,
+      bounds: { x: 0, y: 0, width: 1000, height: 600 },
+      placement: DEFAULT_BUILT_IN_BROWSER_FLOATING_PLACEMENT,
+      draft,
+    })
+    const view = mocks.host.contentView.addChildView.mock.lastCall?.[0] as {
+      webContents: ReturnType<typeof owner>['sender']
+    }
+    if (!view.webContents.send.mock.calls.length) view.webContents.emit('did-finish-load')
+    return { sender: view.webContents }
+  }
+
+  it('drops late submits from the previous conversation after switching overlays', () => {
+    const event = owner(1)
+    const previous = showOverlay(event, 'previous', 'private draft')
+    const current = showOverlay(event, 'current', '')
+    const submit = { kind: 'submit', action: 'send', text: 'private draft' }
+    invoke(channels.floatingChatAction, previous, submit)
+    expect(event.sender.send).not.toHaveBeenCalled()
+    invoke(channels.floatingChatAction, current, submit)
+    expect(event.sender.send).toHaveBeenCalledWith(channels.floatingChatAction, {
+      sessionId: 'current',
+      action: submit,
+    })
+  })
+
+  it('ignores repeated fullscreen shortcuts in the floating composer', () => {
+    const event = owner(1)
+    const overlay = showOverlay(event, 'a', 'draft')
+    overlay.sender.emit(
+      'before-input-event',
+      { preventDefault: vi.fn() },
+      {
+        type: 'keyDown',
+        isAutoRepeat: true,
+        code: 'Backslash',
+        shift: true,
+        meta: process.platform === 'darwin',
+        control: process.platform !== 'darwin',
+      }
+    )
+    expect(event.sender.send).not.toHaveBeenCalled()
+  })
+
+  it('drops draft edits from a hidden overlay', () => {
+    const event = owner(1)
+    const overlay = showOverlay(event, 'a', 'draft')
+    invoke(channels.setFloatingChat, event, 'a', { visible: false })
+    invoke(channels.floatingChatAction, overlay, { kind: 'draft-change', text: 'late' })
+    expect(event.sender.send).not.toHaveBeenCalled()
+  })
+
+  it('restores the current nonempty draft when a focused overlay reopens', () => {
+    const event = owner(1)
+    const overlay = showOverlay(event, 'a', 'before hiding')
+    invoke(channels.setFloatingChat, event, 'a', { visible: false })
+    const current = showOverlay(event, 'a', 'edited in the panel')
+    expect(current.sender).toBe(overlay.sender)
+    expect(current.sender.send).toHaveBeenCalledWith(
+      channels.floatingChatState,
+      expect.objectContaining({
+        draft: 'edited in the panel',
+      }),
+      true
+    )
   })
 
   it('keeps tabs separate by conversation and window and routes each call to its tab', () => {

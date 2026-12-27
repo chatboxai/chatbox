@@ -1,3 +1,4 @@
+import { licenseDetailSettings } from '@shared/services/license-activation'
 import type { ChatboxAILicenseDetail } from '@shared/types/settings'
 import * as remote from '@/packages/remote'
 import platform from '@/platform'
@@ -120,11 +121,7 @@ export async function refreshChatboxAccount() {
   const response = await remote.getLicenseDetailRealtime({ licenseKey })
   const isExpired = response.error?.code === 'expired' || response.error?.code === 'expired_license'
   if (response.data) {
-    settingsStore.setState({
-      licenseDetail: response.data,
-      licensePlanName: response.data.name,
-      hasExpiredLicense: isExpired,
-    })
+    settingsStore.setState({ ...licenseDetailSettings(response.data), hasExpiredLicense: isExpired })
   } else if (isExpired) {
     settingsStore.setState({ hasExpiredLicense: true })
   }

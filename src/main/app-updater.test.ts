@@ -60,6 +60,7 @@ describe('desktop update checks', () => {
       bytesPerSecond: 100,
       transferred: 500,
       total: 1000,
+      delta: 500,
     })
     failDownload()
     // Let Node report an unhandled rejection if the app did not consume it.

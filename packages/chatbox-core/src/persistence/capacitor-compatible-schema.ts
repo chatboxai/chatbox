@@ -192,7 +192,8 @@ CREATE TABLE IF NOT EXISTS image_generation (
   error_item_uuid TEXT,
   task_id TEXT,
   aspect_ratio TEXT,
-  source TEXT
+  source TEXT,
+  task_finished INTEGER
 );
 
 CREATE INDEX IF NOT EXISTS idx_image_generation_created_at

@@ -11,6 +11,7 @@ import type {
 } from '../session/session-tree/types'
 import type { SessionTextTokenRead, SessionTextTokenStorePort } from './session-text-tokens'
 import type { SessionRowTransferPort } from './session-row-transfer'
+import type { SessionResourceLibraryStorePort } from '../session/resource-library'
 
 export interface SessionRows {
   sessionId: string
@@ -142,7 +143,8 @@ export interface SessionRowStorePort
     SessionTranscriptStorePort,
     SessionRowRelationsPort,
     SessionTokenCacheStorePort,
-    Partial<SessionTextTokenStorePort> {
+    Partial<SessionTextTokenStorePort>,
+    Partial<SessionResourceLibraryStorePort> {
   initialize(): Promise<void>
   readSnapshot(sessionId: string): Promise<SessionRowSnapshot | null>
   /** Bounded thread identities without message or compaction payloads. */

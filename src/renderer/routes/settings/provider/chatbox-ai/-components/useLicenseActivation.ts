@@ -1,13 +1,14 @@
 import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRefreshChatboxAIModelsOnLicenseChange } from '@/hooks/useChatboxAIModels'
-import { getLicenseDetailRealtime, type LicenseDetailError } from '@/packages/remote'
+import { licenseDetailQueryOptions } from '@/packages/chatbox-account-queries'
+import type { LicenseDetailError } from '@/packages/remote'
 import * as premiumActions from '@/stores/premiumActions'
 import { settingsStore } from '@/stores/settingsStore'
 
 interface Settings {
   licenseKey?: string
-  licenseInstances?: Record<string, any>
+  licenseInstances?: Record<string, string>
   memorizedManualLicenseKey?: string
   licenseActivationMethod?: 'login' | 'manual'
 }
@@ -34,26 +35,24 @@ export function useLicenseActivation({ settings, onActivationSuccess }: UseLicen
   const [activateError, setActivateError] = useState<string | undefined>()
 
   // 只有当是 manual 方式激活时才认为"已激活"，避免登录&手动使用同一个 license 时 UI 显示错误
-  const autoValidated = premiumActions.useAutoValidate()
+  const autoValidated = premiumActions.useHasValidatedLicense()
   // 兼容旧版本：如果没有 licenseActivationMethod 但有 licenseKey，也认为是 manual 模式
   const activated =
     autoValidated &&
-    ((settings as any).licenseActivationMethod === 'manual' ||
-      (!(settings as any).licenseActivationMethod && !!(settings as any).licenseKey))
+    (settings.licenseActivationMethod === 'manual' || (!settings.licenseActivationMethod && !!settings.licenseKey))
 
   const { data: licenseDetailResponse, error: queryError } = useQuery({
-    queryKey: ['license-detail', memorizedManualLicenseKey],
-    queryFn: async () => {
-      const res = await getLicenseDetailRealtime({ licenseKey: memorizedManualLicenseKey })
-      return res
-    },
+    ...licenseDetailQueryOptions(memorizedManualLicenseKey),
     enabled: !!memorizedManualLicenseKey && activated,
   })
 
   const licenseDetail = licenseDetailResponse?.data
+  const queryErrorBody = queryError as
+    | (Error & { data?: { error?: LicenseDetailError }; error?: LicenseDetailError })
+    | null
   // 合并两种错误来源：1) API 返回 200 但带有 error 字段  2) API 返回 4xx/5xx 被 ofetch 抛出
   const licenseDetailError: LicenseDetailError | undefined =
-    licenseDetailResponse?.error || (queryError as any)?.data?.error || (queryError as any)?.error
+    licenseDetailResponse?.error || queryErrorBody?.data?.error || queryErrorBody?.error
 
   useRefreshChatboxAIModelsOnLicenseChange(memorizedManualLicenseKey, licenseDetailError ? undefined : licenseDetail)
 

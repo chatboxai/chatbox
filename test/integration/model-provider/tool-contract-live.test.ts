@@ -8,7 +8,7 @@
 import type { ModelMessage } from 'ai'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { readFileSchema, uploadedFileSearchSchema } from '../../../src/shared/uploaded-file-tools'
-import { validatedToolSchema } from '../../../src/shared/validated-tool-schema'
+import { validatedToolSchema } from '@chatbox/core/mcp/schema'
 import TestPlatform from '../../../src/renderer/platform/test_platform'
 import { settings as getDefaultSettings, newConfigs } from '../../../src/shared/defaults'
 import { getModel } from '../../../src/shared/providers'

@@ -102,6 +102,7 @@ const recordSchema = z.discriminatedUnion('type', [
         'global-memory',
         'copilot-memory',
         'memory-identities',
+        'token-usage',
       ]),
       id,
       value: z.unknown(),

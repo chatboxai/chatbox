@@ -42,6 +42,7 @@ export async function createCompactionPlan(
   // The target must close the summarized window itself; a filtered target (a failed reply) has no compaction point.
   if (request.kind === 'targeted' && boundary.id !== request.targetMessageId)
     return { status: 'skipped', reason: 'stale_path' }
+  if (!source.pathMessageIds) throw new Error('Compaction requires the causal path identities')
   const boundaryIndex = context.findIndex((message) => message.id === boundary.id)
   return {
     status: 'ready',

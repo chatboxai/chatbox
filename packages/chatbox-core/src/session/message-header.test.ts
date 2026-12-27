@@ -74,7 +74,7 @@ describe('getAssistantMessageHeader', () => {
   it('shows the provider as the name and model · time after it', () => {
     expect(getAssistantMessageHeader(source, base)).toEqual({
       name: 'DeepSeek',
-      meta: { provider: undefined, model: 'deepseek-chat', time: '13:20' },
+      meta: { provider: undefined, model: 'DeepSeek (deepseek-chat)', time: '13:20' },
       detail: 'deepseek-chat · 13:20',
     })
   })
@@ -82,7 +82,7 @@ describe('getAssistantMessageHeader', () => {
   it('shows the copilot as the name and provider · model · time after it', () => {
     expect(getAssistantMessageHeader(source, { ...base, assistantName: ' Mover ' })).toEqual({
       name: 'Mover',
-      meta: { provider: 'DeepSeek', model: 'deepseek-chat', time: '13:20' },
+      meta: { provider: 'DeepSeek', model: 'DeepSeek (deepseek-chat)', time: '13:20' },
       detail: 'DeepSeek · deepseek-chat · 13:20',
     })
   })
@@ -99,6 +99,11 @@ describe('getAssistantMessageHeader', () => {
       model: undefined,
       time: undefined,
     })
+  })
+
+  it('labels the model with its provider, and with whichever part an older reply recorded', () => {
+    expect(getAssistantMessageHeader({ modelLabel: 'gpt-4o' }, base).meta.model).toBe('gpt-4o')
+    expect(getAssistantMessageHeader({ providerName: 'Chatbox AI 4' }, base).meta.model).toBe('Chatbox AI 4')
   })
 
   it('names replies without a provider with the fallback label', () => {

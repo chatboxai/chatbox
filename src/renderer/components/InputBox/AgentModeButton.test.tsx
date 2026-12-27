@@ -94,7 +94,7 @@ function renderButton({
         layout={layout}
         webBrowsingMode={webBrowsingMode}
         onWebBrowsingChange={onWebBrowsingChange}
-        onKnowledgeBaseSelect={vi.fn()}
+        onKnowledgeBaseToggle={vi.fn()}
         onSkillSelect={vi.fn()}
       />
     </MantineProvider>

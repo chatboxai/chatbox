@@ -1,18 +1,19 @@
 import { describe, expect, test } from 'vitest'
-import { buildMessageRenderItems } from './message-render-items'
+import { buildMessageRenderItems, type MessageRenderRow } from './message-render-items'
 import { getTranscriptFirstItemIndex, getTranscriptItemLocation } from './transcript-virtuoso-position'
+
+function row(id: string, role: MessageRenderRow['message']['role']): MessageRenderRow {
+  return { messageId: id, threadId: 't', message: { id, role, contentParts: [] } }
+}
 
 describe('Virtuoso transcript positions', () => {
   test('counts prepended render items while keeping the grouped last turn at its absolute index', () => {
-    const tail = buildMessageRenderItems([
-      { id: 'u', role: 'user', contentParts: [] },
-      { id: 'a', role: 'assistant', contentParts: [] },
-    ])
+    const tail = buildMessageRenderItems([row('u', 'user'), row('a', 'assistant')])
     const expanded = buildMessageRenderItems([
-      { id: 'older-u', role: 'user', contentParts: [] },
-      { id: 'older-a', role: 'assistant', contentParts: [] },
-      { id: 'u', role: 'user', contentParts: [] },
-      { id: 'a', role: 'assistant', contentParts: [] },
+      row('older-u', 'user'),
+      row('older-a', 'assistant'),
+      row('u', 'user'),
+      row('a', 'assistant'),
     ])
     expect(tail).toHaveLength(1)
     expect(getTranscriptFirstItemIndex(tail, expanded, 1000)).toBe(998)
@@ -27,11 +28,7 @@ describe('Virtuoso transcript positions', () => {
   })
 
   test('uses local indexes for explicit message navigation, including the grouped assistant', () => {
-    const items = buildMessageRenderItems([
-      { id: 'system', role: 'system', contentParts: [] },
-      { id: 'u', role: 'user', contentParts: [] },
-      { id: 'a', role: 'assistant', contentParts: [] },
-    ])
+    const items = buildMessageRenderItems([row('system', 'system'), row('u', 'user'), row('a', 'assistant')])
     expect(
       getTranscriptItemLocation(items, { requestId: 1, kind: 'anchor', anchor: { threadId: 't', messageId: 'a' } })
     ).toEqual({ index: 1, align: 'start' })
@@ -41,11 +38,7 @@ describe('Virtuoso transcript positions', () => {
   })
 
   test('offsets start-aligned targets by the top inset and leaves the tail at the bottom', () => {
-    const items = buildMessageRenderItems([
-      { id: 'u', role: 'user', contentParts: [] },
-      { id: 'a', role: 'assistant', contentParts: [] },
-      { id: 'u2', role: 'user', contentParts: [] },
-    ])
+    const items = buildMessageRenderItems([row('u', 'user'), row('a', 'assistant'), row('u2', 'user')])
     const anchor = { threadId: 't', messageId: 'u2' }
     expect(getTranscriptItemLocation(items, { requestId: 1, kind: 'anchor', anchor }, 95)).toEqual({
       index: 2,

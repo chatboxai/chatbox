@@ -28,7 +28,6 @@ import {
   checkAvailability,
   editFile,
   execCode,
-  findFiles,
   getStatus,
   initSandbox,
   listDir,
@@ -172,6 +171,85 @@ console.log(JSON.stringify(payload))
     }
   })
 
+  test.each(['default', 'windows-powershell'] as const)(
+    'keeps BOM-less UTF-8 files intact through PowerShell file cmdlets (%s)',
+    async (resolution) => {
+      const previousOverride = process.env.CHATBOX_POWERSHELL_PATH
+      if (resolution === 'windows-powershell') {
+        process.env.CHATBOX_POWERSHELL_PATH = path.win32.join(
+          process.env.SystemRoot || 'C:\\Windows',
+          'System32',
+          'WindowsPowerShell',
+          'v1.0',
+          'powershell.exe'
+        )
+      }
+      try {
+        const text = '设计周期保证措施 <h2>'
+        await expect(writeFile('source.txt', text, sessionId)).resolves.toEqual({ success: true })
+        const result = await execCode({
+          code: [
+            "Get-Content 'source.txt' | Set-Content 'set.txt'",
+            "Get-Content 'source.txt' | Add-Content 'add.txt'",
+            "Get-Content 'source.txt' | Out-File 'out.txt'",
+            "Get-Content 'source.txt' > 'redirect.txt'",
+            "Set-Content 'explicit.txt' -Value 'x' -Encoding Unicode",
+            "[Console]::Out.Write((Get-Content 'source.txt' -Raw))",
+          ].join('\n'),
+          language: 'powershell',
+          sessionId,
+        })
+
+        expect(result).toMatchObject({ stdout: text, stderr: '', exitCode: 0 })
+        const pwsh = resolveWindowsPowerShell()?.kind === 'pwsh'
+        for (const file of ['set.txt', 'add.txt', 'out.txt', 'redirect.txt']) {
+          const content = readFileSync(path.join(workDir, file), 'utf8')
+          expect(content.replace(/^\uFEFF/, '').trimEnd()).toBe(text)
+          if (pwsh) expect(content.startsWith('\uFEFF')).toBe(false)
+        }
+        expect([...readFileSync(path.join(workDir, 'explicit.txt')).subarray(0, 2)]).toEqual([0xff, 0xfe])
+      } finally {
+        if (previousOverride === undefined) delete process.env.CHATBOX_POWERSHELL_PATH
+        else process.env.CHATBOX_POWERSHELL_PATH = previousOverride
+      }
+    }
+  )
+
+  test.each(['default', 'windows-powershell'] as const)(
+    'appends with Add-Content in the existing file encoding (%s)',
+    async (resolution) => {
+      const previousOverride = process.env.CHATBOX_POWERSHELL_PATH
+      if (resolution === 'windows-powershell') {
+        process.env.CHATBOX_POWERSHELL_PATH = path.win32.join(
+          process.env.SystemRoot || 'C:\\Windows',
+          'System32',
+          'WindowsPowerShell',
+          'v1.0',
+          'powershell.exe'
+        )
+      }
+      try {
+        await expect(writeFile('utf8.txt', '甲\n', sessionId)).resolves.toEqual({ success: true })
+        const result = await execCode({
+          code: [
+            "Set-Content 'utf16.txt' -Value '甲' -Encoding Unicode",
+            "Add-Content 'utf16.txt' '乙'",
+            "Add-Content 'utf8.txt' '乙'",
+          ].join('\n'),
+          language: 'powershell',
+          sessionId,
+        })
+
+        expect(result).toMatchObject({ stderr: '', exitCode: 0 })
+        expect(readFileSync(path.join(workDir, 'utf16.txt'))).toEqual(Buffer.from('\uFEFF甲\r\n乙\r\n', 'utf16le'))
+        expect(readFileSync(path.join(workDir, 'utf8.txt'))).toEqual(Buffer.from('甲\n乙\r\n', 'utf8'))
+      } finally {
+        if (previousOverride === undefined) delete process.env.CHATBOX_POWERSHELL_PATH
+        else process.env.CHATBOX_POWERSHELL_PATH = previousOverride
+      }
+    }
+  )
+
   test('writes and edits nested Windows files without using Bash', async () => {
     const relativePath = path.join('nested folder', '报告 file.txt')
 
@@ -281,10 +359,6 @@ console.log(JSON.stringify(payload))
     const listResult = await listDir(path.dirname(relativePath), sessionId)
     expect(listResult).toMatchObject({ success: true })
     expect(listResult.content).toContain('报告.txt')
-
-    const findResult = await findFiles('.', '*.txt', sessionId)
-    expect(findResult).toMatchObject({ success: true })
-    expect(findResult.content).toContain('报告.txt')
   })
 
   test('reads large files without corrupting the structured result', async () => {

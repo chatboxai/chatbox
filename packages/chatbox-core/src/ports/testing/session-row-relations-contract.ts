@@ -155,6 +155,29 @@ export function createSessionRowRelationsContract(
       },
     },
     {
+      name: 'reads the nearest branch origin of a message in one page',
+      run: async () => {
+        const store = await factory()
+        await store.writeRows(relationFixture())
+        const origin = (messageId: string) =>
+          store.readMessageRelationsPage({
+            sessionId: 'transcript',
+            threadId: 'old',
+            expectedRevision: 1,
+            limit: 1,
+            selector: { kind: 'branch-origin', messageId },
+          })
+        const branched = await origin('inactive')
+        equal(branched?.status === 'ready' && [branched.rows.map((r) => r.branchId), branched.nextCursor], [
+          ['other'],
+          null,
+        ])
+        const linear = await origin('old-2')
+        equal(linear?.status === 'ready' && [linear.rows, linear.nextCursor], [[], null])
+        equal((await origin('missing'))?.status, 'target-missing')
+      },
+    },
+    {
       name: 'pages children in sibling rank and follows paths independently of sibling ranks',
       run: async () => {
         const store = await factory()

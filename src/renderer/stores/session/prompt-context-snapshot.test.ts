@@ -15,11 +15,8 @@ vi.mock('@/stores/agentPersonaStore', () => ({
   sessionPromptContextSnapshotMatchesDirectories: matchesDirectories,
 }))
 
-import {
-  extractCopilotPersona,
-  resolveSessionPromptContextSnapshot,
-  sessionPromptContextSnapshotMatchesMemoryState,
-} from './prompt-context-snapshot'
+import { extractCopilotPersona, sessionPromptContextSnapshotMatchesMemoryState } from '@chatbox/core/application/memory'
+import { resolveSessionPromptContextSnapshot } from './prompt-context-snapshot'
 
 function snapshot(
   agentToolContractVersion: 1 | 2,

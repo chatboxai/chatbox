@@ -129,6 +129,11 @@ export interface SessionRowRepositoryPort
     sessionId: string,
     signal?: AbortSignal
   ): AsyncIterable<import('../resources').ResourceReference>
+  /** The resource library shared by every thread and branch of the session. */
+  readSessionResourceLibrary?(
+    sessionId: string,
+    signal?: AbortSignal
+  ): Promise<import('../session/resource-library').SessionResourceLibraryView | null>
   readSessionGeneratingMessageIds(sessionId: string): Promise<string[]>
   readSessionGenerationControl(request: SessionGenerationControlRequest): Promise<SessionGenerationControl | null>
   readSessionNamingMessages(request: {
@@ -137,6 +142,7 @@ export interface SessionRowRepositoryPort
   }): Promise<SessionMessagesSource | null>
   getCurrentThreadIdentity(sessionId: string): Promise<CurrentThreadIdentity | null>
   getSessionHeader(sessionId: string): Promise<SessionHeaderRead | null>
+  readSessionRevision?(sessionId: string): Promise<number | null>
   /** Serialize a repairable external projection with commands and deletion; the callback must not reenter this owner. */
   projectLatestSession<T>(sessionId: string, project: (current: SessionHeaderRead | null) => Promise<T>): Promise<T>
   /** Metadata-only recovery must serialize without reading or migrating unreadable content. */
@@ -144,6 +150,8 @@ export interface SessionRowRepositoryPort
   readSessionBranchPreview(request: SessionBranchPreviewRequest): Promise<SessionBranchPreview | null>
   readSessionBranchMessagesPage(request: SessionBranchMessagesRequest): Promise<SessionBranchMessagesPage | null>
   prefetchSessionThreadLinks?(request: SessionThreadRequest & { signal?: AbortSignal }): Promise<void>
+  /** Make a session ready to display and send; see `SessionOpenPreparationRequest`. */
+  prepareSessionForOpen?(request: SessionOpenPreparationRequest): Promise<void>
   readSessionTranscriptWindow(request: SessionTranscriptRequest): Promise<SessionTranscriptPage | null>
   readSessionThread(request: SessionThreadRequest): Promise<SessionThreadRead | null>
   readSessionThreadSummariesPage(request: SessionThreadPageRequest): Promise<SessionThreadSummariesPage | null>
@@ -158,4 +166,14 @@ export interface SessionRowRepositoryPort
   ): Promise<{ kind: 'rows'; delta: SessionCommandDelta }>
   deleteSession(sessionId: string, projectDeletion?: () => Promise<void>): Promise<void>
   getAllSessionIds(): Promise<string[]>
+}
+
+/**
+ * Opening a session converts a historical record to rows and verifies its resource library.
+ * `onPreparing` is called at most once, only when one of them has real work to do.
+ */
+export interface SessionOpenPreparationRequest {
+  sessionId: string
+  signal?: AbortSignal
+  onPreparing?(): void
 }

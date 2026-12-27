@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   buildViewImageToolResultContent,
   buildViewImageUserMessage,
+  detectImageMediaType,
   parseViewImageToolResult,
   supportsToolResultImages,
 } from './view-image'
@@ -72,5 +73,22 @@ describe('buildViewImageToolResultContent', () => {
         { type: 'file', data: { type: 'data', data: 'Q0hBUlQ=' }, mediaType: 'image/png' },
       ],
     })
+  })
+})
+
+describe('detectImageMediaType', () => {
+  const header = (...bytes: number[]) => Uint8Array.from([...bytes, ...new Array(12).fill(0)].slice(0, 12))
+
+  it('recognises supported raster signatures', () => {
+    expect(detectImageMediaType(header(0x89, 0x50, 0x4e, 0x47))).toBe('image/png')
+    expect(detectImageMediaType(header(0xff, 0xd8, 0xff))).toBe('image/jpeg')
+    expect(detectImageMediaType(header(0x47, 0x49, 0x46, 0x38))).toBe('image/gif')
+    expect(detectImageMediaType(header(0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x45, 0x42, 0x50))).toBe('image/webp')
+    expect(detectImageMediaType(header(0x42, 0x4d))).toBe('image/bmp')
+  })
+
+  it('rejects truncated headers and other RIFF containers', () => {
+    expect(detectImageMediaType(Uint8Array.from([0x89, 0x50, 0x4e, 0x47]))).toBeNull()
+    expect(detectImageMediaType(header(0x52, 0x49, 0x46, 0x46, 0, 0, 0, 0, 0x57, 0x41, 0x56, 0x45))).toBeNull()
   })
 })

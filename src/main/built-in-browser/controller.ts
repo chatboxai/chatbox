@@ -15,6 +15,7 @@ import {
   type BuiltInBrowserRunResult,
   type BuiltInBrowserScreenshot,
   type BuiltInBrowserScreenshotResult,
+  type BuiltInBrowserShortcutAction,
   type BuiltInBrowserSnapshotRequest,
   type BuiltInBrowserSnapshotResult,
   type BuiltInBrowserState,
@@ -139,7 +140,8 @@ export class BuiltInBrowserController {
     /** Called whenever {@link getState} may have changed. */
     private readonly onStateChange?: () => void,
     /** Where the pages report what ends after their results; a queue of this page's own by default. */
-    private readonly outcomeTarget: PageOutcomeTarget = { outcomes: new PendingOutcomes() }
+    private readonly outcomeTarget: PageOutcomeTarget = { outcomes: new PendingOutcomes() },
+    private readonly onShortcut?: (action: BuiltInBrowserShortcutAction) => void
   ) {}
 
   dispose(): void {
@@ -156,7 +158,11 @@ export class BuiltInBrowserController {
   getSession(): Session {
     if (BuiltInBrowserController.configuredSession) return BuiltInBrowserController.configuredSession
     const ses = session.fromPartition(BUILT_IN_BROWSER_PARTITION)
-    ses.setUserAgent(browserUserAgent(ses.getUserAgent()))
+    const nativeUserAgent = ses.getUserAgent()
+    ses.setUserAgent(browserUserAgent(nativeUserAgent))
+    ses.webRequest.onBeforeSendHeaders({ urls: ['https://accounts.google.com/*'] }, ({ requestHeaders }, callback) => {
+      callback({ requestHeaders: { ...requestHeaders, 'User-Agent': nativeUserAgent } })
+    })
     // Camera, microphone, location, notifications and similar prompts are not needed to read or sign in.
     ses.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
     ses.setPermissionCheckHandler(() => false)
@@ -845,6 +851,15 @@ export class BuiltInBrowserController {
       page.expectPageNavigation()
       contents.loadURL(url).catch(() => undefined)
       return { action: 'deny' }
+    })
+    contents.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown' || input.isAutoRepeat) return
+      const modPressed = process.platform === 'darwin' ? input.meta && !input.control : input.control && !input.meta
+      const isBackslash = input.code === 'Backslash' || input.key === '\\' || input.key === '|'
+      if (modPressed && input.shift && !input.alt && isBackslash) {
+        event.preventDefault()
+        this.onShortcut?.('toggle-fullscreen')
+      }
     })
     const push = () => this.pushState()
     contents.on('did-start-loading', push)

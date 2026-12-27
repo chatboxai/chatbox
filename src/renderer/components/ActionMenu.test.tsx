@@ -27,7 +27,10 @@ Object.defineProperty(window, 'matchMedia', {
 // Radix Presence matches the finished animation name with CSS.escape, which jsdom does not provide.
 vi.stubGlobal('CSS', { escape: (value: string) => value })
 
-afterEach(cleanup)
+afterEach(async () => {
+  cleanup()
+  await new Promise((resolve) => setTimeout(resolve, 0))
+})
 
 describe('mobile action menu', () => {
   it('returns focus to the trigger without scrolling it into view when closed', async () => {
@@ -51,6 +54,27 @@ describe('mobile action menu', () => {
 
     expect(focus).toHaveBeenCalled()
     for (const [options] of focus.mock.calls) expect(options).toEqual({ preventScroll: true })
+  })
+
+  it('keeps focus in the search field when the drawer finishes closing', async () => {
+    render(
+      <MantineProvider>
+        <ActionMenu type="mobile" items={[{ text: 'Search' }]}>
+          <button type="button">More</button>
+        </ActionMenu>
+        <input aria-label="Search conversation" />
+      </MantineProvider>
+    )
+    const input = screen.getByLabelText('Search conversation')
+    fireEvent.click(screen.getByRole('button', { name: 'More' }))
+    const content = await screen.findByRole('dialog')
+    fireEvent.click(screen.getByText('Search'))
+    await waitFor(() => expect(content.getAttribute('data-state')).toBe('closed'))
+    input.focus()
+    fireEvent(content, Object.assign(new Event('animationend'), { animationName: '' }))
+    await waitFor(() => expect(content.isConnected).toBe(false))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(document.activeElement).toBe(input)
   })
 
   it('paints the menu surface on the drawer element itself, which the wallpaper glass rule targets', async () => {

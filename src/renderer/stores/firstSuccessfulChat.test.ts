@@ -27,7 +27,7 @@ import {
   hasContentForAutoTitle,
   hasSuccessfulUserAssistantTurn,
   isSuccessfulAssistantReply,
-} from './session/message-success'
+} from '@chatbox/core/session/message-success'
 
 class MemoryStorage implements Storage {
   private data = new Map<string, string>()

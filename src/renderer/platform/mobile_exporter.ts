@@ -1,5 +1,5 @@
 import { Toast } from '@capacitor/toast'
-import { throwIfAborted } from '@chatbox/core/utils/abort'
+import { isAbortError, throwIfAborted } from '@chatbox/core/utils/abort'
 import i18n from '@/i18n'
 import { getLogger } from '@/lib/utils'
 import { CHATBOX_BUILD_PLATFORM } from '@/variables'
@@ -24,28 +24,6 @@ export default class MobileExporter implements Exporter {
   constructor() {
     const platform = CHATBOX_BUILD_PLATFORM
     this.writer = platform === 'ios' ? new IOSFilterWriter() : new AndroidFilterWriter()
-  }
-
-  async exportBlob(filename: string, blob: Blob, encoding?: 'utf8' | 'ascii' | 'utf16') {
-    log.info('exportBlob called', { filename, blobSize: blob.size, blobType: blob.type, encoding })
-    try {
-      await this.writer.exportBlob(filename, blob, encoding)
-      log.info('exportBlob success', { filename })
-    } catch (error) {
-      if (isSaveCanceledError(error) || isShareCanceledError(error)) {
-        log.info('exportBlob canceled', { filename, error: serializeErrorForLog(error) })
-        return
-      }
-      if (isHandledExportError(error)) {
-        log.info('exportBlob failed after showing an error', {
-          filename,
-          error: serializeErrorForLog(error.originalError),
-        })
-        return
-      }
-      log.error('exportBlob failed', { filename, error: serializeErrorForLog(error) })
-      throw error
-    }
   }
 
   async exportTextFile(filename: string, content: string) {
@@ -139,7 +117,7 @@ export default class MobileExporter implements Exporter {
     } catch (error) {
       if (signal?.aborted)
         throw signal.reason instanceof Error ? signal.reason : new DOMException('Operation canceled', 'AbortError')
-      if (error instanceof DOMException && error.name === 'AbortError') throw error
+      if (isAbortError(error)) throw error
       if (isSaveCanceledError(error) || isShareCanceledError(error))
         throw new DOMException('Operation canceled', 'AbortError')
       await Toast.show({ text: i18n.t('Failed to export file: {{error}}', { error }) })

@@ -1,10 +1,10 @@
 import NiceModal from '@ebay/nice-modal-react'
-import { Box, Button, Group, Paper, Stack, Text } from '@mantine/core'
+import { Box, Paper, Stack, Text } from '@mantine/core'
 import { type KnowledgeBase, type KnowledgeBaseFile, ModelProviderEnum } from '@shared/types'
 import type { Meta, StoryObj } from '@storybook/react-vite'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
-import { createContext, type ReactNode, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, type ReactNode, useContext, useEffect, useState } from 'react'
 import platform from '@/platform'
 import type { KnowledgeBaseController } from '@/platform/knowledge-base/interface'
 import { settingsStore } from '@/stores/settingsStore'
@@ -20,7 +20,6 @@ import {
   KnowledgeBaseNameInput,
   KnowledgeBaseProviderModeSelect,
 } from '../knowledge-base/KnowledgeBaseForm'
-import KnowledgeBaseMenu from '../knowledge-base/KnowledgeBaseMenu'
 import { RemoteRetryModal } from '../knowledge-base/RemoteRetryModal'
 
 const queryClient = new QueryClient({
@@ -167,6 +166,59 @@ const mockController: KnowledgeBaseController = {
   pauseFile: async () => undefined,
   resumeFile: async () => undefined,
   search: async () => [],
+  searchMultiple: async () => ({ results: [], degradedToKeyword: false }),
+  getFileOutline: async (kbId, fileId) => ({
+    kbId,
+    fileId,
+    filename: knowledgeBaseFiles.find((file) => file.id === fileId)?.filename || 'document.txt',
+    totalBlocks: 3,
+    sections: [{ sectionPath: 'Overview', startBlock: 0, endBlock: 2 }],
+  }),
+  openFileSource: async () => ({ success: true }),
+  getRebuildEstimate: async (kbId) => ({
+    kbId,
+    fileCount: 2,
+    blockCount: 12,
+    estimatedTokens: 2400,
+    legacyFileCount: 0,
+    processingFileCount: 0,
+  }),
+  changeEmbeddingModel: async (kbId, embeddingModel) => ({
+    kbId,
+    mode: 'change-embedding',
+    status: 'completed',
+    targetEmbeddingModel: embeddingModel,
+    processedFiles: 2,
+    totalFiles: 2,
+    processedChunks: 12,
+    totalChunks: 12,
+  }),
+  upgradeLegacyIndex: async (kbId) => ({
+    kbId,
+    mode: 'upgrade-legacy',
+    status: 'completed',
+    processedFiles: 0,
+    totalFiles: 0,
+    processedChunks: 0,
+    totalChunks: 0,
+  }),
+  getRebuildStatus: async (kbId) => ({
+    kbId,
+    status: 'idle',
+    processedFiles: 0,
+    totalFiles: 0,
+    processedChunks: 0,
+    totalChunks: 0,
+  }),
+  cancelRebuild: async (kbId) => ({
+    kbId,
+    status: 'cancelled',
+    processedFiles: 0,
+    totalFiles: 0,
+    processedChunks: 0,
+    totalChunks: 0,
+  }),
+  reindexFile: async () => ({ success: true }),
   update: async () => undefined,
   getFilesMeta: async (kbId, fileIds) =>
     knowledgeBaseFiles
@@ -244,14 +296,6 @@ export const KnowledgeBaseFormStates: StoryObj = {
     uiInventoryTargets: ['src/renderer/components/knowledge-base/KnowledgeBaseForm'],
   },
   render: () => <KnowledgeBaseFormFixture />,
-}
-
-export const KnowledgeBaseMenuStates: StoryObj = {
-  name: 'Knowledge base menu selected and create states',
-  parameters: {
-    uiInventoryTargets: ['src/renderer/components/knowledge-base/KnowledgeBaseMenu'],
-  },
-  render: () => <KnowledgeBaseMenuFixture />,
 }
 
 export const KnowledgeBaseModalStates: StoryObj = {
@@ -340,44 +384,6 @@ function KnowledgeBaseFormFixture() {
   )
 }
 
-function KnowledgeBaseMenuFixture() {
-  const targetRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    const button = targetRef.current?.querySelector('button')
-    button?.dispatchEvent(new MouseEvent('mouseenter', { bubbles: true }))
-  }, [])
-
-  return (
-    <Stack gap="lg">
-      <SurfaceLabel
-        title="KnowledgeBaseMenu"
-        description="Actual composer knowledge base selector menu with selected state and settings/create entry points."
-      />
-      <Group align="flex-start">
-        <Paper withBorder radius="md" p="md" ref={targetRef}>
-          <KnowledgeBaseMenu currentKnowledgeBaseId={101} opened onSelect={() => undefined}>
-            <Button>Knowledge Base: Product launch</Button>
-          </KnowledgeBaseMenu>
-        </Paper>
-        <Paper withBorder radius="md" p="md">
-          <Text size="xs" c="dimmed" mb={8}>
-            Empty state uses the same menu after the query returns no knowledge bases.
-          </Text>
-          <QueryClientProvider client={emptyQueryClient}>
-            <KnowledgeBaseMenu opened onSelect={() => undefined}>
-              <Button variant="light">Knowledge Base</Button>
-            </KnowledgeBaseMenu>
-          </QueryClientProvider>
-        </Paper>
-      </Group>
-    </Stack>
-  )
-}
-
-const emptyQueryClient = new QueryClient({
-  defaultOptions: { queries: { retry: false, staleTime: Number.POSITIVE_INFINITY } },
-})
 emptyQueryClient.setQueryData(['knowledge-bases'], [])
 
 let isKnowledgeBaseEnvironmentSeeded = false

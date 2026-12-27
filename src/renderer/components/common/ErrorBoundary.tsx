@@ -1,7 +1,8 @@
 import * as Sentry from '@sentry/react'
+import { setErrorScopeTags } from '@shared/utils/sentry_policy'
 import React from 'react'
+import { getRouter } from '@/navigation'
 import { getLogger } from '../../lib/utils'
-import { router } from '../../router'
 
 const log = getLogger('ErrorBoundary')
 
@@ -48,12 +49,7 @@ export function ErrorBoundary({
 
         // Add custom context to Sentry
         scope.setTag('errorBoundary', name)
-        scope.setTag('component', 'ui')
-        scope.setTag('operation', name)
-        scope.setTag('error_domain', 'ui')
-        scope.setTag('error_operation', name)
-        scope.setTag('error_priority', 'critical')
-        scope.setTag('error_handled', 'true')
+        setErrorScopeTags(scope, { domain: 'ui', operation: name, priority: 'critical' })
         scope.setLevel('error')
 
         // Add component stack information if available
@@ -102,7 +98,7 @@ function DefaultErrorFallback({ error, retry }: DefaultErrorFallbackProps) {
           <button
             onClick={() => {
               retry()
-              router.navigate({ to: '/', replace: true })
+              getRouter().navigate({ to: '/', replace: true })
             }}
             className="w-full bg-gray-500 hover:bg-gray-600 text-white px-4 py-2 rounded-lg transition-colors"
           >
@@ -141,23 +137,3 @@ function DefaultErrorFallback({ error, retry }: DefaultErrorFallbackProps) {
     </div>
   )
 }
-
-// Sentry Error Boundary (alternative approach using Sentry's built-in ErrorBoundary)
-export const SentryErrorBoundary = Sentry.withErrorBoundary(
-  ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  {
-    fallback: ({ error, resetError }) => (
-      <DefaultErrorFallback error={error instanceof Error ? error : new Error(String(error))} retry={resetError} />
-    ),
-    beforeCapture: (scope) => {
-      scope.setTag('errorBoundary', 'sentry')
-      scope.setTag('component', 'ui')
-      scope.setTag('operation', 'sentry')
-      scope.setTag('error_domain', 'ui')
-      scope.setTag('error_operation', 'sentry')
-      scope.setTag('error_priority', 'critical')
-      scope.setTag('error_handled', 'true')
-      scope.setLevel('error')
-    },
-  }
-)

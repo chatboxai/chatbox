@@ -1,9 +1,12 @@
 import { readSpreadsheet } from './spreadsheet-reader'
+
 export { checkSpreadsheetArchive } from './spreadsheet-reader'
+
 import ExcelJS from 'exceljs'
-import { readWordText, readPresentationText } from './office-text'
 import PptxGenJS from 'pptxgenjs'
-import { encodeBase64, type WorkerFiles } from './files'
+import { bytesToBase64 } from '../../utils/base64'
+import type { WorkerFiles } from './files'
+import { readPresentationText, readWordText } from './office-text'
 
 const MAX_CELLS = 100_000
 const MAX_SLIDES = 50
@@ -114,7 +117,7 @@ export function createDocumentTools(files: WorkerFiles) {
               const png = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47
               const jpeg = bytes[0] === 0xff && bytes[1] === 0xd8
               if (!png && !jpeg) throw new Error('Presentation images must be local PNG or JPEG files')
-              slide.addImage({ ...position, data: `image/${png ? 'png' : 'jpeg'};base64,${encodeBase64(bytes)}` })
+              slide.addImage({ ...position, data: `image/${png ? 'png' : 'jpeg'};base64,${bytesToBase64(bytes)}` })
               break
             }
             case 'table': {

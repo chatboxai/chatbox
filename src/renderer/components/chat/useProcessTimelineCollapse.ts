@@ -1,19 +1,47 @@
 import type { SessionMode } from '@chatbox/core/session/mode-policy'
-import { type Dispatch, type SetStateAction, useEffect, useState } from 'react'
+import { type Dispatch, type SetStateAction, useCallback, useEffect, useState } from 'react'
+
+const rememberedCollapse = new Map<string, boolean>()
+const MAX_REMEMBERED_MESSAGES = 1000
 
 export function useProcessTimelineCollapse(
   sessionMode: SessionMode | undefined,
-  generating: boolean | undefined
+  generating: boolean | undefined,
+  messageKey?: string
 ): [boolean, Dispatch<SetStateAction<boolean>>] {
-  const [collapsed, setCollapsed] = useState(sessionMode === 'work')
+  const defaultCollapsed = sessionMode === 'work'
+  const initialCollapsed = messageKey ? (rememberedCollapse.get(messageKey) ?? defaultCollapsed) : defaultCollapsed
+  const [state, setState] = useState({ messageKey, collapsed: initialCollapsed })
+  const collapsed = state.messageKey === messageKey ? state.collapsed : initialCollapsed
+  if (state.messageKey !== messageKey) {
+    setState({ messageKey, collapsed: initialCollapsed })
+  }
 
-  // The summary is hidden during generation. Reset it at the start of each run
-  // so it first appears collapsed when the Work Mode reply completes.
+  const setCollapsed = useCallback<Dispatch<SetStateAction<boolean>>>(
+    (next) => {
+      setState((previous) => ({
+        messageKey,
+        collapsed: typeof next === 'function' ? next(previous.collapsed) : next,
+      }))
+    },
+    [messageKey]
+  )
+
   useEffect(() => {
     if (sessionMode === 'work' && generating) {
       setCollapsed(true)
     }
-  }, [generating, sessionMode])
+  }, [generating, sessionMode, setCollapsed])
+
+  useEffect(() => {
+    if (!messageKey) return
+    rememberedCollapse.delete(messageKey)
+    rememberedCollapse.set(messageKey, collapsed)
+    if (rememberedCollapse.size > MAX_REMEMBERED_MESSAGES) {
+      const oldest = rememberedCollapse.keys().next().value
+      if (oldest !== undefined) rememberedCollapse.delete(oldest)
+    }
+  }, [messageKey, collapsed])
 
   return [collapsed, setCollapsed]
 }

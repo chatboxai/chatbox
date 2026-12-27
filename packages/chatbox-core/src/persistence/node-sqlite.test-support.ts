@@ -5,7 +5,7 @@ import type {
   SessionRowSqlBindValue,
   SessionRowSqlDatabase,
   SessionRowSqlStatement,
-} from './session-row-sql'
+} from './session-row-sql-encoding'
 
 interface NodeSQLiteStatement {
   all(...values: SessionRowSqlBindValue[]): Array<Record<string, unknown>>

@@ -3,6 +3,7 @@ import { createSentryEventProcessor } from '@shared/utils/sentry_policy'
 import { initSettingsStore, settingsStore } from '@/stores/settingsStore'
 import { CHATBOX_BUILD_PLATFORM, CHATBOX_BUILD_TARGET, NODE_ENV } from '@/variables'
 import platform from '../platform'
+import { sessionDiagnosticsIntegrations } from './session-diagnostics-integrations'
 
 const processSentryEvent = createSentryEventProcessor({
   normalSampleRate: 0.1,
@@ -26,6 +27,7 @@ async function initializeSentry(): Promise<boolean> {
       dsn: 'https://eca691c5e01ebfa05958fca1fcb487a9@sentry.midway.run/697',
       environment: NODE_ENV,
       sampleRate: 1.0,
+      integrations: sessionDiagnosticsIntegrations,
       tracesSampleRate: 0.1,
       replaysSessionSampleRate: 0.05,
       replaysOnErrorSampleRate: 0.05,

@@ -1,4 +1,4 @@
-import type { ThreadLinks } from '../session/thread-links'
+import type { ThreadLink, ThreadLinks } from '../session/thread-links'
 
 interface SessionEntry {
   revision: number
@@ -35,6 +35,21 @@ export class ThreadLinksCache {
     const graph = session?.revision === revision ? (session.threads.get(threadId) ?? null) : null
     if (graph) this.touch(sessionId, threadId)
     return graph
+  }
+
+  hasResident(sessionId: string, revision: number): boolean {
+    const session = this.sessions.get(sessionId)
+    return session?.revision === revision && session.threads.size > 0
+  }
+
+  residentMessage(sessionId: string, messageId: string, revision: number): ThreadLink | null {
+    const session = this.sessions.get(sessionId)
+    if (session?.revision !== revision) return null
+    for (const graph of session.threads.values()) {
+      const row = graph.get(messageId)
+      if (row) return row
+    }
+    return null
   }
 
   loaded(sessionId: string, threadId: string, revision: number, graph: ThreadLinks): void {

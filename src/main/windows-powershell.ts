@@ -1,5 +1,5 @@
-import { spawnSync } from 'node:child_process'
 import path from 'node:path'
+import { commandSucceeds, findWindowsExecutables } from './windows-executables'
 
 export interface WindowsPowerShellResolution {
   kind: 'pwsh' | 'windows-powershell'
@@ -15,6 +15,14 @@ const POWERSHELL_STDIN_BOOTSTRAP = [
   '[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)',
   '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
   '$OutputEncoding = [Console]::OutputEncoding',
+  // why: Windows PowerShell 5.1 reads BOM-less files with the ANSI code page and writes ANSI or
+  // UTF-16, so its file cmdlets (and `>` / `>>`, which use Out-File) default to UTF-8 here. 5.1
+  // has no BOM-less `-Encoding` name (`utf8NoBOM` is 7-only), so its writes carry a UTF-8 BOM;
+  // reads accept files with or without one. Explicit `-Encoding` arguments still win, except that
+  // Add-Content always appends to a file with a BOM in that BOM's encoding (e.g. UTF-16LE), so the
+  // fixed default only applies to new and BOM-less files.
+  // PowerShell 7 already defaults to BOM-less UTF-8 and is left unchanged.
+  "if ($PSVersionTable.PSVersion.Major -lt 6) { $PSDefaultParameterValues = @{ 'Get-Content:Encoding' = 'UTF8'; 'Set-Content:Encoding' = 'UTF8'; 'Add-Content:Encoding' = 'UTF8'; 'Out-File:Encoding' = 'UTF8' } }",
   '$chatboxSource = [Console]::In.ReadToEnd() + "`n`$global:chatboxSucceeded = `$?"',
   '$chatboxScript = [ScriptBlock]::Create($chatboxSource)',
   '$global:LASTEXITCODE = 0',
@@ -34,14 +42,6 @@ const POWERSHELL_PROBE_ARGS = ['-NoLogo', '-NoProfile', '-NonInteractive', '-Com
 const POWERSHELL_PROBE_TIMEOUT = 10_000
 
 let cachedWindowsPowerShell: { cacheKey: string; resolution: WindowsPowerShellResolution } | undefined
-
-function commandSucceeds(cmd: string, args: string[], timeout = 3_000): boolean {
-  try {
-    return spawnSync(cmd, args, { stdio: 'ignore', windowsHide: true, timeout }).status === 0
-  } catch {
-    return false
-  }
-}
 
 function getWindowsPowerShellCacheKey(): string {
   return [
@@ -68,31 +68,6 @@ function cacheWindowsPowerShell(
 /** Clear the successful PowerShell resolution cache. Primarily used by environment-sensitive tests. */
 export function resetWindowsPowerShellResolutionCache(): void {
   cachedWindowsPowerShell = undefined
-}
-
-function findWindowsExecutables(name: 'pwsh.exe' | 'powershell.exe'): string[] {
-  try {
-    const result = spawnSync('where.exe', [name], {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-      windowsHide: true,
-      timeout: 3_000,
-    })
-    if (result.status !== 0 || !result.stdout) return []
-
-    const cwd = path.win32.resolve(process.cwd()).toLowerCase()
-    return result.stdout
-      .split(/\r?\n/)
-      .map((candidate) => candidate.trim())
-      .filter(Boolean)
-      .filter((candidate) => {
-        const resolved = path.win32.resolve(candidate).toLowerCase()
-        const dir = path.win32.dirname(resolved)
-        return dir !== cwd && !dir.startsWith(`${cwd}\\`)
-      })
-  } catch {
-    return []
-  }
 }
 
 function getKnownPowerShellCandidates(): Array<{ kind: WindowsPowerShellResolution['kind']; cmd: string }> {

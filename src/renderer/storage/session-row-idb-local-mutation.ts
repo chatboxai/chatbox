@@ -1,17 +1,20 @@
-import { loadTreeLinks } from './session-row-idb-links'
-import { v4 as uuid } from 'uuid'
 import { prepareThreadLinksWriteSet } from '@chatbox/core/persistence'
 import type { SessionRowCommit, SessionRowsDiff } from '@chatbox/core/ports'
+import { collectResourceEntries } from '@chatbox/core/session/resource-library'
 import type { ThreadRow } from '@chatbox/core/session/session-tree'
+import { v4 as uuid } from 'uuid'
+import { loadTreeLinks } from './session-row-idb-links'
+import { deleteStoredMessage, putStoredMessages } from './session-row-idb-messages'
 import {
-  SESSION_ROW_THREAD_STORE,
-  SESSION_INDEX,
-  REVISION_HEAD_THREAD_ID,
   isRevisionHeadRow,
+  messageMetadata,
+  REVISION_HEAD_THREAD_ID,
+  SESSION_INDEX,
+  SESSION_ROW_THREAD_STORE,
 } from './session-row-idb-records'
+import { registerIndexedDBResources } from './session-row-idb-resources'
 import { requestValue } from './session-row-idb-transcript'
-import { deleteStoredMessage, putStoredMessages, messageMetadata } from './session-row-idb-messages'
-import { MESSAGE_TREE, readTreeMessage, encodeTreeMetadata } from './session-row-idb-tree'
+import { encodeTreeMetadata, MESSAGE_TREE, readTreeMessage } from './session-row-idb-tree'
 
 /** The transaction owns its write set; the persistent mutation stage is intentionally unused. */
 export async function applyIndexedDBLocalMutation(
@@ -54,6 +57,11 @@ export async function applyIndexedDBLocalMutation(
   for (const thread of plan.threads.values()) {
     threads.put(thread)
   }
+  // Every written body registers its resources in the session library; nothing is unregistered.
+  await registerIndexedDBResources(tx, sessionId, collectResourceEntries(plan.bodies.values()), {
+    from: expectedRevision,
+    to: commit.revision,
+  })
   const removed = new Set(diff.threads.delete)
   if (diff.deleteArchivedThreads)
     for (const id of await threadIds()) if (id !== commit.record.activeThreadId) removed.add(id)

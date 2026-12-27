@@ -46,7 +46,7 @@ export default function RemoteDialogWindow() {
     }
   }, [open])
 
-  const onClose = (event?: any, reason?: 'backdropClick' | 'escapeKeyDown') => {
+  const onClose = (event?: unknown, reason?: 'backdropClick' | 'escapeKeyDown') => {
     if (reason === 'backdropClick') {
       return
     }

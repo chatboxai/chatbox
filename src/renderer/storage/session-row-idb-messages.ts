@@ -1,8 +1,6 @@
-import { treeMessageRequest, decodeTreeMetadata, MESSAGE_TREE } from './session-row-idb-tree'
 import type { MessageRow } from '@chatbox/core/session/session-tree'
-import type { MessageRowMetadata } from '@chatbox/core/session/session-tree'
-import { putTranscriptMessage } from './session-row-idb-transcript'
-import { SESSION_ROW_MESSAGE_STORE, SESSION_ROW_TOKEN_CACHE_STORE } from './session-row-idb-records'
+import { messageMetadata, SESSION_ROW_MESSAGE_STORE, SESSION_ROW_TOKEN_CACHE_STORE } from './session-row-idb-records'
+import { decodeTreeMetadata, MESSAGE_TREE, putTranscriptMessage, treeMessageRequest } from './session-row-idb-tree'
 
 export type StoredMessageRow = MessageRow
 
@@ -61,12 +59,4 @@ export function deleteStoredMessage(tx: IDBTransaction, sessionId: string, messa
   tx.objectStore(SESSION_ROW_TOKEN_CACHE_STORE).delete(
     IDBKeyRange.bound([sessionId, messageId], [sessionId, messageId, []])
   )
-}
-
-/** Physical index fields are not part of a logical message row. */
-export function messageMetadata(
-  value: MessageRowMetadata & { tokenPayloadId?: string; payloadBytes?: number }
-): MessageRowMetadata {
-  const { tokenPayloadId: _tokenPayloadId, selected: _selected, payloadBytes: _bytes, ...metadata } = value
-  return metadata
 }

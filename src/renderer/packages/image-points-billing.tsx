@@ -1,13 +1,14 @@
 import type { GenerateImageParams } from '@chatbox/core/application/image-generation'
 import NiceModal from '@ebay/nice-modal-react'
 import { ChatboxAIAPIError } from '@shared/models/errors'
+import { licenseDetailSettings } from '@shared/services/license-activation'
 import type { ChatboxAILicenseDetail } from '@shared/types'
-import { toast } from 'sonner'
 import LinkTargetBlank from '@/components/common/Link'
 import i18n from '@/i18n'
 import type { ConfirmModalResult } from '@/modals/ConfirmModal'
 import { buildChatboxUrl, getChatboxAIModelList, getLicenseDetailRealtime } from '@/packages/remote'
 import { settingsStore } from '@/stores/settingsStore'
+import * as toastActions from '@/stores/toastActions'
 
 const checkFailed = () => new Error(i18n.t<string>('Unable to check image billing. Please try again.'))
 const cancelled = () => new DOMException('Image generation was cancelled.', 'AbortError')
@@ -57,7 +58,7 @@ function rememberImagePointsConsent(consentKey: string): void {
   try {
     localStorage.setItem(consentKey, 'true')
   } catch {
-    toast.error(i18n.t('Could not save your preference. Permission applies only to this generation.'))
+    toastActions.add(i18n.t('Could not save your preference. Permission applies only to this generation.'))
   }
 }
 
@@ -141,7 +142,7 @@ export async function refreshImageLicense(licenseKey: string, signal?: AbortSign
     const remoteError = error?.code ? ChatboxAIAPIError.fromCodeName('', error.code) : null
     throw remoteError || checkFailed()
   }
-  if (settingsStore.getState().licenseKey === licenseKey) settingsStore.setState({ licenseDetail: data })
+  if (settingsStore.getState().licenseKey === licenseKey) settingsStore.setState(licenseDetailSettings(data))
   return data
 }
 

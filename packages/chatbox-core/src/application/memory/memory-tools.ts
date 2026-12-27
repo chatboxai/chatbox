@@ -1,5 +1,5 @@
 import { MEMORY_ENTRY_MAX_CHARS, type MemoryScope } from '@shared/types/agent-persona'
-import { validatedToolSchema } from '@shared/validated-tool-schema'
+import { validatedToolSchema } from '../../mcp/schema'
 import type { ToolSet } from 'ai'
 import { MemoryContextUnavailableError, type MemoryService } from './MemoryService'
 

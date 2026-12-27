@@ -88,10 +88,6 @@ export function countSessionDifferences(
   ).length
 }
 
-export function isSessionParameterOverridden(settings: SessionSettings | undefined, key: SessionParameterKey) {
-  return settings?.[key] !== undefined
-}
-
 /** Patch that returns the given parameters to their inherited values; other settings are untouched. */
 export function restoreSessionParameters(keys: readonly SessionParameterKey[]): Partial<SessionSettings> {
   return Object.fromEntries(keys.map((key) => [key, undefined]))

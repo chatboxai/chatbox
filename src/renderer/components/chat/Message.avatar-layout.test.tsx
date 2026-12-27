@@ -71,7 +71,7 @@ const { default: Message } = await import('./Message')
 
 const TIMESTAMP = new Date(2001, 2, 4, 7, 8).getTime()
 
-function renderReply(fields: Partial<MessageType> = {}) {
+function renderReply(fields: Partial<MessageType> = {}, highlighted = false) {
   const msg = {
     id: 'assistant-message',
     role: 'assistant',
@@ -85,7 +85,7 @@ function renderReply(fields: Partial<MessageType> = {}) {
   render(
     <MantineProvider>
       <TooltipProvider>
-        <Message sessionId="session" sessionType="chat" msg={msg} />
+        <Message sessionId="session" sessionType="chat" msg={msg} highlighted={highlighted} />
       </TooltipProvider>
     </MantineProvider>
   )
@@ -115,9 +115,9 @@ function replyLayout({ row, column, content }: ReturnType<typeof renderReply>) {
   }
 }
 
-/** The model and time line below the reply. */
+/** The provider, model and time line below the reply. */
 function details() {
-  return { model: screen.getByText('gpt-test-model'), time: screen.getByText('· 2001-03-04 07:08') }
+  return { model: screen.getByText('OpenAI (gpt-test-model)'), time: screen.getByText('· 2001-03-04 07:08') }
 }
 
 beforeEach(() => {
@@ -150,7 +150,11 @@ describe.each([true, false])('assistant reply layout, small screen: %s', (smallS
       h.settings.messageLayout = layout
     })
 
-    test.each([true, false])('shows the model and time below the reply, avatars shown: %s', (showAvatar) => {
+    test.each(['user', 'assistant', 'system'] as const)('highlights the target %s message row', (role) => {
+      expect(renderReply({ role }, true).item.classList.contains('bg-chatbox-background-brand-secondary')).toBe(true)
+    })
+
+    test.each([true, false])('shows the provider, model and time below the reply, avatars shown: %s', (showAvatar) => {
       h.settings.showAvatar = showAvatar
       const { content, column } = renderReply()
       const { model, time } = details()
@@ -160,14 +164,13 @@ describe.each([true, false])('assistant reply layout, small screen: %s', (smallS
         expect(isBefore(content, detail)).toBe(true)
       }
       expect(isBefore(model, time)).toBe(true)
-      expect(screen.queryByText('OpenAI')).toBeNull()
     })
 
     test('drops the model and time when their settings are off', () => {
       h.settings.showModelName = false
       h.settings.showMessageTimestamp = false
       renderReply()
-      expect(screen.queryByText('gpt-test-model')).toBeNull()
+      expect(screen.queryByText(/gpt-test-model/)).toBeNull()
       expect(screen.queryByText(/2001-03-04/)).toBeNull()
     })
   })

@@ -1,3 +1,4 @@
+import { resolveChatboxAPIOrigin } from '../request/chatbox-api-origin'
 import type { AbortSignalLike } from '../types/adapters'
 
 type NativeFetchInit = NonNullable<Parameters<typeof fetch>[1]>
@@ -14,12 +15,6 @@ export interface NativeDocumentParserFile {
   filename: string
   filetype: string
   upload(url: string): Promise<void>
-}
-
-const DEFAULT_API_ORIGIN = 'https://api.chatboxai.app'
-
-function resolveOrigin(value: string | undefined): string {
-  return (value?.trim() || DEFAULT_API_ORIGIN).replace(/\/+$/, '')
 }
 
 function errorMessage(payload: unknown, status: number): string {
@@ -39,7 +34,7 @@ async function requestData(
   body: Record<string, unknown>,
   options: NativeDocumentParserRequestOptions
 ): Promise<Record<string, unknown>> {
-  const response = await (options.fetchFn ?? fetch)(`${resolveOrigin(options.apiOrigin)}${path}`, {
+  const response = await (options.fetchFn ?? fetch)(`${resolveChatboxAPIOrigin(options.apiOrigin)}${path}`, {
     method: 'POST',
     headers: {
       Authorization: licenseKey,

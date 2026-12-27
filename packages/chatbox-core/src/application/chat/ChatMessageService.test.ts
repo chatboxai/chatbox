@@ -168,6 +168,7 @@ describe('ChatMessageService', () => {
       },
       input: { text: 'Please review this paragraph' },
       name: 'Writing coach',
+      copilotName: 'Writing coach',
       systemPrompt: 'Help improve my writing',
       sessionSettings: { provider: 'openai', modelId: 'gpt-test', temperature: 0.4 },
       onSessionPersisted: persisted,
@@ -195,6 +196,59 @@ describe('ChatMessageService', () => {
     expect(harness.sessions.size).toBe(1)
     expect(harness.createSession).toHaveBeenCalledTimes(2)
     expect(harness.generation).toHaveBeenCalledTimes(1)
+  })
+
+  it('files the new session into the requested project', async () => {
+    const harness = createHarness()
+
+    await harness.service.sendNewSession({
+      idempotencyKey: 'project-draft',
+      folderId: 'project-1',
+      input: { text: 'Plan the launch' },
+      sessionSettings: { provider: 'openai', modelId: 'gpt-test' },
+    })
+
+    expect(harness.createSession).toHaveBeenCalledWith(expect.objectContaining({ folderId: 'project-1' }), undefined, {
+      copilotName: undefined,
+    })
+    expect([...harness.sessions.values()][0]).toMatchObject({ folderId: 'project-1' })
+  })
+
+  it('names the Copilot project after the Copilot, not the conversation title', async () => {
+    const harness = createHarness()
+
+    await harness.service.sendNewSession({
+      idempotencyKey: 'copilot-draft',
+      copilot: { copilotId: 'tutor' },
+      copilotName: 'Tutor',
+      input: { text: 'Explain fractions' },
+      sessionSettings: { provider: 'openai', modelId: 'gpt-test' },
+    })
+
+    expect(harness.createSession).toHaveBeenCalledWith(
+      expect.objectContaining({ copilotId: 'tutor', name: 'Explain fractions' }),
+      undefined,
+      { copilotName: 'Tutor' }
+    )
+  })
+
+  it('keeps an explicit conversation title on a Copilot chat', async () => {
+    const harness = createHarness()
+
+    await harness.service.sendNewSession({
+      idempotencyKey: 'copilot-named',
+      copilot: { copilotId: 'tutor' },
+      copilotName: 'Tutor',
+      name: 'Fractions homework',
+      input: { text: 'Explain fractions' },
+      sessionSettings: { provider: 'openai', modelId: 'gpt-test' },
+    })
+
+    expect(harness.createSession).toHaveBeenCalledWith(
+      expect.objectContaining({ copilotId: 'tutor', name: 'Fractions homework' }),
+      undefined,
+      { copilotName: 'Tutor' }
+    )
   })
 
   it('persists an existing user and assistant turn before generation starts', async () => {

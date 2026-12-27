@@ -103,6 +103,7 @@ export const siliconFlowProvider = defineProvider({
       { modelId: 'BAAI/bge-large-zh-v1.5', type: 'embedding' },
       { modelId: 'Pro/BAAI/bge-m3', type: 'embedding' },
       { modelId: 'BAAI/bge-reranker-v2-m3', type: 'rerank' },
+      { modelId: 'FunAudioLLM/SenseVoiceSmall', type: 'transcription' },
     ],
   },
   createModel: (config) => {

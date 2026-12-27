@@ -1,3 +1,4 @@
+import { isChatboxAIPlanFree } from '@chatbox/core/domain/settings'
 import { Alert, Button, Flex, Paper, Select, Stack, Text, Title, UnstyledButton } from '@mantine/core'
 import {
   accountLicenseFromApi,
@@ -14,6 +15,7 @@ import { trackJkClickEvent } from '@/analytics/jk'
 import { JK_EVENTS, JK_PAGE_NAMES } from '@/analytics/jk-events'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
 import { useRefreshChatboxAIModelsOnLicenseChange } from '@/hooks/useChatboxAIModels'
+import { chatboxAccountQueryKeys } from '@/packages/chatbox-account-queries'
 import { trackingEvent } from '@/packages/event'
 import { openLinkWithAuth } from '@/packages/openLinkWithAuth'
 import {
@@ -26,7 +28,6 @@ import {
   type UserLicense,
 } from '@/packages/remote'
 import platform from '@/platform'
-import { isChatboxAIPlanFree } from '@/stores/licensePlan'
 import * as premiumActions from '@/stores/premiumActions'
 import { settingsStore, useSettingsStore } from '@/stores/settingsStore'
 import { LicenseDetailCard } from './LicenseDetailCard'
@@ -88,7 +89,7 @@ export const LoggedInView = forwardRef<HTMLDivElement, LoggedInViewProps>(
 
     // 使用TanStack Query获取数据，不持久化
     const { data: userProfile, error: profileError } = useQuery({
-      queryKey: ['userProfile'],
+      queryKey: chatboxAccountQueryKeys.userProfile(),
       queryFn: initialAccountData ? () => Promise.resolve(initialAccountData.userProfile) : getUserProfile,
       staleTime: 0, // 数据立即过期，总是刷新
       gcTime: 24 * 60 * 60 * 1000, // 缓存保留24小时
@@ -99,7 +100,7 @@ export const LoggedInView = forwardRef<HTMLDivElement, LoggedInViewProps>(
     })
 
     const { data: licenses = [], error: licensesError } = useQuery({
-      queryKey: ['userLicenses'],
+      queryKey: chatboxAccountQueryKeys.userLicenses(),
       queryFn: initialAccountData ? () => Promise.resolve(initialAccountData.licenses) : listLicensesByUser,
       staleTime: 0, // 数据立即过期，总是刷新
       gcTime: 24 * 60 * 60 * 1000, // 缓存保留24小时
@@ -114,7 +115,7 @@ export const LoggedInView = forwardRef<HTMLDivElement, LoggedInViewProps>(
       isLoading: loadingLicenseDetail,
       error: queryError,
     } = useQuery({
-      queryKey: ['licenseInspection', userProfile?.email, selectedLicenseKey],
+      queryKey: chatboxAccountQueryKeys.licenseInspection(userProfile?.email, selectedLicenseKey),
       queryFn: () => {
         if (initialAccountData?.licenseDetailResponse) {
           return initialAccountData.licenseDetailResponse

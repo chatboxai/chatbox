@@ -1,13 +1,12 @@
-import { enrichModelFromRegistry } from '../model-registry/enrich'
 import { ModelProviderNotFoundError } from '../models/errors'
 import type { ModelInterface } from '../models/types'
 import { isUsingOAuth, mergeSharedOAuthProviderSettings, resolveEffectiveApiKey } from '../oauth'
 import type { PlatformType } from '../platform'
 import type { Config, ProviderModelInfo, SessionSettings, Settings } from '../types'
 import type { ModelDependencies } from '../types/adapters'
-import { withResolvedModelApiStyle } from './api-style'
+import { resolveCustomProviderRoute, withResolvedModelApiStyle } from './api-style'
 import './builtin-registration'
-import { mergeProviderModelCapabilities } from './model-config'
+import { resolveProviderModelInfo } from './model-config'
 import { bindReasoningReplaySource } from './reasoning-replay-source'
 import {
   clearProviderRegistry,
@@ -88,23 +87,10 @@ export function getProviderSettings(
 function getModelConfig(settings: SessionSettings, globalSettings: Settings, provider: string): ProviderModelInfo {
   const providerSetting = globalSettings.providers?.[provider] || {}
   const storedModel = providerSetting.models?.find((m) => m.modelId === settings.modelId)
-  const defaultModel =
-    getSystemProviders()
-      .find((p) => p.id === provider)
-      ?.defaultSettings?.models?.find((m) => m.modelId === settings.modelId) ??
-    getProviderDefinition(provider)?.defaultSettings?.models?.find((m) => m.modelId === settings.modelId)
-  let model = mergeProviderModelCapabilities(storedModel, defaultModel)
-  if (!model) {
-    model = {
-      modelId: settings.modelId ?? '',
-    }
+  return {
+    ...resolveProviderModelInfo(storedModel ?? { modelId: settings.modelId ?? '' }, provider),
+    providerId: provider,
   }
-
-  // Enrich with registry metadata (capabilities, contextWindow, maxOutput)
-  // so model instances have accurate data for capability checks.
-  // Stamp the resolving provider id so model instances can evaluate reasoning-control
-  // support using the same provider+model-id logic as the UI.
-  return { ...enrichModelFromRegistry(model, provider), providerId: provider }
 }
 
 /**
@@ -189,7 +175,13 @@ export function getModel(
   )
 
   if (providerBaseInfo.isCustom) {
-    const formattedApiPath = providerSetting.apiPath || providerBaseInfo.defaultSettings?.apiPath || ''
+    const route = resolveCustomProviderRoute({
+      primaryType: providerBaseInfo.type,
+      providerSetting,
+      apiHost: formattedApiHost,
+      apiPath: providerSetting.apiPath || providerBaseInfo.defaultSettings?.apiPath || '',
+      model,
+    })
     const effectiveApiKey = resolveEffectiveApiKey(providerSetting, dependencies.platformType || 'desktop')
     const createConfig: CreateModelConfig = {
       settings,
@@ -197,15 +189,18 @@ export function getModel(
       config,
       dependencies,
       providerSetting,
-      formattedApiHost,
-      formattedApiPath,
-      model,
+      formattedApiHost: route.apiHost,
+      formattedApiPath: route.apiPath,
+      model: route.model,
       effectiveApiKey,
     }
-    return bindReasoningReplaySource(
-      createCustomProviderModel(createConfig, providerBaseInfo.type, dependencies),
+    const customModel = bindReasoningReplaySource(
+      createCustomProviderModel(createConfig, route.type, dependencies),
       createConfig
     )
+    customModel.configuredApiHost = route.apiHost
+    customModel.directoryListingId = providerBaseInfo.directoryListingId
+    return customModel
   }
 
   throw new ModelProviderNotFoundError(provider)

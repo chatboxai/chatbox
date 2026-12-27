@@ -33,7 +33,7 @@ vi.mock('@/app/renderer-application', async () => {
 })
 
 import { rendererApplication } from '@/app/renderer-application'
-import { setCompactionUIState } from '../atoms/compactionAtoms'
+import { compactionProgress } from '@/packages/context-management/compaction-progress'
 import { getSessionLockStateNow, guardSessionAction } from './action-guard'
 
 const generationRuntimeStore = rendererApplication.generationRuntime
@@ -65,7 +65,7 @@ describe('guardSessionAction', () => {
       const { createRowSessionFixtureReads } = await import('./testing/row-session-fixture')
       return createRowSessionFixtureReads(getSessionMock).readSessionGenerationControl(request)
     })
-    setCompactionUIState('session-1', { status: 'idle' })
+    compactionProgress.set('session-1', false)
     generationRuntimeStore.clear('session-1')
   })
 
@@ -139,7 +139,7 @@ describe('guardSessionAction', () => {
 
   it('blocks fork switching while compaction runs for this session', async () => {
     getSessionMock.mockResolvedValue(session())
-    setCompactionUIState('session-1', { status: 'running' })
+    compactionProgress.set('session-1', true)
 
     await expect(guardSessionAction('session-1', 'switch-fork')).resolves.toBe(false)
     expect(toastMock).toHaveBeenCalledWith('Wait for compaction to finish', 2500)

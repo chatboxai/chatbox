@@ -20,6 +20,8 @@ export interface SessionMessageFacts {
   hasLegacyCommand: boolean
   steered: boolean
   hasError?: boolean
+  retainsContentAfterError?: boolean
+  errorContentVersion?: number
   finishReason?: Message['finishReason']
   timestamp?: number
   seedAttachments?: Array<{ name: string; storageKey: string; rawStorageKey?: string; id?: string }>

@@ -64,6 +64,26 @@ export class MidRunCompactionController {
     return this.requestOverhead
   }
 
+  /**
+   * A summary that frees less than a compaction's worth of room and leaves the
+   * request above its threshold is not worth the call: the kept part (the
+   * in-flight tool round) is what overflows. Nothing is recorded, so
+   * compaction runs once older rounds become coverable.
+   */
+  private isSummaryFutile(
+    effective: ModelMessage[],
+    keptStart: number,
+    tokens: number,
+    budget: CompactionBudget
+  ): boolean {
+    const covered = effective.slice(0, keptStart).filter((message) => message.role !== 'system')
+    const freedTokens = estimateModelMessagesTokens(covered, this.countMessage) - budget.summaryAllowanceTokens
+    const remainingTokens = tokens - freedTokens
+    // Bringing a request that overflows the usable window back inside it is worth any gain.
+    if (tokens > budget.usableTokens && remainingTokens <= budget.usableTokens) return false
+    return freedTokens < budget.minGrowthTokens && remainingTokens > budget.thresholdTokens
+  }
+
   async prepareStep(source: ModelMessage[], stepNumber: number): Promise<ModelMessage[]> {
     let effective = source
     let previousStart = -1
@@ -79,9 +99,11 @@ export class MidRunCompactionController {
     }
 
     const { budget, signal } = this.options
-    if (this.failed || signal.aborted || stepNumber <= 0 || !budget) return effective
+    if (this.failed || signal.aborted || !budget) return effective
     const overhead = await this.readRequestOverhead()
     const tokens = estimateModelMessagesTokens(effective, this.countMessage) + overhead
+    // The first step compacts only a request that cannot fit, such as a retry the send path never measured.
+    if (stepNumber <= 0 && tokens <= budget.usableTokens) return effective
     if (signal.aborted || !shouldCompactAtTokens(budget, tokens, this.compactedTokens)) return effective
 
     // Plan against the EFFECTIVE window, then resolve the stable boundary in
@@ -99,6 +121,7 @@ export class MidRunCompactionController {
       this.countMessage
     )
     if (effectiveStart <= 0) return effective
+    if (this.isSummaryFutile(effective, effectiveStart, tokens, budget)) return effective
     const keepToolCallId = firstToolCallIdInMessages(effective.slice(effectiveStart))
     if (!keepToolCallId) return effective
     const keepStart = resolveKeptModelMessageStartIndex(source, keepToolCallId)
@@ -143,9 +166,14 @@ export class MidRunCompactionController {
         this.failed = true
         return effective
       }
-      // Covered attachments leave the request with their messages; the summary keeps their paths.
+      // Covered attachments leave the request with their messages; the summary keeps their paths. This run's
+      // sandbox and file tools were set up before its tool results were offloaded, so their references are
+      // left to later requests, which read them from the stored summary.
+      const attachments = result.attachments ?? {}
+      const readable = attachments.compactedFiles?.filter((file) => !file.storageKey?.startsWith('tool-result:'))
       const summary =
-        result.summary + describeCompactedAttachments(result.attachments ?? {}, this.options.attachmentPolicy)
+        result.summary +
+        describeCompactedAttachments({ ...attachments, compactedFiles: readable }, this.options.attachmentPolicy)
       this.rewrite = { summary, keepToolCallId }
       const rewritten = rewriteModelMessagesWithSummary(source, summary, keepStart, this.options.language)
       this.compactedTokens = estimateModelMessagesTokens(rewritten, this.countMessage) + overhead

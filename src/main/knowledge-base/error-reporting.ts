@@ -21,15 +21,6 @@ export function getErrorMessage(error: unknown): string {
   return stringProperty(record, 'message') ?? String(error)
 }
 
-export function getErrorName(error: unknown): string {
-  if (error instanceof Error) {
-    return error.name
-  }
-
-  const record = toRecord(error)
-  return stringProperty(record, 'name') ?? ''
-}
-
 export function getErrorStatusCode(error: unknown): number | undefined {
   const record = toRecord(error)
   const response = toRecord(record?.response)
@@ -76,6 +67,9 @@ export function isExpectedKnowledgeBaseFileStateError(error: unknown): boolean {
     message === 'file not found' ||
     message === 'only failed files can be retried' ||
     message === 'only processing files can be paused' ||
-    message === 'only paused files can be resumed'
+    message === 'only paused files can be resumed' ||
+    message === 'file is currently being processed' ||
+    message === 'original file could not be found on disk.' ||
+    message === 'knowledge base is currently rebuilding its index. please wait or cancel the rebuild first.'
   )
 }

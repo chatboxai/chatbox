@@ -1,3 +1,4 @@
+import { mimeTypeForFileName } from './mime-types'
 import type { Message } from './types'
 
 export interface WorkArtifact {
@@ -30,29 +31,7 @@ export function getWorkArtifacts(part: Message['contentParts'][number]): WorkArt
 
 /** Media types used when exporting local work files to the OS or a preview. */
 export function workArtifactMimeType(name: string): string {
-  const types: Record<string, string> = {
-    html: 'text/html',
-    htm: 'text/html',
-    css: 'text/css',
-    js: 'text/javascript',
-    csv: 'text/csv',
-    txt: 'text/plain',
-    md: 'text/markdown',
-    json: 'application/json',
-    png: 'image/png',
-    jpg: 'image/jpeg',
-    jpeg: 'image/jpeg',
-    webp: 'image/webp',
-    gif: 'image/gif',
-    bmp: 'image/bmp',
-    svg: 'image/svg+xml',
-    heic: 'image/heic',
-    pdf: 'application/pdf',
-    docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-    xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-    pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
-  }
-  return types[name.split('.').pop()?.toLowerCase() ?? ''] ?? 'application/octet-stream'
+  return mimeTypeForFileName(name) ?? 'application/octet-stream'
 }
 
 export type WorkArtifactKind = 'web' | 'spreadsheet' | 'image' | 'document' | 'other'

@@ -197,6 +197,7 @@ export function FileMiniCard(props: {
 
   return (
     <div
+      data-testid={TestId.chat.attachmentFilePreview}
       className="w-[132px] h-[108px] px-2.5 pt-2 pb-3 m-1 inline-flex items-center justify-center
                                 bg-white shadow-sm rounded-lg border-solid border-gray-400/20
                                 hover:shadow-lg hover:cursor-pointer hover:scale-105 transition-all duration-200

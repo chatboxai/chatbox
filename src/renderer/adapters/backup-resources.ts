@@ -2,8 +2,8 @@ import type { BackupHostResources } from '@chatbox/core/backup-host'
 import type { BackupResourceSource, BackupWorkspace } from '@chatbox/core/backup-v3'
 import type { ByteSink, ClosableByteSource } from '@chatbox/core/io'
 import { readFileBytes } from '@chatbox/core/io'
+import { bytesToBase64 } from '@shared/utils/base64'
 import platform from '@/platform'
-import { bytesToBase64 } from '@/platform/binary-chunks'
 
 const CHUNK = 64 * 1024
 const STRING_LIMIT = 64 * 1024 * 1024

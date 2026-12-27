@@ -1,11 +1,6 @@
 import { parseHTML } from 'linkedom/worker'
-import {
-  base64ToText,
-  MAX_WORKSPACE_BYTES,
-  validateWorkspaceFiles,
-  type WorkspaceFiles,
-  workspacePath,
-} from './workspace-path'
+import { base64ToText } from '../utils/base64'
+import { MAX_WORKSPACE_BYTES, validateWorkspaceFiles, type WorkspaceFiles, workspacePath } from './workspace-path'
 
 const MIME_TYPES: Record<string, string> = {
   png: 'image/png',

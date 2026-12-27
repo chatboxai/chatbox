@@ -12,7 +12,7 @@ import {
   projectRowFixture as projectFactsFixture,
   storageRowFixture,
 } from '../../../../packages/chatbox-core/src/ports/testing/session-row-fixtures'
-import { InMemorySessionRecordStore } from '../../../../packages/chatbox-core/src/testing/InMemorySessionRecordStore'
+import { InMemorySessionRecordStore } from '../../../../packages/chatbox-core/src/persistence/memory-session-record-store'
 import { SQLiteSessionRowStore } from '../SQLiteSessionRowStorage'
 
 const connection = vi.hoisted(() => ({ createConnection: vi.fn(), closeConnection: vi.fn() }))

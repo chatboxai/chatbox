@@ -45,6 +45,21 @@ describe('session startup diagnostics', () => {
     expect(sessionStartupRecovery.getDiagnostic('s')).toBeUndefined()
   })
 
+  it('settles a session that never failed without notifying subscribers', () => {
+    let notified = 0
+    const unsubscribe = sessionStartupRecovery.subscribe(() => notified++)
+    sessionStartupRecovery.begin('s')
+    sessionStartupRecovery.settle('s')
+    expect(notified).toBe(0)
+    sessionStartupRecovery.fail('s', new Error('database is locked'))
+    notified = 0
+    sessionStartupRecovery.begin('s')
+    sessionStartupRecovery.settle('s')
+    expect(notified).toBe(1)
+    expect(sessionStartupRecovery.getLoadTarget('s')).toBe('s')
+    unsubscribe()
+  })
+
   it('does not fabricate an exception for a previous interrupted process', () => {
     localStorage.setItem('chatbox.sessionStartupInflight', JSON.stringify({ sessionId: 's', startedAt: 1 }))
     sessionStartupRecovery.promotePreviousAttempt()
@@ -86,4 +101,17 @@ it('keeps the first frame of header-less stacks and never parses multi-line exce
   const diagnostic = createStartupDiagnostic(multiline, 'read')
   expect(diagnostic.stack).toBe('at index.js:7:8')
   expect(JSON.stringify(diagnostic)).not.toMatch(/secret-notes|private-user/)
+})
+
+it('extracts canonical SQLite messages from prefixed native driver errors without leaking surrounding text', () => {
+  const corrupt = new Error(
+    'Query: Failed in selectSQL : private-path/secret.db rc: 11 message: database disk image is malformed'
+  )
+  const locked = new Error('ExecuteSet: private-context database is locked')
+  const full = new Error('ExecuteSet: private-context database or disk is full')
+
+  expect(createStartupDiagnostic(corrupt, 'read').message).toBe('database disk image is malformed')
+  expect(createStartupDiagnostic(locked, 'read').message).toBe('database is locked')
+  expect(createStartupDiagnostic(full, 'read').message).toBe('database or disk is full')
+  expect(JSON.stringify(createStartupDiagnostic(corrupt, 'read'))).not.toContain('private-path')
 })

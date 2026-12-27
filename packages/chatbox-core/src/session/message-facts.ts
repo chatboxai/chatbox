@@ -1,6 +1,10 @@
 import { PROMPT_CACHE_CONFIRM_MIN_CHARS } from './prompt-cache-policy'
 import { toSandboxSeedAttachment } from '@shared/sandbox/attachment-path'
-import { isContextEligibleMessage } from '@shared/context/message-eligibility'
+import {
+  hasContentFromQuotaInterruptedReply,
+  isContextEligibleMessage,
+  QUOTA_INTERRUPTED_CONTENT_VERSION,
+} from '@shared/context/message-eligibility'
 import { messageHasChatboxSearchSignInError } from '@shared/session/web-search-sign-in-error'
 import { isMessageEligibleForAutoTitle } from './message-success'
 import { hasPendingPauseInteraction } from '../message-approval'
@@ -11,6 +15,7 @@ export function deriveMessageFacts(message: Message): SessionMessageFacts {
   // A compaction summary keeps the files it references readable, seeded and owned.
   const files = [...(message.files ?? []), ...(message.compactedFiles ?? [])]
   const links = [...(message.links ?? []), ...(message.compactedLinks ?? [])]
+  const hasError = Boolean(message.error || message.errorCode)
   return {
     autoTitleEligible: isMessageEligibleForAutoTitle(message),
     role: message.role,
@@ -33,7 +38,13 @@ export function deriveMessageFacts(message: Message): SessionMessageFacts {
       (part) => part.type === 'tool-call' && (part.toolName === 'user_exec' || part.toolName === 'code_execution')
     ),
     steered: message.steered === true,
-    hasError: Boolean(message.error || message.errorCode),
+    hasError,
+    ...(hasError && message.role === 'assistant'
+      ? {
+          retainsContentAfterError: hasContentFromQuotaInterruptedReply(message),
+          errorContentVersion: QUOTA_INTERRUPTED_CONTENT_VERSION,
+        }
+      : {}),
     finishReason: message.finishReason,
     timestamp: message.timestamp,
     seedAttachments: message.files || message.compactedFiles ? files.map(toSandboxSeedAttachment) : undefined,

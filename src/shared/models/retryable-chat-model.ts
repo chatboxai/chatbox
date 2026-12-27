@@ -2,7 +2,7 @@ import type { LanguageModelV4, LanguageModelV4StreamPart } from '@ai-sdk/provide
 import { APICallError, wrapLanguageModel } from 'ai'
 import { createRetryable, isErrorAttempt } from 'ai-retry'
 import { ApiError, MidStreamApiError, NetworkError, NonReplayableRequestError } from './errors'
-import type { ModelStatus } from './types'
+import type { ModelOutputObserver, ModelStatus } from './types'
 
 type ModelStream = Awaited<ReturnType<LanguageModelV4['doStream']>>['stream']
 type ModelStreamConstructor = new (source: {
@@ -11,6 +11,11 @@ type ModelStreamConstructor = new (source: {
 }) => ModelStream
 
 const MAX_ATTEMPTS = 5
+
+function observeOutput(observer: ModelOutputObserver, part: LanguageModelV4StreamPart): void {
+  if (part.type === 'reasoning-delta' || part.type === 'text-delta') observer.onOutput(part.delta)
+  else if (part.type === 'tool-call') observer.onOutput(part.input)
+}
 
 function getStatusCode(error: unknown): number | undefined {
   if (error && typeof error === 'object' && 'statusCode' in error && typeof error.statusCode === 'number') {
@@ -88,7 +93,8 @@ function retryAfterMs(error: unknown, now: number): number {
 /** Keeps request retries and their waiting/requesting status on the same schedule. */
 export function createRetryableChatModel(
   baseModel: LanguageModelV4,
-  onStatus: (status: ModelStatus) => void
+  onStatus: (status: ModelStatus) => void,
+  outputObserver?: ModelOutputObserver
 ): LanguageModelV4 {
   const model = wrapLanguageModel({
     model: baseModel,
@@ -98,6 +104,7 @@ export function createRetryableChatModel(
         // Hosts provide Web Streams; keep the shared entrypoint independent of DOM ambient types.
         const ModelReadableStream = (globalThis as typeof globalThis & { ReadableStream: ModelStreamConstructor })
           .ReadableStream
+        outputObserver?.onRequestStart()
         const result = await doStream()
         const reader = result.stream.getReader()
         let canceled = false
@@ -114,6 +121,7 @@ export function createRetryableChatModel(
                   reader.releaseLock()
                   controller.close()
                 } else {
+                  if (outputObserver) observeOutput(outputObserver, next.value)
                   controller.enqueue(next.value)
                 }
               } catch (error) {

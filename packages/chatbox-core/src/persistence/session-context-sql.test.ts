@@ -1,11 +1,15 @@
 import { buildContext } from '@shared/context/builder'
-import { afterEach, describe, expect, it } from 'vitest'
-import { readRowContextSource } from '../application/session/row-context'
+import { MESSAGE_ERROR_CODES } from '@shared/models/errors'
+import { convertToModelMessages } from '@shared/services/model-message-converter'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createRowTokenPlan, readMessageBodies, readRowContextSource } from '../application/session/row-context'
+import { readRowPromptCacheDecision } from '../application/session/row-prompt-cache'
 import type { SessionRowSnapshot } from '../ports/session-row-store'
 import type { MessageRowMetadata } from '../session/session-tree/types'
 import { type NodeSessionRowSqlDatabase, openNodeSessionRowDatabase } from './node-sqlite.test-support'
 import { contextSession, contextSnapshot } from './session-context-read.test-support'
-import { type SessionRowSqlBindValue, SqlSessionRowStore } from './session-row-sql'
+import { SqlSessionRowStore } from './session-row-sql'
+import type { SessionRowSqlBindValue } from './session-row-sql-encoding'
 
 const databases: NodeSessionRowSqlDatabase[] = []
 const encoder = new TextEncoder()
@@ -59,10 +63,129 @@ afterEach(() => {
 })
 
 describe('SQL causal context', () => {
+  it.each([
+    { includePathMessageIds: false, existingHistory: false },
+    { includePathMessageIds: false, existingHistory: true },
+    { includePathMessageIds: true, existingHistory: false },
+    { includePathMessageIds: true, existingHistory: true },
+    { includePathMessageIds: false, existingHistory: true, staleDecision: true },
+    { includePathMessageIds: true, existingHistory: true, staleDecision: true },
+  ])(
+    'sends saved quota-interrupted tool results (full path: $includePathMessageIds, existing history: $existingHistory, stale decision: $staleDecision)',
+    async ({ includePathMessageIds, existingHistory, staleDecision }) => {
+      const session = contextSession(0)
+      session.compactionPoints = []
+      const first = session.messages.find((message) => message.id === 'question')!
+      const target = session.messages.find((message) => message.id === 'target')!
+      session.messages = [
+        first,
+        {
+          id: 'interrupted',
+          role: 'assistant',
+          error: 'Points exhausted',
+          errorCode: MESSAGE_ERROR_CODES.CHATBOX_AI_QUOTA_EXHAUSTED,
+          contentParts: [
+            {
+              type: 'tool-call',
+              state: 'result',
+              toolCallId: 'write-file',
+              toolName: 'write_file',
+              args: {},
+              result: { success: true },
+            },
+          ],
+        },
+        {
+          id: 'failed',
+          role: 'assistant',
+          errorCode: 10001,
+          contentParts: [{ type: 'text', text: 'Other error output' }],
+        },
+        { id: 'next', role: 'user', contentParts: [{ type: 'text', text: 'Continue' }] },
+        target,
+      ]
+      const snapshot = contextSnapshot(session)
+      if (existingHistory) {
+        for (const row of snapshot.rows.messages) delete row.facts?.retainsContentAfterError
+      }
+      if (staleDecision) {
+        const interrupted = snapshot.rows.messages.find((row) => row.messageId === 'interrupted')!
+        Object.assign(interrupted.facts!, { retainsContentAfterError: false, errorContentVersion: 0 })
+      }
+      const { reader } = await measuredStore(snapshot)
+      const metadata = await reader.readMessageMetadata({
+        sessionId: session.id,
+        messageIds: ['interrupted'],
+        expectedRevision: snapshot.revision,
+      })
+      expect(metadata?.status === 'ready' && metadata.rows[0].facts.retainsContentAfterError).toBe(
+        staleDecision ? false : existingHistory ? undefined : true
+      )
+      const next = {
+        sessionId: session.id,
+        targetMessageId: target.id,
+        maxContextMessageCount: 1,
+      }
+
+      const readBodies = vi.fn((ids: readonly string[], revision: number) =>
+        readMessageBodies(reader, session.id, ids, revision)
+      )
+      const source = await readRowContextSource(reader, { ...next, includePathMessageIds }, { readBodies })
+      expect(readBodies.mock.calls.flatMap(([ids]) => ids).filter((id) => id === 'interrupted')).toHaveLength(1)
+      expect(source?.candidateMessages.map((message) => message.id)).toEqual(['interrupted', 'next'])
+      const read = async () => null
+      const context = await buildContext(source!.candidateMessages, {
+        attachmentResolver: { read },
+        maxContextMessageCount: next.maxContextMessageCount,
+      })
+      const payload = await convertToModelMessages(context, read)
+      expect(payload.map((message) => message.role)).toEqual(['user', 'assistant', 'tool', 'user'])
+      expect(payload[2]).toMatchObject({
+        role: 'tool',
+        content: [{ toolCallId: 'write-file', output: { type: 'json', value: { success: true } } }],
+      })
+
+      const tokenPlan = await createRowTokenPlan(reader, { ...next, maxContextMessageCount: 2 })
+      expect(tokenPlan?.messageIds).toEqual(['interrupted', 'next'])
+    }
+  )
+
+  it('reads older error payloads only in the uncompacted part of the causal path', async () => {
+    const session = contextSession()
+    const covered = session.messages.find((message) => message.id === 'prefix-1')!
+    covered.errorCode = MESSAGE_ERROR_CODES.CHATBOX_AI_QUOTA_EXHAUSTED
+    session.messages.splice(-1, 0, { ...covered, id: 'interrupted-after-compaction' })
+    const snapshot = contextSnapshot(session)
+    for (const row of snapshot.rows.messages) delete row.facts?.retainsContentAfterError
+    const { reader, payloadIds } = await measuredStore(snapshot)
+    const result = await readRowContextSource(reader, {
+      sessionId: session.id,
+      targetMessageId: 'target',
+      includePathMessageIds: true,
+    })
+
+    expect(result?.candidateMessages.map((message) => message.id)).toContain('interrupted-after-compaction')
+    expect(payloadIds).not.toContain(covered.id)
+
+    payloadIds.clear()
+    expect(
+      await readRowPromptCacheDecision(reader, {
+        sessionId: session.id,
+        mode: 'work',
+        deletion: { messageId: 'summary', target: 'summary' },
+      })
+    ).toBe(true)
+    expect(payloadIds).toContain(covered.id)
+  })
+
   it('preserves compacted context and bidirectional transcript after a local middle deletion', async () => {
     const snapshot = contextSnapshot()
     const { reader, payloadIds } = await measuredStore(snapshot)
-    const first = await readRowContextSource(reader, { sessionId: snapshot.record.id, targetMessageId: 'target' })
+    const first = await readRowContextSource(reader, {
+      sessionId: snapshot.record.id,
+      targetMessageId: 'target',
+      includePathMessageIds: true,
+    })
     expect(first?.candidateMessages.map((message) => message.id)).toEqual(['system', 'boundary', 'summary', 'question'])
     expect([...payloadIds].sort()).toEqual(['boundary', 'question', 'summary', 'system', 'target'])
     const parent = snapshot.rows.messages.find((row) => row.messageId === 'prefix-2')!
@@ -80,7 +203,11 @@ describe('SQL causal context', () => {
       { record: snapshot.record, revision: 2 },
       1
     )
-    const context = await readRowContextSource(reader, { sessionId: snapshot.record.id, targetMessageId: 'target' })
+    const context = await readRowContextSource(reader, {
+      sessionId: snapshot.record.id,
+      targetMessageId: 'target',
+      includePathMessageIds: true,
+    })
     expect(context?.candidateMessages).toEqual(first?.candidateMessages)
     const head = await reader.readTranscriptWindow({ sessionId: snapshot.record.id, origin: 'head', limit: 4 })
     expect(head?.messages.map((row) => row.messageId)).toEqual(['system', 'prefix-0', 'prefix-1', 'prefix-2'])
@@ -95,7 +222,11 @@ describe('SQL causal context', () => {
     async (count) => {
       const snapshot = contextSnapshot(contextSession(count))
       const { reader, payloadIds, relationQueries } = await measuredStore(snapshot)
-      const result = await readRowContextSource(reader, { sessionId: snapshot.record.id, targetMessageId: 'target' })
+      const result = await readRowContextSource(reader, {
+        sessionId: snapshot.record.id,
+        targetMessageId: 'target',
+        includePathMessageIds: true,
+      })
       expect(result?.mode).toBe('compacted')
       expect(result?.pathMessageIds).toHaveLength(count + 4)
       expect([...payloadIds].sort()).toEqual(['boundary', 'question', 'summary', 'system', 'target'])
@@ -149,7 +280,11 @@ describe('SQL causal context', () => {
         },
       ])
     await expect(
-      readRowContextSource(reader, { sessionId: snapshot.record.id, targetMessageId: 'target' })
+      readRowContextSource(reader, {
+        sessionId: snapshot.record.id,
+        targetMessageId: 'target',
+        includePathMessageIds: true,
+      })
     ).rejects.toThrow()
     expect(payloadIds.size).toBe(0)
   })
@@ -170,7 +305,11 @@ describe('SQL causal context', () => {
     const session = contextSession()
     session.messages.find((message) => message.id === 'prefix-0')!.steered = true
     const { reader, payloadIds } = await measuredStore(contextSnapshot(session))
-    const result = await readRowContextSource(reader, { sessionId: session.id, targetMessageId: 'target' })
+    const result = await readRowContextSource(reader, {
+      sessionId: session.id,
+      targetMessageId: 'target',
+      includePathMessageIds: true,
+    })
     const options = { compactionPoints: session.compactionPoints, attachmentResolver: { read: async () => null } }
     expect(await buildContext(result!.candidateMessages, options)).toEqual(
       await buildContext(session.messages.slice(0, -1), options)

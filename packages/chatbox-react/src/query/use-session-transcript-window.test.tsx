@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { SessionTranscriptPage, SessionTranscriptRequest } from '@chatbox/core/ports'
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { StrictMode, type PropsWithChildren } from 'react'
+import { type PropsWithChildren, StrictMode } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import { useSessionTranscriptWindow } from './use-session-transcript-window'
 
@@ -123,4 +123,116 @@ it('prefetches links only after layout is acknowledged and aborts its background
   expect(request.signal?.aborted).toBe(false)
   unmount()
   expect(request.signal?.aborted).toBe(true)
+})
+
+describe('session open preparation', () => {
+  type PrepareRequest = import('@chatbox/core/ports').SessionOpenPreparationRequest
+
+  function controllable() {
+    const calls: Array<{ request: PrepareRequest; resolve(): void; reject(error: Error): void }> = []
+    const prepareSession = vi.fn(
+      (request: PrepareRequest) =>
+        new Promise<void>((resolve, reject) => {
+          calls.push({ request, resolve, reject })
+          request.signal?.addEventListener('abort', () => reject(request.signal!.reason))
+        })
+    )
+    return { calls, prepareSession }
+  }
+
+  it('shows preparation only while the session reports work, then reads the first window', async () => {
+    const { calls, prepareSession } = controllable()
+    const source = {
+      prepareSession,
+      readTranscriptWindow: vi.fn(async (request: SessionTranscriptRequest) => page(request)),
+    }
+    const { result } = renderHook(() => useSessionTranscriptWindow({ sessionId: 's', pageSize: 20, source }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    expect(calls[0].request.sessionId).toBe('s')
+    expect(result.current.preparation).toBeNull()
+    expect(source.readTranscriptWindow).not.toHaveBeenCalled()
+    act(() => calls[0].request.onPreparing?.())
+    expect(result.current.preparation).toEqual({ phase: 'running' })
+    await act(async () => calls[0].resolve())
+    await waitFor(() => expect(result.current.rows).toHaveLength(1))
+    expect(result.current.preparation).toBeNull()
+  })
+
+  it('never publishes a preparation state for a session that is already prepared', async () => {
+    const source = {
+      prepareSession: vi.fn(async (_request: PrepareRequest) => {}),
+      readTranscriptWindow: vi.fn(async (request: SessionTranscriptRequest) => page(request)),
+    }
+    const seen: unknown[] = []
+    const { result } = renderHook(() => {
+      const state = useSessionTranscriptWindow({ sessionId: 's', pageSize: 20, source })
+      seen.push(state.preparation)
+      return state
+    })
+    await waitFor(() => expect(result.current.rows).toHaveLength(1))
+    expect(source.prepareSession).toHaveBeenCalledOnce()
+    expect(seen.every((value) => value === null)).toBe(true)
+  })
+
+  it('aborts the preparation when the conversation is switched and opens the next one without waiting', async () => {
+    const { calls, prepareSession } = controllable()
+    const source = {
+      prepareSession,
+      readTranscriptWindow: vi.fn(async (request: SessionTranscriptRequest) => page(request)),
+    }
+    const { result, rerender } = renderHook(
+      ({ sessionId }) => useSessionTranscriptWindow({ sessionId, pageSize: 20, source }),
+      { initialProps: { sessionId: 'old' } }
+    )
+    await waitFor(() => expect(calls).toHaveLength(1))
+    act(() => calls[0].request.onPreparing?.())
+    expect(result.current.preparation).toEqual({ phase: 'running' })
+    rerender({ sessionId: 'new' })
+    expect(calls[0].request.signal?.aborted).toBe(true)
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect(result.current.preparation).toBeNull()
+    await act(async () => calls[1].resolve())
+    await waitFor(() => expect(result.current.rows[0]?.sessionId).toBe('new'))
+    expect(source.readTranscriptWindow).toHaveBeenCalledTimes(1)
+    expect(source.readTranscriptWindow.mock.calls[0][0].sessionId).toBe('new')
+  })
+
+  it('keeps a failed preparation visible, still opens the window, and retries on request', async () => {
+    const { calls, prepareSession } = controllable()
+    const source = {
+      prepareSession,
+      readTranscriptWindow: vi.fn(async (request: SessionTranscriptRequest) => page(request)),
+    }
+    const { result } = renderHook(() => useSessionTranscriptWindow({ sessionId: 's', pageSize: 20, source }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    act(() => calls[0].request.onPreparing?.())
+    await act(async () => calls[0].reject(new Error('disk read failed')))
+    await waitFor(() => expect(result.current.rows).toHaveLength(1))
+    expect(result.current.preparation).toMatchObject({ phase: 'failed', error: { message: 'disk read failed' } })
+    let retried: Promise<boolean> | undefined
+    act(() => {
+      retried = result.current.controller.retryPreparation()
+    })
+    expect(result.current.preparation).toEqual({ phase: 'running' })
+    await waitFor(() => expect(calls).toHaveLength(2))
+    await act(async () => calls[1].resolve())
+    await expect(retried).resolves.toBe(true)
+    expect(result.current.preparation).toBeNull()
+    expect(source.readTranscriptWindow).toHaveBeenCalledOnce()
+  })
+
+  it('ends a running preparation on unmount', async () => {
+    const { calls, prepareSession } = controllable()
+    const source = {
+      prepareSession,
+      readTranscriptWindow: vi.fn(async (request: SessionTranscriptRequest) => page(request)),
+    }
+    const { result, unmount } = renderHook(() => useSessionTranscriptWindow({ sessionId: 's', pageSize: 20, source }))
+    await waitFor(() => expect(calls).toHaveLength(1))
+    act(() => calls[0].request.onPreparing?.())
+    const controller = result.current.controller
+    unmount()
+    expect(calls[0].request.signal?.aborted).toBe(true)
+    expect(controller.getSnapshot().preparation).toBeNull()
+  })
 })

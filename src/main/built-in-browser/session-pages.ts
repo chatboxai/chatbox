@@ -5,6 +5,7 @@ import {
   type BuiltInBrowserRequestKind,
   type BuiltInBrowserResults,
   type BuiltInBrowserRunErrorCode,
+  type BuiltInBrowserShortcutAction,
   type BuiltInBrowserTabSummary,
   type BuiltInBrowserTabs,
   type BuiltInBrowserViewRequest,
@@ -62,10 +63,16 @@ export class SessionPages {
       )
     }
     const id = `t${this.nextTab++}`
-    const controller = new BuiltInBrowserController(this.sessionId, false, () => this.push(), {
-      outcomes: this.outcomes,
-      tab: id,
-    })
+    const controller = new BuiltInBrowserController(
+      this.sessionId,
+      false,
+      () => this.push(),
+      {
+        outcomes: this.outcomes,
+        tab: id,
+      },
+      (action) => this.pushShortcut(action)
+    )
     this.tabs.set(id, controller)
     this.push()
     return id
@@ -262,5 +269,10 @@ export class SessionPages {
   private push(): void {
     if (this.owner.isDestroyed()) return
     this.owner.send(BUILT_IN_BROWSER_CHANNELS.tabs, this.list())
+  }
+
+  private pushShortcut(action: BuiltInBrowserShortcutAction): void {
+    if (this.owner.isDestroyed()) return
+    this.owner.send(BUILT_IN_BROWSER_CHANNELS.shortcut, { sessionId: this.sessionId, action })
   }
 }

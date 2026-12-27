@@ -1,29 +1,29 @@
-import { MESSAGE_TREE } from './session-row-idb-tree'
-import { messageMetadata } from './session-row-idb-messages'
+import { prepareImportIndex, validateMessageRow, validateThreadRow } from '@chatbox/core/persistence'
 import {
   type SessionRowCommit,
-  type SessionRowImportWriter,
   type SessionRowImportIssueHandler,
   type SessionRowImportPreparation,
+  type SessionRowImportWriter,
   type SessionStoredRow,
   sessionImportCandidateId,
 } from '@chatbox/core/ports'
-import { deriveMessageFacts } from '@chatbox/core/session/session-tree'
 import type { MessageRow, MessageRowMetadata, SessionRecordV2, ThreadRow } from '@chatbox/core/session/session-tree'
-import { prepareImportIndex, validateMessageRow, validateThreadRow } from '@chatbox/core/persistence'
-import { requestValue, transaction } from './session-row-idb-transfer'
+import { deriveMessageFacts } from '@chatbox/core/session/session-tree'
 import {
-  ROW_STORES,
-  ROW_TRANSFER_STAGE,
-  SESSION_ROW_THREAD_STORE as THREADS,
   SESSION_ROW_MESSAGE_STORE as MESSAGES,
-  SESSION_ROW_TOKEN_CACHE_STORE,
+  messageMetadata,
   REVISION_HEAD_THREAD_ID,
   type RevisionHeadRow,
+  ROW_STORES,
+  ROW_TRANSFER_STAGE,
   revisionHead,
+  SESSION_ROW_TOKEN_CACHE_STORE,
   storedRevision,
+  SESSION_ROW_THREAD_STORE as THREADS,
 } from './session-row-idb-records'
-import { putTranscriptMessage } from './session-row-idb-transcript'
+import { invalidateIndexedDBResources } from './session-row-idb-resources'
+import { requestValue, transaction } from './session-row-idb-transfer'
+import { MESSAGE_TREE, putTranscriptMessage } from './session-row-idb-tree'
 
 type Phase = 'collecting' | 'ready' | 'published' | 'failed' | 'disposed'
 interface Meta {
@@ -244,6 +244,8 @@ function createImportWriter(db: IDBDatabase, id: string, commit: SessionRowCommi
               }
             })
             tx.objectStore(THREADS).put(revisionHead(sessionId, commit))
+            // Imported rows replace the session; its library is verified again on next use.
+            invalidateIndexedDBResources(tx, sessionId)
             stage.delete(allRange(id))
           },
           [...ROW_STORES, ROW_TRANSFER_STAGE]

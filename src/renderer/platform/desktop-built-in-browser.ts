@@ -1,8 +1,11 @@
 import {
   BUILT_IN_BROWSER_CHANNELS,
   type BuiltInBrowserCall,
+  type BuiltInBrowserFloatingChatAction,
+  type BuiltInBrowserFloatingChatRequest,
   type BuiltInBrowserRequest,
   type BuiltInBrowserResults,
+  type BuiltInBrowserShortcutAction,
   type BuiltInBrowserTabs,
   type BuiltInBrowserViewRequest,
 } from '@shared/built-in-browser'
@@ -16,7 +19,7 @@ export class DesktopBuiltInBrowser implements BuiltInBrowser {
     private readonly sessionId?: string
   ) {}
 
-  forSession(sessionId: string): BuiltInBrowser {
+  forSession(sessionId: string): DesktopBuiltInBrowser {
     return new DesktopBuiltInBrowser(this.ipc, sessionId)
   }
 
@@ -51,6 +54,24 @@ export class DesktopBuiltInBrowser implements BuiltInBrowser {
   onTabsChange(callback: (tabs: BuiltInBrowserTabs) => void): () => void {
     return this.ipc.onBuiltInBrowserTabs((tabs) => {
       if (tabs.sessionId === this.sessionId) callback(tabs)
+    })
+  }
+
+  onShortcut(callback: (action: BuiltInBrowserShortcutAction) => void): () => void {
+    if (!this.ipc.onBuiltInBrowserShortcut) return () => undefined
+    return this.ipc.onBuiltInBrowserShortcut((event) => {
+      if (event.sessionId === this.sessionId) callback(event.action)
+    })
+  }
+
+  setFloatingChat(request: BuiltInBrowserFloatingChatRequest): Promise<void> {
+    return this.invoke(BUILT_IN_BROWSER_CHANNELS.setFloatingChat, request)
+  }
+
+  onFloatingChatAction(callback: (action: BuiltInBrowserFloatingChatAction) => void): () => void {
+    if (!this.ipc.onBuiltInBrowserFloatingChatAction) return () => undefined
+    return this.ipc.onBuiltInBrowserFloatingChatAction((event) => {
+      if (event.sessionId === this.sessionId) callback(event.action)
     })
   }
 

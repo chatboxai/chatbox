@@ -42,4 +42,25 @@ describe('KnowledgeBaseFileErrorButton', () => {
       fileName: 'lecture.pdf',
     })
   })
+
+  test('passes the request ID and fallback reason to the file error details', () => {
+    render(
+      <KnowledgeBaseFileErrorButton
+        errorCode="Parser timeout"
+        fileName="lecture.pdf"
+        label="Chatbox AI parse failed"
+        requestId="kb-request-123"
+        fallbackMessage="The parser timed out."
+      >
+        Chatbox AI parse failed
+      </KnowledgeBaseFileErrorButton>
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Chatbox AI parse failed' }))
+    expect(mockShow).toHaveBeenLastCalledWith('file-parse-error', {
+      errorCode: 'Parser timeout',
+      fileName: 'lecture.pdf',
+      requestId: 'kb-request-123',
+      fallbackMessage: 'The parser timed out.',
+    })
+  })
 })

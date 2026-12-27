@@ -35,7 +35,7 @@ vi.mock('react-i18next', () => ({
 vi.mock('@/components/ui/tooltip', () => ({ AppTooltip: ({ children }: { children: React.ReactNode }) => children }))
 vi.mock('@/hooks/useScreenChange', () => ({ useIsSmallScreen: isSmallScreenMock }))
 vi.mock('@/platform', () => ({ default: platformMock }))
-vi.mock('@/router', () => ({ router: { navigate: routerNavigateMock }, navigateToDynamicPath: vi.fn() }))
+vi.mock('@/navigation', () => ({ getRouter: () => ({ navigate: routerNavigateMock }), navigateToDynamicPath: vi.fn() }))
 vi.mock('@/app/renderer-application', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/app/renderer-application')>()
   return {

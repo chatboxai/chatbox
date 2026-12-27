@@ -1,5 +1,5 @@
-import { getModel } from '@shared/models'
 import type { ModelInterface } from '@shared/models/types'
+import { getModel } from '@shared/providers'
 import type { Message, Settings } from '@shared/types'
 import { ModelProviderEnum } from '@shared/types'
 import type { ModelDependencies } from '@shared/types/adapters'

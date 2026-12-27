@@ -9,6 +9,11 @@ const mocks = vi.hoisted(() => ({
   abort: vi.fn(),
   cleanup: vi.fn(),
   syncTitleHeader: vi.fn().mockResolvedValue(undefined),
+  clearMessageDraft: vi.fn(),
+}))
+vi.mock('@/hooks/useMessageInput', () => ({
+  clearMessageDraft: mocks.clearMessageDraft,
+  messageDraftStorageKey: (sessionId: string) => `draft-${sessionId}`,
 }))
 vi.mock('@/app/renderer-application', () => ({
   rendererApplication: { generationRuntime: { abort: mocks.abort } },
@@ -79,6 +84,7 @@ describe('session browser cleanup', () => {
       expect(mocks.forSession.mock.calls).toEqual(ids.map((id) => [id]))
       expect(mocks.clearBrowser.mock.calls).toEqual(ids.map((id) => [id]))
       expect(mocks.dispose).toHaveBeenCalledTimes(ids.length)
+      expect(mocks.clearMessageDraft.mock.calls).toEqual(ids.map((id) => [`draft-${id}`]))
       unsubscribe()
       await events.publish({ type: 'session-deleted', ids: ['after-unsubscribe'] })
       expect(mocks.dispose).toHaveBeenCalledTimes(ids.length)

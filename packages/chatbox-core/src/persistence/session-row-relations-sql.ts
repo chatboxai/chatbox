@@ -1,9 +1,9 @@
-import { ThreadLinksBuilder, type ThreadLinks, type ThreadLink } from '../session/thread-links'
-import { queryRowMetadata } from './session-row-metadata-sql'
 import type { MessageRowMetadata } from '../session/session-tree/types'
-import type { SessionRowSqlBindValue, SessionRowSqlDatabase } from './session-row-sql'
-import type { SessionRelationReader } from './session-row-relations-read'
+import { type ThreadLink, type ThreadLinks, ThreadLinksBuilder } from '../session/thread-links'
+import { queryRowMetadata, queryRowMetadataResponse } from './session-row-metadata-sql'
 import { parseRowExtra } from './session-row-projection-sql'
+import type { SessionRelationReader } from './session-row-relations-read'
+import type { SessionRowSqlBindValue, SessionRowSqlDatabase } from './session-row-sql-encoding'
 
 interface RelationRecord {
   session_id: string
@@ -43,7 +43,8 @@ export function sqlRelationReader(
   database: SessionRowSqlDatabase,
   sessionId: string,
   bounded = true,
-  loadLinks?: (threadId: string) => Promise<ThreadLinks>
+  loadLinks?: (threadId: string) => Promise<ThreadLinks>,
+  cachedLinks?: (threadId: string) => ThreadLinks | null
 ): SessionRelationReader {
   async function queryRelations(sql: string, params: SessionRowSqlBindValue[]): Promise<RelationRecord[]> {
     // Every row of a page shares one thread. Repeating its root on every row would shrink each byte-budgeted bridge response.
@@ -61,10 +62,35 @@ export function sqlRelationReader(
     return rows.map((row) => ({ ...row, on_path: Number(selected.has(row.message_id)) }))
   }
 
+  async function selectedFromCachedLinks(unique: string[], placeholders: string): Promise<MessageRowMetadata[] | null> {
+    if (!cachedLinks) return null
+    const records = await queryRowMetadata<RelationRecord & { thread_root: string | null }>(
+      database,
+      `SELECT ${COLUMNS.split(',')
+        .map((column) => `m.${column}`)
+        .join(
+          ','
+        )},t.root_message_id AS thread_root FROM session_messages m JOIN session_threads t ON t.session_id=m.session_id AND t.thread_id=m.thread_id WHERE m.session_id=? AND m.message_id IN(${placeholders})`,
+      [sessionId, ...unique],
+      [...COLUMNS.split(','), 'thread_root'],
+      bounded
+    )
+    const rows: MessageRowMetadata[] = []
+    for (const record of records) {
+      const links = cachedLinks(record.thread_id)
+      if (!links) return null
+      const onPath = record.thread_root !== null && links.membership(record.thread_root).has(record.message_id)
+      rows.push(metadata({ ...record, on_path: Number(onPath) }))
+    }
+    return rows
+  }
+
   async function selectedMessages(ids: readonly string[]): Promise<MessageRowMetadata[]> {
     if (!ids.length) return []
     const unique = [...new Set(ids)]
     const placeholders = unique.map(() => '?').join(',')
+    const cached = await selectedFromCachedLinks(unique, placeholders)
+    if (cached) return cached
     const records = await queryRowMetadata<RelationRecord>(
       database,
       `WITH RECURSIVE path(message_id,thread_id) AS (
@@ -189,26 +215,40 @@ export async function loadSqlThreadLinks(
   afterBatch?: () => Promise<void>
 ) {
   const builder = new ThreadLinksBuilder(threadId)
-  // Bridge responses split each query by bytes, re-running it per split; short pages keep that linear.
-  const page = bounded ? 200 : 2000
+  const columns = COLUMNS.split(',')
+  const sql = (take: number) =>
+    `SELECT ${COLUMNS} FROM session_messages WHERE session_id=? AND thread_id=? AND message_id>? ORDER BY message_id LIMIT ${take}`
+  let take = bounded ? 200 : 2000
   let after = ''
-  for (let read = 0; ; ) {
-    const records = await queryRowMetadata<RelationRecord>(
-      database,
-      `SELECT ${COLUMNS} FROM session_messages WHERE session_id=? AND thread_id=? AND message_id>? ORDER BY message_id LIMIT ${page}`,
-      [sessionId, threadId, after],
-      COLUMNS.split(','),
-      bounded
-    )
+  let sinceYield = 0
+  for (;;) {
+    const params = [sessionId, threadId, after]
+    const response = bounded
+      ? await queryRowMetadataResponse<RelationRecord>(database, sql(take), params, columns)
+      : nativeResponse(await database.query<RelationRecord>(sql(take), params))
+    const records = response.rows
     builder.append(records.map(toLink))
-    read += records.length
-    if (records.length < page) {
+    if (records.length >= response.sourceCount && response.sourceCount < take) {
       await afterBatch?.()
       return builder.finish()
     }
-    if (read % 2000 === 0) await afterBatch?.()
+    sinceYield += records.length
+    if (sinceYield >= 2000) {
+      sinceYield = 0
+      await afterBatch?.()
+    }
     after = records.at(-1)!.message_id
+    if (bounded) take = nextBoundedPageSize(take, records.length, response.sourceCount)
   }
+}
+
+function nativeResponse(rows: RelationRecord[]) {
+  return { rows, sourceCount: rows.length }
+}
+
+function nextBoundedPageSize(take: number, returned: number, selected: number) {
+  if (returned < selected) return Math.max(16, returned)
+  return Math.min(2000, Math.ceil(take * 1.25))
 }
 
 /** Point reads for private mutation preparation need facts and edges only. */

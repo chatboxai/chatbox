@@ -10,8 +10,15 @@ export type SubmitAction =
   | 'queue-resume'
   /** Submission is not possible right now. */
   | 'block'
+  /** A model must be selected before submitting. */
+  | 'missing-model'
 
 export type SubmitControl = 'send' | 'queue' | 'stop'
+
+export type SubmitOptions = {
+  allowUnreadySessionAttachments?: boolean
+  steer?: boolean
+}
 
 export function getSubmitControl(params: {
   generating: boolean
@@ -68,7 +75,8 @@ export function getSubmitAction(params: {
     hasModel,
   } = params
   if (sessionType === 'picture') return 'block'
-  if (blockedForOtherReasons || !hasModel) return 'block'
+  if (blockedForOtherReasons) return 'block'
+  if (!hasModel) return 'missing-model'
   if (generating) {
     // "Insert without reply" during generation keeps its historical no-op behavior.
     if (!needGenerating) return 'block'

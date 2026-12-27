@@ -1,4 +1,6 @@
+import { fitModelImageDimensions } from '@shared/image-dimensions'
 import type { StorageAdapter } from '@shared/types/adapters'
+import { resizeImageDataUrl } from '@/packages/pic_utils'
 
 export interface ModelBlobStorage {
   setBlob(key: string, value: string): Promise<void>
@@ -26,6 +28,9 @@ export class RendererModelStorageAdapter implements StorageAdapter {
     }
     const blob = await this.blobStorage.getBlob(keyOrUrl)
     if (!blob) return ''
-    return blob.startsWith('data:') ? blob : `data:image/png;base64,${blob}`
+    return fitModelImageDimensions(
+      blob.startsWith('data:') ? blob : `data:image/png;base64,${blob}`,
+      resizeImageDataUrl
+    )
   }
 }

@@ -12,6 +12,7 @@ export const SHARED_CONFIG_GROUPS = {
   'copilot-memories': 'copilots',
   'copilot-memory-owners': 'copilots',
   'copilot-memory-state-tokens': 'copilots',
+  'token-usage': 'settings',
 } as const
 
 export function isConfigPath(path: string): path is ConfigPath {
@@ -138,6 +139,9 @@ export class BackupConfigurations {
         list(this.shared[key]).push(record.value)
         break
       }
+      case 'token-usage':
+        this.shared['token-usage'] = record.value
+        break
     }
   }
   *files(): Iterable<{ path: ConfigPath; value: unknown }> {
@@ -182,6 +186,7 @@ export function* configurationRecords(path: ConfigPath, value: unknown): Iterabl
   for (const [key, entry] of Object.entries(object(value))) {
     if (key === 'chat-session-settings' || key === 'picture-session-settings') yield row('session-settings', key, entry)
     else if (key === 'agent-soul') yield row('soul', key, entry)
+    else if (key === 'token-usage') yield row('token-usage', key, entry)
     else if (key === 'copilot-memories') {
       for (const [id, memories] of Object.entries(object(entry))) yield row('copilot-memory', id, list(memories))
     } else {

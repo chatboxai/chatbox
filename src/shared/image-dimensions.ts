@@ -190,3 +190,33 @@ export function readRasterImageBounds(bytes: Uint8Array, mediaType: string): Ima
       return null
   }
 }
+
+/** Longest image side every supported vision API accepts (Anthropic allows 8000, DeepSeek 8192). */
+export const MODEL_IMAGE_MAX_SOURCE_DIMENSION = 8000
+// shortcut: probes only the first 96 KB, so a JPEG whose frame header sits later is sent unchecked; decode further if such files appear.
+const HEADER_PROBE_BASE64_LENGTH = 128 * 1024
+
+export type ResizeImageDataUrl = (dataUrl: string, size: { width: number; height: number }) => Promise<string>
+
+/**
+ * Downscale a stored image whose longest side exceeds what vision APIs accept, keeping its aspect ratio.
+ * Input-box attachments are already small; imported conversations keep their source image dimensions.
+ */
+export async function fitModelImageDimensions(dataUrl: string, resize: ResizeImageDataUrl): Promise<string> {
+  const match = /^data:(image\/[^;]+);base64,/.exec(dataUrl)
+  if (!match) return dataUrl
+  try {
+    const header = atob(dataUrl.slice(match[0].length, match[0].length + HEADER_PROBE_BASE64_LENGTH))
+    const bounds = readRasterImageBounds(
+      Uint8Array.from(header, (character) => character.charCodeAt(0)),
+      match[1]
+    )
+    const longestSide = bounds ? Math.max(bounds.maxWidth, bounds.maxHeight) : 0
+    if (!bounds || longestSide <= MODEL_IMAGE_MAX_SOURCE_DIMENSION) return dataUrl
+    const fit = (side: number) => Math.max(1, Math.round((side * MODEL_IMAGE_MAX_SOURCE_DIMENSION) / longestSide))
+    return await resize(dataUrl, { width: fit(bounds.maxWidth), height: fit(bounds.maxHeight) })
+  } catch {
+    // The provider's own error stays visible instead of the image silently disappearing from the request.
+    return dataUrl
+  }
+}

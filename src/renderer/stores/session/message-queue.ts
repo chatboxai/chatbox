@@ -316,7 +316,11 @@ function deliverQueuedMessage(sessionId: string, item: QueuedUserMessage): Promi
     try {
       // Lazy import to avoid a circular dependency (messages.ts -> generation.ts -> orchestration.ts -> this file).
       const { submitNewUserMessageUnlocked } = await import('./messages')
-      await submitNewUserMessageUnlocked(sessionId, { newUserMsg: item.message, needGenerating: true })
+      const notSent = await submitNewUserMessageUnlocked(sessionId, { newUserMsg: item.message, needGenerating: true })
+      if (notSent) {
+        setItemInFlight(sessionId, item.id, false)
+        return 'deferred'
+      }
     } catch (error) {
       setItemInFlight(sessionId, item.id, false)
       throw error

@@ -3,7 +3,7 @@ import { describe, expect, test, vi } from 'vitest'
 import { selectContextMessages } from '@shared/context/builder'
 import { deriveMessageFacts, addSummaryRow, emptyThreadSummary } from '../../session/message-facts'
 import type { MessageRow, ThreadRow } from '../../session/session-tree/types'
-import { InMemorySessionRowStore } from '../../testing/InMemorySessionRowStore'
+import { InMemorySessionRowStore } from '../../persistence/memory-session-row-store'
 import type { Message } from '../../types'
 import { createRowTokenPlan, readRowContextSource, readRowTokenPage, readRowContextPlan } from './row-context'
 
@@ -67,6 +67,22 @@ describe('row context and independent token pages', () => {
     expect(batches.some((ids) => ids.length === SESSION_TOKEN_PAGE_MESSAGES)).toBe(true)
     expect(batches.every((ids) => ids.length <= SESSION_TOKEN_PAGE_MESSAGES)).toBe(true)
     expect(new Set(batches.flat())).toEqual(new Set(f.messages.map((message) => message.id)))
+  })
+
+  test('issues every generation context batch before the first one resolves', async () => {
+    const f = await fixture(SESSION_TOKEN_PAGE_MESSAGES * 3 + 1)
+    const original = f.store.readMessages.bind(f.store)
+    let inFlight = 0
+    let peak = 0
+    vi.spyOn(f.store, 'readMessages').mockImplementation(async (request) => {
+      peak = Math.max(peak, ++inFlight)
+      await new Promise((resolve) => setTimeout(resolve, 1))
+      inFlight--
+      return original(request)
+    })
+    const source = await readRowContextSource(f.store, { sessionId: 's', targetMessageId: f.messages.at(-1)!.id })
+    expect(source?.candidateMessages).toEqual(f.messages.slice(0, -1))
+    expect(peak).toBe(4)
   })
 
   test.each([0, 20, 50, undefined])('token identities match send selection for history limit %s', async (limit) => {
@@ -147,7 +163,15 @@ describe('row context and independent token pages', () => {
     const ids = read.mock.calls.flatMap(([request]) => request.messageIds)
     expect(new Set(ids)).toEqual(new Set([...expected.map((message) => message.id), 'm1600']))
     expect(ids.length).toBeLessThanOrEqual(23)
-    expect(source?.pathMessageIds).toHaveLength(1600)
+    // The bounded read leaves the path identities out; a compaction fence asks for them.
+    expect(source?.pathMessageIds).toBeUndefined()
+    const fenced = await readRowContextSource(f.store, {
+      sessionId: 's',
+      targetMessageId: 'm1600',
+      maxContextMessageCount: 20,
+      includePathMessageIds: true,
+    })
+    expect(fenced?.pathMessageIds).toHaveLength(1600)
     expect(source?.beforeTarget.userMessageCount).toBe(compact ? 799 : 800)
   })
 

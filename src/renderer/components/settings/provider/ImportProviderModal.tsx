@@ -1,4 +1,5 @@
-import { Box, Button, Flex, ScrollArea, Stack, Text, TextInput } from '@mantine/core'
+import { Box, Button, Flex, ScrollArea, Stack, Text, TextInput, type TextInputProps } from '@mantine/core'
+import { buildImportedProviderSettingsUpdate } from '@shared/providers/import-provider-settings'
 import type { ModelProviderEnum, ProviderInfo, ProviderSettings } from '@shared/types'
 import { ModelProviderType } from '@shared/types'
 import { IconAlertTriangle } from '@tabler/icons-react'
@@ -8,7 +9,6 @@ import { useTranslation } from 'react-i18next'
 import { AdaptiveModal } from '@/components/common/AdaptiveModal'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
 import { ModelList } from '@/components/ModelList'
-import { buildImportedProviderSettingsUpdate } from '@/components/settings/provider/importProviderState'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { add as addToast } from '@/stores/toastActions'
 
@@ -33,7 +33,7 @@ const readOnlyInputStyles = {
 }
 
 // Reusable read-only input component
-const ReadOnlyInput = ({ label, value, ...props }: { label: string; value: string; [key: string]: any }) => {
+const ReadOnlyInput = ({ label, value, ...props }: TextInputProps & { label: string; value: string }) => {
   const { t } = useTranslation()
   return <TextInput label={t(label)} value={value} readOnly styles={readOnlyInputStyles} {...props} />
 }

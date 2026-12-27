@@ -76,7 +76,7 @@ vi.mock('@/sandbox', () => ({
 
 vi.mock('@/packages/mcp/controller', () => ({
   mcpController: {
-    getAvailableTools: mcpToolsMock,
+    getAvailableToolGroups: mcpToolsMock,
   },
 }))
 
@@ -200,7 +200,7 @@ beforeEach(() => {
   sandboxProviderMock.init.mockResolvedValue({ success: true })
   sandboxProviderMock.exec.mockResolvedValue({ exitCode: 0, stdout: '', stderr: '' })
   sandboxProviderMock.copyBlobIn.mockResolvedValue({ success: true })
-  mcpToolsMock.mockReturnValue({})
+  mcpToolsMock.mockReturnValue([])
   discoverSkillsMock.mockResolvedValue([{ name: 'analysis', description: 'Analyze files' }])
   getSettingsMock.mockReturnValue({
     skills: { enabledSkillNames: ['analysis'] },
@@ -304,6 +304,56 @@ describe('prepareAgentGenerationHarness', () => {
       expect(buildTools.mock.calls.at(-1)?.[1].codeExecution?.files).toEqual([seed])
       expect(JSON.stringify(prepared.coreMessages)).toContain('Stored summary')
       expect(JSON.stringify(prepared.coreMessages)).not.toContain('Old boundary')
+    } finally {
+      buildTools.mockRestore()
+    }
+  })
+
+  test('seeds and exposes the session library alongside the path facts', async () => {
+    const buildTools = vi.spyOn(toolsBuilder, 'buildToolsForSession')
+    const pathSeed = { id: 'path-file', name: 'path.csv', storageKey: 'parsed-path' }
+    const branchSeed = { id: 'branch-file', name: 'branch.csv', storageKey: 'parsed-branch' }
+    const messages: Message[] = [
+      { id: 'question', role: 'user', contentParts: [{ type: 'text', text: 'Compare both uploads.' }] },
+    ]
+    try {
+      await prepareAgentGenerationHarness({
+        session: { id: 'session-1', name: 'Session', type: 'chat' },
+        settings: { provider: ModelProviderEnum.ChatboxAI, modelId: 'test-model' } as SessionSettings,
+        globalSettings: {} as Settings,
+        configs: { uuid: 'config-1' } as Config,
+        messages,
+        targetMsgIx: messages.length,
+        history: {
+          userMessageCount: 1,
+          hasAssistantMessage: false,
+          hasLegacyCommandHistory: false,
+          fileResourceKeys: ['parsed-path'],
+          sandboxSeedAttachments: [pathSeed],
+        },
+        fileResourceKeys: ['parsed-path'],
+        resources: {
+          sessionId: 'session-1',
+          revision: 3,
+          entries: [],
+          // The library already holds the path file and also another branch's upload.
+          sandboxSeedAttachments: [pathSeed, branchSeed],
+          fileResourceKeys: ['parsed-path', 'parsed-branch', 'tool-result:archived-thread'],
+          imageStorageKeys: [],
+        },
+        model: createMockModel(),
+        dependencies: createModelDependencies(),
+        webBrowsing: false,
+        agentModeValue: 'on',
+        agentModeLocked: true,
+        agentModeSupported: true,
+        signal: new AbortController().signal,
+        sandboxProviderFactory: () => sandboxProviderMock as unknown as SandboxProvider,
+        isPro: () => true,
+      })
+      const options = buildTools.mock.calls.at(-1)?.[1]
+      expect(options?.codeExecution?.files).toEqual([pathSeed, branchSeed])
+      expect(options?.fileResourceKeys).toEqual(['parsed-path', 'parsed-branch', 'tool-result:archived-thread'])
     } finally {
       buildTools.mockRestore()
     }
@@ -1076,6 +1126,54 @@ describe('prepareAgentGenerationHarness', () => {
       })
     }
   )
+
+  test.each([
+    [ModelProviderEnum.Ollama, ['I need to read the file']],
+    [ModelProviderEnum.LMStudio, []],
+  ])('replays stored plain-text reasoning with a resumed %s tool exchange: %j', async (provider, replayed) => {
+    const messages: Message[] = [
+      { id: 'user-1', role: MessageRoleEnum.User, contentParts: [{ type: 'text', text: 'Read the attachment' }] },
+      {
+        id: 'assistant-1',
+        role: MessageRoleEnum.Assistant,
+        contentParts: [
+          { type: 'reasoning', text: 'I need to read the file' },
+          {
+            type: 'tool-call',
+            state: 'result',
+            toolCallId: 'call-1',
+            toolName: 'web_search',
+            args: { query: 'input' },
+            result: 'File contents',
+          },
+        ],
+      },
+    ]
+
+    const prepared = await prepareAgentGenerationHarness({
+      session: createSession(),
+      settings: { provider, modelId: 'qwen3.5:9b', webBrowsing: true } as SessionSettings,
+      globalSettings: {} as Settings,
+      configs: { uuid: 'config-1' } as Config,
+      messages,
+      targetMsgIx: messages.length,
+      model: createMockModel({ modelId: 'qwen3.5:9b', apiStyle: 'openai' }),
+      dependencies: createModelDependencies(),
+      webBrowsing: true,
+      agentModeValue: 'off',
+      agentModeLocked: false,
+      agentModeSupported: true,
+      signal: new AbortController().signal,
+      preserveLastPromptMessageToolCalls: true,
+    })
+
+    const reasoning = prepared.coreMessages.flatMap((message) =>
+      message.role === 'assistant' && Array.isArray(message.content)
+        ? message.content.filter((part) => part.type === 'reasoning').map((part) => part.text)
+        : []
+    )
+    expect(reasoning).toEqual(replayed)
+  })
 
   test('replays signed Anthropic thinking on every assistant turn', async () => {
     const signedParts = (signature: string): Message['contentParts'] => [

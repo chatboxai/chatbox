@@ -12,7 +12,7 @@ import { getMessageProviderName, getModelDisplayName } from '@/packages/model-se
 import platform from '@/platform'
 import { reportError } from '@/utils/sentry'
 import { trackEvent } from '@/utils/track'
-import { uiStore } from '../uiStore'
+import { normalizeSessionKnowledgeBases, uiStore } from '../uiStore'
 import { getSessionAgentModeEntry } from './agent-mode'
 import type { AgentModeEntrySource } from './types'
 import { resolveWebBrowsingMode } from './web-browsing'
@@ -48,7 +48,7 @@ export function trackGenerateEvent(
       options?.agentModeEntrySource ??
       (agentModeActive ? (agentModeEntry.locked ? 'locked_session' : 'manual') : 'none')
     const sessionKnowledgeBaseMap = uiStore.getState().sessionKnowledgeBaseMap
-    const knowledgeBaseEnabled = Boolean(sessionKnowledgeBaseMap[sessionId])
+    const knowledgeBaseEnabled = normalizeSessionKnowledgeBases(sessionKnowledgeBaseMap[sessionId]).length > 0
     const enabledMcpCount =
       (globalSettings.mcp?.servers?.filter((server) => server.enabled).length ?? 0) +
       (globalSettings.mcp?.enabledBuiltinServers?.length ?? 0)

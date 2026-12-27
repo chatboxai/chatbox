@@ -31,8 +31,9 @@ interface AgentModeButtonProps {
   modelSupportsAgentMode?: boolean
   webBrowsingMode: boolean
   onWebBrowsingChange: (enabled: boolean) => void
-  currentKnowledgeBaseId?: number
-  onKnowledgeBaseSelect: (kb: KnowledgeBase | null) => void
+  selectedKnowledgeBaseIds?: number[]
+  onKnowledgeBaseToggle: (kb: KnowledgeBase) => void
+  onKnowledgeBaseClear?: () => void
   onSkillSelect: (skillName: string) => void
   /** Copilot picked on the new-chat page, where the draft session is not persisted yet. */
   draftCopilotId?: string
@@ -59,8 +60,9 @@ const AgentModeButton: FC<AgentModeButtonProps> = ({
   hasDraftAttachments = false,
   webBrowsingMode,
   onWebBrowsingChange,
-  currentKnowledgeBaseId,
-  onKnowledgeBaseSelect,
+  selectedKnowledgeBaseIds,
+  onKnowledgeBaseToggle,
+  onKnowledgeBaseClear,
   onSkillSelect,
   draftCopilotId,
   draftCopilotName,
@@ -205,8 +207,9 @@ const AgentModeButton: FC<AgentModeButtonProps> = ({
       hasDraftAttachments={hasDraftAttachments}
       webBrowsingMode={webBrowsingMode}
       onWebBrowsingChange={handleWebBrowsingChange}
-      currentKnowledgeBaseId={currentKnowledgeBaseId}
-      onKnowledgeBaseSelect={onKnowledgeBaseSelect}
+      selectedKnowledgeBaseIds={selectedKnowledgeBaseIds}
+      onKnowledgeBaseToggle={onKnowledgeBaseToggle}
+      onKnowledgeBaseClear={onKnowledgeBaseClear}
       onSkillSelect={onSkillSelect}
       onClose={handleClose}
       draftCopilotId={draftCopilotId}

@@ -1,11 +1,12 @@
 import { setTimeout } from 'node:timers/promises'
-import { APICallError, type EmbeddingModel, embedMany } from 'ai'
-import { ApiError, NetworkError } from '../../shared/models/errors'
+import type { EmbeddingModel } from 'ai'
 import { SESSION_ATTACHMENT_RAG_LOG_PREFIX } from '../../shared/session-attachment-rag/logging'
 import { sentry } from '../adapters/sentry'
+import { buildAttachmentChunks, buildEmbeddedText, selectAttachmentChunkingPipeline } from '../document-chunking'
+import { embedManyWithRetry as sharedEmbedManyWithRetry } from '../rag-embedding'
 import { getStoreBlob } from '../store-node'
 import { getLogger } from '../util'
-import { buildAttachmentChunks, buildEmbeddedText, selectAttachmentChunkingPipeline } from './chunking'
+import { createVectorTable, getLibSqlVectorClient } from '../vector-table'
 import {
   deleteAttachmentGraph,
   deleteAttachmentIndexOrThrow,
@@ -32,8 +33,6 @@ import {
 
 const log = getLogger('session-attachment-rag:file-loaders')
 const BATCH_SIZE = 50
-const EMBEDDING_MAX_RETRIES = 2
-const EMBEDDING_RETRY_DELAY_MS = 1000
 const DEFAULT_EMBEDDING_BATCH_TIMEOUT_MS = 60_000
 const EMBEDDING_TIMEOUT_ENV = 'SESSION_ATTACHMENT_RAG_EMBEDDING_TIMEOUT_MS'
 
@@ -48,13 +47,6 @@ class SessionAttachmentEmbeddingDimensionMismatchError extends Error {
   constructor(expected: number, actual: number) {
     super(`Embedding dimension changed from ${expected} to ${actual}`)
     this.name = 'SessionAttachmentEmbeddingDimensionMismatchError'
-  }
-}
-
-class SessionAttachmentEmbeddingTimeoutError extends Error {
-  constructor(timeoutMs: number) {
-    super(`Embedding request timed out after ${timeoutMs / 1000} seconds`)
-    this.name = 'SessionAttachmentEmbeddingTimeoutError'
   }
 }
 
@@ -80,83 +72,16 @@ async function ensureAttachmentNotCanceled(attachmentId: number) {
   return attachment
 }
 
-function isTransientEmbeddingError(error: unknown): boolean {
-  if (error instanceof NetworkError) {
-    return true
-  }
-
-  if (APICallError.isInstance(error)) {
-    const statusCode = error.statusCode
-    return statusCode === 429 || (statusCode !== undefined && statusCode >= 500 && statusCode < 600)
-  }
-
-  if (error instanceof ApiError) {
-    const statusCode = error.statusCode
-    return statusCode === 429 || (statusCode !== undefined && statusCode >= 500 && statusCode < 600)
-  }
-
-  if (error && typeof error === 'object' && 'statusCode' in error) {
-    const statusCode = (error as { statusCode?: unknown }).statusCode
-    return typeof statusCode === 'number' && (statusCode === 429 || (statusCode >= 500 && statusCode < 600))
-  }
-
-  return false
-}
-
 export async function embedManyWithRetry(model: EmbeddingModel, values: string[]) {
-  let attempt = 0
-  const timeoutMs = getEmbeddingBatchTimeoutMs()
-  const deadline = Date.now() + timeoutMs
-
-  while (true) {
-    const remainingMs = deadline - Date.now()
-    if (remainingMs <= 0) {
-      throw new SessionAttachmentEmbeddingTimeoutError(timeoutMs)
-    }
-
-    const abortController = new AbortController()
-    let timeoutId: ReturnType<typeof globalThis.setTimeout> | undefined
-    const timeoutPromise = new Promise<never>((_resolve, reject) => {
-      timeoutId = globalThis.setTimeout(() => {
-        abortController.abort()
-        reject(new SessionAttachmentEmbeddingTimeoutError(timeoutMs))
-      }, remainingMs)
-    })
-
-    try {
-      return await Promise.race([
-        embedMany({
-          model,
-          values,
-          maxRetries: 0,
-          abortSignal: abortController.signal,
-        }),
-        timeoutPromise,
-      ])
-    } catch (error) {
-      if (error instanceof SessionAttachmentEmbeddingTimeoutError) {
-        throw error
-      }
-      attempt += 1
-      if (attempt > EMBEDDING_MAX_RETRIES || !isTransientEmbeddingError(error)) {
-        throw error
-      }
-
+  return sharedEmbedManyWithRetry(model, values, {
+    timeoutMs: getEmbeddingBatchTimeoutMs(),
+    onRetry: (attempt, maxRetries, error) => {
       const message = error instanceof Error ? error.message : String(error)
       log.warn(
-        `${SESSION_ATTACHMENT_RAG_LOG_PREFIX} [FILE] Retrying embedding batch after transient error (attempt ${attempt}/${EMBEDDING_MAX_RETRIES}): ${message}`
+        `${SESSION_ATTACHMENT_RAG_LOG_PREFIX} [FILE] Retrying embedding batch after transient error (attempt ${attempt}/${maxRetries}): ${message}`
       )
-      const retryDelayMs = EMBEDDING_RETRY_DELAY_MS * attempt
-      if (Date.now() + retryDelayMs >= deadline) {
-        throw new SessionAttachmentEmbeddingTimeoutError(timeoutMs)
-      }
-      await setTimeout(retryDelayMs)
-    } finally {
-      if (timeoutId !== undefined) {
-        globalThis.clearTimeout(timeoutId)
-      }
-    }
-  }
+    },
+  })
 }
 
 const defaultWorkerDependencies: SessionAttachmentWorkerDependencies = {
@@ -294,7 +219,7 @@ async function processAttachmentFromScratch(
     throw new Error('Attachment content not found or empty')
   }
 
-  const chunkingPipeline = selectAttachmentChunkingPipeline(attachment.filename)
+  const chunkingPipeline = selectAttachmentChunkingPipeline(attachment.filename, content)
   const { parents, children } = await buildAttachmentChunks(content, attachment.filename)
   if (parents.length === 0 || children.length === 0) {
     throw new Error('Attachment did not produce any retrievable chunks')
@@ -310,6 +235,8 @@ async function processAttachmentFromScratch(
       parentOrder: parent.parentOrder,
       sectionPath: parent.sectionPath,
       docType: attachment.mimeType,
+      pageStart: parent.pageStart,
+      pageEnd: parent.pageEnd,
       text: parent.text,
       tokenEstimate: parent.tokenEstimate,
       charCount: parent.charCount,
@@ -318,10 +245,14 @@ async function processAttachmentFromScratch(
       parentOrder: child.parentOrder,
       chunkOrder: child.chunkOrder,
       sectionPath: child.sectionPath,
+      pageStart: child.pageStart,
+      pageEnd: child.pageEnd,
       rawText: child.rawText,
       embeddedText: buildEmbeddedText({
         filename: attachment.filename,
         sectionPath: child.sectionPath,
+        pageStart: child.pageStart,
+        pageEnd: child.pageEnd,
         text: child.rawText,
       }),
       tokenEstimate: child.tokenEstimate,
@@ -355,12 +286,7 @@ async function processAttachmentFromScratch(
     embeddingModel: embeddingResolution.modelString,
     embeddingDimension,
   })
-  await runVectorWrite(() =>
-    getVectorStore().createIndex({
-      indexName,
-      dimension: embeddingDimension,
-    })
-  )
+  await runVectorWrite(() => createVectorTable(getLibSqlVectorClient(getVectorStore()), indexName, embeddingDimension))
 
   await embedAttachmentChunks({
     attachment,

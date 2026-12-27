@@ -9,11 +9,9 @@ import type { Message } from '../../types'
  * anything.
  */
 export function findLastCompactionBoundaryMessage(messages: Message[]): Message | undefined {
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    const message = messages[index]
-    if (isContextEligibleMessage(message) && !message.isSummary && message.role !== 'system') {
-      return message
-    }
-  }
-  return undefined
+  return messages.findLast(isCompactionBoundaryMessage)
+}
+
+export function isCompactionBoundaryMessage(message: Message): boolean {
+  return isContextEligibleMessage(message) && !message.isSummary && message.role !== 'system'
 }

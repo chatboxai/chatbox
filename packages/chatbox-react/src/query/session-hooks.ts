@@ -1,6 +1,7 @@
 import { uniqueSessionRecords } from '@chatbox/core/utils/session-sort'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
+import type { SessionHeaderRead } from '@chatbox/core/ports'
 import type { SessionQueryDefinitions } from './session-query-options'
 
 export function createSessionHooks(definitions: SessionQueryDefinitions) {
@@ -10,6 +11,18 @@ export function createSessionHooks(definitions: SessionQueryDefinitions) {
       enabled: !!sessionId && options.enabled !== false,
     })
     return { read, session: read ? read.header : read, ...rest }
+  }
+
+  function useSessionHeaderValue<T>(
+    sessionId: string | null,
+    select: (header: SessionHeaderRead['header'] | null) => T
+  ) {
+    const { data } = useQuery({
+      ...definitions.header(sessionId ?? ''),
+      enabled: !!sessionId,
+      select: (read: SessionHeaderRead | null) => select(read?.header ?? null),
+    })
+    return data
   }
 
   function useSessionMessage(sessionId: string | null, messageId: string | null) {
@@ -68,6 +81,7 @@ export function createSessionHooks(definitions: SessionQueryDefinitions) {
 
   return {
     useSessionHeader,
+    useSessionHeaderValue,
     useSessionMessage,
     useSessionThread,
     useSessionThreads,

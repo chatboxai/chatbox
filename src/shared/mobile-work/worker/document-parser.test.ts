@@ -1,8 +1,8 @@
 import ExcelJS from 'exceljs'
 import { zipSync } from 'fflate'
 import { describe, expect, it } from 'vitest'
+import { bytesToBase64 } from '../../utils/base64'
 import { parseLocalDocument } from './document-parser'
-import { encodeBase64 } from './files'
 import { runRequest } from './runtime'
 
 function docx(text: string) {
@@ -19,7 +19,7 @@ describe('local document parsing', () => {
       id: 'parse',
       code: 'throw new Error("must not execute")',
       documentName: 'report.DOCX',
-      files: { document: { base64: encodeBase64(docx('Report 42')) } },
+      files: { document: { base64: bytesToBase64(docx('Report 42')) } },
     })
     expect(result.result).toEqual({ stdout: '', files: {}, parsed: { text: 'Report 42', truncated: false } })
   })

@@ -1,5 +1,5 @@
-import type { Session, SessionHeader, Updater } from '@shared/types'
 import { InMemorySessionRepository } from '@chatbox/core/testing'
+import type { Session, SessionHeader, Updater } from '@shared/types'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { getSessionMock, readThreadsMock, updateSessionMock, uiStoreState } = vi.hoisted(() => ({

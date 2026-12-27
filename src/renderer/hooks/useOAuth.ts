@@ -2,6 +2,7 @@ import type { DeviceFlowStartResult, OAuthProviderInfo, OAuthResult, OAuthStartR
 import { isOAuthExpired, OAuthIpcChannels } from '@shared/oauth'
 import { useCallback, useEffect, useRef } from 'react'
 import platform from '@/platform'
+import type DesktopPlatform from '@/platform/desktop_platform'
 import { useProviderSettings } from '@/stores/settingsStore'
 
 /**
@@ -34,7 +35,7 @@ export function useOAuth(
     return () => {
       mountedRef.current = false
       if (isDesktop) {
-        ;(platform as any).ipc.invoke(OAuthIpcChannels.CANCEL, oauthProviderId).catch(() => {})
+        ;(platform as DesktopPlatform).ipc.invoke(OAuthIpcChannels.CANCEL, oauthProviderId).catch(() => {})
       }
     }
   }, [isDesktop, oauthProviderId])
@@ -43,7 +44,7 @@ export function useOAuth(
   const cancel = useCallback(async () => {
     if (!isDesktop) return
     try {
-      await (platform as any).ipc.invoke(OAuthIpcChannels.CANCEL, oauthProviderId)
+      await (platform as DesktopPlatform).ipc.invoke(OAuthIpcChannels.CANCEL, oauthProviderId)
     } catch {
       // ignore
     }
@@ -53,7 +54,7 @@ export function useOAuth(
   const loginCallback = useCallback(async (): Promise<OAuthResult> => {
     if (!isDesktop) return { success: false, error: 'Not desktop' }
     try {
-      const resultJson: string = await (platform as any).ipc.invoke(OAuthIpcChannels.LOGIN, oauthProviderId)
+      const resultJson: string = await (platform as DesktopPlatform).ipc.invoke(OAuthIpcChannels.LOGIN, oauthProviderId)
       const result: OAuthResult = JSON.parse(resultJson)
       if (result.success && result.credentials && mountedRef.current) {
         setTokenProviderSettings({ oauth: result.credentials })
@@ -69,7 +70,10 @@ export function useOAuth(
   const startLogin = useCallback(async (): Promise<OAuthStartResult> => {
     if (!isDesktop) return { success: false, error: 'Not desktop' }
     try {
-      const resultJson: string = await (platform as any).ipc.invoke(OAuthIpcChannels.START_LOGIN, oauthProviderId)
+      const resultJson: string = await (platform as DesktopPlatform).ipc.invoke(
+        OAuthIpcChannels.START_LOGIN,
+        oauthProviderId
+      )
       return JSON.parse(resultJson)
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : String(error) }
@@ -80,7 +84,7 @@ export function useOAuth(
     async (code: string): Promise<OAuthResult> => {
       if (!isDesktop) return { success: false, error: 'Not desktop' }
       try {
-        const resultJson: string = await (platform as any).ipc.invoke(
+        const resultJson: string = await (platform as DesktopPlatform).ipc.invoke(
           OAuthIpcChannels.EXCHANGE_CODE,
           oauthProviderId,
           code
@@ -102,7 +106,10 @@ export function useOAuth(
   const startDeviceFlow = useCallback(async (): Promise<DeviceFlowStartResult> => {
     if (!isDesktop) return { success: false, error: 'Not desktop' }
     try {
-      const resultJson: string = await (platform as any).ipc.invoke(OAuthIpcChannels.START_DEVICE_FLOW, oauthProviderId)
+      const resultJson: string = await (platform as DesktopPlatform).ipc.invoke(
+        OAuthIpcChannels.START_DEVICE_FLOW,
+        oauthProviderId
+      )
       return JSON.parse(resultJson)
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : String(error) }
@@ -112,7 +119,10 @@ export function useOAuth(
   const waitForDeviceToken = useCallback(async (): Promise<OAuthResult> => {
     if (!isDesktop) return { success: false, error: 'Not desktop' }
     try {
-      const resultJson: string = await (platform as any).ipc.invoke(OAuthIpcChannels.WAIT_DEVICE_TOKEN, oauthProviderId)
+      const resultJson: string = await (platform as DesktopPlatform).ipc.invoke(
+        OAuthIpcChannels.WAIT_DEVICE_TOKEN,
+        oauthProviderId
+      )
       const result: OAuthResult = JSON.parse(resultJson)
       if (result.success && result.credentials && mountedRef.current) {
         setTokenProviderSettings({ oauth: result.credentials })
@@ -138,7 +148,7 @@ export function useOAuth(
     if (!isDesktop || !tokenProviderSettings?.oauth || refreshingRef.current) return
     refreshingRef.current = true
     try {
-      const resultJson: string = await (platform as any).ipc.invoke(
+      const resultJson: string = await (platform as DesktopPlatform).ipc.invoke(
         OAuthIpcChannels.REFRESH,
         oauthProviderId,
         JSON.stringify(tokenProviderSettings.oauth)

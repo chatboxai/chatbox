@@ -1,6 +1,5 @@
 import NiceModal from '@ebay/nice-modal-react'
 import { Box, Button, Group, Paper, Stack, Text } from '@mantine/core'
-import { MenuItem as MuiMenuItem } from '@mui/material'
 import { settings as createDefaultSettings } from '@shared/defaults'
 import type { ProviderModelInfo } from '@shared/types'
 import { ModelProviderEnum, Theme } from '@shared/types'
@@ -9,7 +8,6 @@ import { IconCopy, IconEdit, IconTrash } from '@tabler/icons-react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from '@tanstack/react-router'
 import { createContext, type ReactNode, useContext, useState } from 'react'
-import { Accordion, AccordionDetails, AccordionSummary } from '@/components/Accordion'
 import ActionMenu from '@/components/ActionMenu'
 import { AdaptiveSelect } from '@/components/AdaptiveSelect'
 import { ArtifactWithButtons } from '@/components/Artifact'
@@ -18,18 +16,13 @@ import Disclaimer from '@/components/Disclaimer'
 import DevHeader from '@/components/dev/DevHeader'
 import SessionAttachmentRagDevPane from '@/components/dev/SessionAttachmentRagDevPane'
 import ThemeSwitchButton from '@/components/dev/ThemeSwitchButton'
-import EditableAvatar from '@/components/EditableAvatar'
-import { ErrorTestPanel } from '@/components/ErrorTestPannel'
 import FileIcon from '@/components/FileIcon'
 import { ImageInStorage, Img } from '@/components/Image'
-import ImageCountSlider from '@/components/ImageCountSlider'
 import { ImageModelSelect } from '@/components/ImageModelSelect'
-import ImageStyleSelect from '@/components/ImageStyleSelect'
 import ArrowRightIcon from '@/components/icons/ArrowRightIcon'
 import BrandGithub from '@/components/icons/BrandGithub'
 import BrandRedNote from '@/components/icons/BrandRedNote'
 import BrandWechat from '@/components/icons/BrandWechat'
-import BrandX from '@/components/icons/BrandX'
 import Broom from '@/components/icons/Broom'
 import Dart from '@/components/icons/Dart'
 import FullscreenIcon from '@/components/icons/FullscreenIcon'
@@ -45,11 +38,8 @@ import Robot from '@/components/icons/Robot'
 import Markdown, { BlockCodeCollapsedStateProvider } from '@/components/Markdown'
 import { MessageMermaid, SVGPreview } from '@/components/Mermaid'
 import { ModelList } from '@/components/ModelList'
-import MCPMenu from '@/components/mcp/MCPMenu'
 import MCPStatus from '@/components/mcp/MCPStatus'
 import { Keys, ShortcutConfig } from '@/components/Shortcut'
-import SponsorChip from '@/components/SponsorChip'
-import StyledMenu from '@/components/StyledMenu'
 import {
   Command,
   CommandDialog,
@@ -69,7 +59,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import type { MCPServerStatus } from '@/packages/mcp/types'
+import type { MCPServerStatus } from '@chatbox/core/mcp'
 import platform from '@/platform'
 import { recentDirectoriesStore } from '@/stores/recentDirectoriesStore'
 import { settingsStore } from '@/stores/settingsStore'
@@ -140,14 +130,9 @@ const meta: Meta = {
 export default meta
 
 export const ControlsAndMenusStates: StoryObj = {
-  name: 'App controls accordion action menu adaptive select and styled menu states',
+  name: 'App controls action menu and adaptive select states',
   parameters: {
-    uiInventoryTargets: [
-      'src/renderer/components/Accordion',
-      'src/renderer/components/ActionMenu',
-      'src/renderer/components/AdaptiveSelect',
-      'src/renderer/components/StyledMenu',
-    ],
+    uiInventoryTargets: ['src/renderer/components/ActionMenu', 'src/renderer/components/AdaptiveSelect'],
   },
   render: () => <ControlsAndMenusFixture />,
 }
@@ -158,13 +143,11 @@ export const VisualIdentityStates: StoryObj = {
     uiInventoryTargets: [
       'src/renderer/components/CustomProviderIcon',
       'src/renderer/components/Disclaimer',
-      'src/renderer/components/EditableAvatar',
       'src/renderer/components/FileIcon',
       'src/renderer/components/icons/ArrowRightIcon',
       'src/renderer/components/icons/BrandGithub',
       'src/renderer/components/icons/BrandRedNote',
       'src/renderer/components/icons/BrandWechat',
-      'src/renderer/components/icons/BrandX',
       'src/renderer/components/icons/Broom',
       'src/renderer/components/icons/Dart',
       'src/renderer/components/icons/FullscreenIcon',
@@ -177,21 +160,15 @@ export const VisualIdentityStates: StoryObj = {
       'src/renderer/components/icons/ProviderIcon',
       'src/renderer/components/icons/ProviderImageIcon',
       'src/renderer/components/icons/Robot',
-      'src/renderer/components/SponsorChip',
     ],
   },
   render: () => <VisualIdentityFixture />,
 }
 
 export const MediaAndGenerationControlsStates: StoryObj = {
-  name: 'Image display count style and model select states',
+  name: 'Image display and model select states',
   parameters: {
-    uiInventoryTargets: [
-      'src/renderer/components/Image',
-      'src/renderer/components/ImageCountSlider',
-      'src/renderer/components/ImageModelSelect',
-      'src/renderer/components/ImageStyleSelect',
-    ],
+    uiInventoryTargets: ['src/renderer/components/Image', 'src/renderer/components/ImageModelSelect'],
   },
   render: () => <MediaAndGenerationFixture />,
 }
@@ -209,33 +186,28 @@ export const RichContentStates: StoryObj = {
 }
 
 export const McpRuntimeStates: StoryObj = {
-  name: 'MCP menu and status idle running starting error states',
+  name: 'MCP status idle running starting error states',
   parameters: {
-    uiInventoryTargets: ['src/renderer/components/mcp/MCPMenu', 'src/renderer/components/mcp/MCPStatus'],
+    uiInventoryTargets: ['src/renderer/components/mcp/MCPStatus'],
   },
   render: () => <McpRuntimeFixture />,
 }
 
 export const ModelShortcutStates: StoryObj = {
-  name: 'Model list shortcut table and sortable placeholder states',
+  name: 'Model list and shortcut table states',
   parameters: {
-    uiInventoryTargets: [
-      'src/renderer/components/ModelList',
-      'src/renderer/components/Shortcut',
-      'src/renderer/components/SortableItem',
-    ],
+    uiInventoryTargets: ['src/renderer/components/ModelList', 'src/renderer/components/Shortcut'],
   },
   render: () => <ModelShortcutFixture />,
 }
 
 export const DevToolsStates: StoryObj = {
-  name: 'Dev header theme switch session RAG pane and error test panel states',
+  name: 'Dev header theme switch and session RAG pane states',
   parameters: {
     uiInventoryTargets: [
       'src/renderer/components/dev/DevHeader',
       'src/renderer/components/dev/SessionAttachmentRagDevPane',
       'src/renderer/components/dev/ThemeSwitchButton',
-      'src/renderer/components/ErrorTestPannel',
     ],
   },
   render: () => <DevToolsFixture />,
@@ -269,7 +241,6 @@ export const RootRouteShellState: StoryObj = {
 
 function ControlsAndMenusFixture() {
   const [selectValue, setSelectValue] = useState('openai')
-  const [styledAnchor, setStyledAnchor] = useState<HTMLElement | null>(null)
 
   return (
     <SettingsSurface
@@ -277,12 +248,6 @@ function ControlsAndMenusFixture() {
       description="Actual shared controls used across settings, model, and action surfaces."
     >
       <Stack gap="md">
-        <Accordion defaultExpanded>
-          <AccordionSummary>Provider limits</AccordionSummary>
-          <AccordionDetails>
-            <Text size="sm">Accordion content with real MUI summary/details styling.</Text>
-          </AccordionDetails>
-        </Accordion>
         <Group>
           <ActionMenu
             type="desktop"
@@ -306,13 +271,6 @@ function ControlsAndMenusFixture() {
               { value: 'gemini', label: 'Gemini' },
             ]}
           />
-          <Button ref={setStyledAnchor} onClick={(event) => setStyledAnchor(event.currentTarget)}>
-            Styled MUI menu
-          </Button>
-          <StyledMenu anchorEl={styledAnchor} open={Boolean(styledAnchor)} onClose={() => setStyledAnchor(null)}>
-            <MuiMenuItem>Open session</MuiMenuItem>
-            <MuiMenuItem>Export chat</MuiMenuItem>
-          </StyledMenu>
         </Group>
       </Stack>
     </SettingsSurface>
@@ -323,16 +281,10 @@ function VisualIdentityFixture() {
   const iconClass = 'w-7 h-7 text-chatbox-tint-primary'
   return (
     <Stack gap="lg">
-      <SurfaceLabel
-        title="Visual identity"
-        description="Actual provider, brand, model, file, avatar, and feedback visuals."
-      />
+      <SurfaceLabel title="Visual identity" description="Actual provider, brand, model, file, and feedback visuals." />
       <Paper withBorder radius="md" p="md">
         <Group gap="lg" align="center">
           <CustomProviderIcon providerId="custom-story" providerName="Internal Gateway" size={40} />
-          <EditableAvatar removable onChange={() => undefined} onRemove={() => undefined}>
-            AI
-          </EditableAvatar>
           {['notes.md', 'report.pdf', 'table.xlsx', 'script.ts', 'archive.unknown'].map((filename) => (
             <Stack key={filename} align="center" gap={4}>
               <FileIcon filename={filename} className="w-8 h-8" />
@@ -347,7 +299,6 @@ function VisualIdentityFixture() {
           <BrandGithub className={iconClass} />
           <BrandRedNote className={iconClass} />
           <BrandWechat className={iconClass} />
-          <BrandX className={iconClass} />
           <Broom size={28} />
           <Dart size={28} />
           <FullscreenIcon className={iconClass} />
@@ -364,19 +315,12 @@ function VisualIdentityFixture() {
       </Paper>
       <Paper withBorder radius="md" p="md">
         <Disclaimer />
-        <Text size="xs" c="dimmed" mt="sm">
-          SponsorChip is currently a real no-op because sponsor ad fetching is disabled in the production component.
-        </Text>
-        <SponsorChip />
       </Paper>
     </Stack>
   )
 }
 
 function MediaAndGenerationFixture() {
-  const [count, setCount] = useState(3)
-  const [style, setStyle] = useState<'vivid' | 'natural'>('vivid')
-
   return (
     <SettingsSurface title="Image controls" description="Actual image display and image generation controls.">
       <Stack gap="md">
@@ -385,9 +329,7 @@ function MediaAndGenerationFixture() {
           <ImageInStorage storageKey="story-image-key" className="rounded-lg w-40 h-28 object-cover" />
           <ImageInStorage storageKey="missing-story-image-key" className="rounded-lg w-40 h-28" />
         </Group>
-        <ImageCountSlider value={count} onChange={setCount} />
         <Group align="end">
-          <ImageStyleSelect value={style} onChange={setStyle} />
           <ImageModelSelect
             modelGroups={[
               {
@@ -434,7 +376,6 @@ function RichContentFixture() {
           source={`flowchart LR
 A[Prompt] --> B[Tool]
 B --> C[Answer]`}
-          theme="light"
         />
         <SVGPreview xmlCode='<svg width="180" height="80" viewBox="0 0 180 80"><rect width="180" height="80" rx="10" fill="#12b886"/><text x="90" y="47" text-anchor="middle" fill="white" font-size="18">SVG Preview</text></svg>' />
       </Paper>
@@ -458,10 +399,7 @@ function McpRuntimeFixture() {
     { label: 'Error', status: { state: 'idle', error: 'Failed to launch command' } },
   ]
   return (
-    <SettingsSurface
-      title="MCP runtime"
-      description="Actual MCP status dots and hover menu trigger with enabled tool count."
-    >
+    <SettingsSurface title="MCP runtime" description="Actual MCP status dots.">
       <Stack gap="md">
         <Group gap="lg">
           {statuses.map((item) => (
@@ -471,7 +409,6 @@ function McpRuntimeFixture() {
             </Group>
           ))}
         </Group>
-        <MCPMenu>{(enabledTools) => <Button variant="light">MCP tools enabled: {enabledTools}</Button>}</MCPMenu>
       </Stack>
     </SettingsSurface>
   )
@@ -503,12 +440,6 @@ function ModelShortcutFixture() {
         </Group>
         <ShortcutConfig shortcuts={shortcuts} setShortcuts={setShortcuts} />
       </Paper>
-      <Paper withBorder radius="md" p="md">
-        <Text size="sm" c="dimmed">
-          SortableItem.tsx is currently an empty source file in the repo, so the real preview state is an explicit empty
-          component placeholder.
-        </Text>
-      </Paper>
     </Stack>
   )
 }
@@ -524,9 +455,6 @@ function DevToolsFixture() {
         </Group>
       </Paper>
       <SessionAttachmentRagDevPane opened onClose={() => undefined} />
-      <Paper withBorder radius="md" p="md">
-        <ErrorTestPanel />
-      </Paper>
     </Stack>
   )
 }

@@ -1,3 +1,4 @@
+import { isDeepSeekReasoningModel } from '../../models/utils/deepseek'
 import { ModelProviderEnum, ModelProviderType } from '../../types'
 import { defineProvider } from '../registry'
 import DeepSeek from './models/deepseek'
@@ -10,6 +11,13 @@ export const deepseekProvider = defineProvider({
   curatedModelIds: ['deepseek-flash', 'deepseek-v4-pro'],
   urls: {
     website: 'https://www.deepseek.com/',
+  },
+  // The official API always returns reasoning for its reasoning model IDs.
+  modelCapabilities: {
+    enforce: (model, capabilities) =>
+      isDeepSeekReasoningModel(model.modelId) && !capabilities.includes('reasoning')
+        ? [...capabilities, 'reasoning']
+        : capabilities,
   },
   defaultSettings: {
     models: [

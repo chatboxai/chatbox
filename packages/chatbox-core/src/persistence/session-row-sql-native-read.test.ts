@@ -6,7 +6,8 @@ import type { SessionTextTokenResult } from '../ports/session-text-tokens'
 import { projectRowFixture as projectFactsFixture, storageRowFixture } from '../ports/testing/session-row-fixtures'
 import { iterateRowResourceReferences } from '../resources/row-resources'
 import { type NodeSessionRowSqlDatabase, openNodeSessionRowDatabase } from './node-sqlite.test-support'
-import { type SessionRowSqlBindValue, type SessionRowSqlReadOptions, SqlSessionRowStore } from './session-row-sql'
+import { SqlSessionRowStore } from './session-row-sql'
+import type { SessionRowSqlBindValue, SessionRowSqlReadOptions } from './session-row-sql-encoding'
 
 const databases: NodeSessionRowSqlDatabase[] = []
 const encoder = new TextEncoder()

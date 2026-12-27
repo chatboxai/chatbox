@@ -1,16 +1,13 @@
-import { deriveMessageFacts } from '@chatbox/core/session/session-tree'
-import { loadTreeLinks } from './session-row-idb-links'
-import { MESSAGE_TREE, encodeTreeMetadata, readTreeMessage, type TreeMetadata } from './session-row-idb-tree'
-import { v4 as uuid } from 'uuid'
 import {
-  readBranchMessagesPage,
-  validateBranchMessagesRequest,
-  readTranscriptPage,
-  transcriptThread,
   assertTranscriptRevision,
-  validateTranscriptRequest,
-  type TranscriptMessageMetadata,
+  readBranchMessagesPage,
+  readTranscriptPage,
   type SessionTranscriptReader,
+  type ThreadLink,
+  type TranscriptMessageMetadata,
+  transcriptThread,
+  validateBranchMessagesRequest,
+  validateTranscriptRequest,
 } from '@chatbox/core/persistence'
 import type {
   SessionBranchMessagesRequest,
@@ -23,28 +20,18 @@ import type {
 } from '@chatbox/core/ports'
 import { SessionRowConflictError } from '@chatbox/core/ports'
 import type { MessageRow, ThreadRow } from '@chatbox/core/session/session-tree'
+import { loadTreeLinks, treeLinksCache } from './session-row-idb-links'
 import { readStoredMessage, type StoredMessageRow } from './session-row-idb-messages'
 import {
+  isRevisionHeadRow,
   REVISION_HEAD_THREAD_ID,
+  type RevisionHeadRow,
   ROW_STORES,
   SESSION_ROW_MESSAGE_STORE,
   SESSION_ROW_THREAD_STORE,
   THREAD_ORDER_INDEX,
-  isRevisionHeadRow,
-  type RevisionHeadRow,
 } from './session-row-idb-records'
-
-export function putTranscriptMessage(tx: IDBTransaction, row: StoredMessageRow, payloadBytes?: number): void {
-  const { message, ...metadata } = row
-  tx.objectStore(MESSAGE_TREE).put(
-    encodeTreeMetadata({
-      ...metadata,
-      facts: metadata.facts ?? deriveMessageFacts(message),
-      tokenPayloadId: uuid(),
-      payloadBytes: payloadBytes ?? new TextEncoder().encode(JSON.stringify(message)).length,
-    })
-  )
-}
+import { MESSAGE_TREE, readTreeMessage, type TreeMetadata } from './session-row-idb-tree'
 
 export function requestValue<T>(request: IDBRequest): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -96,7 +83,7 @@ export async function readTranscriptCommit(tx: IDBTransaction, sessionId: string
   return null
 }
 
-function reader(tx: IDBTransaction, sessionId: string): SessionTranscriptReader {
+function reader(tx: IDBTransaction, sessionId: string, revision: number): SessionTranscriptReader {
   const threads = tx.objectStore(SESSION_ROW_THREAD_STORE)
   return {
     thread: async (id) => {
@@ -130,6 +117,24 @@ function reader(tx: IDBTransaction, sessionId: string): SessionTranscriptReader 
       return Boolean(thread && graph.isOnPath(row.messageId, thread.rootMessageId))
     },
     message: async (id) => await readTreeMessage(tx, sessionId, id),
+    messagePath: async (threadId, messageId, direction, budget) => {
+      const links = treeLinksCache(tx.db).peek(sessionId, threadId, revision)
+      const ids: string[] = []
+      for (let id: string | null = messageId; id !== null && ids.length < budget.limit; ) {
+        ids.push(id)
+        const link: ThreadLink | null | undefined = links?.get(id)
+        if (!link) break
+        id = direction === 'before' ? link.parentMessageId : link.activeChildId
+      }
+      const rows = await Promise.all(ids.map((id) => readTreeMessage(tx, sessionId, id)))
+      const path: TreeMetadata[] = []
+      for (const [index, row] of rows.entries()) {
+        if (!row || row.messageId !== ids[index]) break
+        path.push(row)
+        if ((direction === 'before' ? row.parentMessageId : row.activeChildId) !== ids[index + 1]) break
+      }
+      return path
+    },
     // Queue every read at once; awaiting each request serially costs a task hop per message.
     payloads: (ids) =>
       Promise.all(
@@ -178,7 +183,9 @@ export function readIndexedDBThread(db: IDBDatabase, request: SessionThreadReque
     if (request.expectedRevision !== undefined && request.expectedRevision !== revision)
       throw new SessionRowConflictError(request.sessionId, request.expectedRevision, revision)
     if (!commit) return null
-    const thread = await reader(tx, request.sessionId).thread(request.threadId ?? commit.record.activeThreadId)
+    const thread = await reader(tx, request.sessionId, commit.revision).thread(
+      request.threadId ?? commit.record.activeThreadId
+    )
     return thread ? { ...commit, thread } : null
   })
 }
@@ -191,7 +198,7 @@ export function readIndexedDBTranscript(
   return readTranscriptTransaction(db, async (tx) => {
     const commit = await readTranscriptCommit(tx, request.sessionId)
     assertTranscriptRevision(request, commit?.revision ?? (await readRevision(tx, request.sessionId)))
-    return commit ? readTranscriptPage(request, commit, reader(tx, request.sessionId)) : null
+    return commit ? readTranscriptPage(request, commit, reader(tx, request.sessionId, commit.revision)) : null
   })
 }
 
@@ -203,6 +210,6 @@ export function readIndexedDBBranch(db: IDBDatabase, request: SessionBranchMessa
     const revision = commit?.revision ?? (await readRevision(tx, request.sessionId))
     if (expected !== undefined && expected !== revision)
       throw new SessionRowConflictError(request.sessionId, expected, revision)
-    return commit ? readBranchMessagesPage(request, commit, reader(tx, request.sessionId)) : null
+    return commit ? readBranchMessagesPage(request, commit, reader(tx, request.sessionId, commit.revision)) : null
   })
 }

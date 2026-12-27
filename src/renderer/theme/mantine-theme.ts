@@ -14,6 +14,7 @@ import {
   NativeSelect,
   Paper,
   Popover,
+  Portal,
   rem,
   Select,
   Slider,
@@ -23,6 +24,8 @@ import {
   Title,
 } from '@mantine/core'
 import { GLASS_DROPDOWN_CLASS_NAMES } from '@/lib/glass-surface'
+
+export const MODAL_Z_INDEX = 2000
 
 export const creteMantineTheme = (scale = 1) =>
   createTheme({
@@ -215,7 +218,7 @@ export const creteMantineTheme = (scale = 1) =>
       }),
       Modal: Modal.extend({
         defaultProps: {
-          zIndex: 2000,
+          zIndex: MODAL_Z_INDEX,
           radius: 'lg',
         },
         styles: () => ({
@@ -243,7 +246,7 @@ export const creteMantineTheme = (scale = 1) =>
       }),
       Drawer: Drawer.extend({
         defaultProps: {
-          zIndex: 2000,
+          zIndex: MODAL_Z_INDEX,
         },
         styles: () => ({
           title: {
@@ -301,6 +304,11 @@ export const creteMantineTheme = (scale = 1) =>
           zIndex: 3000,
         },
         classNames: GLASS_DROPDOWN_CLASS_NAMES,
+      }),
+      Portal: Portal.extend({
+        defaultProps: {
+          reuseTargetNode: true,
+        },
       }),
       Slider: Slider.extend({
         classNames: {

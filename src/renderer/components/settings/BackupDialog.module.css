@@ -12,6 +12,11 @@
   flex-shrink: 0;
 }
 
+.compact {
+  height: auto;
+  max-height: calc(100dvh - 48px);
+}
+
 .body {
   display: flex;
   flex: 1;
@@ -74,6 +79,7 @@
 
 .footer {
   display: flex;
+  flex-wrap: wrap;
   flex-shrink: 0;
   align-items: center;
   justify-content: flex-end;
@@ -89,6 +95,10 @@
 }
 
 @media (max-width: 600px) {
+  .content.compact {
+    height: 100%;
+    max-height: none;
+  }
   .content {
     /* Match the fixed modal container when browser toolbars reduce its height. */
     height: 100%;
@@ -114,5 +124,11 @@
 
   .footer > button {
     flex: 1;
+  }
+
+  .footer > .shareBackup,
+  .footer > .shareBackup ~ * {
+    flex: 1 0 auto;
+    padding-inline: 10px;
   }
 }

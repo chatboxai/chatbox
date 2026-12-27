@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
 import { type SessionRowSnapshot, SessionRowConflictError } from '../../ports/session-row-store'
 import { verifySessionTreeRoundTrip } from '../../session/session-tree/verify'
-import { InMemorySessionRecordStore } from '../../testing/InMemorySessionRecordStore'
-import { InMemorySessionRowStore } from '../../testing/InMemorySessionRowStore'
+import { InMemorySessionRecordStore } from '../../persistence/memory-session-record-store'
+import { InMemorySessionRowStore } from '../../persistence/memory-session-row-store'
 import type { Session } from '../../types/session'
 import { convertLegacyTreeToRowFormat } from './compatibility/row-format'
 import { SessionRowMigration } from './SessionRowMigration'
@@ -130,6 +130,16 @@ describe('row publication and migration', () => {
     expect(readRecord).not.toHaveBeenCalled()
     expect(readSnapshot).not.toHaveBeenCalled()
     expect(rows.writeRows).not.toHaveBeenCalled()
+  })
+
+  it('opens published rows without waiting behind queued writes of the session', async () => {
+    const { storage, writes, migration } = setup()
+    await storage.writeRows(snapshot())
+    let releaseWrite!: () => void
+    const queuedWrite = writes.run(source.id, () => new Promise<void>((resolve) => (releaseWrite = resolve)))
+    await expect(migration.ensureRows(source.id)).resolves.toMatchObject({ revision: 1 })
+    releaseWrite()
+    await queuedWrite
   })
 
   it('keeps committed rows authoritative over the unchanged source record', async () => {

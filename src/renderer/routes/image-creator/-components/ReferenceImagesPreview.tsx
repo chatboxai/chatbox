@@ -1,4 +1,5 @@
 import { ActionIcon, Flex, Image, Skeleton, UnstyledButton } from '@mantine/core'
+import { TestId } from '@shared/automation/testids'
 import { IconPlus, IconX } from '@tabler/icons-react'
 import { useTranslation } from 'react-i18next'
 import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
@@ -21,7 +22,7 @@ export function ReferenceImagesPreview({ images, onRemove, onAddClick }: Referen
   return (
     <Flex gap="sm" className="overflow-x-auto pt-2 pb-1 -mt-2" wrap="nowrap">
       {images.map((img) => (
-        <div key={img.storageKey} className="shrink-0 pt-2 pr-2">
+        <div key={img.storageKey} data-testid={TestId.imageCreator.referencePreview} className="shrink-0 pt-2 pr-2">
           <ReferenceImageItem storageKey={img.storageKey} onRemove={onRemove} />
         </div>
       ))}

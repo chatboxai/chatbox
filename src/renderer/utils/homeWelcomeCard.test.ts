@@ -1,6 +1,25 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
+import { captureRendererDevLaunchOptions, resetRendererDevLaunchOptions } from './dev-launch'
 import { getHomeWelcomeCardMode } from './homeWelcomeCard'
+
+describe('getHomeWelcomeCardMode in clean screenshot mode', () => {
+  afterEach(() => {
+    resetRendererDevLaunchOptions()
+  })
+
+  const loggedOut = { providerCount: 0, isLoggedIn: false, hasLicense: false, hasExpiredLicense: false }
+
+  it('hides the login card in a skip-guide launch', () => {
+    captureRendererDevLaunchOptions({ hash: '#/?skipGuide=1', search: '' })
+    expect(getHomeWelcomeCardMode(loggedOut)).toBe('none')
+  })
+
+  it('keeps the login card when the launch keeps tips', () => {
+    captureRendererDevLaunchOptions({ hash: '#/?skipGuide=1&showTips=1', search: '' })
+    expect(getHomeWelcomeCardMode(loggedOut)).toBe('login')
+  })
+})
 
 describe('getHomeWelcomeCardMode', () => {
   it('returns "none" when providerCount > 0', () => {
@@ -56,17 +75,5 @@ describe('getHomeWelcomeCardMode', () => {
         hasExpiredLicense: false,
       })
     ).toBe('login')
-  })
-
-  it('returns "none" during store review even when login card would otherwise show', () => {
-    expect(
-      getHomeWelcomeCardMode({
-        providerCount: 0,
-        isLoggedIn: false,
-        hasLicense: false,
-        hasExpiredLicense: false,
-        hideForStoreReview: true,
-      })
-    ).toBe('none')
   })
 })

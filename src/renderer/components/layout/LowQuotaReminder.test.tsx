@@ -4,6 +4,7 @@ import { MantineProvider } from '@mantine/core'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { chatboxAccountQueryKeys } from '@/packages/chatbox-account-queries'
 import { SidebarLowQuotaReminder } from './LowQuotaReminder'
 
 const mocks = vi.hoisted(() => ({
@@ -142,7 +143,9 @@ describe('SidebarLowQuotaReminder', () => {
       data: { ...lowQuota, unified_token_usage: 30_000_001, expansion_pack_limit: 1 },
     })
     mount()
-    await waitFor(() => expect(client.getQueryState(['sidebar-low-quota', 'active-key'])?.status).toBe('success'))
+    await waitFor(() =>
+      expect(client.getQueryState(chatboxAccountQueryKeys.licenseDetail('active-key'))?.status).toBe('success')
+    )
     expect(screen.queryByRole('status')).toBeNull()
   })
 
@@ -161,7 +164,9 @@ describe('SidebarLowQuotaReminder', () => {
       data: { ...lowQuota, expansion_pack_limit: 200_000, expansion_pack_usage: 200_000 - remaining },
     })
     mount()
-    await waitFor(() => expect(client.getQueryState(['sidebar-low-quota', 'active-key'])?.status).toBe('success'))
+    await waitFor(() =>
+      expect(client.getQueryState(chatboxAccountQueryKeys.licenseDetail('active-key'))?.status).toBe('success')
+    )
     expect(screen.queryByText('Points running low')).toBeNull()
   })
 
@@ -170,7 +175,9 @@ describe('SidebarLowQuotaReminder', () => {
       data: { ...lowQuota, unified_token_usage: lowQuota.unified_token_limit * (1 - remaining / 100) },
     })
     mount()
-    await waitFor(() => expect(client.getQueryState(['sidebar-low-quota', 'active-key'])?.status).toBe('success'))
+    await waitFor(() =>
+      expect(client.getQueryState(chatboxAccountQueryKeys.licenseDetail('active-key'))?.status).toBe('success')
+    )
     expect(screen.queryByText('Points running low')).toBeNull()
   })
 
@@ -185,7 +192,7 @@ describe('SidebarLowQuotaReminder', () => {
   it.each(['expansion', 'plan'])('immediately refreshes fresh quota on focus after buying a %s', async (purchase) => {
     mount()
     expect(await screen.findByText('Points running low')).toBeTruthy()
-    const query = client.getQueryCache().find({ queryKey: ['sidebar-low-quota', 'active-key'] })
+    const query = client.getQueryCache().find({ queryKey: chatboxAccountQueryKeys.licenseDetail('active-key') })
     expect(query?.isStaleByTime(30_000)).toBe(false)
     const purchased =
       purchase === 'expansion'
@@ -204,7 +211,9 @@ describe('SidebarLowQuotaReminder', () => {
   it('keeps a dismissed reminder hidden for the current quota period', async () => {
     mocks.ui.lowQuotaReminderDismissedPeriod = `active-key:${lowQuota.token_refreshed_time}`
     mount()
-    await waitFor(() => expect(client.getQueryState(['sidebar-low-quota', 'active-key'])?.status).toBe('success'))
+    await waitFor(() =>
+      expect(client.getQueryState(chatboxAccountQueryKeys.licenseDetail('active-key'))?.status).toBe('success')
+    )
     expect(screen.queryByText('Points running low')).toBeNull()
   })
 })

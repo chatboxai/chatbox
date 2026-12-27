@@ -3,8 +3,8 @@ import { SessionRowWriteQueue } from '../application/session/SessionRowWriteQueu
 import { convertLegacyTreeToRowFormat } from '../application/session/compatibility/row-format'
 import { decodeSessionTree } from '../session/session-tree/decode'
 import { encodeSessionTree } from '../session/session-tree/encode'
-import { InMemorySessionRecordStore } from './InMemorySessionRecordStore'
-import { InMemorySessionRowStore } from './InMemorySessionRowStore'
+import { InMemorySessionRecordStore } from '../persistence/memory-session-record-store'
+import { InMemorySessionRowStore } from '../persistence/memory-session-row-store'
 import type { SessionRepositoryPort } from '../ports'
 import type { Session, SessionMetaPage, SessionMetaRecord } from '../types'
 import { sortSessionRecords } from '../utils/session-sort'
@@ -35,6 +35,7 @@ export class InMemorySessionRepository implements SessionRepositoryPort {
   readonly readSessionNamingMessages = this.data.readSessionNamingMessages.bind(this.data)
   readonly getSessionHeader = this.data.getSessionHeader.bind(this.data)
   readonly iterateSessionResourceReferences = this.data.iterateSessionResourceReferences.bind(this.data)
+  readonly readSessionResourceLibrary = this.data.readSessionResourceLibrary.bind(this.data)
   readonly iterateSessionAttachmentFacts = this.data.iterateSessionAttachmentFacts.bind(this.data)
   readonly readSessionGeneratingMessageIds = this.data.readSessionGeneratingMessageIds.bind(this.data)
   readonly readSessionGenerationControl = this.data.readSessionGenerationControl.bind(this.data)

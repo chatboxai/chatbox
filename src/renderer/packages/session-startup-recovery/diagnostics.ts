@@ -26,6 +26,21 @@ const SAFE_MESSAGES = new Set([
   'Failed to fetch',
 ])
 
+const SAFE_SUBSTRING_MESSAGES = [
+  'database disk image is malformed',
+  'database is locked',
+  'database or disk is full',
+] as const
+
+function resolveSafeMessage(rawMessage: string): string | null {
+  if (SAFE_MESSAGES.has(rawMessage)) return rawMessage
+  const normalized = rawMessage.toLowerCase()
+  for (const candidate of SAFE_SUBSTRING_MESSAGES) {
+    if (normalized.includes(candidate)) return candidate
+  }
+  return null
+}
+
 export function createStartupDiagnostic(
   error: unknown,
   phase: SessionStartupDiagnostic['phase']
@@ -43,7 +58,8 @@ export function createStartupDiagnostic(
     }
     if (error instanceof Error) {
       if (/^[A-Za-z][A-Za-z0-9]*Error$/.test(error.name) || error.name === 'Error') errorName = error.name.slice(0, 64)
-      if (SAFE_MESSAGES.has(error.message)) message = error.message
+      const safeMessage = resolveSafeMessage(error.message)
+      if (safeMessage) message = safeMessage
       const frames = stackFrames(error)
       // Keep code locations, never the exception header, local paths, URL parameters or arbitrary thrown values.
       stack = frames.map((frame) => `at ${frame.file}:${frame.line}:${frame.column}`).join('\n')

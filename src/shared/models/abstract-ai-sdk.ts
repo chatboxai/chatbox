@@ -23,17 +23,21 @@ import {
   type TypedToolResult,
   wrapLanguageModel,
 } from 'ai'
-import type {
-  MessageContentParts,
-  MessageReasoningPart,
-  MessageTextPart,
-  MessageToolCallPart,
-  ProviderModelInfo,
-  StreamTextResult,
+import {
+  type MessageContentParts,
+  type MessageReasoningPart,
+  type MessageTextPart,
+  type MessageToolCallPart,
+  ModelProviderEnum,
+  type ProviderModelInfo,
+  type StreamTextResult,
+  type ToolUseScope,
 } from '../types'
 import type { ModelDependencies } from '../types/adapters'
 import { getReasoningControlCapabilities, stripReasoningProviderOptions } from '../utils/reasoning-control'
+import { setErrorScopeTags } from '../utils/sentry_policy'
 import { withCacheReadUsage } from './cache-read-usage'
+import { resolveModelCapabilities, supportsModelToolUse, supportsModelVision } from './capabilities'
 import { normalizeCompletedResponse } from './completed-response-normalizer'
 import {
   accumulateReasoningChunk,
@@ -42,8 +46,9 @@ import {
   finalizeReasoningDuration,
 } from './content-part-accumulator'
 import { isExpectedGenerationError } from './error-classification'
-import { ApiError, BaseError, ChatboxAIAPIError, NetworkError } from './errors'
+import { ApiError, BaseError, ChatboxAIAPIError, IncompleteGenerationError, NetworkError } from './errors'
 import { toMessageUsage } from './message-usage'
+import { type TokenUsageCallType, withTokenUsageRecording } from './token-usage-recording'
 import { wrapOpenAICompatibleNonStreamingModel } from './openai-compatible-non-streaming'
 import { openAIResponsesToolStrictMiddleware } from './openai-responses-tool-strict'
 import { stopWhenPersistentToolCallPause } from './persistent-tool-call-pause'
@@ -51,6 +56,7 @@ import { bindReplaySource } from './provider-part-metadata'
 import { createRetryableChatModel } from './retryable-chat-model'
 import { simulateStreamingWithTextReplayMetadataMiddleware, textReplayMetadataMiddleware } from './text-replay-metadata'
 import { repairToolCallJson } from './tool-call-json-repair'
+import { type TranscribeOptions, type TranscriptionEndpoint, transcribeWithProvider } from './transcription'
 import type {
   CallChatCompletionOptions,
   CallSettings,
@@ -59,6 +65,7 @@ import type {
   ModelStatus,
   ModelStreamPart,
 } from './types'
+import { isClaudeFixedSamplingModel } from './utils/claude-sampling'
 import { isKimiFixedSamplingModel } from './utils/kimi'
 import { extractStreamErrorMessage, extractStreamErrorStatusCode } from './utils/stream-error-message'
 
@@ -138,14 +145,14 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
     return this.options.model.apiStyle
   }
 
-  public isSupportToolUse() {
-    return this.options.model.capabilities?.includes('tool_use') || false
+  public isSupportToolUse(scope?: ToolUseScope) {
+    return supportsModelToolUse(this.options.model, scope)
   }
   public isSupportVision() {
-    return this.options.model.capabilities?.includes('vision') || false
+    return supportsModelVision(this.options.model)
   }
   public isSupportReasoning() {
-    return this.options.model.capabilities?.includes('reasoning') || false
+    return resolveModelCapabilities(this.options.model).includes('reasoning')
   }
 
   static isSupportTextEmbedding() {
@@ -165,7 +172,22 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
 
   protected abstract getChatModel(options: CallChatCompletionOptions): LanguageModelV4
 
-  private prepareChatModel(baseModel: LanguageModelV4): LanguageModelV4 {
+  public configuredApiHost?: string
+  public directoryListingId?: string
+
+  public getRequestBaseURL(): string | undefined {
+    return this.configuredApiHost
+  }
+
+  private prepareChatModel(baseModel: LanguageModelV4, callType: TokenUsageCallType): LanguageModelV4 {
+    const preparedModel = this.prepareStreamingChatModel(baseModel)
+    const recorder = this.dependencies.tokenUsage
+    const providerId = this.options.model.providerId
+    if (!recorder || !providerId) return preparedModel
+    return withTokenUsageRecording(preparedModel, { recorder, providerId, modelId: this.modelId, callType })
+  }
+
+  private prepareStreamingChatModel(baseModel: LanguageModelV4): LanguageModelV4 {
     const usageModel = withCacheReadUsage(baseModel)
     const model =
       this.apiStyle === 'openai-responses'
@@ -239,6 +261,18 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
     return null
   }
 
+  protected getTranscriptionEndpoint(): TranscriptionEndpoint | null {
+    return null
+  }
+
+  public async transcribe(audio: Uint8Array, options: TranscribeOptions): Promise<string> {
+    const endpoint = this.getTranscriptionEndpoint()
+    if (!endpoint) {
+      throw new ApiError(`${this.name} does not support speech recognition`)
+    }
+    return transcribeWithProvider(endpoint, this.options.model.modelId, audio, options)
+  }
+
   public isSupportSystemMessage() {
     return true
   }
@@ -261,22 +295,28 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
   // (the generic `reasoning` capability flag is unreliable — some reasoning models, e.g.
   // qwen3.x, ship without it in their registry metadata). When the provider is unknown we
   // leave options untouched to avoid stripping anything we cannot positively classify.
+  // Ollama has no reasoning control, but a summary request turns its thinking off.
   //
   // Kimi K2/K3 families pin temperature and top_p. Moonshot rejects any other
   // value, so those fields are dropped here after subclass getCallSettings so
   // every transport (Moonshot, aggregators, custom OpenAI hosts) sees the same
-  // request shape.
+  // request shape. Claude Opus 4.7+ and the Claude 5 families do the same
+  // (a 400 for any non-default value), on Bedrock and proxies as well.
   private resolveCallSettings(options: CallChatCompletionOptions): CallSettings {
     const providerId = this.options.model.providerId
     const shouldStrip =
       !!providerId &&
+      providerId !== ModelProviderEnum.Ollama &&
       !!options.providerOptions &&
       !getReasoningControlCapabilities(providerId, this.options.model).supported
     const sanitizedOptions = shouldStrip
       ? { ...options, providerOptions: stripReasoningProviderOptions(options.providerOptions) }
       : options
     const settings = this.getCallSettings(sanitizedOptions)
-    if (!isKimiFixedSamplingModel(this.options.model.modelId, providerId)) {
+    if (
+      !isKimiFixedSamplingModel(this.options.model.modelId, providerId) &&
+      !isClaudeFixedSamplingModel(this.options.model.modelId, providerId)
+    ) {
       return sanitizeCallSettings(settings)
     }
     return sanitizeCallSettings({
@@ -287,8 +327,9 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
   }
 
   public async chat(messages: ModelMessage[], options: CallChatCompletionOptions): Promise<StreamTextResult> {
+    let result: StreamTextResult
     try {
-      return await this._callChatCompletion(messages, options)
+      result = await this._callChatCompletion(messages, options)
     } catch (e) {
       if (e instanceof ChatboxAIAPIError) {
         throw e
@@ -299,7 +340,7 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
         e.message.includes('Invalid content type. image_url is only supported by certain models.')
       ) {
         // 根据当前 IP，判断是否在错误中推荐 Chatbox AI 4
-        const remoteConfig = this.dependencies.getRemoteConfig()
+        const remoteConfig = await this.dependencies.getRemoteConfig()
         if (remoteConfig.setting_chatboxai_first) {
           throw ChatboxAIAPIError.fromCodeName('model_not_support_image', 'model_not_support_image')
         } else {
@@ -313,12 +354,7 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
         const providerId = this.options.model.providerId
         const providerTag = providerId?.startsWith('custom-provider-') ? 'custom' : providerId || 'unknown'
         this.dependencies.sentry.withScope((scope) => {
-          scope.setTag('component', 'ai-provider')
-          scope.setTag('operation', 'chat_completion')
-          scope.setTag('error_domain', 'ai-provider')
-          scope.setTag('error_operation', 'chat_completion')
-          scope.setTag('error_priority', 'high')
-          scope.setTag('error_handled', 'true')
+          setErrorScopeTags(scope, { domain: 'ai-provider', operation: 'chat_completion', priority: 'high' })
           scope.setTag('provider_name', providerTag)
           scope.setExtra('messageCount', messages.length)
           this.dependencies.sentry.captureException(e)
@@ -326,13 +362,17 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
       }
       throw e
     }
+    if (result.finishReason === 'content-filter' || result.finishReason === 'error') {
+      throw new IncompleteGenerationError(result.finishReason)
+    }
+    return result
   }
 
   public async *chatStream<T extends ToolSet>(
     messages: ModelMessage[],
     options: ChatStreamOptions
   ): AsyncGenerator<ModelStreamPart<T>> {
-    const baseModel = this.prepareChatModel(this.getChatModel(options))
+    const baseModel = this.prepareChatModel(this.getChatModel(options), options.agentMode ? 'agent' : 'chat')
     const callSettings = this.resolveCallSettings(options)
     const basePrepareStep = options.prepareStep as PrepareStepFunction<T> | undefined
     const onRequestResolved = options.onRequestResolved
@@ -365,7 +405,7 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
 
     const statusQueue = new StatusQueue()
 
-    const model = createRetryableChatModel(baseModel, (status) => statusQueue.push(status))
+    const model = createRetryableChatModel(baseModel, (status) => statusQueue.push(status), options.modelOutput)
 
     const result = streamText({
       model,
@@ -894,7 +934,11 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
     coreMessages: ModelMessage[],
     options: CallChatCompletionOptions<T>
   ): Promise<StreamTextResult> {
-    const baseModel = this.prepareChatModel(this.getChatModel(options))
+    const scenario = options.scenario ?? 'chat'
+    const baseModel = this.prepareChatModel(
+      this.getChatModel(options),
+      scenario === 'chat' && options.agentMode ? 'agent' : scenario
+    )
     const callSettings = this.resolveCallSettings(options)
 
     const model = createRetryableChatModel(baseModel, (status) => options.onStatusChange?.(status))

@@ -45,6 +45,8 @@ it('creates the complete row schema at version 1 with bounded initialization', a
       'messageTree',
       'messages',
       'rowTransferStage',
+      'sessionResourceState',
+      'sessionResources',
       'threads',
       'tokenCache',
     ])

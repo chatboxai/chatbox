@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { getChatboxAPIOrigin, setDynamicChatboxAPIOrigin } from './chatbox-api-origin'
+import { getChatboxAPIOrigin, resolveChatboxAPIOrigin, setDynamicChatboxAPIOrigin } from './chatbox-api-origin'
 
 const DEFAULT_ORIGIN = 'https://api.chatboxai.app'
 
@@ -22,5 +22,16 @@ describe('getChatboxAPIOrigin', () => {
     setDynamicChatboxAPIOrigin('https://available.example.test')
 
     expect(getChatboxAPIOrigin({})).toBe('https://available.example.test')
+  })
+})
+
+describe('resolveChatboxAPIOrigin', () => {
+  it('uses the injected origin without trailing slashes', () => {
+    expect(resolveChatboxAPIOrigin(' https://example.test/// ')).toBe('https://example.test')
+  })
+
+  it('falls back to the production origin for missing or blank overrides', () => {
+    expect(resolveChatboxAPIOrigin(undefined)).toBe(DEFAULT_ORIGIN)
+    expect(resolveChatboxAPIOrigin('  ')).toBe(DEFAULT_ORIGIN)
   })
 })

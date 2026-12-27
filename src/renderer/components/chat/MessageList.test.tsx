@@ -2,10 +2,11 @@
 import type {
   SessionCommandDelta,
   SessionHeaderRead,
+  SessionOpenPreparationRequest,
   SessionTranscriptPage,
   SessionTranscriptRequest,
 } from '@chatbox/core/ports'
-import { useSessionTranscript } from '@chatbox/react/query'
+import { ForkSwitchProgress, useSessionTranscript } from '@chatbox/react/query'
 import { MantineProvider } from '@mantine/core'
 import type { Message as Body } from '@shared/types'
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
@@ -29,6 +30,8 @@ const h = vi.hoisted(() => ({
   navigation: null as TranscriptNavigation | null,
   firstReady: false,
   measuredHeight: 1000,
+  scrollerClientWidth: 1000,
+  notifyScrollerResize: null as ((borderWidth: number, contentWidth: number) => void) | null,
   overlayInset: 95,
   currentScroller: null as HTMLDivElement | null,
   itemsRendered: null as ((items: Array<{ size: number }>) => void) | null,
@@ -41,6 +44,7 @@ const h = vi.hoisted(() => ({
   agentMode: 'off' as 'off' | 'on',
   renderMenu: vi.fn(),
   smallScreen: false,
+  widthFull: true,
   platformType: 'desktop' as 'desktop' | 'mobile',
   activity: 'idle' as 'idle' | 'generating',
   atTop: null as ((value: boolean) => void) | null,
@@ -51,14 +55,19 @@ const h = vi.hoisted(() => ({
     | undefined
     | ((params: { totalCount: number }) => import('react-virtuoso').FlatScrollIntoViewLocation),
   acknowledgeMeasurements: true,
+  holdVirtuosoItems: false,
   starts: [] as Array<() => void>,
   minimapProps: null as MessageMinimapRailProps | null,
   bodyModes: [] as Array<{ id: string; readOnly: boolean | undefined }>,
+  forkSwitches: null as ForkSwitchProgress | null,
 }))
 vi.mock('@/app/renderer-application', () => ({
   rendererApplication: {
     sessions: { readSessionTranscriptWindow: h.read, shouldConfirmPromptCacheDelete: vi.fn(async () => false) },
     sessionQueryBridge: { registerWindow: h.registerWindow },
+    get forkSwitches() {
+      return h.forkSwitches
+    },
     sessionHooks: {
       useSessionThreads: () => ({
         threads: [
@@ -118,7 +127,9 @@ vi.mock('@/stores/settingsStore', () => ({
 }))
 vi.mock('@/stores/uiStore', () => {
   const state = {
-    widthFull: true,
+    get widthFull() {
+      return h.widthFull
+    },
     setMessageListElement: vi.fn(),
     setMessageScrollingAtBottom: vi.fn(),
     setMessageScrollingAtTop: vi.fn(),
@@ -152,10 +163,26 @@ vi.mock('../ActionMenu', () => ({
 }))
 vi.mock('../common/ErrorBoundary', () => ({ ErrorBoundary: ({ children }: { children: ReactNode }) => children }))
 vi.mock('./Message', () => ({
-  default: ({ msg, readOnly, forkSwitcher }: { msg: Body; readOnly?: boolean; forkSwitcher?: ReactNode }) => {
+  default: ({
+    msg,
+    highlighted,
+    readOnly,
+    forkSwitcher,
+    atForkPoint,
+  }: {
+    msg: Body
+    highlighted?: boolean
+    readOnly?: boolean
+    forkSwitcher?: ReactNode
+    atForkPoint?: boolean
+  }) => {
     h.bodyModes.push({ id: msg.id, readOnly })
     return (
-      <div data-testid={`message-${msg.id}`}>
+      <div
+        data-testid={`message-${msg.id}`}
+        data-highlighted={highlighted}
+        data-at-fork-point={String(Boolean(atForkPoint))}
+      >
         {forkSwitcher}
         {msg.role}
       </div>
@@ -234,12 +261,16 @@ vi.mock('react-virtuoso', async () => {
           isScrolling(value: boolean): void
           style?: React.CSSProperties
           className?: string
-          components?: Record<'Header' | 'Footer', React.ComponentType<{ context: unknown }>>
+          components?: Record<'Header' | 'Footer', React.ComponentType<{ context: unknown }>> & {
+            List: React.ComponentType<{ context: unknown; className: string; children: ReactNode }>
+          }
           context?: unknown
         },
         ref
       ) => {
         const element = React.useRef<HTMLDivElement>(null)
+        const renderedItems = React.useRef(props.data)
+        if (!h.holdVirtuosoItems) renderedItems.current = props.data
         React.useImperativeHandle(ref, () => ({
           scrollTo: h.scrollTo,
           scrollToIndex: h.scrollToIndex,
@@ -251,6 +282,8 @@ vi.mock('react-virtuoso', async () => {
           if (element.current) {
             Object.defineProperties(element.current, {
               clientHeight: { value: 600, configurable: true },
+              offsetWidth: { value: 1000, configurable: true },
+              clientWidth: { get: () => h.scrollerClientWidth, configurable: true },
               scrollHeight: { get: () => h.measuredHeight, configurable: true },
             })
           }
@@ -273,6 +306,9 @@ vi.mock('react-virtuoso', async () => {
         h.followOutput = props.followOutput
         h.scrollIntoViewOnChange = props.scrollIntoViewOnChange
         h.starts.push(props.startReached)
+        const items = renderedItems.current.map((item, index) => (
+          <div key={item.key}>{props.itemContent(props.firstItemIndex + index, item)}</div>
+        ))
         return (
           <div
             ref={element}
@@ -286,9 +322,13 @@ vi.mock('react-virtuoso', async () => {
             onScroll={props.onScroll}
           >
             {props.components && <props.components.Header context={props.context} />}
-            {props.data.map((item, index) => (
-              <div key={item.key}>{props.itemContent(props.firstItemIndex + index, item)}</div>
-            ))}
+            {props.components ? (
+              <props.components.List context={props.context} className="virtuoso-list">
+                {items}
+              </props.components.List>
+            ) : (
+              items
+            )}
             {props.components && <props.components.Footer context={props.context} />}
           </div>
         )
@@ -387,17 +427,22 @@ function page(request: SessionTranscriptRequest): SessionTranscriptPage {
     newer: end < 220 ? cursor(`m${end - 1}`, 'after') : null,
   }
 }
-const source = {
+const source: {
+  readSessionTranscriptWindow(request: SessionTranscriptRequest): Promise<SessionTranscriptPage>
+  prepareSessionForOpen?(request: SessionOpenPreparationRequest): Promise<void>
+} = {
   readSessionTranscriptWindow: (request: SessionTranscriptRequest) => h.read(request) as Promise<SessionTranscriptPage>,
 }
 const bridge = { registerWindow: h.registerWindow } as unknown as Parameters<typeof useSessionTranscript>[0]['bridge']
 function Host({
   listRef,
+  onScrollbarWidthChange,
   search,
   read = header,
   readSource = source,
 }: {
   listRef?: React.Ref<MessageListRef>
+  onScrollbarWidthChange?: (width: number) => void
   search?: string
   read?: SessionHeaderRead
   readSource?: typeof source
@@ -413,7 +458,12 @@ function Host({
   h.firstReady = transcript.firstWindowReady
   return (
     <MantineProvider>
-      <MessageList ref={listRef} headerRead={read} transcript={transcript} />
+      <MessageList
+        ref={listRef}
+        headerRead={read}
+        transcript={transcript}
+        onScrollbarWidthChange={onScrollbarWidthChange}
+      />
     </MantineProvider>
   )
 }
@@ -422,6 +472,8 @@ beforeEach(() => {
   h.navigation = null
   h.firstReady = false
   h.measuredHeight = 1000
+  h.scrollerClientWidth = 1000
+  h.notifyScrollerResize = null
   h.overlayInset = 95
   h.currentScroller = null
   h.itemsRendered = null
@@ -434,6 +486,7 @@ beforeEach(() => {
   h.agentMode = 'off'
   h.renderMenu.mockClear()
   h.smallScreen = false
+  h.widthFull = true
   h.platformType = 'desktop'
   getDefaultStore().set(platformTypeAtom, 'win32')
   h.activity = 'idle'
@@ -443,9 +496,11 @@ beforeEach(() => {
   h.followOutput = false
   h.scrollIntoViewOnChange = undefined
   h.acknowledgeMeasurements = true
+  h.holdVirtuosoItems = false
   h.starts.length = 0
   h.minimapProps = null
   h.bodyModes.length = 0
+  h.forkSwitches = new ForkSwitchProgress()
   h.scrollTo.mockReset().mockImplementation(({ top }: { top: number }) => {
     if (h.currentScroller) h.currentScroller.scrollTop = top
   })
@@ -458,7 +513,24 @@ beforeEach(() => {
   vi.stubGlobal(
     'ResizeObserver',
     class {
-      observe() {}
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        if (target.getAttribute('data-testid') !== 'virtuoso') return
+        h.notifyScrollerResize = (borderWidth, contentWidth) => {
+          this.callback(
+            [
+              {
+                target,
+                borderBoxSize: [{ inlineSize: borderWidth, blockSize: 600 }],
+                contentBoxSize: [{ inlineSize: contentWidth, blockSize: 600 }],
+                devicePixelContentBoxSize: [],
+                contentRect: new DOMRect(0, 0, contentWidth, 600),
+              },
+            ],
+            this
+          )
+        }
+      }
       unobserve() {}
       disconnect() {}
     }
@@ -474,6 +546,31 @@ afterEach(() => {
 })
 
 describe('row transcript host', () => {
+  test('keeps rendering a retained virtual item until Virtuoso replaces it after a deletion', async () => {
+    let messageCount = 4
+    h.read.mockImplementation(async (request: SessionTranscriptRequest) => {
+      const result = page(request)
+      return { ...result, messages: result.messages.slice(0, messageCount), newer: null }
+    })
+    const view = render(<Host search="m0" />)
+    await view.findByTestId('message-m3')
+
+    h.holdVirtuosoItems = true
+    messageCount = 2
+    await act(async () => {
+      expect(await h.controller?.refresh(['m2', 'm3'])).toBe(true)
+    })
+    expect(h.controller?.getSnapshot().rows.map((row) => row.messageId)).toEqual(['m0', 'm1'])
+    expect(view.queryByTestId('message-m2')).not.toBeNull()
+    expect(view.queryByTestId('message-m3')).not.toBeNull()
+
+    h.holdVirtuosoItems = false
+    view.rerender(<Host search="m0" />)
+    expect(view.queryByTestId('message-m2')).toBeNull()
+    expect(view.queryByTestId('message-m3')).toBeNull()
+    expect(view.queryByTestId('message-m1')).not.toBeNull()
+  })
+
   test.each(['off', 'on'] as const)('hides the sole thread heading and menu in agent mode %s', async (mode) => {
     h.agentMode = mode
     const view = render(<Host search="m0" />)
@@ -568,19 +665,55 @@ describe('row transcript host', () => {
     expect(h.read).toHaveBeenCalledTimes(1)
   })
 
-  test.each([false, true])('uses the existing navigation controls on smallScreen=%s', async (smallScreen) => {
+  test.each([
+    { layout: 'desktop standard width', smallScreen: false, widthFull: false, scrollbarWidth: 15 },
+    { layout: 'desktop full width', smallScreen: false, widthFull: true, scrollbarWidth: 15 },
+    { layout: 'desktop with overlay scrollbars', smallScreen: false, widthFull: true, scrollbarWidth: 0 },
+    { layout: 'small screen', smallScreen: true, widthFull: true, scrollbarWidth: 15 },
+  ])('configures controls and gutter on $layout', async ({ smallScreen, widthFull, scrollbarWidth }) => {
     h.smallScreen = smallScreen
-    const view = render(<Host search="m0" />)
+    h.widthFull = widthFull
+    h.scrollerClientWidth = 1000 - scrollbarWidth
+    const onScrollbarWidthChange = vi.fn()
+    const view = render(<Host search="m0" onScrollbarWidthChange={onScrollbarWidthChange} />)
     await waitFor(() => expect(h.firstReady).toBe(true))
+    expect(onScrollbarWidthChange.mock.calls).toEqual(smallScreen ? [] : [[scrollbarWidth]])
     expect(view.queryByTestId('desktop-navigation') !== null).toBe(!smallScreen)
     expect(view.queryByTestId('mobile-tail') !== null).toBe(smallScreen)
     expect(view.queryByRole('button', { name: 'Generating...' })).toBeNull()
-    expect(view.getByTestId('virtuoso').style.scrollbarGutter).toBe(smallScreen ? 'auto' : 'stable both-edges')
-    expect(view.getByTestId('virtuoso').classList.contains('scrollbar-custom')).toBe(true)
+    const scroller = view.getByTestId('virtuoso')
+    expect(scroller.style.scrollbarGutter).toBe(smallScreen ? 'auto' : 'stable')
+    expect(scroller.style.getPropertyValue('--chatbox-transcript-scrollbar-width')).toBe(
+      smallScreen ? '' : `${scrollbarWidth}px`
+    )
+    expect(scroller.classList.contains('scrollbar-custom')).toBe(true)
+    const list = scroller.querySelector('.virtuoso-list')
+    expect(list?.classList.contains('ps-[var(--chatbox-transcript-scrollbar-width,0px)]')).toBe(true)
     fireEvent.click(view.getByTestId(smallScreen ? 'mobile-tail' : 'desktop-navigation'))
     await waitFor(() => expect(h.controller?.getSnapshot().rows.at(-1)?.messageId).toBe('m219'))
     expect(h.read.mock.calls.at(-1)?.[0]).toMatchObject({ origin: 'tail', limit: 100 })
   })
+  test('reports scrollbar changes without clearing the composer width when the list unmounts', async () => {
+    h.scrollerClientWidth = 985
+    const onScrollbarWidthChange = vi.fn()
+    const view = render(<Host search="m0" onScrollbarWidthChange={onScrollbarWidthChange} />)
+    await waitFor(() => expect(onScrollbarWidthChange).toHaveBeenCalledWith(15))
+
+    act(() => h.notifyScrollerResize?.(900, 885))
+    expect(onScrollbarWidthChange).toHaveBeenCalledTimes(1)
+
+    act(() => h.notifyScrollerResize?.(900.5, 888.25))
+    expect(onScrollbarWidthChange).toHaveBeenLastCalledWith(12.25)
+    expect(view.getByTestId('virtuoso').style.getPropertyValue('--chatbox-transcript-scrollbar-width')).toBe('12.25px')
+
+    act(() => h.notifyScrollerResize?.(900, 900.25))
+    expect(onScrollbarWidthChange).toHaveBeenLastCalledWith(0)
+    expect(onScrollbarWidthChange).toHaveBeenCalledTimes(3)
+
+    view.unmount()
+    expect(onScrollbarWidthChange).toHaveBeenCalledTimes(3)
+  })
+
   test.each([false, true])('shows the generating return-to-tail control on smallScreen=%s', async (smallScreen) => {
     h.smallScreen = smallScreen
     h.activity = 'generating'
@@ -769,6 +902,67 @@ describe('row transcript host', () => {
       return result
     }
   }
+  test('shows a reply switcher above the reply and a version switcher above the user message', async () => {
+    h.read.mockImplementation(withForks([{ pivot: 'm2' }, { pivot: 'm3' }]))
+    const view = render(<Host search="m0" />)
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    const replySwitcher = view.getByTestId('fork-m2')
+    const versionSwitcher = view.getByTestId('fork-m3')
+    expect(view.getByTestId('message-m3').firstElementChild).toBe(replySwitcher)
+    expect(replySwitcher.dataset.headRole).toBe('assistant')
+    expect(view.getByTestId('message-m4').firstElementChild).toBe(versionSwitcher)
+    expect(versionSwitcher.dataset.headRole).toBe('user')
+  })
+  test('offers the fork-point delete confirmation on both the pivot and the branch head', async () => {
+    h.read.mockImplementation(withForks([{ pivot: 'm2' }]))
+    const view = render(<Host search="m0" />)
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    expect(view.getByTestId('message-m2').dataset.atForkPoint).toBe('true')
+    expect(view.getByTestId('message-m3').dataset.atForkPoint).toBe('true')
+    expect(view.getByTestId('message-m1').dataset.atForkPoint).toBe('false')
+    expect(view.getByTestId('message-m4').dataset.atForkPoint).toBe('false')
+  })
+  test('finds the head through the branch point when it differs from the pivot', async () => {
+    h.read.mockImplementation(withForks([{ pivot: 'm2', branchPoint: 'm3' }]))
+    const view = render(<Host search="m0" />)
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    expect(view.getByTestId('message-m4').firstElementChild).toBe(view.getByTestId('fork-m2'))
+  })
+  test('marks the rows after the fork point while a switch is pending, keeping the prefix and the head counter', async () => {
+    h.read.mockImplementation(withForks([{ pivot: 'm2' }]))
+    const view = render(<Host search="m0" />)
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    const controller = h.controller!
+    const pivot = controller.getSnapshot().rows.find((row) => row.messageId === 'm2')!
+    const row = (id: string) => view.getByTestId(`message-${id}`).closest('[data-transcript-message]') as HTMLElement
+    let settle!: () => void
+    act(() => {
+      void h.forkSwitches!.run(
+        pivot.sessionId,
+        'm2',
+        pivot.fork!,
+        'next',
+        () =>
+          new Promise<void>((resolve) => {
+            settle = resolve
+          })
+      )
+    })
+    for (const id of ['m1', 'm2']) {
+      expect(row(id).dataset.branchSwitching).toBeUndefined()
+      expect(row(id).getAttribute('aria-busy')).toBeNull()
+    }
+    expect(row('m3').dataset.branchSwitching).toBe('head')
+    expect(row('m4').dataset.branchSwitching).toBe('row')
+    expect(row('m4').getAttribute('aria-busy')).toBe('true')
+
+    const { message: _message, ...metadata } = pivot
+    act(() => controller.updateMetadata([{ ...metadata, fork: { ...pivot.fork!, position: 0 } }], []))
+    expect(row('m3').dataset.branchSwitching).toBeUndefined()
+    expect(row('m4').dataset.branchSwitching).toBeUndefined()
+    expect(row('m4').getAttribute('aria-busy')).toBeNull()
+    await act(async () => settle())
+  })
   test.each([
     ['the selected branch is empty', null],
     ['the head is outside the loaded window', 'm999'],
@@ -780,6 +974,104 @@ describe('row transcript host', () => {
     expect(switcher.closest('[data-testid^="message-"]')).toBeNull()
     expect(switcher.closest('[data-transcript-message]')?.getAttribute('data-transcript-message')).toBe('m219')
   })
+  test.each([
+    ['the pivot', 'm2', 'm2', ['n1', 'n2']],
+    ['a distinct branch point', 'm2', 'm3', ['n1', 'n2']],
+    ['the pivot into an empty branch', 'm2', 'm2', []],
+  ] as const)(
+    'keeps the switcher above the shown head through a switch at %s',
+    async (_name, pivotId, branchPointId, branch) => {
+      h.read.mockImplementation(withForks([{ pivot: pivotId, branchPoint: branchPointId }]))
+      const view = render(<Host search="m0" />)
+      await waitFor(() => expect(h.firstReady).toBe(true))
+      const controller = h.controller!
+      const oldHeadId = `m${Number(branchPointId.slice(1)) + 1}`
+      const switcherId = `fork-${pivotId}`
+      expect(view.getByTestId(`message-${oldHeadId}`).firstElementChild).toBe(view.getByTestId(switcherId))
+
+      // A switch commit projects the new selection, then reads the selected branch after the branch point.
+      const rows = controller.getSnapshot().rows
+      const pivot = rows.find((row) => row.messageId === pivotId)!
+      const point = rows.find((row) => row.messageId === branchPointId)!
+      const newHeadId = branch[0] ?? null
+      const fork = { ...pivot.fork!, selectedBranchId: 'next', position: 0 }
+      const { message: _pivotMessage, ...pivotMetadata } = pivot
+      const { message: _pointMessage, ...pointMetadata } = point
+      act(() =>
+        controller.updateMetadata(
+          pivotId === branchPointId
+            ? [{ ...pivotMetadata, activeChildId: newHeadId, fork }]
+            : [
+                { ...pivotMetadata, fork },
+                { ...pointMetadata, activeChildId: newHeadId },
+              ],
+          []
+        )
+      )
+      let finish!: (value: SessionTranscriptPage) => void
+      h.read.mockImplementationOnce(
+        () =>
+          new Promise<SessionTranscriptPage>((resolve) => {
+            finish = resolve
+          })
+      )
+      const cursor = {
+        sessionId: 's',
+        threadId: 't',
+        threadOrder: -1,
+        revision: 2,
+        limit: 100,
+        maxBytes: 2 * 1024 * 1024,
+        scope: 'transcript' as const,
+        messageId: branchPointId,
+        direction: 'after' as const,
+      }
+      let pending!: Promise<boolean>
+      act(() => {
+        pending = controller.applyBranchCommit({
+          record: { id: 's', name: 'Chat', storageFormat: 'rows', activeThreadId: 't' },
+          previousRevision: 1,
+          revision: 2,
+          sharedPrefixEnd: { threadId: 't', messageId: branchPointId },
+          cursor,
+        })
+      })
+      expect(controller.getSnapshot().operation?.kind).toBe('branch')
+      expect(view.getAllByTestId(switcherId)).toHaveLength(1)
+      expect(view.getByTestId(`message-${oldHeadId}`).firstElementChild).toBe(view.getByTestId(switcherId))
+
+      const base = page({ sessionId: 's', limit: 100, maxBytes: 2 * 1024 * 1024, origin: 'head' })
+      const template = base.messages[Number(branchPointId.slice(1)) + 1]
+      const messages = branch.map((id, index) => ({
+        ...template,
+        messageId: id,
+        siblingOrder: index,
+        parentMessageId: index ? branch[index - 1] : branchPointId,
+        activeChildId: branch[index + 1] ?? null,
+        message: { ...template.message, id, role: index % 2 ? ('user' as const) : ('assistant' as const) },
+      }))
+      await act(async () => {
+        finish({
+          ...base,
+          revision: 2,
+          messages,
+          anchor: { threadId: 't', messageId: newHeadId },
+          older: null,
+          newer: null,
+        })
+        await pending
+      })
+      await waitFor(() => expect(controller.getSnapshot().operation).toBeNull())
+      expect(view.queryByTestId(`message-${oldHeadId}`)).toBeNull()
+      expect(view.getAllByTestId(switcherId)).toHaveLength(1)
+      const switcher = view.getByTestId(switcherId)
+      if (newHeadId) expect(view.getByTestId(`message-${newHeadId}`).firstElementChild).toBe(switcher)
+      else {
+        expect(switcher.closest('[data-testid^="message-"]')).toBeNull()
+        expect(switcher.closest('[data-transcript-message]')?.getAttribute('data-transcript-message')).toBe(pivotId)
+      }
+    }
+  )
   test.each([false, true])('shows historical thread dates with an empty thread=%s', async (empty) => {
     h.threadCount = 2
     h.read.mockImplementation(async (request: SessionTranscriptRequest) => {
@@ -839,6 +1131,67 @@ describe('row transcript host', () => {
     expect(view.queryByTestId('message-m0') !== null).toBe(!hideSystem)
     expect(view.getByTestId('message-m1')).toBeTruthy()
     expect(h.read).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('session open preparation', () => {
+  function preparingSource() {
+    const calls: Array<{ request: SessionOpenPreparationRequest; resolve(): void; reject(error: Error): void }> = []
+    const readSource: typeof source = {
+      ...source,
+      prepareSessionForOpen: (request) =>
+        new Promise<void>((resolve, reject) => {
+          calls.push({ request, resolve, reject })
+        }),
+    }
+    return { calls, readSource }
+  }
+
+  test('shows a preparing status while an unprepared conversation is prepared, then its messages', async () => {
+    const { calls, readSource } = preparingSource()
+    const view = render(<Host readSource={readSource} />)
+    await waitFor(() => expect(calls).toHaveLength(1))
+    act(() => calls[0].request.onPreparing?.())
+    const status = view.getByRole('status', { name: 'Preparing this conversation…' })
+    expect(status.textContent).toContain('Preparing this conversation…')
+    expect(h.read).not.toHaveBeenCalled()
+    await act(async () => calls[0].resolve())
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    expect(view.queryByRole('status', { name: 'Preparing this conversation…' })).toBeNull()
+    expect(view.getByTestId('message-m219')).toBeTruthy()
+  })
+
+  test('opens a prepared conversation without a preparing status', async () => {
+    const prepare = vi.fn(async (_request: SessionOpenPreparationRequest) => {})
+    const observed: boolean[] = []
+    const view = render(<Host readSource={{ ...source, prepareSessionForOpen: prepare }} />)
+    const observer = new MutationObserver(() =>
+      observed.push(Boolean(view.queryByRole('status', { name: 'Preparing this conversation…' })))
+    )
+    observer.observe(view.container, { childList: true, subtree: true })
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    observer.disconnect()
+    expect(prepare).toHaveBeenCalledOnce()
+    expect(observed).not.toContain(true)
+  })
+
+  test('reports a failed preparation without hiding the conversation and retries it', async () => {
+    const { calls, readSource } = preparingSource()
+    const view = render(<Host readSource={readSource} />)
+    await waitFor(() => expect(calls).toHaveLength(1))
+    act(() => calls[0].request.onPreparing?.())
+    await act(async () => calls[0].reject(new Error('disk read failed')))
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    expect(view.queryByRole('status', { name: 'Preparing this conversation…' })).toBeNull()
+    expect(view.getByText("This conversation's files could not be prepared")).toBeTruthy()
+    expect(view.getByText('disk read failed')).toBeTruthy()
+    expect(view.getByTestId('message-m219')).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: 'Try Again' }))
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect(view.getByRole('status', { name: 'Preparing this conversation…' })).toBeTruthy()
+    await act(async () => calls[1].resolve())
+    await waitFor(() => expect(view.queryByText("This conversation's files could not be prepared")).toBeNull())
+    expect(view.queryByRole('status', { name: 'Preparing this conversation…' })).toBeNull()
   })
 })
 
@@ -1721,6 +2074,55 @@ describe('Virtuoso positioning', () => {
     expect(h.read).toHaveBeenCalledTimes(2)
   })
 
+  test('highlights only the message opened from a different conversation', async () => {
+    const view = render(<Host search="m60" />)
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    expect(view.getByTestId('message-m60').getAttribute('data-highlighted')).toBe('true')
+    expect(view.getByTestId('message-m61').getAttribute('data-highlighted')).toBe('false')
+  })
+
+  test('moves the highlight to the selected search hit within the conversation', async () => {
+    const view = render(<Host />)
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    await act(async () => {
+      await h.navigation?.openSearch('m61')
+    })
+    expect(view.getByTestId('message-m61').getAttribute('data-highlighted')).toBe('true')
+    await act(async () => {
+      await h.navigation?.openSearch('m60')
+    })
+    expect(view.getByTestId('message-m60').getAttribute('data-highlighted')).toBe('true')
+    expect(view.getByTestId('message-m61').getAttribute('data-highlighted')).toBe('false')
+  })
+
+  test('restarts the highlight duration when the same hit is opened twice', async () => {
+    const view = render(<Host />)
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    vi.useFakeTimers()
+    try {
+      const select = async () => {
+        await act(async () => {
+          await h.navigation?.openSearch('m61')
+        })
+      }
+      await select()
+      act(() => {
+        vi.advanceTimersByTime(2000)
+      })
+      await select()
+      act(() => {
+        vi.advanceTimersByTime(1000)
+      })
+      expect(view.getByTestId('message-m61').getAttribute('data-highlighted')).toBe('true')
+      act(() => {
+        vi.advanceTimersByTime(1500)
+      })
+      expect(view.getByTestId('message-m61').getAttribute('data-highlighted')).toBe('false')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   test('uses native initial and explicit message indexes for search', async () => {
     render(<Host search="m60" />)
     await waitFor(() => expect(h.firstReady).toBe(true))
@@ -1831,5 +2233,161 @@ describe('Virtuoso positioning', () => {
     await waitFor(() => expect(h.controller!.getSnapshot().layout).toBeNull())
     expect(viewport.dataset.followOutput).toBe('auto')
     expect(h.scrollToIndex).toHaveBeenCalledWith({ index: 'LAST', align: 'end' })
+  })
+
+  test('keeps output following paused when in-conversation search remounts a single-window conversation', async () => {
+    const singleWindowPage = (request: SessionTranscriptRequest): SessionTranscriptPage => {
+      const full = page({ ...request, origin: 'head', cursor: undefined, limit: 5 })
+      const messages = full.messages.slice(0, 5)
+      const anchor =
+        typeof request.origin === 'object' && 'messageId' in request.origin
+          ? { threadId: 't', messageId: request.origin.messageId }
+          : request.origin === 'head'
+            ? { threadId: 't', messageId: messages[0].messageId }
+            : { threadId: 't', messageId: messages[messages.length - 1].messageId }
+      return {
+        ...full,
+        messages,
+        anchor,
+        older: null,
+        newer: null,
+        threads: [
+          { ...full.threads[0], rootMessageId: messages[0].messageId, activeLeafMessageId: messages[4].messageId },
+        ],
+      }
+    }
+    h.read.mockImplementation(async (request) => singleWindowPage(request))
+
+    const view = render(<Host />)
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    expect(h.controller!.getSnapshot().hasNewer).toBe(false)
+    expect(typeof h.followOutput).toBe('function')
+
+    h.acknowledgeMeasurements = false
+    await act(async () => {
+      await h.navigation?.openSearch('m1')
+    })
+    expect(h.followOutput).toBe(false)
+    expect(h.scrollIntoViewOnChange).toBeUndefined()
+
+    act(() => h.atBottom?.(true))
+    expect(h.followOutput).toBe(false)
+    expect(h.scrollIntoViewOnChange).toBeUndefined()
+
+    act(() => h.itemsRendered?.([{ size: 80 }]))
+    await waitFor(() => expect(h.controller!.getSnapshot().layout).toBeNull())
+    act(() => h.atBottom?.(true))
+    expect(h.followOutput).toBe(false)
+    expect(h.scrollIntoViewOnChange).toBeUndefined()
+
+    const viewport = view.getByTestId('virtuoso')
+    viewport.scrollTop = 100
+    fireEvent.wheel(viewport, { deltaY: 80 })
+    viewport.scrollTop = 300
+    fireEvent.scroll(viewport)
+    act(() => h.atBottom?.(true))
+    expect(typeof h.followOutput).toBe('function')
+  })
+
+  test('keeps output following paused when opening directly to a search hit in a single-window conversation', async () => {
+    const singleWindowPage = (request: SessionTranscriptRequest): SessionTranscriptPage => {
+      const full = page({ ...request, origin: 'head', cursor: undefined, limit: 5 })
+      const messages = full.messages.slice(0, 5)
+      return {
+        ...full,
+        messages,
+        anchor: { threadId: 't', messageId: 'm1' },
+        older: null,
+        newer: null,
+        threads: [
+          { ...full.threads[0], rootMessageId: messages[0].messageId, activeLeafMessageId: messages[4].messageId },
+        ],
+      }
+    }
+    h.read.mockImplementation(async (request) => singleWindowPage(request))
+    h.acknowledgeMeasurements = false
+
+    render(<Host search="m1" />)
+    await waitFor(() => expect(h.controller!.getSnapshot().layout?.kind).toBe('anchor'))
+    act(() => h.atBottom?.(true))
+    expect(h.followOutput).toBe(false)
+    expect(h.scrollIntoViewOnChange).toBeUndefined()
+
+    act(() => h.itemsRendered?.([{ size: 80 }]))
+    await waitFor(() => expect(h.controller!.getSnapshot().layout).toBeNull())
+    act(() => h.atBottom?.(true))
+    expect(h.followOutput).toBe(false)
+    expect(h.scrollIntoViewOnChange).toBeUndefined()
+  })
+
+  test('keeps output following paused after scrollToTop in a single-window conversation', async () => {
+    const singleWindowPage = (request: SessionTranscriptRequest): SessionTranscriptPage => {
+      const full = page({ ...request, origin: 'head', cursor: undefined, limit: 5 })
+      const messages = full.messages.slice(0, 5)
+      return {
+        ...full,
+        messages,
+        anchor:
+          request.origin === 'head'
+            ? { threadId: 't', messageId: messages[0].messageId }
+            : { threadId: 't', messageId: messages[4].messageId },
+        older: null,
+        newer: null,
+        threads: [
+          { ...full.threads[0], rootMessageId: messages[0].messageId, activeLeafMessageId: messages[4].messageId },
+        ],
+      }
+    }
+    h.read.mockImplementation(async (request) => singleWindowPage(request))
+    const listRef = createRef<MessageListRef>()
+
+    render(<Host listRef={listRef} />)
+    await waitFor(() => expect(h.firstReady).toBe(true))
+    expect(typeof h.followOutput).toBe('function')
+
+    act(() => listRef.current!.scrollToTop())
+    await waitFor(() => expect(h.controller!.getSnapshot().layout).toBeNull())
+    act(() => h.atBottom?.(true))
+    expect(h.followOutput).toBe(false)
+    expect(h.scrollIntoViewOnChange).toBeUndefined()
+  })
+
+  test('resumes output following when the End key scrolls to the bottom after a search jump', async () => {
+    const singleWindowPage = (request: SessionTranscriptRequest): SessionTranscriptPage => {
+      const full = page({ ...request, origin: 'head', cursor: undefined, limit: 5 })
+      const messages = full.messages.slice(0, 5)
+      const anchor =
+        typeof request.origin === 'object' && 'messageId' in request.origin
+          ? { threadId: 't', messageId: request.origin.messageId }
+          : { threadId: 't', messageId: messages[messages.length - 1].messageId }
+      return {
+        ...full,
+        messages,
+        anchor,
+        older: null,
+        newer: null,
+        threads: [
+          { ...full.threads[0], rootMessageId: messages[0].messageId, activeLeafMessageId: messages[4].messageId },
+        ],
+      }
+    }
+    h.read.mockImplementation(async (request) => singleWindowPage(request))
+
+    const view = render(<Host />)
+    await waitFor(() => expect(h.firstReady).toBe(true))
+
+    await act(async () => {
+      await h.navigation?.openSearch('m1')
+    })
+    await waitFor(() => expect(h.controller!.getSnapshot().layout).toBeNull())
+    expect(h.followOutput).toBe(false)
+
+    const viewport = view.getByTestId('virtuoso')
+    viewport.scrollTop = 100
+    fireEvent.keyDown(viewport, { key: 'End' })
+    viewport.scrollTop = 400
+    fireEvent.scroll(viewport)
+    act(() => h.atBottom?.(true))
+    expect(typeof h.followOutput).toBe('function')
   })
 })

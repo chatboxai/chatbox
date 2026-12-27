@@ -1,0 +1,15 @@
+{
+  "name": "@libsql/win32-arm64-msvc",
+  "version": "0.5.22",
+  "private": true,
+  "description": "libsql-js 0.5.22 native binding built for aarch64-pc-windows-msvc",
+  "license": "MIT",
+  "os": [
+    "win32"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "main": "index.node",
+  "sha256": "eab31bb619d646ca550b579e3df1a22d42ca17bfb0de895092646cd44c1ce395"
+}

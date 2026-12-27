@@ -1,3 +1,4 @@
+import { isSystemVoiceInput, type SystemSpeechStatus } from '@chatbox/core/domain/settings'
 import { resolveNativeWebSearchApiKey } from '@shared/services/native-web-search'
 import type { Settings } from '@shared/types'
 import { ModelProviderEnum } from '@shared/types'
@@ -22,6 +23,7 @@ export type ModelRigTestDeps = {
   pingChat: (provider: string, modelId: string, vision?: boolean) => Promise<void>
   testMineru: (token: string) => Promise<boolean>
   searchWeb: () => Promise<void>
+  getSystemSpeechStatus: () => Promise<SystemSpeechStatus>
 }
 
 const CHATBOX_OCR_MODEL_ID = 'chatbox-ocr-1'
@@ -44,6 +46,7 @@ export async function runSlotTest(slotId: ModelRigSlotId, deps: ModelRigTestDeps
   try {
     switch (slotId) {
       case 'asr':
+        return await testVoiceInputSlot(deps)
       case 'tts':
         return fail('This feature is not available yet', 'No setup is needed.')
       case 'llm':
@@ -101,6 +104,32 @@ function testMemorySlot(slotId: 'embedding' | 'rerank', deps: ModelRigTestDeps):
       )
     }
     return ok(0)
+  }
+  if (!deps.configuredProviderIds.has(selection.provider)) {
+    return fail(
+      'This provider is not configured',
+      'Check the credentials in Model Provider settings, or choose another provider.'
+    )
+  }
+  return ok(0)
+}
+
+async function testVoiceInputSlot(deps: ModelRigTestDeps): Promise<SlotTestResult> {
+  const selection = deps.settings.voiceInputModel
+  if (!selection || isSystemVoiceInput(selection)) {
+    const status = await deps.getSystemSpeechStatus()
+    if (!status.available || !status.localeSupported) {
+      return fail(
+        'On-device speech recognition is not available',
+        'Choose Chatbox AI or a speech recognition model from a provider you configured.'
+      )
+    }
+    return ok(0)
+  }
+  if (isChatboxProviderSafe(selection.provider)) {
+    return deps.hasLicense
+      ? ok(0)
+      : fail('Chatbox AI is not activated', 'Activate Chatbox AI, or choose a speech recognition model of your own.')
   }
   if (!deps.configuredProviderIds.has(selection.provider)) {
     return fail(

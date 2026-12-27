@@ -1,10 +1,11 @@
+import { bytesToBase64 } from '../../utils/base64'
 export interface EncodedFile {
   base64: string
 }
 
 export const MAX_FILE_BYTES = 10 * 1024 * 1024
-const MAX_TOTAL_BYTES = 20 * 1024 * 1024
-const MAX_FILES = 128
+export const MAX_TOTAL_BYTES = 20 * 1024 * 1024
+export const MAX_FILES = 128
 
 export function workspacePath(value: unknown): string {
   if (typeof value !== 'string' || value.length === 0 || value.length > 240 || /[\\:%\x00-\x1f]/.test(value)) {
@@ -14,14 +15,6 @@ export function workspacePath(value: unknown): string {
   if (parts.some((part) => part === '' || part === '.' || part === '..'))
     throw new Error('Path must stay inside the workspace')
   return value
-}
-
-export function encodeBase64(bytes: Uint8Array): string {
-  let binary = ''
-  for (let offset = 0; offset < bytes.length; offset += 8192) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192))
-  }
-  return btoa(binary)
 }
 
 export function decodeBase64(value: unknown): Uint8Array {
@@ -50,12 +43,18 @@ export function decodeBase64(value: unknown): Uint8Array {
 export class WorkerFiles {
   private readonly entries = new Map<string, Uint8Array>()
   private readonly changed = new Set<string>()
+  private readonly deleted = new Set<string>()
 
   constructor(files: Record<string, EncodedFile>) {
     if (!files || typeof files !== 'object' || Array.isArray(files) || Object.keys(files).length > MAX_FILES) {
       throw new Error('Invalid workspace files')
     }
     for (const [path, file] of Object.entries(files)) this.store(path, decodeBase64(file?.base64))
+  }
+
+  assertWritable(path: unknown): void {
+    const normalized = workspacePath(path)
+    if (/^(input|artifacts)(\/|$)/.test(normalized)) throw new Error('Input and artifact files are read-only')
   }
 
   read(path: unknown): Uint8Array {
@@ -67,10 +66,18 @@ export class WorkerFiles {
 
   write(path: unknown, bytes: Uint8Array): void {
     const normalized = workspacePath(path)
-    if (normalized.startsWith('input/') || normalized.startsWith('artifacts/'))
-      throw new Error('Input and artifact files are read-only')
+    this.assertWritable(normalized)
     this.store(normalized, bytes)
     this.changed.add(normalized)
+    this.deleted.delete(normalized)
+  }
+
+  delete(path: unknown): void {
+    const normalized = workspacePath(path)
+    this.assertWritable(normalized)
+    if (!this.entries.delete(normalized)) throw new Error(`File not found: ${normalized}`)
+    this.changed.delete(normalized)
+    this.deleted.add(normalized)
   }
 
   private store(path: unknown, bytes: Uint8Array): void {
@@ -88,7 +95,10 @@ export class WorkerFiles {
     return [...this.entries.keys()].sort()
   }
 
-  serialize(): Record<string, EncodedFile> {
-    return Object.fromEntries([...this.changed].map((path) => [path, { base64: encodeBase64(this.read(path)) }]))
+  serialize(): { files: Record<string, EncodedFile>; deleted: string[] } {
+    return {
+      files: Object.fromEntries([...this.changed].map((path) => [path, { base64: bytesToBase64(this.read(path)) }])),
+      deleted: [...this.deleted],
+    }
   }
 }

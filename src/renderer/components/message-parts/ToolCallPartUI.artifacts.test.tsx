@@ -31,7 +31,7 @@ vi.mock('@/platform', () => ({
   },
 }))
 
-vi.mock('@/stores/imageGenerationStore', () => ({
+vi.mock('@/stores/imageGenerationActions', () => ({
   useCurrentGeneratingId: () => null,
   useImageGenerationRecord: () => ({ data: undefined, isFetched: true }),
   useImageGenerationRecords: useImageGenerationRecordsMock,

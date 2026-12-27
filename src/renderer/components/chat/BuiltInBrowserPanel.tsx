@@ -1,5 +1,5 @@
 import { Loader, Text, TextInput } from '@mantine/core'
-import type { BuiltInBrowserTab, BuiltInBrowserTabs } from '@shared/built-in-browser'
+import type { BuiltInBrowserTab, BuiltInBrowserTabs, BuiltInBrowserViewBounds } from '@shared/built-in-browser'
 import {
   IconArrowLeft,
   IconArrowRight,
@@ -44,7 +44,7 @@ export function useBuiltInBrowserTabs(builtInBrowser: BuiltInBrowser): BuiltInBr
 }
 
 const OVERLAY_SELECTOR =
-  '[role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [data-native-view-overlay]'
+  '[role="dialog"], [role="menu"], [role="listbox"], [data-radix-popper-content-wrapper], [data-native-view-overlay], .mantine-Popover-dropdown'
 // Modal dialogs dim the whole window, so the page steps aside for them wherever they sit.
 const MODAL_SELECTOR =
   '[role="dialog"][aria-modal="true"], [role="dialog"][data-state]:not([data-radix-popper-content-wrapper] *)'
@@ -85,7 +85,7 @@ function useOverlayOver(pageRef: RefObject<HTMLElement | null>): boolean {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['class', 'style', 'aria-hidden'],
+      attributeFilter: ['class', 'style', 'aria-hidden', 'data-native-view-overlay'],
     })
     update()
     return () => {
@@ -105,12 +105,19 @@ function reportError(error: unknown) {
  * draws over the placeholder below the address bar, so the user can take the page over; it is
  * placed only while this tab shows and steps aside for menus and dialogs that cover it.
  */
+export interface BuiltInBrowserViewport {
+  visible: boolean
+  bounds: BuiltInBrowserViewBounds
+}
+
 export function BuiltInBrowserView({
   builtInBrowser,
   tab,
+  onViewportChange,
 }: {
   builtInBrowser: BuiltInBrowser
   tab: BuiltInBrowserTab
+  onViewportChange?: (viewport: BuiltInBrowserViewport | null) => void
 }) {
   const { t } = useTranslation()
   const state = tab
@@ -124,6 +131,38 @@ export function BuiltInBrowserView({
   const snapshotRef = useRef<HTMLImageElement>(null)
   const overlayOpen = useOverlayOver(pageRef)
   const showPage = hasPage && !overlayOpen
+  const onViewportChangeRef = useRef(onViewportChange)
+  onViewportChangeRef.current = onViewportChange
+
+  useLayoutEffect(() => {
+    const element = pageRef.current
+    if (!element) {
+      onViewportChangeRef.current?.(null)
+      return
+    }
+    const report = () => {
+      const rect = element.getBoundingClientRect()
+      onViewportChangeRef.current?.({
+        visible: !overlayOpen && rect.width > 0 && rect.height > 0,
+        bounds: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+      })
+    }
+    report()
+    const observer = new ResizeObserver(report)
+    observer.observe(element)
+    observer.observe(document.body)
+    const onTransitionEnd = (event: TransitionEvent) => {
+      if (event.propertyName === 'padding-left' || event.propertyName === 'padding-right') report()
+    }
+    window.addEventListener('resize', report)
+    window.addEventListener('transitionend', onTransitionEnd, true)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', report)
+      window.removeEventListener('transitionend', onTransitionEnd, true)
+      onViewportChangeRef.current?.(null)
+    }
+  }, [overlayOpen])
 
   useEffect(() => {
     if (!editingAddress) setAddress(state.url)
@@ -180,12 +219,17 @@ export function BuiltInBrowserView({
     const observer = new ResizeObserver(place)
     observer.observe(element)
     observer.observe(document.body)
+    const onTransitionEnd = (event: TransitionEvent) => {
+      if (event.propertyName === 'padding-left' || event.propertyName === 'padding-right') place()
+    }
     window.addEventListener('resize', place)
+    window.addEventListener('transitionend', onTransitionEnd, true)
     return () => {
       active = false
       cancelAnimationFrame(restoreFrame)
       observer.disconnect()
       window.removeEventListener('resize', place)
+      window.removeEventListener('transitionend', onTransitionEnd, true)
     }
   }, [page, showPage, hasPage])
 

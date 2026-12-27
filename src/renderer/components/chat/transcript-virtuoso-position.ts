@@ -24,7 +24,7 @@ export function getTranscriptItemLocation(
   topInset = 0
 ): FlatIndexLocationWithAlign {
   if (!layout || layout.kind === 'tail') return { index: 'LAST', align: 'end' }
-  const index = items.findIndex((item) => item.messages.some((message) => message.id === layout.anchor.messageId))
+  const index = items.findIndex((item) => item.rows.some((row) => row.messageId === layout.anchor.messageId))
   return withTopInset({ index: layout.kind === 'head' ? 0 : Math.max(0, index), align: 'start' }, topInset)
 }
 

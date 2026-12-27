@@ -1,3 +1,4 @@
+import { selectIsSignedIn } from '@chatbox/react/stores'
 import dayjs from 'dayjs'
 import { type ChatboxAIModelList, recordAdvancedModelListClick } from '@/packages/remote'
 import { useAuthInfoStore } from '@/stores/authInfoStore'
@@ -7,7 +8,7 @@ import { isChatboxAIProTrialActive } from './chatboxCatalog'
 export function useChatboxAIProTrial(license: ChatboxAIModelList['license'] | undefined) {
   const licenseKey = useSettingsStore((state) => state.licenseKey)
   // Claiming authenticates the account that owns the license, so signed-out users keep the upgrade entry.
-  const isLoggedIn = useAuthInfoStore((state) => Boolean(state.accessToken && state.refreshToken))
+  const isLoggedIn = useAuthInfoStore(selectIsSignedIn)
 
   return {
     canClaim: isLoggedIn && !!license?.proTrial?.canClaim,

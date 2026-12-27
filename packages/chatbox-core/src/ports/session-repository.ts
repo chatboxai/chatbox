@@ -1,9 +1,10 @@
 import type { SessionRowRepositoryPort } from './session-row-repository'
 import type { SessionStructureOperation, SessionStructureResult } from './session-structure-command'
 import type { SessionRowCommit, SessionRowsDiff } from './session-row-store'
+import type { SessionBranchPage } from './session-transcript-source'
 import type { Message, SessionFolder, SessionMetaPage, SessionMetaRecord } from '../types/session'
 import type { Updater } from '../types'
-import type { SessionHeader } from './session-read-model'
+import type { SessionHeader } from '../types/session'
 
 export type SessionRepositoryOperation =
   | 'initialize'
@@ -67,6 +68,7 @@ export interface SessionCommandDelta extends SessionRowCommit {
   diff: SessionRowsDiff
   /** The newly appended active-path rows, excluding the previous tail link update. */
   appendedMessageIds: string[]
+  branchPage?: SessionBranchPage
 }
 
 export type SessionCommandResult = { kind: 'rows'; delta: SessionCommandDelta }

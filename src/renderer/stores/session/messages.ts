@@ -1,8 +1,3 @@
-import { finishAbortedGeneration } from '@chatbox/core/generation'
-import { SessionActionBlockedError } from '@chatbox/core/session/action-gates'
-import { t } from 'i18next'
-import { notifySessionLockBlocked } from '@/utils/session-lock-copy'
-import { getCompactionUIState } from '../atoms/compactionAtoms'
 import { compactionFailureError, SessionNotFoundError } from '@chatbox/core'
 import {
   createGenerationSegmentSplitWriter,
@@ -10,30 +5,35 @@ import {
   StreamingWriteCoordinator,
   snapshotStreamingMessage,
 } from '@chatbox/core/application/session'
-import { withSessionGenerationLock } from '@chatbox/core/generation'
+import { finishAbortedGeneration, withSessionGenerationLock } from '@chatbox/core/generation'
+import type { MessageRemovalScope } from '@chatbox/core/ports'
+import { SessionActionBlockedError } from '@chatbox/core/session/action-gates'
 import { isExpectedGenerationError } from '@shared/models/error-classification'
 import { BaseError, ChatboxAIAPIError } from '@shared/models/errors'
 import { extractStreamErrorMessage } from '@shared/models/utils/stream-error-message'
 import { supportsSessionGeneration } from '@shared/session/capabilities'
-import { cleanupSessionAttachments } from './attachment-cleanup'
 import { createMessage, type Message } from '@shared/types'
 import { countMessageWords } from '@shared/utils/message'
 import { normalizeErrorForSentry } from '@shared/utils/sentry_policy'
+import { t } from 'i18next'
 import { createModel } from '@/adapters'
 import { rendererApplication, sessionRepository } from '@/app/renderer-application'
 import { getLogger } from '@/lib/utils'
 import { runCompactionWithUIState } from '@/packages/context-management'
+import { isCompactionInProgress } from '@/packages/context-management/compaction-progress'
 import { getMessageProviderName, getModelDisplayName } from '@/packages/model-setting-utils'
 import { estimateTokensFromMessages, type TokenModel } from '@/packages/token'
 import platform from '@/platform'
 import { clearMessageGenerationStopOperation } from '@/stores/generationStopOperations'
 import { reportError } from '@/utils/sentry'
+import { notifySessionLockBlocked } from '@/utils/session-lock-copy'
 import { SESSION_ATTACHMENT_RAG_LOG_PREFIX } from '../../../shared/session-attachment-rag/logging'
 import { markSessionReplyFailed } from '../sessionActivityStore'
 import { ensureMessageFileSessionAttachment } from '../sessionAttachmentRagIndexing'
 import * as settingActions from '../settingActions'
 import { settingsStore } from '../settingsStore'
 import { guardSessionAction } from './action-guard'
+import { cleanupSessionAttachments } from './attachment-cleanup'
 import { getSessionHeader, getSessionSettings, getSessionTokenModel } from './session-settings'
 import { getSessionWebBrowsing } from './utils'
 
@@ -249,13 +249,18 @@ export async function persistStreamingMessage(
  * @param sessionId
  * @param messageId
  */
-export async function removeMessage(sessionId: string, messageId: string) {
+export async function removeMessage(sessionId: string, messageId: string, scope: MessageRemovalScope = 'message') {
   let cleanup: Promise<void> | undefined
   const onCommitted = (result: import('@chatbox/core/ports').SessionStructureResult) => {
     if (!result.applied) return
     if (result.cancelMessageIds.includes(messageId) || rendererApplication.generationRuntime.get(sessionId, messageId))
       rendererApplication.generationRuntime.discard(sessionId, messageId, 'message-deleted')
     clearMessageGenerationStopOperation(sessionId, messageId)
+    for (const cancelledId of result.cancelMessageIds) {
+      if (cancelledId === messageId) continue
+      rendererApplication.generationRuntime.discard(sessionId, cancelledId, 'message-deleted')
+      clearMessageGenerationStopOperation(sessionId, cancelledId)
+    }
     cleanup = cleanupSessionAttachments(sessionId, messageId)
   }
   try {
@@ -264,10 +269,12 @@ export async function removeMessage(sessionId: string, messageId: string) {
       {
         action: 'message-remove',
         messageId,
+        scope,
         replacementPivotId: createMessage('system', '').id,
+        activeGenerationMessageIds: [...rendererApplication.generationRuntime.getActiveMessageIds(sessionId)],
         guard: {
           action: 'delete-summary',
-          compactionRunning: getCompactionUIState(sessionId).status === 'running',
+          compactionRunning: isCompactionInProgress(sessionId),
           activeGenerationMessageIds: rendererApplication.generationRuntime.getActiveMessageIds(sessionId),
         },
       },
@@ -298,7 +305,8 @@ export async function submitNewUserMessage(
     if (!(await guardSessionAction(sessionId, 'submit-message'))) {
       return
     }
-    return submitNewUserMessageUnlocked(sessionId, params)
+    const notSent = await submitNewUserMessageUnlocked(sessionId, params)
+    if (notSent === 'busy') await notifySessionLockBlocked('compaction', t)
   }).catch((error: unknown) => {
     if (error instanceof SessionNotFoundError) return
     throw error
@@ -351,6 +359,10 @@ export async function submitNewUserMessageUnlocked(
     })
     if (compactionResult.status === 'failed') {
       throw compactionFailureError(compactionResult.failure)
+    }
+    // Busy work skipped the measurement, so the request may not fit. The message is not sent.
+    if (compactionResult.status === 'skipped' && compactionResult.reason === 'busy') {
+      return compactionResult.reason
     }
   }
 

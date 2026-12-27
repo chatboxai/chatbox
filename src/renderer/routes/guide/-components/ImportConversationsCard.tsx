@@ -2,6 +2,7 @@ import { Box, Button, Stack, Text } from '@mantine/core'
 import { IconArrowUpRight } from '@tabler/icons-react'
 import { useTranslation } from 'react-i18next'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
+import platform from '@/platform'
 
 export function ImportConversationsCard({ onImport, onSkip }: { onImport: () => void; onSkip?: () => void }) {
   const { t } = useTranslation()
@@ -18,9 +19,11 @@ export function ImportConversationsCard({ onImport, onSkip }: { onImport: () => 
             {t('In the DeepSeek app or website, choose Settings - Data management - Export all conversations.')}
           </Text>
           <Text size="sm" c="chatbox-secondary">
-            {t(
-              'Have your exported zip file or link (starting with https://deepseek-chat-....) ready, then import it in Settings.'
-            )}
+            {platform.type === 'web'
+              ? t('Have your exported zip file ready, then import it in Settings.')
+              : t(
+                  'Have your exported zip file or link (starting with https://deepseek-chat-....) ready, then import it in Settings.'
+                )}
           </Text>
           <Button
             variant="light"

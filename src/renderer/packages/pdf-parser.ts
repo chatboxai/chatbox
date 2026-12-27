@@ -1,3 +1,4 @@
+import { throwIfAborted } from '@chatbox/core/utils/abort'
 import { isPdfFilePath } from '@shared/file-extensions'
 import {
   LOCAL_PARSER_FILE_TOO_LARGE_ERROR,
@@ -38,7 +39,7 @@ export async function parsePdfFileLocally(
   options: { signal?: AbortSignal; failOnPageError?: boolean } = {}
 ): Promise<string> {
   const { signal } = options
-  signal?.throwIfAborted()
+  throwIfAborted(signal)
   if (!isPdfFilePath(file.name)) {
     throw new Error('local_parser_failed')
   }
@@ -48,15 +49,18 @@ export async function parsePdfFileLocally(
   }
 
   const { getDocument } = await loadPdfjs()
-  signal?.throwIfAborted()
+  throwIfAborted(signal)
   const data = new Uint8Array(await file.arrayBuffer())
-  signal?.throwIfAborted()
+  throwIfAborted(signal)
   const loadingTask = getDocument({
     data,
     useSystemFonts: true,
   })
   let destruction: Promise<void> | undefined
-  const destroy = () => (destruction ??= loadingTask.destroy())
+  const destroy = () => {
+    destruction ??= loadingTask.destroy()
+    return destruction
+  }
   let abort: (() => void) | undefined
   const canceled = new Promise<never>((_, reject) => {
     abort = () => {
@@ -71,12 +75,12 @@ export async function parsePdfFileLocally(
     const pageTexts: string[] = []
 
     for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber++) {
-      signal?.throwIfAborted()
+      throwIfAborted(signal)
       try {
         const page = await Promise.race([document.getPage(pageNumber), canceled])
         try {
           const textContent = await Promise.race([page.getTextContent(), canceled])
-          signal?.throwIfAborted()
+          throwIfAborted(signal)
           let pageText = ''
           let lastY: number | undefined
 
@@ -110,7 +114,7 @@ export async function parsePdfFileLocally(
           page.cleanup()
         }
       } catch (error) {
-        signal?.throwIfAborted()
+        throwIfAborted(signal)
         if (options.failOnPageError) throw error
         pageTexts.push('')
       }
@@ -122,7 +126,7 @@ export async function parsePdfFileLocally(
 
     return pageTexts.map((text, i) => `${formatPdfPageMarker(i + 1)}\n\n${text}`).join('\n\n')
   } catch (error) {
-    signal?.throwIfAborted()
+    throwIfAborted(signal)
     if (error instanceof Error && error.name === 'PasswordException') {
       throw new Error(LOCAL_PARSER_PDF_PASSWORD_PROTECTED_ERROR)
     }

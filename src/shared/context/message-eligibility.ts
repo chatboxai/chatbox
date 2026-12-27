@@ -1,3 +1,4 @@
+import { MESSAGE_ERROR_CODES } from '../models/errors'
 import type { Message } from '../types'
 
 /**
@@ -10,6 +11,29 @@ import type { Message } from '../types'
  */
 export function isContextEligibleMessage(message: Pick<Message, 'generating' | 'isForkMarker'>): boolean {
   return !message.generating && !message.isForkMarker
+}
+
+export const QUOTA_INTERRUPTED_CONTENT_VERSION = 1
+
+export function hasContentFromQuotaInterruptedReply(
+  message: Pick<Message, 'role' | 'isSummary' | 'errorCode'> & Partial<Pick<Message, 'contentParts'>>
+): boolean {
+  if (message.role !== 'assistant' || message.isSummary) return false
+  switch (message.errorCode) {
+    case MESSAGE_ERROR_CODES.CHATBOX_AI_QUOTA_EXHAUSTED:
+    case MESSAGE_ERROR_CODES.CHATBOX_AI_FREE_QUOTA_EXHAUSTED:
+    case MESSAGE_ERROR_CODES.CHATBOX_AI_FREE_AGENT_MODE_QUOTA_EXHAUSTED:
+      return (
+        message.contentParts?.some(
+          (part) =>
+            (part.type === 'text' && part.text.trim().length > 0) ||
+            part.type === 'image' ||
+            (part.type === 'tool-call' && (part.state === 'result' || part.state === 'error'))
+        ) ?? false
+      )
+    default:
+      return false
+  }
 }
 
 /**

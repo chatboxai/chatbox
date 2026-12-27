@@ -1,3 +1,4 @@
+import { IncompleteGenerationError } from '@shared/models/errors'
 import type { ModelInterface } from '@shared/models/types'
 import type { Message, ToolUseScope } from '@shared/types'
 import { describe, expect, it, vi } from 'vitest'
@@ -48,7 +49,7 @@ function createOptions(model: ModelInterface, promptMsgs: Message[]) {
     sessionId: 'session-1',
     model,
     promptMsgs,
-    knowledgeBase: { id: 7 },
+    knowledgeBases: [{ id: 7 }],
     webBrowsing: true,
     signal: new AbortController().signal,
   }
@@ -103,7 +104,7 @@ describe('applyLegacyToolFallback', () => {
     expect(dependencies.combinedSearchByPromptEngineering).toHaveBeenCalledWith(
       expect.anything(),
       promptMsgs,
-      7,
+      [7],
       'session-1',
       expect.any(AbortSignal)
     )
@@ -143,7 +144,7 @@ describe('applyLegacyToolFallback', () => {
     expect(dependencies.knowledgeBaseSearchByPromptEngineering).toHaveBeenCalledWith(
       expect.anything(),
       promptMsgs,
-      7,
+      [7],
       'session-1'
     )
   })
@@ -166,7 +167,7 @@ describe('applyLegacyToolFallback', () => {
     const result = await applyLegacyToolFallback(
       {
         ...createOptions(createModel(['knowledge-base']), promptMsgs),
-        knowledgeBase: undefined,
+        knowledgeBases: undefined,
       },
       dependencies
     )
@@ -184,5 +185,20 @@ describe('applyLegacyToolFallback', () => {
       expect.any(AbortSignal)
     )
     expect(dependencies.constructMessagesWithSearchResults).toHaveBeenCalledWith(promptMsgs, [webResult])
+  })
+
+  it('answers without a search when the planning reply stops early', async () => {
+    const promptMsgs = [createMessage('latest result')]
+    const dependencies = createDependencies()
+    dependencies.searchByPromptEngineering = vi.fn(() =>
+      Promise.reject(new IncompleteGenerationError('content-filter'))
+    )
+
+    const result = await applyLegacyToolFallback(
+      { ...createOptions(createModel(['knowledge-base']), promptMsgs), knowledgeBases: undefined },
+      dependencies
+    )
+
+    expect(result).toEqual({ promptMsgs, fallbackToolCallPart: undefined })
   })
 })

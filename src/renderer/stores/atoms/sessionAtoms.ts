@@ -13,8 +13,15 @@ const currentSessionStorage = {
   },
 }
 
+/** localStorage key holding the last opened session for startup restore. */
+export const LAST_SESSION_ID_STORAGE_KEY = '_currentSessionIdCachedAtom'
+
+/**
+ * The last session the user opened, persisted for startup restore. The session on screen comes from
+ * the route (`getRouteSessionId` / `useRouteSessionId` in `@/navigation`).
+ */
 export const currentSessionIdAtom = atomWithStorage<string | null>(
-  '_currentSessionIdCachedAtom',
+  LAST_SESSION_ID_STORAGE_KEY,
   null,
   currentSessionStorage
 )

@@ -25,6 +25,25 @@ beforeEach(() => {
 })
 
 describe('local PDF parsing', () => {
+  it('extracts readable text when the signal lacks throwIfAborted', async () => {
+    const { signal } = new AbortController()
+    Object.defineProperty(signal, 'throwIfAborted', { value: undefined })
+    const cleanup = vi.fn()
+    mocks.getDocument.mockReturnValue({
+      promise: Promise.resolve({
+        numPages: 1,
+        getPage: async () => ({ getTextContent: async () => content, cleanup }),
+      }),
+      destroy: mocks.destroy,
+    })
+
+    await expect(parsePdfFileLocally(file, { signal, failOnPageError: true })).resolves.toBe(
+      '==== Page 1 ====\n\nPage content'
+    )
+    expect(cleanup).toHaveBeenCalledOnce()
+    expect(mocks.destroy).toHaveBeenCalledOnce()
+  })
+
   it('rejects an already canceled request before starting a PDF worker', async () => {
     const controller = new AbortController()
     controller.abort()

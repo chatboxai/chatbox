@@ -114,6 +114,12 @@ export class RecordOrder {
     if (!this.exportIds['thread-ids'].has(row.threadId)) return this.reject('missing-thread', objectId, row.sessionId)
     return this.unique('message-ids', objectId, 'duplicate-message', objectId, row.sessionId)
   }
+  discardActiveSession(): void {
+    this.sessionId = undefined
+    this.messagesStarted = false
+    this.exportIds['thread-ids'].clear()
+    this.exportIds['message-ids'].clear()
+  }
   private async unique(
     table: IdentityTable,
     key: string,

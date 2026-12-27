@@ -5,7 +5,7 @@ import TopxAI from './models/topxai'
 const TOPXAI_API_HOST = 'https://api.topxai.xyz/v1'
 
 // Context windows and output limits are those of
-// https://api.topxai.xyz/api/pricing (topx- models, 2026-12-07).
+// https://api.topxai.xyz/api/pricing (topx- models, 2026-12-27).
 export const topxAIProvider = defineProvider({
   id: ModelProviderEnum.TopxAI,
   name: 'TopxAI',
@@ -29,6 +29,13 @@ export const topxAIProvider = defineProvider({
       {
         modelId: 'topx-orb',
         nickname: 'TopxAI Orb',
+        capabilities: ['vision', 'tool_use'],
+        contextWindow: 1_000_000,
+        maxOutput: 128_000,
+      },
+      {
+        modelId: 'topx-cub',
+        nickname: 'TopxAI Cub',
         capabilities: ['vision', 'tool_use'],
         contextWindow: 1_000_000,
         maxOutput: 128_000,

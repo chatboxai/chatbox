@@ -2,7 +2,7 @@ import { AbortController as ReactNativeAbortController, AbortSignal as ReactNati
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BlobStoragePort, ImageGenerationStoragePort } from '../../ports'
 import type { ImageGeneration } from '../../types'
-import { ImageGenerationService } from './ImageGenerationService'
+import { canResumeImageGeneration, ImageGenerationService } from './ImageGenerationService'
 import type { GenerateImageParams, ImageGenerationServiceOptions, ImageGenerationTaskResponse } from './types'
 
 function deferred<T>() {
@@ -253,6 +253,34 @@ describe('ImageGenerationService', () => {
     await rejected
     expect([...f.records.values()][0]).toMatchObject({ status: 'error', error: 'Image generation was cancelled.' })
     expect(f.submit).not.toHaveBeenCalled()
+  })
+
+  it.each(['cancel', 'background', 'delete'] as const)(
+    'does not submit when %s occurs while preparing a reference image',
+    async (reason) => {
+      const prepared = deferred<string>()
+      const prepareReferenceImage = vi.fn(() => prepared.promise)
+      const f = fixture({ prepareReferenceImage })
+      const handle = await f.service.start({ ...params, referenceImages: ['data:image/bmp;base64,Qk0='] })
+      await vi.waitFor(() => expect(prepareReferenceImage).toHaveBeenCalledOnce(), { timeout: 300 })
+      if (reason === 'cancel') void f.service.cancel()
+      if (reason === 'background') f.service.setForeground(false)
+      const deletion = reason === 'delete' ? f.service.deleteRecord(handle.recordId) : undefined
+      prepared.resolve('data:image/png;base64,cG5n')
+      await handle.completion
+      await deletion
+      expect(f.submit).not.toHaveBeenCalled()
+      if (reason === 'delete') expect(f.records.has(handle.recordId)).toBe(false)
+      else expect(f.records.get(handle.recordId)?.status).toBe('error')
+    }
+  )
+
+  it('submits a prepared reference image through the shared generation path', async () => {
+    const f = fixture({ prepareReferenceImage: async () => 'data:image/png;base64,cG5n' })
+    await (await f.service.start({ ...params, referenceImages: ['data:image/bmp;base64,Qk0='] })).completion
+    expect(f.submit).toHaveBeenCalledWith(
+      expect.objectContaining({ images: [{ image_url: 'data:image/png;base64,cG5n' }] })
+    )
   })
 
   it('saves a late submission ID after Stop and resumes by GET without another POST', async () => {
@@ -896,5 +924,75 @@ describe('image billing consent before persistence', () => {
     await (await f.service.retry(handle.recordId)).completion
     expect(authorizeRequest).toHaveBeenCalledTimes(2)
     expect(f.submit).toHaveBeenCalledOnce()
+  })
+})
+
+describe('canResumeImageGeneration', () => {
+  async function failedRecord(f: ReturnType<typeof fixture>) {
+    const handle = await f.service.start(params)
+    const record = await handle.completion
+    expect(record).toMatchObject({ status: 'error', taskId: 'task-1' })
+    return record as ImageGeneration
+  }
+
+  it.each([
+    ['an HTTP error', new Error('Image status request failed (502)')],
+    ['a network error', new TypeError('Failed to fetch')],
+  ])('resumes a task whose polling hit %s, since the task may still finish', async (_label, error) => {
+    const f = fixture()
+    f.poll.mockRejectedValueOnce(error)
+    const record = await failedRecord(f)
+    expect(record.taskFinished).toBeUndefined()
+    expect(canResumeImageGeneration(record)).toBe(true)
+  })
+
+  it.each([
+    ['with an error code', [{ uuid: 'failed', status: 'failed' as const, error_code: 'ai_provider_error' }]],
+    ['without details', [{ uuid: 'failed', status: 'failed' as const }]],
+  ])('retries a failure the provider reported as finished %s', async (_label, items) => {
+    const f = fixture()
+    f.poll.mockResolvedValueOnce({ ...done, items })
+    const record = await failedRecord(f)
+    expect(record.taskFinished).toBe(true)
+    expect(canResumeImageGeneration(record)).toBe(false)
+  })
+
+  it('resumes interrupted and unsaved tasks', async () => {
+    const interrupted = fixture()
+    await existing(interrupted, { status: 'generating', taskId: 'task-1' })
+    await interrupted.service.bootstrap()
+    const interruptedRecord = interrupted.records.get('existing')
+    expect(interruptedRecord && canResumeImageGeneration(interruptedRecord)).toBe(true)
+
+    const unsaved = fixture()
+    const update = unsaved.storage.update.getMockImplementation()
+    unsaved.storage.update.mockImplementation(async (id, patch) => {
+      if (patch.taskId) throw new Error('disk full')
+      return update ? update(id, patch) : null
+    })
+    const handle = await unsaved.service.start(params)
+    const record = await handle.completion
+    expect(record).toMatchObject({ errorCode: 'image_task_persistence_failed', taskId: 'task-1' })
+    expect(record && canResumeImageGeneration(record)).toBe(true)
+  })
+
+  it('clears the finished mark when a record is resumed or retried', async () => {
+    const f = fixture()
+    await existing(f, { taskId: 'task-1', taskFinished: true, error: 'All images failed to generate' })
+    f.poll.mockResolvedValueOnce(pending).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    const resumed = await f.service.resume('existing')
+    expect(resumed).toMatchObject({ status: 'error', taskId: 'task-1' })
+    expect(resumed?.taskFinished).toBeUndefined()
+    await existing(f, { id: 'other', taskId: 'task-2', taskFinished: true })
+    f.poll.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    const retried = await (await f.service.retry('other')).completion
+    expect(retried?.taskFinished).toBeUndefined()
+  })
+
+  it('needs a failed record that kept its task ID', () => {
+    expect(canResumeImageGeneration({ status: 'error', taskId: 'task-1' })).toBe(true)
+    expect(canResumeImageGeneration({ status: 'error', taskId: undefined })).toBe(false)
+    expect(canResumeImageGeneration({ status: 'done', taskId: 'task-1' })).toBe(false)
+    expect(canResumeImageGeneration({ status: 'error', taskId: 'task-1', taskFinished: true })).toBe(false)
   })
 })

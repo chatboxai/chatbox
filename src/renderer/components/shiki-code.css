@@ -63,3 +63,9 @@
 .code-block-container[data-wrap-code="true"] .shiki-code-wrapper pre.shiki code .line:last-child:empty {
   display: none;
 }
+
+/* Block lines let layout reuse every unchanged line while a highlighted block streams. */
+.shiki-code-wrapper pre.shiki code.shiki-streaming-lines .line,
+.code-block-container[data-wrap-code="true"] .shiki-code-wrapper pre.shiki code.shiki-streaming-lines .line {
+  display: block;
+}

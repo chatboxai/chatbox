@@ -157,15 +157,27 @@ export abstract class GeminiModel<TOptions extends GeminiModelOptions> extends A
       throw new ApiError(JSON.stringify(json))
     }
     return json.models
-      .filter((m) => m.supportedGenerationMethods.some((method) => method.includes('generate')))
       .filter((m) => m.name.includes('gemini'))
-      .map((m) => ({
-        modelId: m.name.replace('models/', ''),
-        nickname: m.displayName,
-        type: 'chat' as const,
-        contextWindow: m.inputTokenLimit,
-        maxOutput: m.outputTokenLimit,
-      }))
+      .flatMap((m) => {
+        const type = geminiModelType(m.supportedGenerationMethods)
+        if (!type) return []
+        return [
+          {
+            modelId: m.name.replace('models/', ''),
+            nickname: m.displayName,
+            type,
+            contextWindow: m.inputTokenLimit,
+            maxOutput: m.outputTokenLimit,
+          },
+        ]
+      })
       .sort((a, b) => a.modelId.localeCompare(b.modelId))
   }
+}
+
+/** Gemini embedding models only support embedContent; the knowledge base finds them by their embedding type. */
+function geminiModelType(methods: string[]): 'chat' | 'embedding' | undefined {
+  if (methods.some((method) => method.includes('generate'))) return 'chat'
+  if (methods.includes('embedContent')) return 'embedding'
+  return undefined
 }

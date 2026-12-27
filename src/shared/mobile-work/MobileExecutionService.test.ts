@@ -19,6 +19,20 @@ it('creates a fresh job for each execution', async () => {
   await next
 })
 
+it('accepts deleted workspace paths and rejects invalid ones', async () => {
+  const service = new MobileExecutionService()
+  const accepted = service.execute('1', {}, new AbortController().signal)
+  await Promise.resolve()
+  await Promise.resolve()
+  service.receive(service.getSnapshot()!.id, { stdout: '', files: {}, deleted: ['output/a.txt'] })
+  expect(await accepted).toEqual({ stdout: '', files: {}, deleted: ['output/a.txt'] })
+  const rejected = service.execute('2', {}, new AbortController().signal)
+  await Promise.resolve()
+  await Promise.resolve()
+  service.receive(service.getSnapshot()!.id, { stdout: '', files: {}, deleted: ['../a.txt'] })
+  await expect(rejected).rejects.toThrow()
+})
+
 it('stops background execution and permits a fresh retry after returning', async () => {
   const service = new MobileExecutionService()
   const first = service.execute('1', {}, new AbortController().signal)

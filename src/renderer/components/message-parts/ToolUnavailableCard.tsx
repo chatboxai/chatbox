@@ -1,26 +1,17 @@
 import { Box, Button, Group, Paper, Stack, Text, ThemeIcon } from '@mantine/core'
+import { CHATBOX_SEARCH_LICENSE_REQUIRED } from '@shared/session/web-search-sign-in-error'
 import { IconAlertCircle, IconArrowUpRight, IconWorldOff } from '@tabler/icons-react'
 import type { FC } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChatboxAIErrorMessage } from '@/components/common/ChatboxAIErrorMessage'
 import { useIsSmallScreen } from '@/hooks/useScreenChange'
 import { GLASS_FILL_CLASS } from '@/lib/glass-surface'
+import { navigateToSettings } from '@/modals/settings-navigation'
 
 interface ToolUnavailableCardProps {
   toolLabel: string
   toolName: string
   errorCode: number
-}
-
-const CHATBOX_SEARCH_LICENSE_REQUIRED = 20024
-
-async function openSettings(path?: string): Promise<void> {
-  const { navigateToSettings } = await import('@/modals/settings-navigation')
-  if (path) {
-    navigateToSettings(path)
-  } else {
-    navigateToSettings()
-  }
 }
 
 export const ToolUnavailableCard: FC<ToolUnavailableCardProps> = ({ toolLabel, toolName, errorCode }) => {
@@ -84,7 +75,7 @@ export const ToolUnavailableCard: FC<ToolUnavailableCardProps> = ({ toolLabel, t
                 size="xs"
                 fullWidth={isSmallScreen}
                 rightSection={<IconArrowUpRight size={14} stroke={2} />}
-                onClick={() => void openSettings()}
+                onClick={() => navigateToSettings()}
                 style={{
                   fontWeight: 600,
                   color: 'var(--chatbox-tint-white)',
@@ -100,7 +91,7 @@ export const ToolUnavailableCard: FC<ToolUnavailableCardProps> = ({ toolLabel, t
                 size="xs"
                 fullWidth={isSmallScreen}
                 variant="light"
-                onClick={() => void openSettings('/web-search')}
+                onClick={() => navigateToSettings('/web-search')}
               >
                 {t('Web Search settings')}
               </Button>

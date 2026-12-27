@@ -129,7 +129,7 @@ describe('Chatbox CLI history reads', () => {
     })
     const result = await command('search').execute(context(['match']))
     expect(result.hits).toEqual([
-      { sessionId: 's1', sessionName: 'Project', messageId: 'user', preview: 'visible match' },
+      { sessionId: 's1', sessionName: 'Project', messageId: 'user', role: 'user', preview: 'visible match' },
     ])
   })
 })

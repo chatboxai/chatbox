@@ -268,7 +268,11 @@ const DesktopProviderSpotlight: FC<ProviderPickerProps> = (props) => {
 
 const ProviderSpotlight: FC<ProviderPickerProps> = (props) => {
   const isSmallScreen = useIsSmallScreen()
-  return isSmallScreen ? <MobileProviderPicker {...props} /> : <DesktopProviderSpotlight {...props} />
+  return isSmallScreen || platform.type === 'mobile' ? (
+    <MobileProviderPicker {...props} />
+  ) : (
+    <DesktopProviderSpotlight {...props} />
+  )
 }
 
 export default ProviderSpotlight

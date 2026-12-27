@@ -248,7 +248,7 @@ function SeedLayoutAtoms({
     uiStore.setState({
       showSidebar: false,
       widthFull: false,
-      openSearchDialog: false,
+      searchDialogScope: null,
     })
   }, [fullscreen, maximized, platformType])
 

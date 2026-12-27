@@ -52,10 +52,23 @@ export function getAssistantMessageSource(
   return { providerName, modelLabel }
 }
 
+/**
+ * Model label of a reply's details line, in the `Provider (model)` form of the display snapshot. A reply that records
+ * only one of the two shows that part alone.
+ */
+export function formatAssistantModelLabel(source: AssistantMessageSource): string | undefined {
+  const { providerName, modelLabel } = source
+  if (providerName && modelLabel) return `${providerName} (${modelLabel})`
+  return modelLabel || providerName
+}
+
 export type AssistantMessageHeader = {
   /** Bold name: the copilot name, else the provider name, else the fallback label. */
   name: string
-  /** Grey segments shown after the name, filtered by the display settings. */
+  /**
+   * Grey segments, filtered by the display settings. `model` is the `Provider (model)` label of the details line;
+   * `provider` is set only when a copilot replaces the provider as the name.
+   */
   meta: { provider?: string; model?: string; time?: string }
   /** Every segment regardless of the display settings, joined with ` · `, for menus and hover text. */
   detail: string
@@ -64,8 +77,8 @@ export type AssistantMessageHeader = {
 export const MESSAGE_HEADER_SEPARATOR = ' · '
 
 /**
- * Header of an assistant reply. Without a copilot the provider is the bold name and the grey part is
- * `model · time`; with a copilot the copilot is the bold name and the grey part is `provider · model · time`.
+ * Header of an assistant reply: the copilot or provider as the name, and the `Provider (model)` label and time for the
+ * details line. `detail` lists `[provider ·] model · time`, the provider only when a copilot is the name.
  */
 export function getAssistantMessageHeader(
   source: AssistantMessageSource,
@@ -85,7 +98,7 @@ export function getAssistantMessageHeader(
     name,
     meta: {
       provider,
-      model: options.showModelName ? source.modelLabel : undefined,
+      model: options.showModelName ? formatAssistantModelLabel(source) : undefined,
       time: options.showTime ? options.time : undefined,
     },
     detail: [provider, source.modelLabel, options.time].filter(Boolean).join(MESSAGE_HEADER_SEPARATOR),

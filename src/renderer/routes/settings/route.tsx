@@ -14,6 +14,7 @@ import clsx from 'clsx'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Toaster } from 'sonner'
+import { trackDeepSeekImportClick } from '@/analytics/deepseek-import'
 import { ICON_SIZE, ICON_STROKE_WIDTH, IconButton } from '@/components/common/IconButton'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
 import Page from '@/components/layout/Page'
@@ -313,6 +314,9 @@ export function SettingsRoot() {
                             key={item.key}
                             to={`/settings/${item.key}` as '/settings'}
                             data-testid={item.testId}
+                            onClick={() => {
+                              if (item.key === 'data') trackDeepSeekImportClick({ content: 'data_backup' })
+                            }}
                             className={clsx(
                               'flex min-h-11 items-center gap-3 px-3.5 no-underline text-chatbox-tint-primary active:bg-chatbox-background-gray-secondary',
                               index > 0 && 'border-0 border-t border-solid border-chatbox-border-primary'
@@ -373,6 +377,9 @@ export function SettingsRoot() {
                       disabled={pathname === `/settings/${item.key}`}
                       to={`/settings/${item.key}` as '/settings'}
                       data-testid={item.testId}
+                      onClick={() => {
+                        if (item.key === 'data') trackDeepSeekImportClick({ content: 'data_backup' })
+                      }}
                       aria-current={active ? 'page' : undefined}
                       className={clsx(
                         'flex h-8 items-center gap-2 rounded-md px-2 no-underline select-none',

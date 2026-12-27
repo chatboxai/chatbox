@@ -5,7 +5,7 @@ import {
   finalizeReasoningDuration,
 } from '@shared/models/content-part-accumulator'
 import { BaseError } from '@shared/models/errors'
-import { toMessageUsage } from '@shared/models/message-usage'
+import { addMessageUsage, toMessageUsage } from '@shared/models/message-usage'
 import { isPersistentToolCallPauseError } from '@shared/models/persistent-tool-call-pause'
 import type { ModelStreamPart } from '@shared/models/types'
 import { extractToolResultImage } from '@shared/tool-result-image'
@@ -28,8 +28,17 @@ export const TOOL_RESULT_SIZE_LIMIT = 30_000
 /** Number of leading characters kept as an inline preview when a result is offloaded. */
 export const TOOL_RESULT_PREVIEW_LENGTH = 1_500
 const PREPARING_PROGRESS_MIN_DURATION_MS = 800
-const PREPARING_PROGRESS_MIN_SIZE_KB = 1
-const PREPARING_PROGRESS_MIN_LINES = 10
+const PREPARING_PROGRESS_MIN_SIZE_KB = 0.5
+const PREPARING_PROGRESS_MIN_LINES = 3
+const PREPARING_LINE_SOURCE_TOOLS = new Set([
+  'code_execution',
+  'run_command',
+  'user_exec',
+  'write_file',
+  'edit_file',
+  'sandbox_write',
+  'sandbox_edit',
+])
 
 export interface StreamProcessorCallbacks {
   memoryToolContext?: MemoryToolContext
@@ -47,6 +56,8 @@ export interface StreamProcessorState {
   currentReasoningPart: MessageReasoningPart | undefined
   preparingToolInput: PreparingToolInputState | undefined
   usage: Message['usage']
+  /** Usage reported by finished steps; the run total until the final `finish` chunk arrives. */
+  completedStepsUsage: Message['usage']
   finishReason: string | undefined
   /**
    * Current generation step index. Tool calls emitted in the same step are a
@@ -92,6 +103,7 @@ export function createInitialState(initialParts?: MessageContentParts): StreamPr
     currentReasoningPart: undefined,
     preparingToolInput: undefined,
     usage: undefined,
+    completedStepsUsage: undefined,
     finishReason: undefined,
     stepIndex,
     pendingReasoningText: '',
@@ -99,7 +111,7 @@ export function createInitialState(initialParts?: MessageContentParts): StreamPr
 }
 
 export function finalizeToolCallDuration(part: MessageToolCallPart | undefined): void {
-  if (part?.startTime && !part.duration) {
+  if (part?.startTime && part.duration === undefined) {
     part.duration = Date.now() - part.startTime
   }
 }
@@ -117,7 +129,15 @@ export async function processStreamChunk(
   clearStatus?: boolean
 }> {
   const { contentParts } = state
-  let { currentTextPart, currentReasoningPart, preparingToolInput, usage, finishReason, stepIndex } = state
+  let {
+    currentTextPart,
+    currentReasoningPart,
+    preparingToolInput,
+    usage,
+    completedStepsUsage,
+    finishReason,
+    stepIndex,
+  } = state
   let { pendingReasoningText } = state
 
   const nextState = (): StreamProcessorState => ({
@@ -126,6 +146,7 @@ export async function processStreamChunk(
     currentReasoningPart,
     preparingToolInput,
     usage,
+    completedStepsUsage,
     finishReason,
     stepIndex,
     pendingReasoningText,
@@ -172,7 +193,7 @@ export async function processStreamChunk(
         skipUpdate: true,
         statusChunk: {
           type: 'status',
-          status: { type: 'preparing_tool_call' },
+          status: { type: 'preparing_tool_call', startedAt: preparingToolInput.startedAt },
         },
       }
     }
@@ -192,7 +213,11 @@ export async function processStreamChunk(
         skipUpdate: true,
         statusChunk: {
           type: 'status',
-          status: { type: 'preparing_tool_call', toolName: chunk.toolName },
+          status: {
+            type: 'preparing_tool_call',
+            toolName: chunk.toolName,
+            startedAt: preparingToolInput.startedAt,
+          },
         },
       }
     }
@@ -226,6 +251,7 @@ export async function processStreamChunk(
               status: {
                 type: 'preparing_tool_call',
                 toolName: preparingToolInput.toolName,
+                startedAt: preparingToolInput.startedAt,
                 progress,
               },
             } satisfies ModelStreamPart<ToolSet>)
@@ -412,6 +438,9 @@ export async function processStreamChunk(
       currentTextPart = undefined
       currentReasoningPart = undefined
       stepIndex += 1
+      if (chunk.usage) {
+        completedStepsUsage = addMessageUsage(completedStepsUsage, toMessageUsage(chunk.usage))
+      }
       return {
         state: nextState(),
         skipUpdate: true,
@@ -473,7 +502,7 @@ async function getPreparingToolCallProgress(
   const lineSource = await getPreparingLineSource(toolName, inputText)
   if (lineSource !== undefined) {
     const lines = countLines(lineSource)
-    return lines >= PREPARING_PROGRESS_MIN_LINES ? { kind: 'lines', value: lines } : undefined
+    if (lines >= PREPARING_PROGRESS_MIN_LINES) return { kind: 'lines', value: lines }
   }
 
   const bytes = new TextEncoder().encode(inputText).length
@@ -482,15 +511,14 @@ async function getPreparingToolCallProgress(
 }
 
 async function getPreparingLineSource(toolName: string | undefined, inputText: string): Promise<string | undefined> {
-  if (!toolName || !['code_execution', 'write_file', 'edit_file', 'sandbox_write', 'sandbox_edit'].includes(toolName)) {
-    return undefined
-  }
+  if (!toolName || !PREPARING_LINE_SOURCE_TOOLS.has(toolName)) return undefined
 
   const parsed = await parsePartialJson(inputText).catch(() => null)
   if (!parsed || !parsed.value || typeof parsed.value !== 'object') return undefined
 
   const value = parsed.value as Record<string, unknown>
   if (toolName === 'code_execution') return getStringValue(value, 'code')
+  if (toolName === 'run_command' || toolName === 'user_exec') return getStringValue(value, 'command')
   if (toolName === 'write_file' || toolName === 'sandbox_write') return getStringValue(value, 'content')
   const edits = value.edits
   if (Array.isArray(edits)) {

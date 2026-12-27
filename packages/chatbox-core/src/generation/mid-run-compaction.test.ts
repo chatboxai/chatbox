@@ -1,4 +1,5 @@
 import { buildCompactionHandoff } from '@shared/context/compaction-handoff'
+import { IMAGE_TOKEN_ESTIMATE } from '@shared/token-estimation/attachments'
 import type { MessageContentParts } from '@shared/types'
 import type { ModelMessage } from 'ai'
 import { describe, expect, it } from 'vitest'
@@ -122,8 +123,8 @@ describe('mid-run compaction helpers', () => {
         { type: 'image', image: 'a'.repeat(500_000), mediaType: 'image/png' },
       ],
     }
-    expect(estimateModelMessageTokens(withImage)).toBeLessThan(200)
-    expect(estimateModelMessagesTokens([withImage, user('next')])).toBeLessThan(400)
+    expect(estimateModelMessageTokens(withImage)).toBeLessThan(IMAGE_TOKEN_ESTIMATE + 200)
+    expect(estimateModelMessagesTokens([withImage, user('next')])).toBeLessThan(IMAGE_TOKEN_ESTIMATE + 400)
   })
 
   it('keeps a view_image follow-up with the tool round that produced it', () => {

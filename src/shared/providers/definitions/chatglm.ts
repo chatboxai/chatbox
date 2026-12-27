@@ -8,8 +8,10 @@ export const chatGLMProvider = defineProvider({
   type: ModelProviderType.OpenAI,
   modelsDevProviderId: 'zhipuai',
   curatedModelIds: [
+    'glm-5.4',
     'glm-5.3',
     'glm-5.3-flash',
+    'glm-5.3-flashx',
     'glm-5.2',
     'glm-5.1',
     'glm-5',
@@ -22,6 +24,12 @@ export const chatGLMProvider = defineProvider({
     apiHost: 'https://open.bigmodel.cn/api/paas/v4/',
     models: [
       {
+        modelId: 'glm-5.4',
+        capabilities: ['vision', 'reasoning', 'tool_use'],
+        contextWindow: 1_000_000,
+        maxOutput: 128_000,
+      },
+      {
         modelId: 'glm-5.3',
         capabilities: ['reasoning', 'tool_use'],
         contextWindow: 1_000_000,
@@ -29,6 +37,12 @@ export const chatGLMProvider = defineProvider({
       },
       {
         modelId: 'glm-5.3-flash',
+        capabilities: ['reasoning', 'vision', 'tool_use'],
+        contextWindow: 1_000_000,
+        maxOutput: 128_000,
+      },
+      {
+        modelId: 'glm-5.3-flashx',
         capabilities: ['reasoning', 'vision', 'tool_use'],
         contextWindow: 1_000_000,
         maxOutput: 128_000,

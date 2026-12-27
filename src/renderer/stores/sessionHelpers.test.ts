@@ -1140,7 +1140,9 @@ describe('searchSessions', () => {
       signal: controller.signal,
       onProgress: (value) => progress.push(value),
     })
-    expect(result.hits).toEqual([{ sessionId: 'one', sessionName: 'Chat', messageId: 'm', preview: 'needle here' }])
+    expect(result.hits).toEqual([
+      { sessionId: 'one', sessionName: 'Chat', messageId: 'm', role: 'user', preview: 'needle here' },
+    ])
     expect(progress.at(-1)).toEqual(result)
     expect(searchSource.readSessionSearchWindow).toHaveBeenCalledWith(
       expect.objectContaining({ sessionId: 'one', signal: controller.signal })

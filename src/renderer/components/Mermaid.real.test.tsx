@@ -36,7 +36,7 @@ vi.mock('../stores/toastActions', () => ({
 
 import { MessageMermaid } from './Mermaid'
 
-describe('MessageMermaid with real Mermaid', () => {
+describe('MessageMermaid with real Pele', () => {
   beforeEach(() => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
   })
@@ -45,12 +45,19 @@ describe('MessageMermaid with real Mermaid', () => {
     vi.restoreAllMocks()
   })
 
-  test('shows the local error fallback without leaking Mermaid error nodes into the body', async () => {
+  test('renders a diagram with links and images stripped', async () => {
+    const source = 'graph TD\nA["<img src=x>"] --> B\nclick B "https://example.com"'
+    const { container } = render(<MessageMermaid source={source} />)
+
+    await waitFor(() => expect(container.querySelector('svg.pele')).not.toBeNull(), { timeout: 10_000 })
+
+    expect(container.querySelector('img, a')).toBeNull()
+  })
+
+  test('shows the local error fallback for invalid source', async () => {
     const source = 'graph TD\nA -->'
-    const { container } = render(<MessageMermaid source={source} theme="light" />)
+    const { container } = render(<MessageMermaid source={source} />)
 
     await waitFor(() => expect(container.querySelector('code')?.textContent).toBe(source), { timeout: 10_000 })
-
-    expect(document.querySelector('[id^="dmermaidtmp"]')).toBeNull()
   })
 })

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-import { IDLE_SESSION_LOCK_STATE, type SessionLockState } from '@chatbox/core/session/action-gates'
+
 import type { SessionCommandDelta, SessionGenerationControl } from '@chatbox/core/ports'
+import { IDLE_SESSION_LOCK_STATE, type SessionLockState } from '@chatbox/core/session/action-gates'
 import { MantineProvider } from '@mantine/core'
 import { TestId } from '@shared/automation/testids'
 import type { Message, SessionType } from '@shared/types'
@@ -20,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   message: vi.fn(),
   subscribeCommits: vi.fn(),
   commitListener: null as ((delta: SessionCommandDelta) => void) | null,
+  forkSwitches: null as import('@chatbox/react/query').ForkSwitchProgress | null,
 }))
 vi.mock('@/hooks/useScreenChange', () => ({ useIsSmallScreen: mocks.isSmallScreen }))
 vi.mock('@/stores/session/forks', () => ({
@@ -44,6 +46,9 @@ vi.mock('@/app/renderer-application', () => ({
       useSessionHeader: () => ({ session: { id: 's', name: 'Chat' }, revision: 1 }),
       useSessionForks: mocks.options,
       useSessionMessage: mocks.message,
+    },
+    get forkSwitches() {
+      return mocks.forkSwitches
     },
     sessionQueryBridge: {
       subscribeCommits: mocks.subscribeCommits,
@@ -95,6 +100,8 @@ vi.mock('./Message', () => ({
     </div>
   ),
 }))
+
+import { ForkSwitchProgress } from '@chatbox/react/query'
 import ForkGroup from './ForkGroup'
 
 type Fork = React.ComponentProps<typeof ForkGroup>['fork']
@@ -147,12 +154,16 @@ function renderGroup({
   fork = defaultFork,
   sessionType = 'chat',
   sessionMode = 'chat',
+  headRole,
+  children,
 }: {
   locks?: Partial<SessionLockState>
   live?: SessionGenerationControl['cancellableMessages']
   fork?: Fork
   sessionType?: SessionType
   sessionMode?: 'chat' | 'work'
+  headRole?: 'user' | 'assistant'
+  children?: (forkControls: React.ReactNode) => React.ReactNode
 } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const group = (
@@ -160,11 +171,16 @@ function renderGroup({
       locks?: Partial<SessionLockState>
       live?: SessionGenerationControl['cancellableMessages']
       fork?: Fork
+      headRole?: 'user' | 'assistant'
+      children?: (forkControls: React.ReactNode) => React.ReactNode
+      /** A new value mounts a new group in the same commit that unmounts the old one, as a move between rows does. */
+      mount?: string
     } = {}
   ) => (
     <QueryClientProvider client={client}>
       <MantineProvider>
         <ForkGroup
+          key={state.mount ?? 'first'}
           sessionId="s"
           sessionType={sessionType}
           msgId="pivot"
@@ -172,7 +188,10 @@ function renderGroup({
           liveMessages={state.live ?? live}
           sessionLocks={{ ...IDLE_SESSION_LOCK_STATE, ...(state.locks ?? locks) }}
           sessionMode={sessionMode}
-        />
+          headRole={'headRole' in state ? state.headRole : headRole}
+        >
+          {'children' in state ? state.children : children}
+        </ForkGroup>
       </MantineProvider>
     </QueryClientProvider>
   )
@@ -206,6 +225,7 @@ beforeEach(() => {
   previews.clear()
   mocks.isSmallScreen.mockReturnValue(false)
   mocks.commitListener = null
+  mocks.forkSwitches = new ForkSwitchProgress()
   mocks.subscribeCommits.mockImplementation((_sessionId: string, listener: (delta: SessionCommandDelta) => void) => {
     mocks.commitListener = listener
     return () => {
@@ -513,23 +533,201 @@ describe('row branch previews', () => {
   })
 })
 
-test('shows progress during a cold branch switch and retains navigation after a failed write', async () => {
+test('keeps the arrows responsive while a switch is persisting and retains navigation after a failed write', async () => {
   let reject!: (error: Error) => void
   mocks.switchFork.mockReturnValueOnce(
     new Promise<void>((_resolve, fail) => {
       reject = fail
     })
   )
+  mocks.switchFork.mockResolvedValueOnce(undefined)
   renderGroup()
-  const button = screen.getByTestId(TestId.message.forkNext) as HTMLButtonElement
-  fireEvent.click(button)
-  expect(button.getAttribute('aria-busy')).toBe('true')
-  expect(button.disabled).toBe(true)
+  const next = screen.getByTestId(TestId.message.forkNext) as HTMLButtonElement
+  const previous = screen.getByTestId(TestId.message.forkPrevious) as HTMLButtonElement
+  fireEvent.click(next)
+  for (const button of [next, previous]) {
+    expect(button.getAttribute('aria-busy')).toBeNull()
+    expect(button.disabled).toBe(false)
+    expect(button.hasAttribute('data-loading')).toBe(false)
+  }
+  fireEvent.click(next)
+  expect(mocks.switchFork).toHaveBeenCalledTimes(2)
   await act(async () => {
     reject(new Error('Storage is unavailable'))
   })
-  expect(button.disabled).toBe(false)
-  expect(button.getAttribute('aria-busy')).toBeNull()
   expect(screen.getByRole('alert').textContent).toBe('Storage is unavailable')
   expect(screen.getByTestId(TestId.message.forkCounter).textContent).toBe('1 / 2')
+})
+
+test('shows the clicked branch in the counter before the switch commits', async () => {
+  let commit!: () => void
+  mocks.switchFork.mockReturnValueOnce(
+    new Promise<void>((resolve) => {
+      commit = resolve
+    })
+  )
+  mocks.switchFork.mockResolvedValueOnce(undefined)
+  const fork = { ...defaultFork, count: 4 }
+  const view = renderGroup({ fork })
+  const counter = () => screen.getByTestId(TestId.message.forkCounter).textContent
+  fireEvent.click(screen.getByTestId(TestId.message.forkNext))
+  expect(counter()).toBe('2 / 4')
+  fireEvent.click(screen.getByTestId(TestId.message.forkNext))
+  expect(counter()).toBe('3 / 4')
+  view.update({ fork: { ...fork, selectedBranchId: 'second', position: 1 }, mount: 'second-head' })
+  expect(counter()).toBe('3 / 4')
+  view.update({ fork: { ...fork, selectedBranchId: 'third', position: 2 }, mount: 'third-head' })
+  await act(async () => commit())
+  expect(counter()).toBe('3 / 4')
+  expect(mocks.forkSwitches?.targetPositions('s').size).toBe(0)
+})
+
+test('shows the chosen preview branch in the counter while it switches', async () => {
+  mocks.switchForkTo.mockReturnValueOnce(new Promise<void>(() => {}))
+  renderGroup()
+  fireEvent.click(screen.getByRole('button', { name: 'Expand view' }))
+  await screen.findByTestId('message-saved-first')
+  fireEvent.click(screen.getByRole('button', { name: 'Switch to this branch' }))
+  expect(screen.getByTestId(TestId.message.forkCounter).textContent).toBe('2 / 2')
+})
+
+describe('fork controls above the branch head', () => {
+  const head = (forkControls: React.ReactNode) => (
+    <div data-testid="head-message">
+      {forkControls}
+      <p>selected head</p>
+    </div>
+  )
+
+  test('hands the switcher and expanded previews to the head message, above its content', async () => {
+    renderGroup({ headRole: 'assistant', children: head })
+    const message = screen.getByTestId('head-message')
+    const group = screen.getByTestId(TestId.message.forkGroup)
+    expect(message.firstElementChild).toBe(group)
+    expect(group.dataset.messageId).toBe('pivot')
+    expect(screen.getByRole('button', { name: 'Previous reply' })).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expand view' }))
+    expect(await screen.findByTestId('message-saved-first')).toBeTruthy()
+    expect(cards()).toHaveLength(1)
+    expect(group.contains(screen.getByTestId('message-saved-first'))).toBe(true)
+    expect(screen.getByText('selected head').compareDocumentPosition(group)).toBe(Node.DOCUMENT_POSITION_PRECEDING)
+  })
+
+  test('names the controls of a user message head as versions', () => {
+    renderGroup({ headRole: 'user', children: head })
+    expect(screen.getByRole('button', { name: 'Previous version' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Next version' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Previous reply' })).toBeNull()
+  })
+
+  test('highlights a new branch that remounts the controls on the newly selected head', () => {
+    const arrowColor = () => screen.getByTestId(TestId.message.forkPrevious).getAttribute('style') ?? ''
+    const view = renderGroup({ headRole: 'assistant', children: head, fork: { ...defaultFork, pivotId: 'remount' } })
+    expect(arrowColor()).toContain('tertiary')
+    view.update({
+      fork: { ...defaultFork, pivotId: 'remount', count: 3, position: 2, selectedBranchId: 'newest' },
+      headRole: 'assistant',
+      children: head,
+      mount: 'moved',
+    })
+    expect(arrowColor()).toContain('secondary')
+  })
+
+  test('keeps expanded previews when the controls move between the pivot and the head', async () => {
+    const fork = { ...defaultFork, pivotId: 'relocated' }
+    const view = renderGroup({ fork })
+    fireEvent.click(screen.getByRole('button', { name: 'Expand view' }))
+    expect(await screen.findByTestId('message-saved-first')).toBeTruthy()
+
+    view.update({ fork, headRole: 'assistant', children: head, mount: 'head' })
+    expect(screen.getByTestId('head-message')).toBeTruthy()
+    expect(await screen.findByTestId('message-saved-first')).toBeTruthy()
+
+    view.update({ fork, headRole: undefined, children: undefined, mount: 'pivot' })
+    expect(screen.queryByTestId('head-message')).toBeNull()
+    expect(await screen.findByTestId('message-saved-first')).toBeTruthy()
+
+    view.update({
+      fork: { ...fork, selectedBranchId: 'saved', position: 1 },
+      headRole: 'assistant',
+      children: head,
+      mount: 'switched',
+    })
+    expect(screen.queryByTestId('message-saved-first')).toBeNull()
+  })
+
+  test('forgets expanded previews once no message shows the controls', async () => {
+    const fork = { ...defaultFork, pivotId: 'closed' }
+    const first = renderGroup({ fork })
+    fireEvent.click(screen.getByRole('button', { name: 'Expand view' }))
+    expect(await screen.findByTestId('message-saved-first')).toBeTruthy()
+    first.unmount()
+
+    renderGroup({ fork })
+    expect(screen.queryByTestId('message-saved-first')).toBeNull()
+  })
+
+  test('keeps keyboard focus on the arrow that switched to a branch whose head remounts the controls', async () => {
+    mocks.switchFork.mockResolvedValue(undefined)
+    const fork = { ...defaultFork, pivotId: 'focused' }
+    const view = renderGroup({ fork, headRole: 'assistant', children: head })
+    const next = screen.getByRole('button', { name: 'Next reply' })
+    next.focus()
+    await act(async () => {
+      fireEvent.click(next)
+    })
+    expect(mocks.switchFork).toHaveBeenCalledWith('s', 'focused', 'next')
+
+    view.update({
+      fork: { ...fork, selectedBranchId: 'saved', position: 1 },
+      headRole: 'assistant',
+      children: head,
+      mount: 'moved',
+    })
+    const remounted = screen.getByRole('button', { name: 'Next reply' })
+    expect(remounted).not.toBe(next)
+    expect(document.activeElement).toBe(remounted)
+  })
+
+  test('keeps keyboard focus when the switch passes through the pivot before the new head loads', async () => {
+    mocks.switchFork.mockResolvedValue(undefined)
+    const fork = { ...defaultFork, pivotId: 'two-moves' }
+    const switched = { ...fork, selectedBranchId: 'saved', position: 1 }
+    const view = renderGroup({ fork, headRole: 'assistant', children: head })
+    screen.getByRole('button', { name: 'Next reply' }).focus()
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Next reply' }))
+    })
+
+    view.update({ fork: switched, headRole: undefined, children: undefined, mount: 'pivot' })
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Next reply' }))
+
+    view.update({ fork: switched, headRole: 'assistant', children: head, mount: 'head' })
+    expect(screen.getByTestId('head-message')).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Next reply' }))
+  })
+
+  test('does not take focus after a pointer switch', async () => {
+    mocks.switchFork.mockResolvedValue(undefined)
+    const fork = { ...defaultFork, pivotId: 'pointer' }
+    const view = renderGroup({ fork, headRole: 'assistant', children: head })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Next reply' }))
+    })
+    view.update({
+      fork: { ...fork, selectedBranchId: 'saved', position: 1 },
+      headRole: 'assistant',
+      children: head,
+      mount: 'moved',
+    })
+    expect(document.activeElement).toBe(document.body)
+  })
+
+  test('stands alone under the pivot without a head message', () => {
+    const { container } = renderGroup()
+    expect(container.querySelector('[data-testid="head-message"]')).toBeNull()
+    expect(screen.getByTestId(TestId.message.forkGroup)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Previous reply' })).toBeTruthy()
+  })
 })

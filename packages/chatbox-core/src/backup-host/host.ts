@@ -1,20 +1,21 @@
 import { createSessionMetaRecord } from '../application/session/session-metadata'
 import { toBackupMessage, toBackupSession, toBackupThread } from '../backup-v3/records'
 import type {
+  BackupExportErrorPolicy,
   BackupExportSource,
-  BackupImportTarget,
   BackupImportIssueReporter,
-  BackupImportSummary,
   BackupImportProjections,
+  BackupImportSummary,
+  BackupImportTarget,
 } from '../backup-v3/types'
 import {
-  sessionImportCandidateId,
-  type SessionRowImportWriter,
   type SessionRowImportIssueHandler,
+  type SessionRowImportWriter,
   type SessionStoredRow,
+  sessionImportCandidateId,
 } from '../ports/session-row-transfer'
 import type { SessionRowRecord } from '../session/session-tree/types'
-import { throwIfAborted } from '../utils/abort'
+import { isAbortError, throwIfAborted } from '../utils/abort'
 import { exportGlobals, ImportedGlobals } from './globals'
 import type { BackupHostOptions } from './types'
 
@@ -37,28 +38,43 @@ export async function cleanupBackupImport(options: BackupHostOptions): Promise<v
 
 export function createBackupExportSource(
   options: BackupHostOptions,
-  { includeGlobals = true }: { includeGlobals?: boolean } = {}
+  {
+    includeGlobals = true,
+    onConversationError = 'abort',
+  }: { includeGlobals?: boolean; onConversationError?: BackupExportErrorPolicy } = {}
 ): BackupExportSource {
   return {
     openResource: (key) => options.resources.open(key),
     async *records(selection, signal) {
-      if (includeGlobals) yield* exportGlobals(options, selection, signal)
+      if (includeGlobals) yield* exportGlobals(options, selection, signal, onConversationError)
       if (!selection.sessions) return
       const ids = selection.sessionIds ?? options.listSessionIds()
       for await (const sessionId of ids) {
         throwIfAborted(signal)
-        const commit = await options.ensureRows(sessionId)
-        if (!commit) throw new Error(`Conversation is unavailable: ${sessionId}`)
-        const metadata = await options.metadata.getById(sessionId)
-        yield {
-          type: 'session',
-          session: toBackupSession(commit.record),
-          ...(metadata ? { meta: { sortOrder: metadata.sortOrder, createdAt: metadata.createdAt } } : {}),
+        let sessionName: string | undefined
+        try {
+          const metadata = await options.metadata.getById(sessionId)
+          sessionName = metadata?.name || undefined
+          const commit = await options.ensureRows(sessionId)
+          if (!commit) throw new Error(`Conversation is unavailable: ${sessionId}`)
+          yield {
+            type: 'session',
+            session: toBackupSession(commit.record),
+            ...(metadata ? { meta: { sortOrder: metadata.sortOrder, createdAt: metadata.createdAt } } : {}),
+          }
+          for await (const row of options.rows.iterateRows({ sessionId, consistency: 'export', signal }))
+            yield row.kind === 'thread'
+              ? { type: 'thread', thread: toBackupThread(row.thread) }
+              : { type: 'message', message: toBackupMessage(row.message) }
+        } catch (error) {
+          if (isAbortError(error) || signal?.aborted || onConversationError !== 'skip') throw error
+          yield {
+            type: 'skipped-session',
+            sessionId,
+            ...(sessionName ? { name: sessionName } : {}),
+            message: error instanceof Error ? error.message : String(error),
+          }
         }
-        for await (const row of options.rows.iterateRows({ sessionId, consistency: 'export', signal }))
-          yield row.kind === 'thread'
-            ? { type: 'thread', thread: toBackupThread(row.thread) }
-            : { type: 'message', message: toBackupMessage(row.message) }
       }
     },
   }

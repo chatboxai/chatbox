@@ -1,3 +1,4 @@
+import { IncompleteGenerationError } from '@shared/models/errors'
 import type { ModelInterface } from '@shared/models/types'
 import type { Message, MessageContentToolCallPart } from '@shared/types'
 
@@ -8,7 +9,7 @@ export interface LegacyWebSearchResult {
 }
 
 export interface LegacyKnowledgeBaseSearchResult {
-  id: number
+  id: number | string
   score: number
   text: string
   fileId: number
@@ -38,7 +39,7 @@ export interface LegacyToolFallbackOptions {
   sessionId: string
   model: ModelInterface
   promptMsgs: Message[]
-  knowledgeBase: { id: number } | undefined
+  knowledgeBases: Array<{ id: number; name?: string }> | undefined
   webBrowsing: boolean
   signal: AbortSignal
 }
@@ -47,14 +48,14 @@ export interface LegacyToolFallbackDependencies {
   combinedSearchByPromptEngineering: (
     model: ModelInterface,
     messages: Message[],
-    knowledgeBaseId: number,
+    knowledgeBaseIds: number[],
     sessionId: string,
     signal: AbortSignal
   ) => Promise<LegacyCombinedSearchResult>
   knowledgeBaseSearchByPromptEngineering: (
     model: ModelInterface,
     messages: Message[],
-    knowledgeBaseId: number,
+    knowledgeBaseIds: number[],
     sessionId: string
   ) => Promise<{
     query: string
@@ -85,9 +86,24 @@ export interface LegacyToolFallbackResult {
 /**
  * Applies the legacy prompt-engineering fallback without owning any host
  * services. Search, knowledge-base access, prompt construction and identifier
- * generation are supplied by the runtime adapter.
+ * generation are supplied by the runtime adapter. A planning reply that stops
+ * early skips the search, and the answer is generated from the original prompt.
  */
 export async function applyLegacyToolFallback(
+  options: LegacyToolFallbackOptions,
+  dependencies: LegacyToolFallbackDependencies
+): Promise<LegacyToolFallbackResult> {
+  try {
+    return await planLegacyToolFallback(options, dependencies)
+  } catch (error) {
+    if (error instanceof IncompleteGenerationError) {
+      return { promptMsgs: options.promptMsgs, fallbackToolCallPart: undefined }
+    }
+    throw error
+  }
+}
+
+async function planLegacyToolFallback(
   options: LegacyToolFallbackOptions,
   dependencies: LegacyToolFallbackDependencies
 ): Promise<LegacyToolFallbackResult> {
@@ -95,18 +111,19 @@ export async function applyLegacyToolFallback(
   let { promptMsgs } = options
   let fallbackToolCallPart: MessageContentToolCallPart | undefined
 
-  const kbNotSupported = options.knowledgeBase && !model.isSupportToolUse('knowledge-base')
+  const kbIds = options.knowledgeBases?.map((kb) => kb.id).filter((id) => Number.isInteger(id) && id > 0) ?? []
+  const kbNotSupported = kbIds.length > 0 && !model.isSupportToolUse('knowledge-base')
   const webNotSupported = options.webBrowsing && !model.isSupportToolUse('web-browsing')
 
   if (!kbNotSupported && !webNotSupported) {
     return { promptMsgs, fallbackToolCallPart }
   }
 
-  if (kbNotSupported && webNotSupported && options.knowledgeBase) {
+  if (kbNotSupported && webNotSupported && kbIds.length > 0) {
     const callResult = await dependencies.combinedSearchByPromptEngineering(
       model,
       promptMsgs,
-      options.knowledgeBase.id,
+      kbIds,
       options.sessionId,
       signal
     )
@@ -126,11 +143,11 @@ export async function applyLegacyToolFallback(
           ? dependencies.constructMessagesWithKnowledgeBaseResults(promptMsgs, callResult.searchResults)
           : dependencies.constructMessagesWithSearchResults(promptMsgs, callResult.searchResults)
     }
-  } else if (kbNotSupported && options.knowledgeBase) {
+  } else if (kbNotSupported && kbIds.length > 0) {
     const callResult = await dependencies.knowledgeBaseSearchByPromptEngineering(
       model,
       promptMsgs,
-      options.knowledgeBase.id,
+      kbIds,
       options.sessionId
     )
     if (callResult.searchResults.length) {

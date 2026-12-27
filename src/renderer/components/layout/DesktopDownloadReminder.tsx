@@ -7,6 +7,7 @@ import { ScalableIcon } from '@/components/common/ScalableIcon'
 import { buildChatboxUrl } from '@/packages/remote'
 import platform from '@/platform'
 import { useLanguage, useSettingsStore } from '@/stores/settingsStore'
+import { isRendererCleanScreenshotMode } from '@/utils/dev-launch'
 
 const IOS_APP_STORE_URL = 'https://apps.apple.com/app/chatbox-ai/id6471368056'
 const ANDROID_APK_URL = 'https://chatboxai.app/zh/install?download=android_apk'
@@ -15,7 +16,7 @@ const ANDROID_APK_URL = 'https://chatboxai.app/zh/install?download=android_apk'
 export function useWebAppDownloadPromptVisible() {
   const location = useLocation()
   const dismissed = useSettingsStore((state) => state.chatboxAIDesktopPromptDismissed)
-  if (platform.type !== 'web' || dismissed) {
+  if (platform.type !== 'web' || dismissed || isRendererCleanScreenshotMode()) {
     return false
   }
   return !(location.pathname.startsWith('/settings') || Boolean((location.search as Record<string, unknown>)?.settings))

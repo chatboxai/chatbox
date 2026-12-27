@@ -10,8 +10,8 @@ import {
   resolveBackupLimits,
 } from '../backup-v3/schema'
 import { encodeJson, sourceChunks } from '../backup-v3/streams'
-import type { BackupProgress, BackupWarningRecord } from '../backup-v3/types'
-import { createZipStream, type ByteSink, type ZipArchiveEntry } from '../io'
+import type { BackupExportSkippedSession, BackupProgress, BackupWarningRecord } from '../backup-v3/types'
+import { type ByteSink, createZipStream, type ZipArchiveEntry } from '../io'
 import type { ResourceReference } from '../resources'
 import { throwIfAborted } from '../utils/abort'
 import { createTaskYielder } from '../utils/task-yield'
@@ -93,10 +93,17 @@ export async function* exportBackupV2Stream(
   const sessionResources = new Map<string, Set<string>>()
   const files: Array<{ path: string; name: string }> = []
   const selected = selection.sessionIds ? new Set(selection.sessionIds) : undefined
+  const skippedSessions: BackupExportSkippedSession[] = []
+  const skippedSessionIds = new Set<string>()
+  let sessionSequence = 0
   let active:
     | {
         writer: Awaited<ReturnType<typeof createLegacySessionWriter>>
         entry: Omit<LegacyBackupSession, 'size' | 'checksum'>
+        threadCount: number
+        messageCount: number
+        warnings: BackupWarningRecord[]
+        resourceRefs: ResourceReference[]
       }
     | undefined
   let globalBytes = 0
@@ -171,19 +178,72 @@ export async function* exportBackupV2Stream(
       hash.destroy()
     }
   }
+  const registerResourceRef = (
+    reference: ResourceReference,
+    targetEntry?: Omit<LegacyBackupSession, 'size' | 'checksum'>
+  ) => {
+    let resource = resources.get(reference.storageKey)
+    if (!resource) {
+      if (resources.size >= MAX_ITEMS) throw new Error('Legacy backup contains too many resources')
+      const id = `resource-${String(resources.size + 1).padStart(6, '0')}`
+      budgetMetadata({ ...reference, id })
+      resource = { ...reference, id, sessionIds: new Set(), global: false }
+      resources.set(reference.storageKey, resource)
+    }
+    if (reference.sessionId) {
+      const owned = sessionResources.get(reference.sessionId)
+      if (!owned || !targetEntry || targetEntry.id !== reference.sessionId)
+        throw new Error('Backup resource belongs to an unavailable conversation')
+      if (!owned.has(resource.id)) {
+        budgetMetadata([reference.sessionId, resource.id])
+        owned.add(resource.id)
+        targetEntry.resourceIds.push(resource.id)
+        resource.sessionIds.add(reference.sessionId)
+      }
+    } else resource.global = true
+  }
   const finishSession = async () => {
     if (!active) return
     const current = active
+    active = undefined
+    if (!(await workspace.put('legacy-paths', current.entry.path.toLowerCase(), '1')))
+      throw new Error('Backup conversation filenames collide')
+    budgetMetadata({ path: current.entry.path, meta: current.entry.meta })
+    sessionResources.set(current.entry.id, new Set())
+    for (const warning of current.warnings) addWarning(warning)
+    for (const reference of current.resourceRefs) registerResourceRef(reference, current.entry)
     const descriptor = await writeJson(current.entry.path, (sink) => current.writer.write(sink))
     manifest.sessions.push({ ...current.entry, ...descriptor })
     sessionResources.delete(current.entry.id)
+    counts.session++
+    counts.thread += current.threadCount
+    counts.message += current.messageCount
+    checkEntries()
+  }
+  const discardSession = async () => {
+    if (!active) return
+    const aborted = active
     active = undefined
+    await aborted.writer.abort()
+    order.discardActiveSession()
   }
   notify()
   try {
     throwIfAborted(signal)
     for await (const input of source.records(selection, signal)) {
       throwIfAborted(signal)
+      if (input.type === 'skipped-session') {
+        if (options.onConversationError !== 'skip')
+          throw new Error('The export source skipped a conversation unexpectedly')
+        if (active?.entry.id === input.sessionId) await discardSession()
+        skippedSessionIds.add(input.sessionId)
+        skippedSessions.push({
+          id: input.sessionId,
+          ...(input.name ? { name: input.name } : {}),
+          message: input.message,
+        })
+        continue
+      }
       const parsed = parseBackupRecord(input)
       if (parsed.type === 'resource') throw new Error('The export source must not supply resources')
       if (parsed.type === 'warning') {
@@ -192,75 +252,67 @@ export async function* exportBackupV2Stream(
       }
       const portable = portableBackupRecord(parsed)
       const record = portable.record
-      if (portable.warning) addWarning(portable.warning)
       await order.accept(record)
       if (encodeJson(record).length > limits.maxRecordBytes) throw new Error('Backup record exceeds its byte budget')
-      counts[record.type]++
       if (record.type === 'global') {
+        if (portable.warning) addWarning(portable.warning)
+        counts.global++
         globalBytes += encodeJson(record).length
         if (globalBytes > limits.maxGlobalBytes) throw new Error('Backup globals exceed their byte budget')
         configurations.add(record)
+        for (const reference of backupResourceReferences(record)) registerResourceRef(reference)
       } else if (record.type === 'session') {
         await finishSession()
         if (selected && !selected.has(record.session.id))
           throw new Error('The export source included an unselected conversation')
-        if (counts.session > MAX_ITEMS) throw new Error('Legacy backup contains too many conversations')
+        if (counts.session + 1 > MAX_ITEMS) throw new Error('Legacy backup contains too many conversations')
         const path = backupSessionPath(record.session.id).replace(/\.jsonl$/, '/session.json')
-        if (!(await workspace.put('legacy-paths', path.toLowerCase(), '1')))
+        if (await workspace.get('legacy-paths', path.toLowerCase()))
           throw new Error('Backup conversation filenames collide')
         const meta = createSessionMetaRecord(
           record.session,
           record.meta?.sortOrder ?? manifest.sessions.length,
           record.meta?.createdAt ?? 0
         )
-        budgetMetadata({ path, meta })
         const entry = { path, id: record.session.id, meta, resourceIds: [] as string[] }
         active = {
           entry,
           writer: await createLegacySessionWriter({
             session: record.session,
             workspace,
-            fileName: `legacy-payload-${counts.session}`,
+            fileName: `legacy-payload-${++sessionSequence}`,
             signal,
             maxBytes: Math.min(JSON_BYTES, limits.maxDataBytes - dataBytes),
           }),
+          threadCount: 0,
+          messageCount: 0,
+          warnings: portable.warning ? [portable.warning] : [],
+          resourceRefs: backupResourceReferences(record),
         }
-        sessionResources.set(record.session.id, new Set())
       } else {
         if (!active) throw new Error('Backup conversation header is missing')
+        if (portable.warning) active.warnings.push(portable.warning)
+        if (record.type === 'thread') active.threadCount++
+        else if (record.type === 'message') active.messageCount++
         await active.writer.append(record)
-      }
-      for (const reference of backupResourceReferences(record)) {
-        let resource = resources.get(reference.storageKey)
-        if (!resource) {
-          if (resources.size >= MAX_ITEMS) throw new Error('Legacy backup contains too many resources')
-          const id = `resource-${String(resources.size + 1).padStart(6, '0')}`
-          budgetMetadata({ ...reference, id })
-          resource = { ...reference, id, sessionIds: new Set(), global: false }
-          resources.set(reference.storageKey, resource)
-        }
-        if (reference.sessionId) {
-          const owned = sessionResources.get(reference.sessionId)
-          if (!owned || active?.entry.id !== reference.sessionId)
-            throw new Error('Backup resource belongs to an unavailable conversation')
-          if (!owned.has(resource.id)) {
-            budgetMetadata([reference.sessionId, resource.id])
-            owned.add(resource.id)
-            active.entry.resourceIds.push(resource.id)
-            resource.sessionIds.add(reference.sessionId)
-          }
-        } else resource.global = true
+        for (const reference of backupResourceReferences(record)) active.resourceRefs.push(reference)
       }
       checkEntries()
       notify({
         phase: 'records',
-        records: counts.session + counts.thread + counts.message + counts.global,
-        messages: counts.message,
+        records:
+          counts.session +
+          counts.thread +
+          counts.message +
+          counts.global +
+          (active ? 1 + active.threadCount + active.messageCount : 0),
+        messages: counts.message + (active?.messageCount ?? 0),
         bytes: dataBytes + globalBytes,
       })
     }
     await finishSession()
-    if (selected && selection.sessions && counts.session !== selected.size)
+    const skippedSelectedCount = selected ? [...skippedSessionIds].filter((id) => selected.has(id)).length : 0
+    if (selected && selection.sessions && counts.session + skippedSelectedCount !== selected.size)
       throw new Error('The export source omitted a selected conversation')
     let configurationBytes = 0
     for (const { path, value } of configurations.files()) {
@@ -361,6 +413,7 @@ export async function* exportBackupV2Stream(
       },
       cleanupPending: false,
       missingResources,
+      ...(skippedSessions.length ? { skippedSessions } : {}),
     }
     notify({ phase: 'complete', bytes: archiveBytes, resources: counts.resource })
     return result

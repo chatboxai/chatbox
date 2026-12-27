@@ -46,9 +46,7 @@ vi.mock('@/platform', () => ({
 vi.mock('@/stores/imageGenerationActions', () => ({
   startImageGeneration: startImageGenerationMock,
   getImageGenerationService: () => ({ getRecord: getImageGenerationByIdMock, getPage: getImageGenerationPageMock }),
-}))
-vi.mock('@/stores/imageGenerationStore', () => ({
-  imageGenerationStore: { getState: () => ({ currentGeneratingId: null }) },
+  getCurrentGeneratingId: () => null,
 }))
 vi.mock('@/stores/settingsStore', () => ({
   settingsStore: {

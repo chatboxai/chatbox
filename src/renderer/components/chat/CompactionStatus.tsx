@@ -187,7 +187,12 @@ export const CompactionStatus = memo(function CompactionStatus({ sessionId }: Co
       <Flex align="center" gap="xs" justify="center">
         <ScalableIcon icon={IconLoader2} size={16} className="animate-spin text-chatbox-tertiary" />
         <Text size="sm" c="chatbox-tertiary">
-          {t('Compacting conversation...')}
+          {compactionState.segment
+            ? t('Compacting conversation, part {{part}} of about {{total}}...', {
+                part: compactionState.segment.index,
+                total: compactionState.segment.estimatedCount,
+              })
+            : t('Compacting conversation...')}
         </Text>
       </Flex>
       <Text

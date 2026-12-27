@@ -4,19 +4,33 @@ import { SessionRowWriteQueue } from '../application/session/SessionRowWriteQueu
 import type { SessionRowStorePort, SessionRowsDiff } from '../ports/session-row-store'
 import { relationFixture } from '../ports/testing/session-row-relations-contract'
 import type { MessageRow, MessageRowMetadata } from '../session/session-tree/types'
-import { InMemorySessionRowStore } from '../testing/InMemorySessionRowStore'
+import { InMemorySessionRowStore } from './memory-session-row-store'
 import type { Message } from '../types'
 import { InMemorySessionRecordStore } from './memory-session-record-store'
 import { type NodeSessionRowSqlDatabase, openNodeSessionRowDatabase } from './node-sqlite.test-support'
 import { SqlSessionRowStore } from './session-row-sql'
 
+const uuidRuntime = vi.hoisted(() => ({ unavailable: false }))
+vi.mock('uuid', async (importOriginal) => {
+  const original = await importOriginal<typeof import('uuid')>()
+  return {
+    ...original,
+    v4: () => {
+      if (uuidRuntime.unavailable) throw new Error('crypto.getRandomValues() not supported')
+      return original.v4()
+    },
+  }
+})
+
 const databases: NodeSessionRowSqlDatabase[] = []
-function sqlStore() {
+function sqlStore(createId?: () => string) {
   const database = openNodeSessionRowDatabase()
   databases.push(database)
-  return { database, store: new SqlSessionRowStore(database, undefined, { readByteBudget: 'none' }) }
+  return { database, store: new SqlSessionRowStore(database, createId, { readByteBudget: 'none' }) }
 }
 afterEach(() => {
+  uuidRuntime.unavailable = false
+  vi.unstubAllGlobals()
   vi.restoreAllMocks()
   while (databases.length) databases.pop()?.close()
 })
@@ -53,6 +67,70 @@ function forkFixture(extraBranches = 0) {
   }
   return { fixture, point, selected, inactive }
 }
+
+describe('native SQL mutation identity', () => {
+  it('persists message checkpoints and stopped state with native IDs when browser crypto is unavailable', async () => {
+    vi.stubGlobal('crypto', undefined)
+    uuidRuntime.unavailable = true
+    const createId = vi.fn<() => string>().mockReturnValueOnce('native-checkpoint').mockReturnValueOnce('native-stop')
+    const { database, store } = sqlStore(createId)
+    const fixture = relationFixture()
+    await store.writeRows(fixture)
+    const row = fixture.rows.messages.find((message) => message.messageId === 'active-1')!
+    const checkpoint: MessageRow = {
+      ...row,
+      status: 'generating',
+      message: {
+        ...row.message,
+        generating: true,
+        contentParts: [{ type: 'text', text: 'partial reply' }],
+      },
+    }
+    await store.applyDiff(
+      { ...emptyDiff(), messages: { upsert: [checkpoint], delete: [] } },
+      { record: fixture.record, revision: 2 },
+      1
+    )
+    const reader = new SqlSessionRowStore(database, createId, { readByteBudget: 'none' })
+    expect(
+      await reader.readMessages({ sessionId: fixture.record.id, messageIds: [row.messageId], expectedRevision: 2 })
+    ).toMatchObject({
+      revision: 2,
+      messages: [
+        {
+          status: 'generating',
+          message: { generating: true, contentParts: [{ type: 'text', text: 'partial reply' }] },
+        },
+      ],
+    })
+
+    await store.applyDiff(
+      {
+        ...emptyDiff(),
+        messages: {
+          upsert: [{ ...checkpoint, status: 'settled', message: { ...checkpoint.message, generating: false } }],
+          delete: [],
+        },
+      },
+      { record: fixture.record, revision: 3 },
+      2
+    )
+    expect(
+      await reader.readMessages({ sessionId: fixture.record.id, messageIds: [row.messageId], expectedRevision: 3 })
+    ).toMatchObject({
+      revision: 3,
+      messages: [
+        {
+          status: 'settled',
+          message: { generating: false, contentParts: [{ type: 'text', text: 'partial reply' }] },
+        },
+      ],
+    })
+    expect(await reader.findMessagesByStatus('generating')).toEqual([])
+    expect(createId).toHaveBeenCalledTimes(2)
+  })
+})
+
 for (const [name, factory] of [
   ['SQL', () => sqlStore().store],
   ['memory', () => new InMemorySessionRowStore()],

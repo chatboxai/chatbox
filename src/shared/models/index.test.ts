@@ -1,5 +1,6 @@
 import { settings as getDefaultSettings, newConfigs } from 'src/shared/defaults'
 import { getModel } from 'src/shared/providers'
+import Ablitera from 'src/shared/providers/definitions/models/ablitera'
 import LongCat from 'src/shared/providers/definitions/models/longcat'
 import OpenAI from 'src/shared/providers/definitions/models/openai'
 import OpenAIResponses from 'src/shared/providers/definitions/models/openai-responses'
@@ -200,6 +201,7 @@ describe('getModel', () => {
     ],
     [ModelProviderEnum.XiaomiMiMo, 'mimo-v2.5-pro', 'https://api.xiaomimimo.com/v1', XiaomiMiMo],
     [ModelProviderEnum.LongCat, 'LongCat-2.0', 'https://api.longcat.chat/openai/v1', LongCat],
+    [ModelProviderEnum.Ablitera, 'deepseek-v4.1-flash-abliterated-fast', 'https://api.ablitera.ai/v1', Ablitera],
     [
       ModelProviderEnum.ZhipuGLMCodingPlan,
       'glm-5.3',

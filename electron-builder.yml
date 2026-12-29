@@ -111,6 +111,14 @@ linux:
   category: Development
   artifactName: ${productName}-${version}-${arch}.${ext}
 
+appImage:
+  compression: zstd
+
+toolsets:
+  # Static type2-runtime (20251108) statically links libfuse3 and squashfuse,
+  # removing the host libfuse.so.2 dependency and fixing GH issue #9598.
+  appimage: "1.0.3"
+
 directories:
   app: release/app
   buildResources: assets

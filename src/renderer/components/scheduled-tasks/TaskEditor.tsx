@@ -1,4 +1,4 @@
-import { Button, Checkbox, Group, Modal, MultiSelect, NumberInput, Stack, Text } from '@mantine/core'
+import { Button, Checkbox, Group, Modal, MultiSelect, NumberInput, Select, Stack, Text } from '@mantine/core'
 import {
   IconAdjustmentsHorizontal,
   IconBell,
@@ -9,9 +9,11 @@ import {
   type TablerIcon,
 } from '@tabler/icons-react'
 import i18next from 'i18next'
+import { useAtomValue } from 'jotai'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useKnowledgeBases } from '@/hooks/knowledge-base'
+import { platformTypeAtom } from '@/hooks/useNeedRoomForWinControls'
 import { save, statusText } from '@/packages/scheduled-tasks/controller'
 import {
   MAX_INTERVAL_MINUTES,
@@ -79,29 +81,73 @@ function OptionPicker({
   label,
   value,
   onChange,
-  children,
+  data,
 }: {
   label: string
   value: string
   onChange: (value: string) => void
-  children: ReactNode
+  data: { value: string; label: string }[]
 }) {
+  const platformType = useAtomValue(platformTypeAtom)
+  if (platformType !== 'win32') {
+    return (
+      <div className="relative min-w-0">
+        <select
+          aria-label={label}
+          className="block h-8 max-w-full cursor-pointer appearance-none truncate rounded-lg border-0 bg-transparent ps-2 pe-6 text-end text-sm text-chatbox-tint-secondary hover:bg-chatbox-background-secondary focus-visible:outline-chatbox-tint-brand [field-sizing:content]"
+          value={value}
+          onChange={(e) => onChange(e.currentTarget.value)}
+        >
+          {data.map((item) => (
+            <option key={item.value} value={item.value}>
+              {item.label}
+            </option>
+          ))}
+        </select>
+        <IconChevronDown
+          aria-hidden
+          size={15}
+          className="pointer-events-none absolute end-1 top-1/2 -translate-y-1/2 text-chatbox-tint-secondary"
+        />
+      </div>
+    )
+  }
+
   return (
-    <div className="relative min-w-0">
-      <select
-        aria-label={label}
-        className="block h-8 max-w-full cursor-pointer appearance-none truncate rounded-lg border-0 bg-transparent ps-2 pe-6 text-end text-sm text-chatbox-tint-secondary hover:bg-chatbox-background-secondary focus-visible:outline-chatbox-tint-brand [field-sizing:content]"
-        value={value}
-        onChange={(e) => onChange(e.currentTarget.value)}
-      >
-        {children}
-      </select>
-      <IconChevronDown
-        aria-hidden
-        size={15}
-        className="pointer-events-none absolute end-1 top-1/2 -translate-y-1/2 text-chatbox-tint-secondary"
-      />
-    </div>
+    <Select
+      aria-label={label}
+      data={data}
+      value={value}
+      allowDeselect={false}
+      onChange={(next) => {
+        if (next !== null) onChange(next)
+      }}
+      variant="unstyled"
+      rightSection={<IconChevronDown size={15} aria-hidden />}
+      rightSectionWidth={24}
+      rightSectionPointerEvents="none"
+      checkIconPosition="right"
+      comboboxProps={{ position: 'bottom-end', width: 'max-content', withinPortal: true }}
+      withScrollArea={false}
+      classNames={{
+        root: 'min-w-0 max-w-full',
+        input: 'truncate rounded-lg hover:bg-chatbox-background-secondary focus-visible:outline-chatbox-tint-brand',
+        section: 'text-chatbox-tint-secondary',
+        option: '[&[data-checked]:not([data-combobox-selected])]:text-chatbox-tint-brand',
+      }}
+      styles={{
+        input: {
+          fieldSizing: 'content',
+          width: 'auto',
+          maxWidth: '100%',
+          paddingInline: '8px 24px',
+          textAlign: 'end',
+          color: 'var(--chatbox-tint-secondary)',
+        },
+        dropdown: { minWidth: 152, maxWidth: 'calc(100vw - 24px)' },
+        option: { paddingInline: 12, textAlign: 'start' },
+      }}
+    />
   )
 }
 
@@ -145,10 +191,15 @@ function IntervalInput({
         value={amount || ''}
         onChange={(value) => change(rule.kind, Number(value))}
       />
-      <OptionPicker label={t('Interval unit')} value={rule.kind} onChange={(kind) => change(kind, amount)}>
-        <option value="minutely">{t('min')}</option>
-        <option value="hourly">{t('hr')}</option>
-      </OptionPicker>
+      <OptionPicker
+        label={t('Interval unit')}
+        value={rule.kind}
+        onChange={(kind) => change(kind, amount)}
+        data={[
+          { value: 'minutely', label: t('min') },
+          { value: 'hourly', label: t('hr') },
+        ]}
+      />
     </Group>
   )
 }
@@ -179,12 +230,13 @@ function TaskSchedule({
             setWeekly(value === 'weekly')
             set({ schedule: switchSchedule(value, rule) })
           }}
-        >
-          <option value="once">{t('Once')}</option>
-          <option value="interval">{t('Fixed interval')}</option>
-          <option value="daily">{t('Every day')}</option>
-          <option value="weekly">{t('Every week')}</option>
-        </OptionPicker>
+          data={[
+            { value: 'once', label: t('Once') },
+            { value: 'interval', label: t('Fixed interval') },
+            { value: 'daily', label: t('Every day') },
+            { value: 'weekly', label: t('Every week') },
+          ]}
+        />
       </SettingRow>
       <div className="border-0 border-y border-solid border-chatbox-border-primary">
         <SettingRow icon={interval ? IconRepeat : IconClock} label={interval ? t('Interval') : t('Time')}>
@@ -239,11 +291,12 @@ function TaskSchedule({
           label={t('Notifications')}
           value={task.notify}
           onChange={(notify) => set({ notify: notify as Task['notify'] })}
-        >
-          <option value="always">{t('Every run')}</option>
-          {showChangeOption && <option value="changes">{t('Only when results change')}</option>}
-          <option value="never">{t('Off')}</option>
-        </OptionPicker>
+          data={[
+            { value: 'always', label: t('Every run') },
+            ...(showChangeOption ? [{ value: 'changes', label: t('Only when results change') }] : []),
+            { value: 'never', label: t('Off') },
+          ]}
+        />
       </SettingRow>
     </div>
   )

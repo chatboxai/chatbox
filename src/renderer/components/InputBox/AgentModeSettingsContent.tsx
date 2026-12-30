@@ -136,7 +136,7 @@ export const WorkingDirectoryContent: FC<{
             <ActionIcon
               variant="subtle"
               size={20}
-              color="gray"
+              color="chatbox-tertiary"
               disabled={disabled}
               aria-label={t('Deselect folder')}
               onClick={() => {
@@ -183,7 +183,7 @@ export const WorkingDirectoryContent: FC<{
                 <ActionIcon
                   variant="subtle"
                   size={20}
-                  color="gray"
+                  color="chatbox-tertiary"
                   disabled={disabled}
                   aria-label={t('Remove from recent')}
                   onClick={() => {

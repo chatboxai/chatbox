@@ -1,9 +1,10 @@
 import type { Message } from '@shared/types'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { chatMock, createModelMock, globalSettings } = vi.hoisted(() => ({
+const { chatMock, createModelMock, globalSettings, remoteConfig } = vi.hoisted(() => ({
   chatMock: vi.fn(),
   createModelMock: vi.fn(),
+  remoteConfig: {} as Record<string, unknown>,
   globalSettings: {} as Record<string, unknown>,
 }))
 
@@ -16,7 +17,7 @@ vi.mock('@shared/prompts', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@shared/prompts')>()
   return { ...actual, summarizeConversation: vi.fn(actual.summarizeConversation) }
 })
-vi.mock('@/stores/settingActions', () => ({ getRemoteConfig: vi.fn(() => ({})) }))
+vi.mock('@/stores/settingActions', () => ({ getRemoteConfig: () => remoteConfig }))
 vi.mock('@/stores/settingsStore', () => ({
   settingsStore: {
     getState: () => ({
@@ -40,6 +41,7 @@ import { generateSummaryWithStream } from './summary-generator'
 describe('generateSummaryWithStream', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    delete remoteConfig.fastModel
     for (const key of Object.keys(globalSettings)) delete globalSettings[key]
     chatMock.mockResolvedValue({ contentParts: [{ type: 'text', text: 'Summary' }] })
     createModelMock.mockImplementation(async (settings: { modelId?: string }) => ({
@@ -64,6 +66,24 @@ describe('generateSummaryWithStream', () => {
 
     expect(chatMock).toHaveBeenCalledWith(expect.any(Array), expect.objectContaining({ sessionId: 'session-1' }))
   })
+
+  it.each([false, true])(
+    'uses the session model for automatic compaction with fast model configured: %s',
+    async (fast) => {
+      if (fast) remoteConfig.fastModel = { provider: 'ollama', model: 'fast' }
+      globalSettings.threadNamingModel = { provider: 'ollama', model: 'namer' }
+      const sessionSettings = { provider: 'openai', modelId: 'gpt-5' } as const
+      const result = await generateSummaryWithStream({
+        sessionId: 'session-1',
+        messages: [{ id: 'u1', role: 'user', contentParts: [{ type: 'text', text: 'Conversation' }] }],
+        sessionSettings,
+        useSessionModel: true,
+      })
+
+      expect(createModelMock).toHaveBeenLastCalledWith(expect.objectContaining(sessionSettings))
+      expect(result.generationInfo).toMatchObject({ aiProvider: 'openai', modelId: 'gpt-5' })
+    }
+  )
 
   it('reports the model and usage of the summary request', async () => {
     chatMock.mockResolvedValue({

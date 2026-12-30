@@ -100,6 +100,7 @@ export interface CompactionSummaryPort {
     sessionId: string
     messages: Message[]
     sessionSettings?: SessionSettings
+    useSessionModel: boolean
     language: Settings['language']
     prompt?: string
     /** Summary size the compaction planned for; the summary reply is capped at it. */
@@ -339,6 +340,7 @@ export class CompactionService {
             purpose: 'summarize',
           }),
           sessionSettings,
+          useSessionModel: request.kind === 'automatic' || request.kind === 'generation',
           language: globalSettings.language,
           prompt,
           summaryAllowanceTokens: budget?.summaryAllowanceTokens,

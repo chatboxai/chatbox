@@ -251,6 +251,7 @@ describe('CompactionService', () => {
     const request = { kind: 'generation' as const, targetMessageId: 'target', retainedToolCallId: 'retained' }
     const result = await harness.service.run('session-1', request)
     expect(result).toMatchObject({ status: 'compacted', coverage: { ...request, boundaryMessageId: 'recent-user' } })
+    expect(harness.generate).toHaveBeenCalledWith(expect.objectContaining({ useSessionModel: true }))
     // The prior summary leads the user turn after it as plain history, without a handoff directive.
     const summarized = harness.generate.mock.calls[0][0].messages
     expect(summarized.map((message) => message.id)).toEqual(['recent-user'])
@@ -270,7 +271,7 @@ describe('CompactionService', () => {
     await harness.service.run('session-1', { kind: 'manual' })
     expect(budget.summaryAllowanceTokens).toBeLessThan(4096)
     expect(harness.generate).toHaveBeenCalledWith(
-      expect.objectContaining({ summaryAllowanceTokens: budget.summaryAllowanceTokens })
+      expect.objectContaining({ summaryAllowanceTokens: budget.summaryAllowanceTokens, useSessionModel: false })
     )
   })
 
@@ -278,7 +279,7 @@ describe('CompactionService', () => {
     const harness = createHarness({ compactionPrompt: 'Preserve decisions and file paths.' })
     await harness.service.run('session-1', { kind: 'automatic' })
     expect(harness.generate).toHaveBeenCalledWith(
-      expect.objectContaining({ prompt: 'Preserve decisions and file paths.' })
+      expect.objectContaining({ prompt: 'Preserve decisions and file paths.', useSessionModel: true })
     )
   })
 

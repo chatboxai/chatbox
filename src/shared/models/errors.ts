@@ -25,6 +25,7 @@ export const MESSAGE_ERROR_CODES = {
 
 export class ApiError extends BaseError {
   public code = 10001
+  public providerCode?: string
   public responseBody: string | undefined
   public statusCode: number | undefined
   public retryAfter: string | undefined
@@ -467,14 +468,23 @@ interface ChatboxAIAPIErrorDetail {
 export function isContextLengthError(errorText: string | null | undefined): boolean {
   if (!errorText) return false
   const text = errorText.toLowerCase()
+  if (/context[ _-]+deadline[ _-]+exceeded|\b(?:timeout|timed out)\b/.test(text)) return false
+  if (/max_tokens exceeds|for output|output token limit|allowed output limit|daily token limit/.test(text)) return false
   return (
     text.includes('context_length_exceeded') ||
+    text.includes('context_window_exceeded') ||
+    text.includes('input_too_long') ||
     // Ollama's Qwen renderer, after truncating an overflowing request down to no user message.
     text.includes('no user query found') ||
     text.includes('prompt is too long') ||
-    text.includes('maximum context length') ||
+    text.includes('input is too long') ||
     text.includes('input token limit') ||
-    (text.includes('token') && text.includes('exceed') && text.includes('limit')) ||
+    text.includes('maximum context length') ||
+    (/\b(?:context|input tokens?|input length|prompt length)\b/.test(text) &&
+      /\b(?:exceed\w*|too long)\b/.test(text)) ||
+    /only supports [\d,]+ tokens of context/.test(text) ||
+    /(?:上下文|输入|提示词).{0,24}(?:超出|超过|过长|超限)/.test(text) ||
+    /(?:超出|超过).{0,12}上下文(?:长度|窗口|限制)/.test(text) ||
     (text.includes('exceed') && text.includes('max_prompt_tokens'))
   )
 }

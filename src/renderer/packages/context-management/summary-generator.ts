@@ -1,25 +1,18 @@
-import {
-  type CompactionSummaryGenerationInfo,
-  createSummaryModel,
-  summaryRequestFits,
-} from '@chatbox/core/application/context'
+import { type CompactionSummaryGenerationInfo, createSummaryModel } from '@chatbox/core/application/context'
 import { isExpectedGenerationError } from '@shared/models/error-classification'
 import * as promptFormat from '@shared/prompts'
-import type { Language, Message, SessionSettings, Settings } from '@shared/types'
+import type { Language, Message, SessionSettings } from '@shared/types'
 import { createModel } from '@/adapters'
 import { languageNameMap } from '@/i18n/locales'
 import { convertToModelMessages } from '@/packages/model-calls/message-utils'
 import { getMessageProviderName, getModelDisplayName } from '@/packages/model-setting-utils'
-import * as settingActions from '@/stores/settingActions'
 import { settingsStore } from '@/stores/settingsStore'
 import { reportError } from '@/utils/sentry'
-import { getEffectiveContextWindow } from './context-pressure'
 
 export interface SummaryGeneratorOptions {
   messages: Message[]
   language?: Language
-  sessionSettings?: SessionSettings
-  useSessionModel?: boolean
+  sessionSettings: SessionSettings & { provider: string; modelId: string }
   prompt?: string
 }
 
@@ -28,12 +21,6 @@ export interface SummaryResult {
   summary?: string
   error?: Error
   generationInfo?: CompactionSummaryGenerationInfo
-}
-
-function getPreferredSummaryModel(globalSettings: Settings) {
-  const remoteConfig = settingActions.getRemoteConfig()
-  const fastModel = (remoteConfig as { fastModel?: { provider: string; model: string } })?.fastModel
-  return fastModel?.provider && fastModel.model ? fastModel : globalSettings.threadNamingModel
 }
 
 export interface StreamingSummaryOptions extends SummaryGeneratorOptions {
@@ -54,24 +41,7 @@ export async function generateSummaryWithStream(options: StreamingSummaryOptions
   const language = options.language ?? globalSettings.language
   const languageName = languageNameMap[language]
 
-  const preferred = options.useSessionModel ? undefined : getPreferredSummaryModel(globalSettings)
   const settings = { ...globalSettings, ...sessionSettings }
-  if (
-    preferred?.provider &&
-    preferred.model &&
-    (!sessionSettings?.provider ||
-      !sessionSettings.modelId ||
-      summaryRequestFits({
-        messages,
-        languageName,
-        prompt: options.prompt,
-        contextWindow: getEffectiveContextWindow(globalSettings, preferred.provider, preferred.model),
-        allowanceTokens: options.summaryAllowanceTokens,
-      }))
-  ) {
-    settings.provider = preferred.provider
-    settings.modelId = preferred.model
-  }
 
   try {
     const { model, providerOptions, maxOutputTokens } = await createSummaryModel(

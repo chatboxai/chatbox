@@ -53,7 +53,13 @@ describe('generateSummaryWithStream', () => {
 
   it('passes the custom prompt to the conversation formatter', async () => {
     const messages: Message[] = [{ id: 'u1', role: 'user', contentParts: [{ type: 'text', text: 'Conversation' }] }]
-    await generateSummaryWithStream({ sessionId: 's1', messages, language: 'en', prompt: 'Keep all decisions.' })
+    await generateSummaryWithStream({
+      sessionSettings: { provider: 'openai', modelId: 'gpt-4.1' },
+      sessionId: 's1',
+      messages,
+      language: 'en',
+      prompt: 'Keep all decisions.',
+    })
     expect(summarizeConversation).toHaveBeenCalledWith(messages, 'English', 'Keep all decisions.', undefined)
   })
 
@@ -61,29 +67,30 @@ describe('generateSummaryWithStream', () => {
     const messages: Message[] = [{ id: 'user-1', role: 'user', contentParts: [{ type: 'text', text: 'Conversation' }] }]
 
     await expect(
-      generateSummaryWithStream({ sessionId: 'session-1', messages, language: 'en' })
+      generateSummaryWithStream({
+        sessionSettings: { provider: 'openai', modelId: 'gpt-4.1' },
+        sessionId: 'session-1',
+        messages,
+        language: 'en',
+      })
     ).resolves.toMatchObject({ success: true, summary: 'Summary' })
 
     expect(chatMock).toHaveBeenCalledWith(expect.any(Array), expect.objectContaining({ sessionId: 'session-1' }))
   })
 
-  it.each([false, true])(
-    'uses the session model for automatic compaction with fast model configured: %s',
-    async (fast) => {
-      if (fast) remoteConfig.fastModel = { provider: 'ollama', model: 'fast' }
-      globalSettings.threadNamingModel = { provider: 'ollama', model: 'namer' }
-      const sessionSettings = { provider: 'openai', modelId: 'gpt-5' } as const
-      const result = await generateSummaryWithStream({
-        sessionId: 'session-1',
-        messages: [{ id: 'u1', role: 'user', contentParts: [{ type: 'text', text: 'Conversation' }] }],
-        sessionSettings,
-        useSessionModel: true,
-      })
+  it.each([false, true])('uses the session model for all compaction with fast model configured: %s', async (fast) => {
+    if (fast) remoteConfig.fastModel = { provider: 'ollama', model: 'fast' }
+    globalSettings.threadNamingModel = { provider: 'ollama', model: 'namer' }
+    const sessionSettings = { provider: 'openai', modelId: 'gpt-5' } as const
+    const result = await generateSummaryWithStream({
+      sessionId: 'session-1',
+      messages: [{ id: 'u1', role: 'user', contentParts: [{ type: 'text', text: 'Conversation' }] }],
+      sessionSettings,
+    })
 
-      expect(createModelMock).toHaveBeenLastCalledWith(expect.objectContaining(sessionSettings))
-      expect(result.generationInfo).toMatchObject({ aiProvider: 'openai', modelId: 'gpt-5' })
-    }
-  )
+    expect(createModelMock).toHaveBeenLastCalledWith(expect.objectContaining(sessionSettings))
+    expect(result.generationInfo).toMatchObject({ aiProvider: 'openai', modelId: 'gpt-5' })
+  })
 
   it('reports the model and usage of the summary request', async () => {
     chatMock.mockResolvedValue({
@@ -141,11 +148,7 @@ describe('generateSummaryWithStream', () => {
     expect(summarizeConversation).toHaveBeenCalledWith(messages, 'English', undefined, 1_500)
   })
 
-  // About 30K tokens of conversation: too large for an 8K naming model, which falls back to the session model.
-  it.each([
-    ['gpt-4.1', 8_192],
-    ['small-namer', 128_000],
-  ])('summarizes a long conversation with %s when the naming model window is %i', async (modelId, contextWindow) => {
+  it.each([8192, 128000])('keeps the session model when the naming window is %i', async (contextWindow) => {
     Object.assign(globalSettings, {
       threadNamingModel: { provider: 'ollama', model: 'small-namer' },
       providers: { ollama: { models: [{ modelId: 'small-namer', contextWindow }] } },
@@ -163,6 +166,6 @@ describe('generateSummaryWithStream', () => {
       sessionSettings: { provider: 'openai', modelId: 'gpt-4.1' },
     })
 
-    expect(createModelMock).toHaveBeenLastCalledWith(expect.objectContaining({ modelId }))
+    expect(createModelMock).toHaveBeenLastCalledWith(expect.objectContaining({ modelId: 'gpt-4.1' }))
   })
 })

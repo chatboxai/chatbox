@@ -23,6 +23,12 @@ export function unwrapProviderErrorPayload(value: unknown): Record<string, unkno
   return undefined
 }
 
+export function extractStreamErrorCode(error: unknown): string | undefined {
+  const payload = unwrapProviderErrorPayload(TypeValidationError.isInstance(error) ? error.value : error)
+  if (typeof payload?.code === 'string') return payload.code
+  return typeof payload?.type === 'string' ? payload.type : undefined
+}
+
 function messageFromPayload(value: unknown): string | undefined {
   const message = unwrapProviderErrorPayload(value)?.message
   return typeof message === 'string' ? message : undefined

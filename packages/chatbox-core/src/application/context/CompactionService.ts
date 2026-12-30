@@ -1,7 +1,14 @@
 import { collectCompactedAttachments } from '@shared/context/attachments'
 import { projectContextMessagesForModel } from '@shared/context/model-projection'
 import { flattenToolCallPartsToText } from '@shared/context/tool-flatten'
-import { isContextLengthError } from '@shared/models/errors'
+import {
+  ApiError,
+  ChatboxAIAPIError,
+  isContextLengthError,
+  MidStreamApiError,
+  NetworkError,
+  NonReplayableRequestError,
+} from '@shared/models/errors'
 import { getTokenizerType } from '@shared/token-estimation/tokenizer'
 import type { LoggerPort, SettingsRepositoryPort } from '../../ports'
 import type { SessionContextRepositoryPort, SessionContextSource } from '../../ports/session-context-source'
@@ -12,7 +19,7 @@ import { type CompactionBudget, estimateTokensBySampling, shouldCompactAtTokens 
 import type { TokenEstimationModel } from '../token-estimation/TokenEstimationService'
 import { createCompactionPlan } from './compaction-plan'
 import { CompactionProgress } from './compaction-progress'
-import { getSummaryInputLimit, SummaryInputLimit, selectSummarySegment } from './compaction-segment'
+import { halvedSummaryLimit, selectSummarySegment } from './compaction-segment'
 import { estimateSummaryInputTokens } from './compaction-summary'
 import type {
   CompactionCoverage,
@@ -95,12 +102,40 @@ export type CompactionSummaryGenerationInfo = Pick<
   'aiProvider' | 'aiProviderName' | 'model' | 'modelId' | 'usage' | 'finishReason'
 >
 
+function resolveCompactionSettings(settings: SessionSettings, globalSettings: Settings) {
+  const current =
+    settings.provider && settings.modelId
+      ? { provider: settings.provider, model: settings.modelId }
+      : globalSettings.defaultChatModel
+  if (!current?.provider || !current.model) return undefined
+  return { ...settings, provider: current.provider, modelId: current.model }
+}
+
+function isSummaryOverflow(error?: Error): boolean {
+  if (
+    !error ||
+    error instanceof NetworkError ||
+    error instanceof ChatboxAIAPIError ||
+    error instanceof MidStreamApiError ||
+    error instanceof NonReplayableRequestError ||
+    error.name === 'AbortError'
+  )
+    return false
+  if (error instanceof ApiError && error.statusCode && [401, 402, 403, 408, 429, 504].includes(error.statusCode))
+    return false
+  const code = error instanceof ApiError ? error.providerCode : undefined
+  const detail = error instanceof ApiError ? error.responseBody : undefined
+  const rateOrQuota = /rate[ _-]?limit|tokens? per minute|\btpm\b|quota|daily token limit|每日额度|余额不足/i
+  const fields = [code, error.message, detail]
+  if (fields.some((field) => field && rateOrQuota.test(field))) return false
+  return fields.some(isContextLengthError)
+}
+
 export interface CompactionSummaryPort {
   generate(input: {
     sessionId: string
     messages: Message[]
-    sessionSettings?: SessionSettings
-    useSessionModel: boolean
+    sessionSettings: SessionSettings & { provider: string; modelId: string }
     language: Settings['language']
     prompt?: string
     /** Summary size the compaction planned for; the summary reply is capped at it. */
@@ -272,13 +307,16 @@ export class CompactionService {
       if (!read) return this.failure('session_not_found', 'Session not found')
       const session = read.header
       const globalSettings = this.options.settings.getSettings()
-      const sessionSettings = await this.options.sessions.getSessionSettings(sessionId, session)
-      if (!(sessionSettings.modelId ?? globalSettings.defaultChatModel?.model)) {
+      const sessionSettings = resolveCompactionSettings(
+        await this.options.sessions.getSessionSettings(sessionId, session),
+        globalSettings
+      )
+      if (!sessionSettings) {
         return { status: 'skipped', reason: 'no_model' }
       }
       const prompt = options.prompt?.trim() || globalSettings.compactionPrompt
       const budget = this.options.policy.getBudget({ header: session, sessionSettings, globalSettings })
-      const limit = new SummaryInputLimit(getSummaryInputLimit(budget, globalSettings.language, prompt))
+      let retryLimit = Number.POSITIVE_INFINITY
       const committedBoundaries = new Set<string>()
       let revision = read.revision
       let createdAt = 0
@@ -314,7 +352,9 @@ export class CompactionService {
         if (planned.status !== 'ready') return planned
         const { plan } = planned
         const flattened = flattenToolCallPartsToText(plan.messages)
-        const segment = selectSummarySegment(flattened, limit.tokens)
+        const segment = Number.isFinite(retryLimit)
+          ? selectSummarySegment(flattened, retryLimit)
+          : { messages: flattened, boundaryIndex: plan.messages.length - 1 }
         if (!segment) return this.failure('too_long', 'Nothing in the conversation fits one summary request')
         const isLast = segment.boundaryIndex === plan.messages.length - 1
         const boundaryMessageId = plan.messages[segment.boundaryIndex].id
@@ -325,7 +365,7 @@ export class CompactionService {
             .slice(segment.boundaryIndex + 1)
             .reduce((sum, message) => sum + estimateSummaryInputTokens(message), 0)
           // Later segments also carry the previous summary.
-          const perSegment = Math.max(1, limit.tokens - (budget?.summaryAllowanceTokens ?? 0))
+          const perSegment = Math.max(1, retryLimit - (budget?.summaryAllowanceTokens ?? 0))
           options.onSegment?.({
             index: committedBoundaries.size + 1,
             estimatedCount:
@@ -340,7 +380,6 @@ export class CompactionService {
             purpose: 'summarize',
           }),
           sessionSettings,
-          useSessionModel: request.kind === 'automatic' || request.kind === 'generation',
           language: globalSettings.language,
           prompt,
           summaryAllowanceTokens: budget?.summaryAllowanceTokens,
@@ -351,14 +390,19 @@ export class CompactionService {
           return { status: 'cancelled' }
         }
         if (!summaryResult.success || !summaryResult.summary) {
-          if (isContextLengthError(summaryResult.error?.message) && limit.reject(segment.tokens)) continue
+          if (isSummaryOverflow(summaryResult.error)) {
+            const nextLimit = halvedSummaryLimit(segment.messages)
+            if (nextLimit !== undefined && nextLimit < retryLimit) {
+              retryLimit = nextLimit
+              continue
+            }
+          }
           return this.failure(
             'summary_failed',
             summaryResult.error?.message ?? 'Failed to generate summary',
             summaryResult.error
           )
         }
-        limit.accept(segment.tokens)
 
         const pathEnd = plan.pathMessageIds.indexOf(boundaryMessageId)
         if (pathEnd === -1) throw new Error('Compaction boundary is outside its causal path')
@@ -406,6 +450,7 @@ export class CompactionService {
           return this.failure('update_failed', error instanceof Error ? error.message : String(error), error)
         }
         if (!isLast) {
+          retryLimit = Number.POSITIVE_INFINITY
           committedBoundaries.add(boundaryMessageId)
           continue
         }

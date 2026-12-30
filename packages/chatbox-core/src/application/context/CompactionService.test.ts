@@ -1,4 +1,5 @@
 import { buildCompactionHandoff, buildContext, selectContextMessages } from '@shared/context'
+import { ApiError } from '@shared/models/errors'
 import { sandboxAttachmentIdentity, sandboxAttachmentRelPath } from '@shared/sandbox/attachment-path'
 import { uploadedFilePath, uploadedFileToolHint } from '@shared/uploaded-file-tools'
 import { describe, expect, test, vi } from 'vitest'
@@ -251,7 +252,9 @@ describe('CompactionService', () => {
     const request = { kind: 'generation' as const, targetMessageId: 'target', retainedToolCallId: 'retained' }
     const result = await harness.service.run('session-1', request)
     expect(result).toMatchObject({ status: 'compacted', coverage: { ...request, boundaryMessageId: 'recent-user' } })
-    expect(harness.generate).toHaveBeenCalledWith(expect.objectContaining({ useSessionModel: true }))
+    expect(harness.generate).toHaveBeenCalledWith(
+      expect.objectContaining({ sessionSettings: expect.objectContaining({ provider: 'openai', modelId: 'gpt-4.1' }) })
+    )
     // The prior summary leads the user turn after it as plain history, without a handoff directive.
     const summarized = harness.generate.mock.calls[0][0].messages
     expect(summarized.map((message) => message.id)).toEqual(['recent-user'])
@@ -271,7 +274,10 @@ describe('CompactionService', () => {
     await harness.service.run('session-1', { kind: 'manual' })
     expect(budget.summaryAllowanceTokens).toBeLessThan(4096)
     expect(harness.generate).toHaveBeenCalledWith(
-      expect.objectContaining({ summaryAllowanceTokens: budget.summaryAllowanceTokens, useSessionModel: false })
+      expect.objectContaining({
+        summaryAllowanceTokens: budget.summaryAllowanceTokens,
+        sessionSettings: expect.objectContaining({ provider: 'openai', modelId: 'gpt-4.1' }),
+      })
     )
   })
 
@@ -279,7 +285,10 @@ describe('CompactionService', () => {
     const harness = createHarness({ compactionPrompt: 'Preserve decisions and file paths.' })
     await harness.service.run('session-1', { kind: 'automatic' })
     expect(harness.generate).toHaveBeenCalledWith(
-      expect.objectContaining({ prompt: 'Preserve decisions and file paths.', useSessionModel: true })
+      expect.objectContaining({
+        prompt: 'Preserve decisions and file paths.',
+        sessionSettings: expect.objectContaining({ provider: 'openai', modelId: 'gpt-4.1' }),
+      })
     )
   })
 
@@ -843,11 +852,13 @@ describe('history too long for one summary request', () => {
     contentParts: [{ type: 'text', text: textOf(tokens) }],
   })
   const requestChars = (call: Parameters<CompactionSummaryPort['generate']>[0]) =>
-    call.messages.reduce(
-      (sum, item) =>
-        sum + item.contentParts.reduce((size, part) => size + (part.type === 'text' ? part.text.length : 0), 0),
-      0
-    )
+    call.messages
+      .filter((m) => m.role !== 'system')
+      .reduce(
+        (sum, item) =>
+          sum + item.contentParts.reduce((size, part) => size + (part.type === 'text' ? part.text.length : 0), 0),
+        0
+      )
   /** Characters of history a summary request can hold inside the 16K window, with its reply allowance. */
   const windowChars = (budget.contextWindow - budget.summaryAllowanceTokens) * 4
 
@@ -868,8 +879,35 @@ describe('history too long for one summary request', () => {
     return harness
   }
 
-  test('compacts the history in front segments that each fit the window', async () => {
-    const harness = createLongHarness([
+  test.each(['manual', 'automatic'] as const)('tries the entire %s history before reducing it', async (kind) => {
+    const harness = createLongHarness(fiveLong())
+    const result = await harness.service.run('session-1', { kind })
+    expect(result.status).toBe('compacted')
+    expect(harness.generate).toHaveBeenCalledOnce()
+    expect(requestChars(harness.generate.mock.calls[0][0])).toBeGreaterThan(windowChars)
+  })
+
+  test('halves again on successive context errors', async () => {
+    const harness = createLongHarness(
+      Array.from({ length: 8 }, (_, i) => long(String(i), i % 2 ? 'assistant' : 'user', 1000))
+    )
+    harness.generate
+      .mockResolvedValueOnce({ success: false, error: new Error('context_length_exceeded') })
+      .mockResolvedValueOnce({ success: false, error: new Error('context_window_exceeded') })
+    expect((await harness.service.run('session-1', { kind: 'manual' })).status).toBe('compacted')
+    expect(
+      harness.generate.mock.calls.slice(0, 3).map(([input]) => input.messages.filter((m) => m.role !== 'system').length)
+    ).toEqual([8, 4, 2])
+  })
+
+  function overflowHarness(messages: Message[]) {
+    const harness = createLongHarness(messages)
+    harness.generate.mockResolvedValueOnce({ success: false, error: new Error('context_length_exceeded') })
+    return harness
+  }
+
+  test('continues from each saved summary after overflow', async () => {
+    const harness = overflowHarness([
       long('u1', 'user', 5000),
       long('a1', 'assistant', 5000),
       long('u2', 'user', 5000),
@@ -883,9 +921,9 @@ describe('history too long for one summary request', () => {
 
     expect(result.status, result.status === 'failed' ? result.failure.message : undefined).toBe('compacted')
     expect(result).toMatchObject({ coverage: { kind: 'conversation', boundaryMessageId: 'a3' } })
-    const calls = harness.generate.mock.calls.map(([call]) => call)
+    const calls = harness.generate.mock.calls.slice(1).map(([call]) => call)
     expect(calls.length).toBeGreaterThan(1)
-    for (const call of calls) expect(requestChars(call)).toBeLessThan(windowChars)
+    expect(requestChars(calls[0])).toBeLessThanOrEqual(requestChars(harness.generate.mock.calls[0][0]) / 2)
     // Each later request continues from the summary the previous one committed.
     expect(JSON.stringify(calls[1].messages)).toContain('Summary 1')
     const points = harness.session.compactionPoints ?? []
@@ -898,13 +936,34 @@ describe('history too long for one summary request', () => {
     expect(segments.at(-1)?.estimatedCount).toBe(calls.length)
   })
 
-  test('summarizes a single message larger than the window from its head and tail', async () => {
-    const harness = createLongHarness([long('u1', 'user', 20_000), message('a1', 'assistant')])
+  test('retries the first large message intact before omitting any of its text', async () => {
+    const harness = overflowHarness([long('u1', 'user', 8000), long('a1', 'assistant', 4000)])
+    expect((await harness.service.run('session-1', { kind: 'manual' })).status).toBe('compacted')
+    expect(harness.generate.mock.calls.slice(0, 2).map(([input]) => requestChars(input))).toEqual([48000, 32000])
+    expect(harness.session.compactionPoints?.map((point) => point.boundaryMessageId)).toEqual(['u1', 'a1'])
+  })
+
+  test.each([400, 504])('does not split on a gateway deadline error with status %i', async (status) => {
+    const harness = createLongHarness(fiveLong())
+    const error = new ApiError('Error from gateway', 'context deadline exceeded', status)
+    harness.generate.mockResolvedValueOnce({ success: false, error })
+    expect(await harness.service.run('session-1', { kind: 'manual' })).toMatchObject({
+      status: 'failed',
+      failure: { cause: error },
+    })
+    expect(harness.generate).toHaveBeenCalledOnce()
+    expect(harness.session.compactionPoints).toBeUndefined()
+  })
+
+  test('shortens a message only after it overflows on its own', async () => {
+    const harness = overflowHarness([long('u1', 'user', 20_000), message('a1', 'assistant')])
+    harness.generate.mockResolvedValueOnce({ success: false, error: new Error('context_length_exceeded') })
 
     const result = await harness.service.run('session-1', { kind: 'manual' })
 
     expect(result).toMatchObject({ status: 'compacted', coverage: { boundaryMessageId: 'a1' } })
-    const first = harness.generate.mock.calls[0][0]
+    expect(requestChars(harness.generate.mock.calls[1][0])).toBe(80000)
+    const first = harness.generate.mock.calls[2][0]
     expect(requestChars(first)).toBeLessThan(windowChars)
     expect(JSON.stringify(first.messages)).toContain('characters omitted')
     expect(harness.session.compactionPoints?.map((point) => point.boundaryMessageId)).toEqual(['u1', 'a1'])
@@ -942,7 +1001,7 @@ describe('history too long for one summary request', () => {
   ]
 
   test('compacts an automatic request in segments', async () => {
-    const harness = createLongHarness(fiveLong())
+    const harness = overflowHarness(fiveLong())
 
     const result = await harness.service.run('session-1', { kind: 'automatic' })
 
@@ -951,7 +1010,7 @@ describe('history too long for one summary request', () => {
   })
 
   test('compacts a targeted request in segments and keeps the messages after the target', async () => {
-    const harness = createLongHarness(fiveLong())
+    const harness = overflowHarness(fiveLong())
 
     const result = await harness.service.run('session-1', { kind: 'targeted', targetMessageId: 'a2' })
 
@@ -960,7 +1019,7 @@ describe('history too long for one summary request', () => {
     expect(points.map((point) => point.boundaryMessageId)).toEqual(['a1', 'a2'])
     expect(
       selectContextMessages(harness.session.messages, { compactionPoints: points }).map((item) => item.id)
-    ).toEqual(['system', points[1].summaryMessageId, 'u3', 'a3'])
+    ).toEqual(['system', points.at(-1)?.summaryMessageId, 'u3', 'a3'])
   })
 
   test('compacts a generation request in segments before its retained tool round', async () => {
@@ -970,7 +1029,7 @@ describe('history too long for one summary request', () => {
       generating: true,
       contentParts: [{ type: 'tool-call', state: 'call', toolCallId: 'retained', toolName: 'search', args: {} }],
     }
-    const harness = createLongHarness([...fiveLong().slice(0, 5), target])
+    const harness = overflowHarness([...fiveLong().slice(0, 5), target])
     const request = { kind: 'generation' as const, targetMessageId: 'target', retainedToolCallId: 'retained' }
 
     const result = await harness.service.run('session-1', request)
@@ -980,7 +1039,7 @@ describe('history too long for one summary request', () => {
   })
 
   test('keeps the committed segments when cancelled between segments', async () => {
-    const harness = createLongHarness(fiveLong())
+    const harness = overflowHarness(fiveLong())
     const abort = new AbortController()
     harness.generate.mockImplementationOnce(async () => ({ success: true, summary: 'Summary 1' }))
     harness.generate.mockImplementationOnce(async () => {
@@ -996,7 +1055,7 @@ describe('history too long for one summary request', () => {
   })
 
   test('reports a segment that another compacted branch prevents from being placed', async () => {
-    const harness = createLongHarness([long('u1', 'user', 8000), long('a1-y', 'assistant', 8000)])
+    const harness = overflowHarness([long('u1', 'user', 8000), long('a1-y', 'assistant', 8000)])
     // Branch x below u1 has its own summary, so a summary after u1 cannot hold both branches.
     harness.session.messageForksHash = {
       u1: {
@@ -1020,13 +1079,13 @@ describe('history too long for one summary request', () => {
     const result = await harness.service.run('session-1', { kind: 'manual' })
 
     expect(result).toMatchObject({ status: 'failed', failure: { code: 'branch_conflict' } })
-    expect(harness.generate).toHaveBeenCalledOnce()
+    expect(harness.generate).toHaveBeenCalledTimes(2)
     expect(harness.session.compactionPoints).toEqual([
       { summaryMessageId: 's-x', boundaryMessageId: 'a1-x', createdAt: 10 },
     ])
   })
 
-  test('grows the segment limit back after the provider accepts a smaller segment', async () => {
+  test('tries all remaining history again after a successful retry', async () => {
     const harness = createLongHarness([
       long('u1', 'user', 1000),
       long('a1', 'assistant', 1000),
@@ -1054,9 +1113,14 @@ describe('history too long for one summary request', () => {
     expect(requestChars(accepted[1])).toBeGreaterThan(requestChars(accepted[0]))
   })
 
-  test('does not retry a failure other than a context overflow', async () => {
+  test.each([
+    '401 invalid api key',
+    'Daily token limit exceeded',
+    'Rate limit exceeded for input tokens',
+    'The output token limit was exceeded',
+  ])('does not retry %s', async (reason) => {
     const harness = createLongHarness([long('u1', 'user', 1000), long('a1', 'assistant', 1000)])
-    harness.generate.mockResolvedValueOnce({ success: false, error: new Error('401 invalid api key') })
+    harness.generate.mockResolvedValueOnce({ success: false, error: new Error(reason) })
 
     const result = await harness.service.run('session-1', { kind: 'manual' })
 

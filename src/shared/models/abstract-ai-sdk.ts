@@ -67,7 +67,11 @@ import type {
 } from './types'
 import { isClaudeFixedSamplingModel } from './utils/claude-sampling'
 import { isKimiFixedSamplingModel } from './utils/kimi'
-import { extractStreamErrorMessage, extractStreamErrorStatusCode } from './utils/stream-error-message'
+import {
+  extractStreamErrorCode,
+  extractStreamErrorMessage,
+  extractStreamErrorStatusCode,
+} from './utils/stream-error-message'
 
 export type { CallSettings } from './types'
 
@@ -794,11 +798,13 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
     }
     // Mid-stream provider errors are often plain objects ({ message, type, code });
     // interpolating them yields "[object Object]".
-    throw new ApiError(
+    const apiError = new ApiError(
       `Error from ${this.name}${context}: ${extractStreamErrorMessage(error)}`,
       undefined,
       extractStreamErrorStatusCode(error)
     )
+    apiError.providerCode = extractStreamErrorCode(error)
+    throw apiError
   }
 
   /**

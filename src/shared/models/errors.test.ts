@@ -224,6 +224,11 @@ describe('isContextLengthError', () => {
     '',
     '401 Unauthorized: invalid api key',
     'Rate limit reached for requests',
+    'max_tokens exceeds the maximum context length for output',
+    'The output token limit was exceeded',
+    'Daily token limit exceeded',
+    'context deadline exceeded',
+    'upstream request timed out: context deadline exceeded',
     'fetch failed',
   ])('rejects %s', (text) => {
     expect(isContextLengthError(text)).toBe(false)

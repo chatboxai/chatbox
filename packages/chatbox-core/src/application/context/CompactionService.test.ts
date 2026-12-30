@@ -1000,6 +1000,25 @@ describe('history too long for one summary request', () => {
     long('a3', 'assistant', 5000),
   ]
 
+  test.each([
+    new ApiError('Error from provider: Prompt tokens exceed the model limit'),
+    new ApiError(
+      'Error from provider',
+      JSON.stringify({
+        error: {
+          type: 'invalid_request_error',
+          message: 'Your request exceeded model token limit: 16384 (requested: 30000)',
+        },
+      }),
+      400
+    ),
+  ])('halves the history on a provider token limit without a dedicated code (%#)', async (error) => {
+    const harness = createLongHarness(fiveLong())
+    harness.generate.mockResolvedValueOnce({ success: false, error })
+    expect((await harness.service.run('session-1', { kind: 'manual' })).status).toBe('compacted')
+    expect(harness.generate.mock.calls.slice(0, 2).map(([input]) => requestChars(input))).toEqual([120000, 60000])
+  })
+
   test('compacts an automatic request in segments', async () => {
     const harness = overflowHarness(fiveLong())
 
@@ -1117,6 +1136,11 @@ describe('history too long for one summary request', () => {
     '401 invalid api key',
     'Daily token limit exceeded',
     'Rate limit exceeded for input tokens',
+    'Rate limit exceeded for prompt tokens',
+    'The prompt exceeds the token limit for this billing period',
+    'You have exceeded your daily limit of 100000 prompt tokens',
+    'The requested output length exceeds the maximum allowed tokens. Please shorten your prompt.',
+    'Your request exceeded model token limit (TPM)',
     'The output token limit was exceeded',
   ])('does not retry %s', async (reason) => {
     const harness = createLongHarness([long('u1', 'user', 1000), long('a1', 'assistant', 1000)])

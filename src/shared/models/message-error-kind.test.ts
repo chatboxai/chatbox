@@ -38,6 +38,26 @@ describe('classifyMessageError', () => {
     )
   })
 
+  it('recognizes a model token limit in an HTTP error response', () => {
+    const detail = JSON.stringify({
+      error: { type: 'invalid_request_error', message: 'Your request exceeded model token limit: 128000' },
+    })
+    expect(classifyMessageError(failed({ errorCode: 10001, error: 'API Error: Status Code 400' }), detail)).toBe(
+      'context-limit'
+    )
+  })
+
+  it.each([
+    'Rate limit exceeded for input tokens',
+    'Rate limit exceeded for prompt tokens',
+    'The prompt exceeds the token limit for this billing period',
+    'You have exceeded your daily limit of 100000 prompt tokens',
+    'The requested output length exceeds the maximum allowed tokens. Please shorten your prompt.',
+    'context deadline exceeded',
+  ])('keeps %s in the API error category', (detail) => {
+    expect(classifyMessageError(failed({ errorCode: 10001 }), detail)).toBe('api')
+  })
+
   it('checks the readable detail text for context-length failures', () => {
     expect(classifyMessageError(failed({ error: 'API Error' }), 'maximum context length exceeded')).toBe(
       'context-limit'

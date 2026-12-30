@@ -24,6 +24,7 @@ describe('provider control-plane contracts', () => {
       'lm-studio',
       'azure',
       'groq',
+      'greenpt',
       'xAI',
       'mistral-ai',
       'perplexity',

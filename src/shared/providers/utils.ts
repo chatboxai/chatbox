@@ -13,6 +13,8 @@ export function createCustomProviderModel(
   dependencies: ModelDependencies
 ): ModelInterface {
   const { settings, providerSetting, formattedApiHost, formattedApiPath, model } = config
+  // The session limit wins; otherwise use the Max Output Tokens set on the model in Edit Model.
+  const maxOutputTokens = settings.maxTokens ?? model.maxOutput
 
   switch (customProviderType) {
     case ModelProviderType.Claude:
@@ -23,7 +25,7 @@ export function createCustomProviderModel(
           model,
           temperature: settings.temperature,
           topP: settings.topP,
-          maxOutputTokens: settings.maxTokens,
+          maxOutputTokens,
           stream: settings.stream,
           useProxy: providerSetting.useProxy,
         },
@@ -37,7 +39,7 @@ export function createCustomProviderModel(
           model,
           temperature: settings.temperature,
           topP: settings.topP,
-          maxOutputTokens: settings.maxTokens,
+          maxOutputTokens,
           stream: settings.stream,
           useProxy: providerSetting.useProxy,
         },
@@ -52,7 +54,7 @@ export function createCustomProviderModel(
           model,
           temperature: settings.temperature,
           topP: settings.topP,
-          maxOutputTokens: settings.maxTokens,
+          maxOutputTokens,
           stream: settings.stream,
           useProxy: providerSetting.useProxy,
         },
@@ -68,7 +70,7 @@ export function createCustomProviderModel(
           model,
           temperature: settings.temperature,
           topP: settings.topP,
-          maxOutputTokens: settings.maxTokens,
+          maxOutputTokens,
           stream: settings.stream,
           useProxy: providerSetting.useProxy,
         },

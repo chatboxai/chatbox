@@ -57,6 +57,36 @@ describe('custom provider network compatibility', () => {
     expect(gemini.options.useProxy).toBe(true)
   })
 
+  it.each([
+    ModelProviderType.OpenAI,
+    ModelProviderType.OpenAIResponses,
+    ModelProviderType.Claude,
+    ModelProviderType.Gemini,
+  ])('uses the model max output when the session has no max tokens (%s)', (providerType) => {
+    const dependencies = createDependencies(vi.fn())
+    const config = {
+      settings: {} as CreateModelConfig['settings'],
+      globalSettings: {} as CreateModelConfig['globalSettings'],
+      config: {} as CreateModelConfig['config'],
+      dependencies,
+      providerSetting: {},
+      formattedApiHost: 'http://192.168.1.10:8000',
+      formattedApiPath: '',
+      model: { modelId: 'test-model', type: 'chat' as const, maxOutput: 4096 },
+      effectiveApiKey: 'test-key',
+    } satisfies CreateModelConfig
+
+    const fromModel = createCustomProviderModel(config, providerType, dependencies) as CustomClaude
+    const fromSession = createCustomProviderModel(
+      { ...config, settings: { maxTokens: 1024 } as CreateModelConfig['settings'] },
+      providerType,
+      dependencies
+    ) as CustomClaude
+
+    expect(fromModel.options.maxOutputTokens).toBe(4096)
+    expect(fromSession.options.maxOutputTokens).toBe(1024)
+  })
+
   it('routes Custom Claude chat and model listing through useProxy', async () => {
     const apiRequest = vi.fn((options: ApiRequestOptions) => {
       if (options.method === 'POST') {

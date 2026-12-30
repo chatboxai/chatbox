@@ -390,7 +390,10 @@ function isOpenAICompatibleApiStyle(provider: ModelProvider | undefined, model: 
   // endpoints; treat a missing/`openai` API style as OpenAI-compatible so model-id
   // based detection (e.g. DeepSeek) works the same way for all three.
   return (
-    (provider === ModelProviderEnum.ChatboxAI || isOpenCodeGatewayProvider(provider) || isCustomProviderId(provider)) &&
+    (provider === ModelProviderEnum.ChatboxAI ||
+      provider === ModelProviderEnum.CheapLLM ||
+      isOpenCodeGatewayProvider(provider) ||
+      isCustomProviderId(provider)) &&
     (!model.apiStyle || model.apiStyle === 'openai')
   )
 }

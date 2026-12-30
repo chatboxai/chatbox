@@ -1,0 +1,360 @@
+lockfileVersion: '9.0'
+settings:
+  autoInstallPeers: true
+  excludeLinksFromLockfile: false
+importers:
+  .:
+    dependencies:
+      '@anthropic-ai/sandbox-runtime':
+        specifier: ^0.0.54
+        version: 0.0.54
+      '@libsql/client':
+        specifier: ^0.15.6
+        version: 0.15.15
+      sherpa-onnx-node:
+        specifier: 1.13.8
+        version: 1.13.8
+packages:
+  '@anthropic-ai/sandbox-runtime@0.0.54':
+    resolution:
+      integrity: sha512-zszEoq/z02SgJLlPFcoegqz2UonYbn3Gi//Hwza6KdUolg9HeGw/mPuO7Ybp4EzgLxG6ifA4KOrozErYKJuFag==
+    engines:
+      node: '>=18.0.0'
+    hasBin: true
+  '@libsql/client@0.15.15':
+    resolution:
+      integrity: sha512-twC0hQxPNHPKfeOv3sNT6u2pturQjLcI+CnpTM0SjRpocEGgfiZ7DWKXLNnsothjyJmDqEsBQJ5ztq9Wlu470w==
+  '@libsql/darwin-arm64@0.5.22':
+    resolution:
+      integrity: sha512-4B8ZlX3nIDPndfct7GNe0nI3Yw6ibocEicWdC4fvQbSs/jdq/RC2oCsoJxJ4NzXkvktX70C1J4FcmmoBy069UA==
+    cpu:
+    - arm64
+    os:
+    - darwin
+  '@libsql/darwin-x64@0.5.22':
+    resolution:
+      integrity: sha512-ny2HYWt6lFSIdNFzUFIJ04uiW6finXfMNJ7wypkAD8Pqdm6nAByO+Fdqu8t7sD0sqJGeUCiOg480icjyQ2/8VA==
+    cpu:
+    - x64
+    os:
+    - darwin
+  '@libsql/linux-arm-gnueabihf@0.5.22':
+    resolution:
+      integrity: sha512-3Uo3SoDPJe/zBnyZKosziRGtszXaEtv57raWrZIahtQDsjxBVjuzYQinCm9LRCJCUT5t2r5Z5nLDPJi2CwZVoA==
+    cpu:
+    - arm
+    os:
+    - linux
+  '@libsql/linux-arm-musleabihf@0.5.22':
+    resolution:
+      integrity: sha512-LCsXh07jvSojTNJptT9CowOzwITznD+YFGGW+1XxUr7fS+7/ydUrpDfsMX7UqTqjm7xG17eq86VkWJgHJfvpNg==
+    cpu:
+    - arm
+    os:
+    - linux
+  '@libsql/linux-arm64-gnu@0.5.22':
+    resolution:
+      integrity: sha512-KSdnOMy88c9mpOFKUEzPskSaF3VLflfSUCBwas/pn1/sV3pEhtMF6H8VUCd2rsedwoukeeCSEONqX7LLnQwRMA==
+    cpu:
+    - arm64
+    os:
+    - linux
+  '@libsql/linux-arm64-musl@0.5.22':
+    resolution:
+      integrity: sha512-mCHSMAsDTLK5YH//lcV3eFEgiR23Ym0U9oEvgZA0667gqRZg/2px+7LshDvErEKv2XZ8ixzw3p1IrBzLQHGSsw==
+    cpu:
+    - arm64
+    os:
+    - linux
+  '@libsql/linux-x64-gnu@0.5.22':
+    resolution:
+      integrity: sha512-kNBHaIkSg78Y4BqAdgjcR2mBilZXs4HYkAmi58J+4GRwDQZh5fIUWbnQvB9f95DkWUIGVeenqLRFY2pcTmlsew==
+    cpu:
+    - x64
+    os:
+    - linux
+  '@libsql/linux-x64-musl@0.5.22':
+    resolution:
+      integrity: sha512-UZ4Xdxm4pu3pQXjvfJiyCzZop/9j/eA2JjmhMaAhe3EVLH2g11Fy4fwyUp9sT1QJYR1kpc2JLuybPM0kuXv/Tg==
+    cpu:
+    - x64
+    os:
+    - linux
+  '@libsql/win32-x64-msvc@0.5.22':
+    resolution:
+      integrity: sha512-Fj0j8RnBpo43tVZUVoNK6BV/9AtDUM5S7DF3LB4qTYg1LMSZqi3yeCneUTLJD6XomQJlZzbI4mst89yspVSAnA==
+    cpu:
+    - x64
+    os:
+    - win32
+  libsql@0.5.22:
+    resolution:
+      integrity: sha512-NscWthMQt7fpU8lqd7LXMvT9pi+KhhmTHAJWUB/Lj6MWa0MKFv0F2V4C6WKKpjCVZl0VwcDz4nOI3CyaT1DDiA==
+    cpu:
+    - x64
+    - arm64
+    - wasm32
+    - arm
+    os:
+    - darwin
+    - linux
+    - win32
+  '@libsql/core@0.15.15':
+    resolution:
+      integrity: sha512-C88Z6UKl+OyuKKPwz224riz02ih/zHYI3Ho/LAcVOgjsunIRZoBw7fjRfaH9oPMmSNeQfhGklSG2il1URoOIsA==
+  '@libsql/hrana-client@0.7.0':
+    resolution:
+      integrity: sha512-OF8fFQSkbL7vJY9rfuegK1R7sPgQ6kFMkDamiEccNUvieQ+3urzfDFI616oPl8V7T9zRmnTkSjMOImYCAVRVuw==
+  '@libsql/isomorphic-fetch@0.3.1':
+    resolution:
+      integrity: sha512-6kK3SUK5Uu56zPq/Las620n5aS9xJq+jMBcNSOmjhNf/MUvdyji4vrMTqD7ptY7/4/CAVEAYDeotUz60LNQHtw==
+    engines:
+      node: '>=18.0.0'
+  '@libsql/isomorphic-ws@0.1.5':
+    resolution:
+      integrity: sha512-DtLWIH29onUYR00i0GlQ3UdcTRC6EP4u9w/h9LxpUZJWRMARk6dQwZ6Jkd+QdwVpuAOrdxt18v0K2uIYR3fwFg==
+  ws@8.19.0:
+    resolution:
+      integrity: sha512-blAT2mjOEIi0ZzruJfIhb3nps74PRWTCz1IjglWEEpQl5XS/UNama6u2/rjFkDDouqr4L67ry+1aGIALViWjDg==
+    engines:
+      node: '>=10.0.0'
+    peerDependencies:
+      bufferutil: ^4.0.1
+      utf-8-validate: '>=5.0.2'
+    peerDependenciesMeta:
+      bufferutil:
+        optional: true
+      utf-8-validate:
+        optional: true
+  '@neon-rs/load@0.0.4':
+    resolution:
+      integrity: sha512-kTPhdZyTQxB+2wpiRcFWrDcejc4JI6tkPuS7UZCG4l6Zvc5kU/gGQ/ozvHTh1XR5tS+UlfAfGuPajjzQjCiHCw==
+  '@pondwader/socks5-server@1.0.10':
+    resolution:
+      integrity: sha512-bQY06wzzR8D2+vVCUoBsr5QS2U6UgPUQRmErNwtsuI6vLcyRKkafjkr3KxbtGFf9aBBIV2mcvlsKD1UYaIV+sg==
+  '@types/node@25.5.0':
+    resolution:
+      integrity: sha512-jp2P3tQMSxWugkCUKLRPVUpGaL5MVFwF8RDuSRztfwgN1wmqJeMSbKlnEtQqU8UrhTmzEmZdu2I6v2dpp7XIxw==
+  '@types/ws@8.18.1':
+    resolution:
+      integrity: sha512-ThVF6DCVhA8kUGy+aazFQ4kXQ7E1Ty7A3ypFOe0IcJV8O/M511G99AW24irKrW56Wt44yG9+ij8FaqoBGkuBXg==
+  commander@12.1.0:
+    resolution:
+      integrity: sha512-Vw8qHK3bZM9y/P10u3Vib8o/DdkvA2OtPtZvD871QKjy74Wj1WSKFILMPRPSdUSx5RFK1arlJzEtA4PkFgnbuA==
+    engines:
+      node: '>=18'
+  data-uri-to-buffer@4.0.1:
+    resolution:
+      integrity: sha512-0R9ikRb668HB7QDxT1vkpuUBtqc53YyAwMwGeUFKRojY/NWKvdZ+9UYtRfGmhqNbRkTSVpMbmyhXipFFv2cb/A==
+    engines:
+      node: '>= 12'
+  detect-libc@2.0.2:
+    resolution:
+      integrity: sha512-UX6sGumvvqSaXgdKGUsgZWqcUyIXZ/vZTrlRT/iobiKhGL0zL4d3osHj3uqllWJK+i+sixDS/3COVEOFbupFyw==
+    engines:
+      node: '>=8'
+  fetch-blob@3.2.0:
+    resolution:
+      integrity: sha512-7yAQpD2UMJzLi1Dqv7qFYnPbaPx7ZfFK6PiIxQ4PfkGPyNyl2Ugx+a/umUonmKqjhM4DnfbMvdX6otXq83soQQ==
+    engines:
+      node: ^12.20 || >= 14.13
+  formdata-polyfill@4.0.10:
+    resolution:
+      integrity: sha512-buewHzMvYL29jdeQTVILecSaZKnt/RJWjoZCF5OW60Z67/GmSLBkOFM7qh1PI3zFNtJbaZL5eQu1vLfazOwj4g==
+    engines:
+      node: '>=12.20.0'
+  js-base64@3.7.8:
+    resolution:
+      integrity: sha512-hNngCeKxIUQiEUN3GPJOkz4wF/YvdUdbNL9hsBcMQTkKzboD7T/q3OYOuuPZLUE6dBxSGpwhk5mwuDud7JVAow==
+  node-domexception@1.0.0:
+    resolution:
+      integrity: sha512-/jKZoMpw0F8GRwl4/eLROPA3cfcXtLApP0QzLmUT/HuPCZWyB7IY9ZrMeKw2O/nFIqPQB3PVM9aYm0F312AXDQ==
+    engines:
+      node: '>=10.5.0'
+  node-fetch@3.3.2:
+    resolution:
+      integrity: sha512-dRB78srN/l6gqWulah9SrxeYnxeddIG30+GOqK/9OlLVyLg3HPnr6SqOWTWOXKRwC2eGYCkZ59NNuSgvSrpgOA==
+    engines:
+      node: ^12.20.0 || ^14.13.1 || >=16.0.0
+  node-forge@1.4.0:
+    resolution:
+      integrity: sha512-LarFH0+6VfriEhqMMcLX2F7SwSXeWwnEAJEsYm5QKWchiVYVvJyV9v7UDvUv+w5HO23ZpQTXDv/GxdDdMyOuoQ==
+    engines:
+      node: '>= 6.13.0'
+  promise-limit@2.7.0:
+    resolution:
+      integrity: sha512-7nJ6v5lnJsXwGprnGXga4wx6d1POjvi5Qmf1ivTRxTjH4Z/9Czja/UCMLVmB9N93GeWOU93XaFaEt6jbuoagNw==
+  shell-quote@1.10.0:
+    resolution:
+      integrity: sha512-w1aiOKwKuRgtwAReIIj89puqg+I7GvX4IbLrvmhXbzQsj1+Zwi4VO3+fa6ZF91TWSjIxoEkKnMeHcLEODK5ZXA==
+    engines:
+      node: '>= 0.4'
+  sherpa-onnx-darwin-arm64@1.13.8:
+    resolution:
+      integrity: sha512-FPNgJMgnWVl/KhRTIhG3KL3A4Om63Rn4YKXc9/uHY7SzLcvqLJLc/h7UBWJwduXvv7K18t5NpxHR6XgXn4sjWw==
+    cpu:
+    - arm64
+    os:
+    - darwin
+  sherpa-onnx-darwin-x64@1.13.8:
+    resolution:
+      integrity: sha512-7BLRpjM6w4f9W46/nmkmq8lEKUayhebvcpslCVQ+6QN2uReYlZEMDZlSpXMjme+hUFrPfRz8P3UNq8ep/4d19g==
+    cpu:
+    - x64
+    os:
+    - darwin
+  sherpa-onnx-linux-arm64@1.13.8:
+    resolution:
+      integrity: sha512-Tlg7a70b/Wge3OF8IgTHF9jhSVCsLyKQKhwc4BsJ5A+dL/SrFtGBjzuHp4XeLhiiOT7afCxX5PdSn/D4c8Lnuw==
+    cpu:
+    - arm64
+    os:
+    - linux
+  sherpa-onnx-linux-x64@1.13.8:
+    resolution:
+      integrity: sha512-6plnhjagsSeTntCgnlag86hWbs/uZE9Crms1LgOb68/1nKsIQjMd+WG519m+aPwT6TrsBOiEMzrx41t8sL5L5g==
+    cpu:
+    - x64
+    os:
+    - linux
+  sherpa-onnx-node@1.13.8:
+    resolution:
+      integrity: sha512-MsDMBdhLFTZ1GwvcGSSQhnS7g/EA8OMH6IYysCVUOM7j8Icty9KRc0E6YT1A5fWBsZwRfKOeh88QC95aRvS8ag==
+  sherpa-onnx-win-ia32@1.13.8:
+    resolution:
+      integrity: sha512-H0Ojln9hfvM+pxWqW0cnjB/XK8/JPq4/k0IWu2JpY5Z458M3zv+XC3Hu+wmot3AoH/K1Bgt23n/tTKtPV9x8qg==
+    cpu:
+    - ia32
+    os:
+    - win32
+  sherpa-onnx-win-x64@1.13.8:
+    resolution:
+      integrity: sha512-oZF1c9VPOKtMwn83Bboc5XSWL+76BRoyB3eUuVnCknBKxwSULZU2Foia9VHWzU+n4I12rPsP6z6H9Rp1hD9o8g==
+    cpu:
+    - x64
+    os:
+    - win32
+  undici-types@7.18.2:
+    resolution:
+      integrity: sha512-AsuCzffGHJybSaRrmr5eHr81mwJU3kjw6M+uprWvCXiNeN9SOGwQ3Jn8jb8m3Z6izVgknn1R0FTCEAP2QrLY/w==
+  web-streams-polyfill@3.3.3:
+    resolution:
+      integrity: sha512-d2JWLCivmZYTSIoge9MsgFCZrt571BikcWGYkjC1khllbTeDlGqZ2D8vD8E/lJa8WGWbb7Plm8/XJYV7IJHZZw==
+    engines:
+      node: '>= 8'
+  zod@3.25.76:
+    resolution:
+      integrity: sha512-gzUt/qt81nXsFGKIFcC3YnfEAx5NkunCfnDlvuBSSFS02bcXu4Lmea0AFIUwbLWxWPx3d9p8S5QoaujKcNQxcQ==
+snapshots:
+  '@anthropic-ai/sandbox-runtime@0.0.54':
+    dependencies:
+      '@pondwader/socks5-server': 1.0.10
+      commander: 12.1.0
+      node-forge: 1.4.0
+      shell-quote: 1.10.0
+      zod: 3.25.76
+  '@libsql/client@0.15.15':
+    dependencies:
+      '@libsql/core': 0.15.15
+      '@libsql/hrana-client': 0.7.0
+      js-base64: 3.7.8
+      libsql: 0.5.22
+      promise-limit: 2.7.0
+  '@libsql/darwin-arm64@0.5.22':
+    optional: true
+  '@libsql/darwin-x64@0.5.22':
+    optional: true
+  '@libsql/linux-arm-gnueabihf@0.5.22':
+    optional: true
+  '@libsql/linux-arm-musleabihf@0.5.22':
+    optional: true
+  '@libsql/linux-arm64-gnu@0.5.22':
+    optional: true
+  '@libsql/linux-arm64-musl@0.5.22':
+    optional: true
+  '@libsql/linux-x64-gnu@0.5.22':
+    optional: true
+  '@libsql/linux-x64-musl@0.5.22':
+    optional: true
+  '@libsql/win32-x64-msvc@0.5.22':
+    optional: true
+  libsql@0.5.22:
+    dependencies:
+      '@neon-rs/load': 0.0.4
+      detect-libc: 2.0.2
+    optionalDependencies:
+      '@libsql/darwin-arm64': 0.5.22
+      '@libsql/darwin-x64': 0.5.22
+      '@libsql/linux-arm-gnueabihf': 0.5.22
+      '@libsql/linux-arm-musleabihf': 0.5.22
+      '@libsql/linux-arm64-gnu': 0.5.22
+      '@libsql/linux-arm64-musl': 0.5.22
+      '@libsql/linux-x64-gnu': 0.5.22
+      '@libsql/linux-x64-musl': 0.5.22
+      '@libsql/win32-x64-msvc': 0.5.22
+  '@libsql/core@0.15.15':
+    dependencies:
+      js-base64: 3.7.8
+  '@libsql/hrana-client@0.7.0':
+    dependencies:
+      '@libsql/isomorphic-fetch': 0.3.1
+      '@libsql/isomorphic-ws': 0.1.5
+      js-base64: 3.7.8
+      node-fetch: 3.3.2
+  '@libsql/isomorphic-fetch@0.3.1': {}
+  '@libsql/isomorphic-ws@0.1.5':
+    dependencies:
+      '@types/ws': 8.18.1
+      ws: 8.19.0
+  ws@8.19.0: {}
+  '@neon-rs/load@0.0.4': {}
+  '@pondwader/socks5-server@1.0.10': {}
+  '@types/node@25.5.0':
+    dependencies:
+      undici-types: 7.18.2
+  '@types/ws@8.18.1':
+    dependencies:
+      '@types/node': 25.5.0
+  commander@12.1.0: {}
+  data-uri-to-buffer@4.0.1: {}
+  detect-libc@2.0.2: {}
+  fetch-blob@3.2.0:
+    dependencies:
+      node-domexception: 1.0.0
+      web-streams-polyfill: 3.3.3
+  formdata-polyfill@4.0.10:
+    dependencies:
+      fetch-blob: 3.2.0
+  js-base64@3.7.8: {}
+  node-domexception@1.0.0: {}
+  node-fetch@3.3.2:
+    dependencies:
+      data-uri-to-buffer: 4.0.1
+      fetch-blob: 3.2.0
+      formdata-polyfill: 4.0.10
+  node-forge@1.4.0: {}
+  promise-limit@2.7.0: {}
+  shell-quote@1.10.0: {}
+  sherpa-onnx-darwin-arm64@1.13.8:
+    optional: true
+  sherpa-onnx-darwin-x64@1.13.8:
+    optional: true
+  sherpa-onnx-linux-arm64@1.13.8:
+    optional: true
+  sherpa-onnx-linux-x64@1.13.8:
+    optional: true
+  sherpa-onnx-node@1.13.8:
+    optionalDependencies:
+      sherpa-onnx-darwin-arm64: 1.13.8
+      sherpa-onnx-darwin-x64: 1.13.8
+      sherpa-onnx-linux-arm64: 1.13.8
+      sherpa-onnx-linux-x64: 1.13.8
+      sherpa-onnx-win-ia32: 1.13.8
+      sherpa-onnx-win-x64: 1.13.8
+  sherpa-onnx-win-ia32@1.13.8:
+    optional: true
+  sherpa-onnx-win-x64@1.13.8:
+    optional: true
+  undici-types@7.18.2: {}
+  web-streams-polyfill@3.3.3: {}
+  zod@3.25.76: {}

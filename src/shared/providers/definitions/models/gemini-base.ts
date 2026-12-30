@@ -1,4 +1,4 @@
-import type { GoogleProvider, GoogleLanguageModelOptions } from '@ai-sdk/google'
+import type { GoogleLanguageModelOptions, GoogleProvider } from '@ai-sdk/google'
 import type { LanguageModelV4 } from '@ai-sdk/provider'
 import { generateText } from 'ai'
 import AbstractAISDKModel, { type CallSettings } from '../../../models/abstract-ai-sdk'
@@ -145,18 +145,31 @@ export abstract class GeminiModel<TOptions extends GeminiModelOptions> extends A
         description: string
         inputTokenLimit: number
         outputTokenLimit: number
-        supportedGenerationMethods: string[]
+        supportedGenerationMethods?: string[]
         temperature: number
         topP: number
         topK: number
       }[]
+      nextPageToken?: string
     }
-    const res = await this.dependencies.request.apiRequest(request)
-    const json: Response = await res.json()
-    if (!json.models) {
-      throw new ApiError(JSON.stringify(json))
+    const models: Response['models'] = []
+    const seenTokens = new Set<string>()
+    let url = request.url
+    while (true) {
+      const res = await this.dependencies.request.apiRequest({ ...request, url })
+      const page: Response = await res.json()
+      if (!page.models) {
+        throw new ApiError(JSON.stringify(page))
+      }
+      models.push(...page.models)
+      const token = page.nextPageToken
+      if (!token || seenTokens.has(token)) break
+      seenTokens.add(token)
+      const next = new URL(request.url)
+      next.searchParams.set('pageToken', token)
+      url = next.toString()
     }
-    return json.models
+    return models
       .filter((m) => m.name.includes('gemini'))
       .flatMap((m) => {
         const type = geminiModelType(m.supportedGenerationMethods)
@@ -176,7 +189,7 @@ export abstract class GeminiModel<TOptions extends GeminiModelOptions> extends A
 }
 
 /** Gemini embedding models only support embedContent; the knowledge base finds them by their embedding type. */
-function geminiModelType(methods: string[]): 'chat' | 'embedding' | undefined {
+function geminiModelType(methods: string[] = []): 'chat' | 'embedding' | undefined {
   if (methods.some((method) => method.includes('generate'))) return 'chat'
   if (methods.includes('embedContent')) return 'embedding'
   return undefined

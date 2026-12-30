@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { newConfigs, settings } from '../defaults'
 import { getModelsDevProviderId } from '../model-registry/provider-mapping'
 import { MODELS_DEV_SNAPSHOT } from '../model-registry/snapshot.generated'
-import { getAllProviders } from './index'
+import { ModelProviderEnum, ModelProviderType } from '../types'
+import RapidMLX from './definitions/models/rapid-mlx'
+import { getAllProviders, getModel, getProviderDefinition } from './index'
 
 describe('provider control-plane contracts', () => {
   it('preserves the built-in registration and display order', () => {
@@ -22,6 +25,7 @@ describe('provider control-plane contracts', () => {
       'openrouter',
       'ollama',
       'lm-studio',
+      'rapid-mlx',
       'azure',
       'groq',
       'xAI',
@@ -69,5 +73,36 @@ describe('provider control-plane contracts', () => {
         expect(supportedModelIds.has(curatedModelId.toLowerCase())).toBe(true)
       }
     }
+  })
+})
+
+describe('Rapid-MLX', () => {
+  it('registers as a built-in OpenAI provider with the local default host', () => {
+    expect(getProviderDefinition('rapid-mlx')).toMatchObject({
+      id: 'rapid-mlx',
+      name: 'Rapid-MLX',
+      type: ModelProviderType.OpenAI,
+      defaultSettings: { apiHost: 'http://127.0.0.1:8000' },
+    })
+  })
+
+  it('normalizes the default host and lists models using the OpenAI-compatible API', async () => {
+    const modelId = 'local-model'
+    const apiRequest = vi.fn().mockResolvedValue(Response.json({ data: [{ id: modelId, owned_by: 'rapid-mlx' }] }))
+    const instance = getModel({ provider: ModelProviderEnum.RapidMLX, modelId }, settings(), newConfigs(), {
+      platformType: 'desktop',
+      request: { apiRequest, fetchWithOptions: vi.fn() },
+      storage: { saveImage: vi.fn(), getImage: vi.fn() },
+      sentry: { captureException: vi.fn(), withScope: vi.fn() },
+      getRemoteConfig: () => ({}),
+    })
+
+    expect(instance).toBeInstanceOf(RapidMLX)
+    const model = instance as RapidMLX
+    expect(model.options).toMatchObject({ apiHost: 'http://127.0.0.1:8000/v1', apiKey: '' })
+    await expect(model.listModels()).resolves.toEqual([{ modelId, type: 'chat' }])
+    expect(apiRequest).toHaveBeenCalledWith(
+      expect.objectContaining({ url: 'http://127.0.0.1:8000/v1/models', method: 'GET' })
+    )
   })
 })

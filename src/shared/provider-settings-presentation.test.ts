@@ -69,7 +69,7 @@ describe('provider settings presentation', () => {
     expect(getVisibleSettingsProviders([provider], new Set())).toEqual([provider])
   })
 
-  it.each(['ollama', 'lm-studio'])('activates %s with a saved model list', (id) => {
+  it.each(['ollama', 'lm-studio', 'rapid-mlx'])('activates %s with a saved model list', (id) => {
     expect(isSettingsProviderActivated({ id }, { providers: { [id]: { models: [model] } } }, 'mobile')).toBe(true)
   })
 

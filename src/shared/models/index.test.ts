@@ -192,6 +192,7 @@ describe('getModel', () => {
     [ModelProviderEnum.MoonshotCN, 'kimi-k2.5', 'https://api.moonshot.cn/v1', OpenAI],
     [ModelProviderEnum.OpenCodeGo, 'glm-5.3', 'https://opencode.ai/zen/go/v1', OpenAI],
     [ModelProviderEnum.OpenCodeZen, 'glm-5.2', 'https://opencode.ai/zen/v1', OpenAI],
+    [ModelProviderEnum.Kimchi, 'kimi-k3.1-pro', 'https://llm.kimchi.dev/openai/v1', OpenAI],
     [
       ModelProviderEnum.TencentHunyuan,
       'hunyuan-turbos-latest',

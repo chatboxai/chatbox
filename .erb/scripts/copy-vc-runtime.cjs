@@ -98,6 +98,19 @@ function copyVcRuntime(context, options = {}) {
     throw new Error(`[copy-vc-runtime] libsql native module is missing from the package: ${libsqlBinary}`)
   }
 
+  // Opt-in local builds rely on the host runtime. Never redistribute System32 files.
+  if (process.env.FREEAI_USE_SYSTEM_CRT === '1') {
+    if (process.platform !== 'win32' || arch !== 'x64' || process.arch !== arch) {
+      throw new Error('[copy-vc-runtime] System runtime mode requires an x64 Windows host and target.')
+    }
+    const systemDll = path.join(process.env.SystemRoot, 'System32', dllName)
+    if (!existsSync(systemDll)) {
+      throw new Error('[copy-vc-runtime] Install Microsoft Visual C++ Redistributable x64 and retry.')
+    }
+    console.warn('[copy-vc-runtime] Using system runtime. Target PCs require Visual C++ Redistributable x64.')
+    return
+  }
+
   const dllPath = findCrtDllPath(options.redistDir || findRedistDirectory(), arch)
   const destination = path.join(path.dirname(libsqlBinary), dllName)
   copyFileSync(dllPath, destination)

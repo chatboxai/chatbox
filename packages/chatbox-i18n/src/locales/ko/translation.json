@@ -1714,6 +1714,7 @@
   "Remove": "제거",
   "Remove attachments before changing modes.": "모드를 변경하기 전에 첨부 파일을 제거하세요.",
   "Remove from favorites": "즐겨찾기에서 제거",
+  "Remove from recent": "최근 목록에서 삭제",
   "Remove queued message": "대기 중인 메시지 삭제",
   "Remove {{name}} from My Copilots?": "내 코파일럿에서 {{name}}을(를) 제거할까요?",
   "Rename": "이름 변경",

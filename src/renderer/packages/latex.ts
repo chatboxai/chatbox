@@ -54,7 +54,7 @@ function normalizeDisplayMath(content: string): string {
   const normalizeSegment = (end: number) =>
     content
       .slice(cursor, end)
-      .replace(/\$\$[\s\S]*?\$\$/g, (match, offset) => normalizeDisplayMathMatch(match, cursor + offset, content))
+      .replace(/^\$\$[\s\S]*?\$\$/gm, (match, offset) => normalizeDisplayMathMatch(match, cursor + offset, content))
   for (const range of codeRanges) {
     normalized += normalizeSegment(range.start)
     normalized += content.slice(range.start, range.end)
@@ -70,8 +70,6 @@ function normalizeDisplayMath(content: string): string {
  * @returns The processed string with replaced delimiters and escaped characters.
  */
 export function processLaTeX(content: string): string {
-  content = normalizeDisplayMath(content)
-
   // Step 1: Protect code blocks
   const codeBlocks: string[] = []
   content = content.replace(/(```[\s\S]*?```|`[^`\n]+`)/g, (_, code) => {
@@ -100,6 +98,7 @@ export function processLaTeX(content: string): string {
 
   // Step 6: Apply additional escaping functions
   content = escapeBrackets(content)
+  content = normalizeDisplayMath(content)
   content = escapeMhchem(content)
 
   return content

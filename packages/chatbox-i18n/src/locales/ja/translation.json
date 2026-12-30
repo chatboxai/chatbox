@@ -1714,6 +1714,7 @@
   "Remove": "削除",
   "Remove attachments before changing modes.": "モードを変更する前に添付ファイルを削除してください。",
   "Remove from favorites": "お気に入りから削除",
+  "Remove from recent": "最近使用したフォルダから削除",
   "Remove queued message": "キュー内のメッセージを削除",
   "Remove {{name}} from My Copilots?": "{{name}} をマイコパイロットから削除しますか？",
   "Rename": "名前を変更",

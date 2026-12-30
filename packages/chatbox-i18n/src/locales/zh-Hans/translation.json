@@ -1714,6 +1714,7 @@
   "Remove": "移除",
   "Remove attachments before changing modes.": "请先移除附件再切换模式。",
   "Remove from favorites": "从收藏中移除",
+  "Remove from recent": "从最近使用中移除",
   "Remove queued message": "移除排队消息",
   "Remove {{name}} from My Copilots?": "从「我的」中移除{{name}}？",
   "Rename": "重命名",

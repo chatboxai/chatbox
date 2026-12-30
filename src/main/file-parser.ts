@@ -1,3 +1,4 @@
+import path from 'node:path'
 import * as chardet from 'chardet'
 import Epub from 'epub'
 import * as fs from 'fs-extra'
@@ -164,10 +165,16 @@ export async function parsePdf(filePath: string): Promise<string> {
   }
   const { getDocument } = await loadPdfjs()
   const fileBuffer = await fs.readFile(filePath)
+  // The packaged main process shares the renderer's CMaps. In development
+  // the renderer runs on a dev server, so read them from the installed package.
+  const cMapDir =
+    process.env.NODE_ENV === 'production'
+      ? path.resolve(__dirname, '../renderer/cmaps')
+      : path.resolve(path.dirname(require.resolve('pdfjs-dist/package.json')), 'cmaps')
   const loadingTask = getDocument({
     data: new Uint8Array(fileBuffer),
-    // Text extraction does not render glyphs; pdfjs package assets (cMaps,
-    // standard fonts) are not shipped with the bundled main process.
+    cMapUrl: `${cMapDir}/`,
+    cMapPacked: true,
     useSystemFonts: true,
   })
   try {

@@ -204,6 +204,7 @@ tmp_*.*
 .pnpm-store/
 
 /src/shared/mobile-work/generated/
+/src/renderer/public/cmaps/
 
 # Local headless evaluation artifacts
 /jobs/

@@ -147,6 +147,24 @@ describe('parsePdf', () => {
     expect(text.indexOf('Final page three text.')).toBeGreaterThan(text.indexOf('==== Page 3 ===='))
   })
 
+  it('retains Chinese text alongside Latin text when the PDF names a predefined CMap', async () => {
+    // GBK-encoded 发票, without an embedded CMap or ToUnicode table.
+    const stream = 'BT /F1 12 Tf 72 720 Td <B7A2C6B1> Tj 0 -14 Td /F2 12 Tf (Total 12,800) Tj ET'
+    const pdf = assembleObjects([
+      '',
+      '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+      '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+      '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R /F2 6 0 R >> >> /Contents 7 0 R >>\nendobj\n',
+      '4 0 obj\n<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /GBK-EUC-H /DescendantFonts [5 0 R] >>\nendobj\n',
+      '5 0 obj\n<< /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 4 >> >>\nendobj\n',
+      '6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+      `7 0 obj\n<< /Length ${stream.length} >>\nstream\n${stream}\nendstream\nendobj\n`,
+    ])
+    const filePath = path.join(tmpDir, 'invoice.pdf')
+    await fs.writeFile(filePath, pdf)
+    expect(await parsePdf(filePath)).toBe('==== Page 1 ====\n\n发票\nTotal 12,800')
+  })
+
   it('keeps line breaks between text lines within a page', async () => {
     const filePath = path.join(tmpDir, 'multiline.pdf')
     await fs.writeFile(filePath, buildPdf([['First line.', 'Second line.']]))

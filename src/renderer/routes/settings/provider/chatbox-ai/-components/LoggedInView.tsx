@@ -7,12 +7,22 @@ import {
   selectAccountLicense,
   selectAccountLicenseForInspection,
 } from '@shared/utils/account-license'
-import { IconArrowRight, IconCheck, IconExclamationCircle, IconExternalLink, IconLogout } from '@tabler/icons-react'
+import {
+  IconArrowRight,
+  IconCheck,
+  IconDots,
+  IconExclamationCircle,
+  IconExternalLink,
+  IconLogout,
+  IconTrash,
+} from '@tabler/icons-react'
 import { useQuery } from '@tanstack/react-query'
 import { forwardRef, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { trackJkClickEvent } from '@/analytics/jk'
 import { JK_EVENTS, JK_PAGE_NAMES } from '@/analytics/jk-events'
+import { ActionMenu } from '@/components/ActionMenu'
+import { ICON_SIZE, IconButton } from '@/components/common/IconButton'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
 import { useRefreshChatboxAIModelsOnLicenseChange } from '@/hooks/useChatboxAIModels'
 import { chatboxAccountQueryKeys } from '@/packages/chatbox-account-queries'
@@ -30,6 +40,7 @@ import {
 import platform from '@/platform'
 import * as premiumActions from '@/stores/premiumActions'
 import { settingsStore, useSettingsStore } from '@/stores/settingsStore'
+import { DeleteAccountModal } from './DeleteAccountModal'
 import { LicenseDetailCard } from './LicenseDetailCard'
 import { LicenseOptionContent, LicenseStatusDot } from './LicenseOptionContent'
 import { getAccountLicenseStatus, maskLicenseKey, sortAccountLicensesByStatus } from './licenseStatus'
@@ -82,6 +93,7 @@ export const LoggedInView = forwardRef<HTMLDivElement, LoggedInViewProps>(
     const [displayLicenseKey, setDisplayLicenseKey] = useState<string | null>(null) // 用于显示在Select中的key，即使激活失败也保留
     const [activationError, setActivationError] = useState<string | null>(null)
     const [switchingLicense, setSwitchingLicense] = useState(false)
+    const [deleteAccountModalOpened, setDeleteAccountModalOpened] = useState(false)
     const [pendingExternalAction, setPendingExternalAction] = useState<
       'manage-license' | 'get-more' | 'claim-free-plan' | 'view-more-plans' | 'view-bonus-details' | null
     >(null)
@@ -363,17 +375,37 @@ export const LoggedInView = forwardRef<HTMLDivElement, LoggedInViewProps>(
                   )}
                 </Stack>
 
-                <Button
-                  variant="subtle"
-                  size="compact-sm"
-                  px="xs"
-                  c="chatbox-tertiary"
-                  leftSection={<ScalableIcon icon={IconLogout} size={14} />}
-                  onClick={onLogout}
-                  className="shrink-0"
-                >
-                  {t('Log out')}
-                </Button>
+                <Flex align="center" gap="xxs" className="shrink-0">
+                  <Button
+                    variant="subtle"
+                    size="compact-sm"
+                    px="xs"
+                    c="chatbox-tertiary"
+                    leftSection={<ScalableIcon icon={IconLogout} size={14} />}
+                    onClick={onLogout}
+                  >
+                    {t('Log out')}
+                  </Button>
+                  <ActionMenu
+                    position="bottom-end"
+                    items={[
+                      {
+                        text: t('Delete Account'),
+                        icon: IconTrash,
+                        color: 'chatbox-error',
+                        onClick: () => setDeleteAccountModalOpened(true),
+                      },
+                    ]}
+                  >
+                    <IconButton
+                      icon={IconDots}
+                      size="sm"
+                      iconSize={ICON_SIZE.inline}
+                      color="chatbox-tertiary"
+                      aria-label={t('More')}
+                    />
+                  </ActionMenu>
+                </Flex>
               </Flex>
 
               {licenses.length > 0 && (
@@ -615,6 +647,13 @@ export const LoggedInView = forwardRef<HTMLDivElement, LoggedInViewProps>(
             </Button>
           </Flex>
         </Stack>
+        <DeleteAccountModal
+          opened={deleteAccountModalOpened}
+          onClose={() => setDeleteAccountModalOpened(false)}
+          onConfirmLogout={onLogout}
+          language={language}
+          userEmail={userProfile?.email}
+        />
       </Stack>
     )
   }

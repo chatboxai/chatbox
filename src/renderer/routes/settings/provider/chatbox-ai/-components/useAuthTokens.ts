@@ -30,9 +30,12 @@ export function useAuthTokens() {
   const clearAuthTokens = useCallback(async () => {
     try {
       const settings = settingsStore.getState()
-      if (settings.licenseActivationMethod === 'login') {
-        await premiumActions.deactivate()
-      }
+      const deactivatePromise =
+        settings.licenseActivationMethod === 'login'
+          ? premiumActions.deactivate(false).catch((error) => {
+              console.error('Failed to deactivate login license during logout:', error)
+            })
+          : null
 
       settingsStore.setState({ hasExpiredLicense: false })
 
@@ -49,6 +52,8 @@ export function useAuthTokens() {
       authInfoStore.getState().clearTokens()
 
       queryClient.removeQueries({ queryKey: chatboxAccountQueryKeys.all })
+
+      await deactivatePromise
     } catch (error) {
       console.error('Failed to clear auth tokens:', error)
     }

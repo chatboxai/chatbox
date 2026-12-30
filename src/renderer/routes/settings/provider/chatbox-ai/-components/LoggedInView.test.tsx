@@ -20,10 +20,16 @@ vi.mock('@/packages/event', () => ({ trackingEvent: vi.fn() }))
 vi.mock('@/packages/openLinkWithAuth', () => ({ openLinkWithAuth: vi.fn() }))
 vi.mock('@/packages/remote', () => ({
   buildChatboxUrl: () => '',
+  getAccountDeletionEligibility: vi.fn().mockResolvedValue({
+    eligible: true,
+    email: 'user@example.com',
+    blocking_licenses: [],
+  }),
   getLicenseDetailRealtime: vi.fn(),
   getLicenseDetailForInspection: vi.fn(),
   getUserProfile: vi.fn(),
   listLicensesByUser: vi.fn(),
+  submitAccountDeletionRequest: vi.fn(),
 }))
 vi.mock('@/platform', () => ({ default: { type: 'desktop' } }))
 vi.mock('@/stores/premiumActions', () => ({ activate: mocks.activate }))
@@ -60,7 +66,13 @@ vi.stubGlobal(
 )
 Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() })
 Object.defineProperty(window, 'matchMedia', {
-  value: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  value: () => ({
+    matches: false,
+    addListener() {},
+    removeListener() {},
+    addEventListener() {},
+    removeEventListener() {},
+  }),
 })
 
 function license(key: string, status = 'active', expires_at = ''): UserLicense {
@@ -290,4 +302,12 @@ it('keeps unavailable license details selected after validation clears the activ
   expect((screen.getByPlaceholderText('Select a license') as HTMLInputElement).value).toContain('disabled')
   expect(mocks.activate).not.toHaveBeenCalled()
   expect(mocks.settings.licenseKey).toBe('')
+})
+
+it('opens the delete account modal from the overflow menu beside Log out', async () => {
+  mount([license('expired', 'expired', '2020-01-01')])
+  expect(screen.queryByRole('button', { name: 'Delete Account' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'More' }))
+  fireEvent.click(await screen.findByText('Delete Account'))
+  expect(await screen.findByText('Please review before continuing')).toBeTruthy()
 })

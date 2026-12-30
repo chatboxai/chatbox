@@ -1,5 +1,7 @@
+import { CAPACITOR_SESSION_META_SCHEMA_SQL } from '@chatbox/core'
 import type { SessionMetaRecord } from '@shared/types'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { openNodeSessionRowDatabase } from '../../../../packages/chatbox-core/src/persistence/node-sqlite.test-support'
 import { SQLiteSessionMetaStorage } from '../SQLiteSessionMetaStorage'
 
 const mockDatabase = vi.hoisted(() => ({
@@ -44,6 +46,69 @@ describe('SQLiteSessionMetaStorage', () => {
     mockDatabase.run.mockResolvedValue({ changes: { changes: 1 } })
     mockDatabase.executeSet.mockResolvedValue({ changes: { changes: 1 } })
     mockDatabase.query.mockResolvedValue({ values: [{ name: 'archived_at' }] })
+  })
+
+  it('permits a fresh attempt on the same store after an open failure', async () => {
+    const store = new SQLiteSessionMetaStorage()
+    const failure = new Error('Cannot open the DB')
+    mockDatabase.open.mockRejectedValueOnce(failure)
+    const first = store.initialize()
+    expect(store.initialize()).toBe(first)
+    await expect(first).rejects.toBe(failure)
+    await expect(store.initialize()).resolves.toBeUndefined()
+    await store.initialize()
+    expect(mockDatabase.open).toHaveBeenCalledTimes(2)
+  })
+
+  it('recognizes existing columns regardless of case', async () => {
+    mockDatabase.query.mockResolvedValueOnce({ values: [{ name: 'HAS_PAUSED_TOOL_CALL' }] })
+    await new SQLiteSessionMetaStorage().initialize()
+    expect(mockDatabase.execute).not.toHaveBeenCalledWith(expect.stringContaining('ADD COLUMN has_paused_tool_call'))
+  })
+
+  it('preserves mixed-case metadata columns when only the sort order changes', async () => {
+    const db = openNodeSessionRowDatabase()
+    try {
+      await db.execute(
+        CAPACITOR_SESSION_META_SCHEMA_SQL.replace('archived_at', 'ARCHIVED_AT').replace(
+          'recovery_archived',
+          'Recovery_Archived'
+        )
+      )
+      await db.execute('ALTER TABLE session_meta ADD COLUMN Folder_ID TEXT')
+      await db.execute('ALTER TABLE session_meta ADD COLUMN HAS_PAUSED_TOOL_CALL INTEGER NOT NULL DEFAULT 0')
+      mockConnection.createConnection.mockResolvedValueOnce({
+        open: mockDatabase.open,
+        execute: (sql: string) => db.execute(sql),
+        query: async (sql: string, params: string[]) => ({ values: await db.query(sql, params) }),
+        run: (sql: string, params: (string | number | null)[]) => db.query(sql, params),
+      })
+      const storage = new SQLiteSessionMetaStorage()
+      const record = makeRecord({
+        id: 's',
+        folderId: 'folder',
+        archivedAt: 123,
+        hasPausedToolCall: true,
+        recoveryArchived: true,
+      })
+      await storage.create(record)
+      await storage.update(record.id, { sortOrder: 200 })
+      expect(await storage.getById(record.id)).toMatchObject({ ...record, sortOrder: 200 })
+    } finally {
+      db.close()
+    }
+  })
+
+  it.each([true, false])('rechecks a reported duplicate column and requires its presence (%s)', async (present) => {
+    const error = new Error('Execute: duplicate column name: has_paused_tool_call (code 1)')
+    mockDatabase.execute.mockResolvedValueOnce({}).mockRejectedValueOnce(error)
+    mockDatabase.query
+      .mockResolvedValueOnce({ values: [{ name: 'archived_at' }] })
+      .mockResolvedValueOnce({ values: present ? [{ name: 'has_paused_tool_call' }] : [] })
+    const init = new SQLiteSessionMetaStorage().initialize()
+    if (present) await expect(init).resolves.toBeUndefined()
+    else await expect(init).rejects.toBe(error)
+    expect(mockDatabase.query).toHaveBeenCalledTimes(2)
   })
 
   it('waits for a previous connection to close before creating a replacement', async () => {

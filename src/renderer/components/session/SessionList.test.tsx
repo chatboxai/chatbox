@@ -33,6 +33,10 @@ const {
   sessionListState: {
     sessions: [] as SessionMetaRecord[] | undefined,
     isLoading: false,
+    listError: false,
+    foldersError: false,
+    refetchList: vi.fn(),
+    refetchFolders: vi.fn(),
     folders: [] as SessionFolder[],
     hasNextPage: false,
     isFetchingNextPage: false,
@@ -154,8 +158,14 @@ vi.mock('@/app/renderer-application', () => ({
         isFetchingNextPage: sessionListState.isFetchingNextPage,
         isFetchNextPageError: sessionListState.isFetchNextPageError,
         isLoading: sessionListState.isLoading,
+        isLoadingError: sessionListState.listError,
+        refetch: sessionListState.refetchList,
       }),
-      useSessionFolders: () => ({ folders: sessionListState.folders }),
+      useSessionFolders: () => ({
+        folders: sessionListState.folders,
+        isLoadingError: sessionListState.foldersError,
+        refetch: sessionListState.refetchFolders,
+      }),
     },
   },
 }))
@@ -243,6 +253,8 @@ describe('SessionList mobile reorder mode', () => {
     })
     dndContextState.handlers = null
     sessionListState.sessions = sessions
+    sessionListState.listError = false
+    sessionListState.foldersError = false
     sessionListState.isLoading = false
     sessionListState.folders = []
     sessionListState.hasNextPage = false
@@ -332,6 +344,24 @@ describe('SessionList section headers', () => {
       transition: undefined,
     }))
     uiStore.setState({ showSidebar: true })
+  })
+
+  test.each([
+    [true, false],
+    [false, true],
+    [true, true],
+    [false, false],
+  ])('retries failed initial reads once per sidebar opening (list %s, folders %s)', (listError, foldersError) => {
+    sessionListState.listError = listError
+    sessionListState.foldersError = foldersError
+    renderList()
+    expect(sessionListState.refetchList).not.toHaveBeenCalled()
+    expect(sessionListState.refetchFolders).not.toHaveBeenCalled()
+    act(() => uiStore.setState({ showSidebar: false }))
+    act(() => uiStore.setState({ showSidebar: true }))
+    act(() => uiStore.setState({ showSidebar: true }))
+    expect(sessionListState.refetchList).toHaveBeenCalledTimes(Number(listError))
+    expect(sessionListState.refetchFolders).toHaveBeenCalledTimes(Number(foldersError))
   })
 
   test('shows a loading indicator until the first page arrives', () => {

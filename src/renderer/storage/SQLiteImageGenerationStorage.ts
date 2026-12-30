@@ -2,6 +2,7 @@ import { CapacitorSQLite, SQLiteConnection, type SQLiteDBConnection } from '@cap
 import { CAPACITOR_IMAGE_GENERATION_SCHEMA_SQL } from '@chatbox/core'
 import type { ImageGeneration, ImageGenerationPage } from '@shared/types'
 import type { ImageGenerationStorage } from './ImageGenerationStorage'
+import { ensureMobileColumns, openMobileDatabase } from './sqlite-initialization'
 
 const PAGE_SIZE = 20
 const DB_NAME = 'chatbox-image-generation'
@@ -19,38 +20,28 @@ export class SQLiteImageGenerationStorage implements ImageGenerationStorage {
     if (this.initPromise) {
       return this.initPromise
     }
-    this.initPromise = this.openDatabase()
+    this.initPromise = this.openDatabase().catch((error: unknown) => {
+      this.initPromise = null
+      throw error
+    })
     return this.initPromise
   }
 
   private async openDatabase(): Promise<void> {
-    try {
-      this.sqlite.closeConnection(DB_NAME, false)
-    } catch {
-      // ignore - connection may not exist
-    }
-
-    // Bump version to 2 for new columns
-    this.database = await this.sqlite.createConnection(DB_NAME, false, 'no-encryption', 2, false)
-    await this.database.open()
+    this.database = await openMobileDatabase(this.sqlite, DB_NAME, () =>
+      this.sqlite.createConnection(DB_NAME, false, 'no-encryption', 2, false)
+    )
 
     await this.database.execute(CAPACITOR_IMAGE_GENERATION_SCHEMA_SQL)
 
-    // Migration: add new columns if they don't exist (for existing databases)
-    await this.addColumnIfNotExists('task_id', 'TEXT')
-    await this.addColumnIfNotExists('aspect_ratio', 'TEXT')
-    await this.addColumnIfNotExists('error_item_uuid', 'TEXT')
-    await this.addColumnIfNotExists('generated_image_thumbnails', 'TEXT')
-    await this.addColumnIfNotExists('source', 'TEXT')
-    await this.addColumnIfNotExists('task_finished', 'INTEGER')
-  }
-
-  private async addColumnIfNotExists(columnName: string, columnDef: string): Promise<void> {
-    try {
-      await this.database.execute(`ALTER TABLE image_generation ADD COLUMN ${columnName} ${columnDef}`)
-    } catch {
-      // Column likely already exists, ignore error
-    }
+    await ensureMobileColumns(this.database, 'image_generation', {
+      task_id: 'TEXT',
+      aspect_ratio: 'TEXT',
+      error_item_uuid: 'TEXT',
+      generated_image_thumbnails: 'TEXT',
+      source: 'TEXT',
+      task_finished: 'INTEGER',
+    })
   }
 
   private recordToRow(record: ImageGeneration): Record<string, unknown> {

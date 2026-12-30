@@ -16,7 +16,7 @@ overrides:
 
 patchedDependencies:
   '@capacitor-community/sqlite@7.0.3':
-    hash: 714626a06eaef2dec1723452aa557fb2e018fb0c4718ffe87d6ecdc51f5a062c
+    hash: 72051c94f4f1a6c3148470d1c250317231a937481a944d60b73854cf91fdf139
     path: patches/@capacitor-community__sqlite@7.0.3.patch
   '@mastra/libsql@0.13.2':
     hash: 0b1e964010dea45bc8e88656e2c9e0e280044a4de69bcf251411a0cb0820f302
@@ -176,7 +176,7 @@ importers:
         version: 6.0.4
       '@capacitor-community/sqlite':
         specifier: ^7.0.2
-        version: 7.0.3(patch_hash=714626a06eaef2dec1723452aa557fb2e018fb0c4718ffe87d6ecdc51f5a062c)(@capacitor/core@7.4.5)
+        version: 7.0.3(patch_hash=72051c94f4f1a6c3148470d1c250317231a937481a944d60b73854cf91fdf139)(@capacitor/core@7.4.5)
       '@capacitor/android':
         specifier: ^7.0.0
         version: 7.4.5(@capacitor/core@7.4.5)
@@ -16460,7 +16460,7 @@ snapshots:
 
   '@braintree/sanitize-url@7.1.2': {}
 
-  '@capacitor-community/sqlite@7.0.3(patch_hash=714626a06eaef2dec1723452aa557fb2e018fb0c4718ffe87d6ecdc51f5a062c)(@capacitor/core@7.4.5)':
+  '@capacitor-community/sqlite@7.0.3(patch_hash=72051c94f4f1a6c3148470d1c250317231a937481a944d60b73854cf91fdf139)(@capacitor/core@7.4.5)':
     dependencies:
       '@capacitor/core': 7.4.5
       jeep-sqlite: 2.8.0

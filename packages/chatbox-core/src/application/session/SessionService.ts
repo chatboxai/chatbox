@@ -123,7 +123,10 @@ export class SessionService {
 
   initialize(): Promise<void> {
     if (!this.initialization) {
-      this.initialization = this.repository.initialize()
+      this.initialization = this.repository.initialize().catch((error: unknown) => {
+        this.initialization = null
+        throw error
+      })
     }
     return this.initialization
   }

@@ -1,5 +1,10 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { CAPACITOR_IMAGE_GENERATION_SCHEMA_SQL } from '@chatbox/core'
 import type { ImageGeneration } from '@shared/types'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { openNodeSessionRowDatabase } from '../../../../packages/chatbox-core/src/persistence/node-sqlite.test-support'
 import { SQLiteImageGenerationStorage } from '../SQLiteImageGenerationStorage'
 
 const mockDatabase = vi.hoisted(() => ({
@@ -80,6 +85,62 @@ describe('SQLiteImageGenerationStorage', () => {
     mockDatabase.query.mockResolvedValue({ values: [] })
   })
 
+  it('permits a fresh attempt on the same store after an open failure', async () => {
+    const store = new SQLiteImageGenerationStorage()
+    const failure = new Error('Cannot open the DB')
+    mockDatabase.open.mockRejectedValueOnce(failure)
+    const first = store.initialize()
+    expect(store.initialize()).toBe(first)
+    await expect(first).rejects.toBe(failure)
+    await expect(store.initialize()).resolves.toBeUndefined()
+    await store.initialize()
+    expect(mockDatabase.open).toHaveBeenCalledTimes(2)
+  })
+
+  it('waits for the previous connection to close', async () => {
+    let release = () => {}
+    mockConnection.closeConnection.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        release = resolve
+      })
+    )
+    const init = new SQLiteImageGenerationStorage().initialize()
+    await Promise.resolve()
+    const early = mockConnection.createConnection.mock.calls.length
+    release()
+    await init
+    expect(early).toBe(0)
+    expect(mockConnection.createConnection).toHaveBeenCalledOnce()
+  })
+
+  it('retries a locked column migration on the next write after the lock clears', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'image-migration-'))
+    const path = join(directory, 'images.db')
+    const db = openNodeSessionRowDatabase(path)
+    const reader = openNodeSessionRowDatabase(path)
+    try {
+      await db.execute(CAPACITOR_IMAGE_GENERATION_SCHEMA_SQL)
+      await db.execute('ALTER TABLE image_generation DROP COLUMN task_finished')
+      await reader.execute('BEGIN; SELECT * FROM image_generation;')
+      mockConnection.createConnection.mockResolvedValue({
+        open: mockDatabase.open,
+        execute: (sql: string) => db.execute(sql),
+        query: async (sql: string, params: string[]) => ({ values: await db.query(sql, params) }),
+        run: (sql: string, params: (string | number | null)[]) => db.query(sql, params),
+      })
+      const store = new SQLiteImageGenerationStorage()
+      await expect(store.initialize()).rejects.toThrow('database is locked')
+      await reader.execute('ROLLBACK')
+      const record = makeRecord({ taskFinished: true })
+      await store.create(record)
+      await expect(store.getById(record.id)).resolves.toMatchObject({ taskFinished: true })
+    } finally {
+      reader.close()
+      db.close()
+      rmSync(directory, { recursive: true, force: true })
+    }
+  })
+
   it('adds the source column for existing mobile databases', async () => {
     const storage = new SQLiteImageGenerationStorage()
 
@@ -124,6 +185,7 @@ describe('SQLiteImageGenerationStorage', () => {
   it('preserves the CLI source when updating a record', async () => {
     const storage = new SQLiteImageGenerationStorage()
     const record = makeRecord()
+    await storage.initialize()
     mockDatabase.query.mockResolvedValueOnce({ values: [makeRow(record)] })
 
     await expect(storage.update(record.id, { status: 'generating' })).resolves.toMatchObject({

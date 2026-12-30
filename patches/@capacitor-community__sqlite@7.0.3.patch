@@ -254,3 +254,93 @@ index fc0afff8b717128cd4800f108ed95522ea2f2f4f..02004c43ff760277f0fccc08bbeee92e
        });
        const conn = new SQLiteDBConnection(database, readonly, this.sqlite);
        const connName = readonly ? `RO_${database}` : `RW_${database}`;
+diff --git a/ios/Plugin/Utils/UtilsSQLCipher.swift b/ios/Plugin/Utils/UtilsSQLCipher.swift
+--- a/ios/Plugin/Utils/UtilsSQLCipher.swift
++++ b/ios/Plugin/Utils/UtilsSQLCipher.swift
+@@ -169,40 +169,37 @@
+         var mDB: OpaquePointer?
+-        if sqlite3_open_v2(filename, &mDB, flags |
+-                            SQLITE_OPEN_FULLMUTEX, nil) == SQLITE_OK {
+-
+-            if password.count > 0 {
+-                let keyStatementString = """
+-                PRAGMA key = '\(password)';
+-                """
+-                if sqlite3_exec(mDB, keyStatementString, nil, nil, nil)
+-                    != SQLITE_OK {
+-                    let msg: String = "Wrong Secret"
+-                    throw UtilsSQLCipherError
+-                    .openOrCreateDatabase(message: msg)
+-                }
+-            }
+-            let retB: Bool = checkDB(mDB: mDB)
+-            if !retB {
+-                let msg: String = "Cannot open the DB"
+-                throw UtilsSQLCipherError
+-                .openOrCreateDatabase(message: msg)
+-            }
+-            return mDB
+-        } else {
+-            let message: String = "open_v2 failed"
+-            throw UtilsSQLCipherError
+-            .openOrCreateDatabase(message: message)
+-        }
+-    }
+-
+-    // MARK: - CheckDB
+-
+-    class func checkDB(mDB: OpaquePointer?) -> Bool {
+-        var ret: Bool = false
+-        var stmt: String = "SELECT count(*) FROM "
+-        stmt.append("sqlite_master;")
+-        if sqlite3_exec(mDB, stmt, nil, nil, nil) == SQLITE_OK {
+-            ret = true
+-        }
+-        return ret
++        func failure(_ stage: String, _ summary: String, _ result: Int32) -> UtilsSQLCipherError {
++            let code = mDB.map { sqlite3_errcode($0) } ?? result
++            let extended = mDB.map { sqlite3_extended_errcode($0) } ?? result
++            let generic = String(cString: sqlite3_errstr(code))
++            let detail = mDB.map { String(cString: sqlite3_errmsg($0)) }
++            let safeMessage = detail == generic ? generic : "\(generic) (detail redacted)"
++            if let handle = mDB {
++                sqlite3_close_v2(handle)
++            }
++            let files = FileManager.default
++            let attributes = try? files.attributesOfItem(atPath: filename)
++            let bytes = (attributes?[.size] as? NSNumber)?.int64Value ?? -1
++            let journal = files.fileExists(atPath: filename + "-journal")
++            let wal = files.fileExists(atPath: filename + "-wal")
++            let shm = files.fileExists(atPath: filename + "-shm")
++            let message = "\(summary) stage=\(stage) rc=\(code) extended=\(extended) " +
++                "dbBytes=\(bytes) journal=\(journal) wal=\(wal) shm=\(shm) message=\(safeMessage)"
++            return .openOrCreateDatabase(message: message)
++        }
++
++        let opened = sqlite3_open_v2(filename, &mDB, flags | SQLITE_OPEN_FULLMUTEX, nil)
++        guard opened == SQLITE_OK else {
++            throw failure("open_v2", "open_v2 failed", opened)
++        }
++        if !password.isEmpty {
++            let keyed = sqlite3_exec(mDB, "PRAGMA key = '\(password)';", nil, nil, nil)
++            guard keyed == SQLITE_OK else {
++                throw failure("key", "Wrong Secret", keyed)
++            }
++        }
++        let checked = sqlite3_exec(mDB, "SELECT count(*) FROM sqlite_master;", nil, nil, nil)
++        guard checked == SQLITE_OK else {
++            throw failure("checkDB", "Cannot open the DB", checked)
++        }
++        return mDB
+     }
+diff --git a/ios/Plugin/Database.swift b/ios/Plugin/Database.swift
+--- a/ios/Plugin/Database.swift
++++ b/ios/Plugin/Database.swift
+@@ -378,6 +378,7 @@
+             do {
+                 try UtilsSQLCipher.commitTransaction(mDB: self)
+             } catch UtilsSQLCipherError.commitTransaction(let msg) {
++                try? UtilsSQLCipher.rollbackTransaction(mDB: self)
+                 throw DatabaseError.executeSQL(
+                     message: "Failed in executeSQL : \(msg)" )
+             }

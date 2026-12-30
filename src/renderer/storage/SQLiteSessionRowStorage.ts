@@ -37,6 +37,7 @@ import type {
 import type { SessionResourceLibraryCommit } from '@chatbox/core/session/resource-library'
 import type { MessageRowStatus, SessionRecordV2 } from '@chatbox/core/session/session-tree'
 import { getLogger } from '@/lib/utils'
+import { openMobileDatabase, retryBusyInitialization } from './sqlite-initialization'
 import {
   errorMessageOf,
   extractSqliteErrorCode,
@@ -209,7 +210,9 @@ class CapacitorSessionRowSqlDatabase implements SessionRowSqlDatabase {
         .map((statement) => statement.replaceAll('\n', ' ').trim())
         .filter(Boolean)
       const flattened = `${statements.join(';\n')};\n`
-      await this.runWithReindexRetry(database, 'execute', () => database.execute(flattened))
+      await this.runWithReindexRetry(database, 'execute', () =>
+        retryBusyInitialization(() => database.execute(flattened))
+      )
     })
   }
 
@@ -732,16 +735,10 @@ export class SQLiteSessionRowStore implements SessionRowStorePort {
     return this.connectPromise
   }
 
-  private async openDatabase(): Promise<SQLiteDBConnection> {
-    try {
-      await this.sqlite.closeConnection(DB_NAME, false)
-    } catch {
-      // ignore - connection may not exist
-    }
-
-    // Android row transactions own cleanup and require physical DELETE semantics.
-    const database = await this.sqlite.createConnection(DB_NAME, false, 'no-encryption', 1, false, true)
-    await database.open()
-    return database
+  private openDatabase(): Promise<SQLiteDBConnection> {
+    const androidPhysicalDelete = true
+    return openMobileDatabase(this.sqlite, DB_NAME, () =>
+      this.sqlite.createConnection(DB_NAME, false, 'no-encryption', 1, false, androidPhysicalDelete)
+    )
   }
 }

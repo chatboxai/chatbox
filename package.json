@@ -222,7 +222,7 @@
     "diff": "8.0.3",
     "dotenv": "^16.3.1",
     "electron": "^35.7.5",
-    "electron-builder": "^26.8.1",
+    "electron-builder": "^26.18.1",
     "electron-vite": "^4.0.1",
     "electronmon": "^2.0.2",
     "emittery": "^1.1.0",

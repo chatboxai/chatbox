@@ -1,3 +1,4 @@
+import { cpSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path, { resolve } from 'node:path'
 import { sentryVitePlugin } from '@sentry/vite-plugin'
@@ -9,6 +10,12 @@ import type { Plugin } from 'vite'
 import packageJson from './release/app/package.json'
 
 createRequire(import.meta.url)('./scripts/build-mobile-work-worker.cjs').buildWorkModeWorker()
+
+// PDF.js looks up packed CMaps by their original names. Vite serves public/ in
+// development and copies it (including the CMap license) into dist/renderer.
+cpSync(resolve(__dirname, 'node_modules/pdfjs-dist/cmaps'), resolve(__dirname, 'src/renderer/public/cmaps'), {
+  recursive: true,
+})
 
 /**
  * Bundles a utility process entry next to main.js as `<name>.js`. The main build inlines dynamic imports into one

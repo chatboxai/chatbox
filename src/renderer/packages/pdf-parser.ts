@@ -54,6 +54,8 @@ export async function parsePdfFileLocally(
   throwIfAborted(signal)
   const loadingTask = getDocument({
     data,
+    cMapUrl: './cmaps/',
+    cMapPacked: true,
     useSystemFonts: true,
   })
   let destruction: Promise<void> | undefined

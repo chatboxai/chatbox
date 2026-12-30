@@ -40,6 +40,7 @@ describe('local PDF parsing', () => {
     await expect(parsePdfFileLocally(file, { signal, failOnPageError: true })).resolves.toBe(
       '==== Page 1 ====\n\nPage content'
     )
+    expect(mocks.getDocument).toHaveBeenCalledWith(expect.objectContaining({ cMapUrl: './cmaps/', cMapPacked: true }))
     expect(cleanup).toHaveBeenCalledOnce()
     expect(mocks.destroy).toHaveBeenCalledOnce()
   })

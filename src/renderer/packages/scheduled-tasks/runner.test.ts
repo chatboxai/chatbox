@@ -1,5 +1,6 @@
 import { GenerationRuntimeStore } from '@chatbox/core/generation'
 import { createMessage } from '@shared/types'
+import { getMessageText } from '@shared/utils/message'
 import { beforeEach, expect, it, vi } from 'vitest'
 import { cancelWaitingSession, cleanupSession, executeTask, inspectRun, readOutcome } from './runner'
 import { type Run, taskDefaults } from './schedule'
@@ -84,9 +85,46 @@ it('retains the paused message ID and reads that reply after approval even if th
   mocks.read.mockResolvedValueOnce({ messages: [{ ...reply, contentParts: [{ type: 'tool-call', state: 'paused' }] }] })
   const paused = await executeTask(task, run, async () => {}, new AbortController().signal)
   expect(paused).toMatchObject({ status: 'waiting', replyId: reply.id })
-  expect(await inspectRun('session', task, paused.replyId)).toMatchObject({ status: 'completed', replyId: reply.id })
+  expect(await inspectRun('session', paused.replyId, false)).toMatchObject({ status: 'completed', replyId: reply.id })
   expect(mocks.read).toHaveBeenLastCalledWith({ sessionId: 'session', messageIds: [reply.id] })
   expect(mocks.tail).not.toHaveBeenCalled()
+})
+
+it.each(['first run', 'deleted reply', 'empty reply', 'marker only'])(
+  'keeps the result and requests a full report without a usable comparison (%s)',
+  async (scenario) => {
+    const marker = createMessage('assistant', '[NO_CHANGE]')
+    const monitor = { ...task, notify: 'changes' as const }
+    if (scenario !== 'first run') {
+      const previous = createMessage('assistant', scenario === 'marker only' ? '[NO_CHANGE]' : '  ')
+      monitor.previousSession = 'old'
+      monitor.previousReply = previous.id
+      mocks.read.mockResolvedValueOnce(scenario === 'deleted reply' ? null : { messages: [previous] })
+    }
+    mocks.read.mockResolvedValue({ messages: [marker] })
+    mocks.submit.mockImplementation(async (_, params) => params.onAssistantMessageReady(marker.id))
+    const attach = vi.fn()
+    const outcome = await executeTask(monitor, run, attach, new AbortController().signal)
+    expect(attach).toHaveBeenCalledWith('session', false)
+    expect(outcome).toMatchObject({ status: 'completed', replyId: marker.id })
+    const prompt = getMessageText(mocks.submit.mock.calls[0][1].newUserMsg)
+    expect(prompt).not.toContain('[NO_CHANGE]')
+    expect(prompt).not.toContain('previousResult')
+  }
+)
+
+it('accepts the no-change marker only after providing a previous result', async () => {
+  const marker = createMessage('assistant', '[NO_CHANGE]')
+  const monitor = { ...task, notify: 'changes' as const, previousSession: 'old', previousReply: reply.id }
+  mocks.read.mockResolvedValueOnce({ messages: [reply] }).mockResolvedValueOnce({ messages: [marker] })
+  mocks.submit.mockImplementation(async (_, params) => params.onAssistantMessageReady(marker.id))
+  const attach = vi.fn()
+  const outcome = await executeTask(monitor, run, attach, new AbortController().signal)
+  expect(attach).toHaveBeenCalledWith('session', true)
+  expect(outcome.status).toBe('unchanged')
+  const prompt = getMessageText(mocks.submit.mock.calls[0][1].newUserMsg)
+  expect(prompt).toContain('[NO_CHANGE]')
+  expect(prompt).toContain(JSON.stringify({ previousResult: 'scheduled result' }))
 })
 
 it('does not attribute an unrelated reply to a submission rejected by the action guard', async () => {

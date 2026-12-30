@@ -220,7 +220,11 @@ async function drain(manualId?: string) {
       const task = tasks.find((item) => item.id === run.taskId)
       if (!task || !run.sessionId) continue
       const { inspectRun } = await import('./runner')
-      const outcome: RunOutcome = await inspectRun(run.sessionId, task, run.replyId).catch((error) => {
+      const outcome: RunOutcome = await inspectRun(
+        run.sessionId,
+        run.replyId,
+        task.notify === 'changes' && run.canCompare === true
+      ).catch((error) => {
         const message = errorMessage(error)
         return message ? { status: 'failed' as const, error: message } : { status: 'failed' as const }
       })
@@ -244,10 +248,12 @@ async function drain(manualId?: string) {
       outcome = await executeTask(
         task,
         run,
-        (sessionId) =>
+        (sessionId, canCompare) =>
           update((data) => {
             const current = data.runs.find((item) => item.id === run.id)
-            if (current) current.sessionId = sessionId
+            if (!current) return
+            current.sessionId = sessionId
+            current.canCompare = canCompare
           }),
         controller.signal
       )

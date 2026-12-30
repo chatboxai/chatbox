@@ -55,6 +55,21 @@ describe('local task conversations', () => {
     vi.unstubAllGlobals()
   })
 
+  it('creates, lists and updates a minute interval', async () => {
+    const api = tools()
+    const request = { name: 'Monitor', prompt: 'Check status', frequency: 'minutely', minutes: 5 }
+    const schedule = { frequency: 'minutely', minutes: 5 }
+    expect(await api.create_scheduled_task.execute?.(request, options())).toMatchObject({ status: 'created', schedule })
+    const taskId = useSchedules.getState().tasks[0].id
+    expect(await api.list_scheduled_tasks.execute?.({}, options())).toMatchObject({
+      tasks: expect.arrayContaining([expect.objectContaining({ taskId, schedule })]),
+    })
+    expect(await api.update_scheduled_task.execute?.({ taskId, minutes: 1 }, options())).toMatchObject({
+      status: 'updated',
+      schedule: { frequency: 'minutely', minutes: 1 },
+    })
+  })
+
   it('rejects accidental creation on follow-up while allowing an explicit additional schedule', async () => {
     const api = tools(created, createMessage('user', '修改时间为每天中午12:20执行'))
     const request = { name: original.name, prompt: original.prompt, frequency: 'daily', time: '12:20' }

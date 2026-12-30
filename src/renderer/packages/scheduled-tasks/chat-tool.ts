@@ -7,6 +7,7 @@ import { taskContext } from './references'
 import {
   deleteTask,
   isActive,
+  MAX_INTERVAL_MINUTES,
   type Run,
   type Schedule,
   type ScheduleData,
@@ -16,11 +17,12 @@ import {
   taskDefaults,
 } from './schedule'
 
+const frequencies = ['once', 'minutely', 'hourly', 'daily', 'weekly'] as const
 const inputSchema = z
   .object({
     name: z.string().trim().min(1).max(120),
     prompt: z.string().trim().min(1).max(32000),
-    frequency: z.enum(['once', 'hourly', 'daily', 'weekly']),
+    frequency: z.enum(frequencies),
     date: z
       .string()
       .regex(/^\d{4}-\d{2}-\d{2}$/)
@@ -30,6 +32,7 @@ const inputSchema = z
       .regex(/^([01]\d|2[0-3]):[0-5]\d$/)
       .optional(),
     weekdays: z.array(z.number().int().min(1).max(7)).min(1).optional(),
+    minutes: z.number().int().min(1).max(MAX_INTERVAL_MINUTES).optional(),
     hours: z.number().int().min(1).max(24).optional(),
     webSearch: z.boolean().optional(),
     workMode: z.boolean().optional(),
@@ -41,6 +44,7 @@ export function parseTaskInput(value: unknown) {
   if (!parsed.success) return
   const input = parsed.data
   const time = input.time ?? '09:00'
+  if (input.minutes !== undefined && input.frequency !== 'minutely') return
   if (input.hours !== undefined && input.frequency !== 'hourly') return
   if ((input.date !== undefined && input.frequency !== 'once') || (input.weekdays && input.frequency !== 'weekly'))
     return
@@ -50,6 +54,9 @@ export function parseTaskInput(value: unknown) {
     const at = new Date(`${input.date}T${time}:00`)
     if (!Number.isFinite(at.getTime()) || at.getDate() !== Number(input.date.slice(-2))) return
     schedule = { kind: 'once', at: at.getTime() }
+  } else if (input.frequency === 'minutely') {
+    if (input.time) return
+    schedule = { kind: 'minutely', minutes: input.minutes ?? 1 }
   } else if (input.frequency === 'hourly') {
     schedule = { kind: 'hourly', hours: input.hours ?? 1 }
   } else {
@@ -72,13 +79,19 @@ const fields: Record<string, JSONSchema7> = {
     type: 'string',
     description: 'Self-contained task instructions without secrets or scheduling instructions',
   },
-  frequency: { type: 'string', enum: ['once', 'hourly', 'daily', 'weekly'] },
+  frequency: { type: 'string', enum: [...frequencies] },
   time: { type: 'string', description: 'Local HH:mm. New tasks default to 09:00' },
   date: { type: 'string', description: 'Local YYYY-MM-DD for once' },
   weekdays: {
     type: 'array',
     items: { type: 'integer', minimum: 1, maximum: 7 },
     description: 'Required for weekly. Monday=1, Friday=5, Sunday=7.',
+  },
+  minutes: {
+    type: 'integer',
+    minimum: 1,
+    maximum: MAX_INTERVAL_MINUTES,
+    description: 'Interval for minutely, defaults to 1. Omit time.',
   },
   hours: { type: 'integer', minimum: 1, maximum: 24, description: 'Interval for hourly' },
   webSearch: { type: 'boolean', description: 'New tasks default to true.' },
@@ -99,6 +112,7 @@ function describeSchedule(schedule: Schedule) {
     const local = new Date(schedule.at - date.getTimezoneOffset() * 60000).toISOString()
     return { frequency: 'once', date: local.slice(0, 10), time: local.slice(11, 16) }
   }
+  if (schedule.kind === 'minutely') return { frequency: 'minutely', minutes: schedule.minutes }
   if (schedule.kind === 'hourly') return { frequency: 'hourly', hours: schedule.hours }
   if (schedule.days.length === 7) return { frequency: 'daily', time: schedule.time }
   return { frequency: 'weekly', time: schedule.time, weekdays: schedule.days.map((day) => day || 7) }
@@ -118,29 +132,36 @@ function summary(task: Task) {
 
 const patchSchema = inputSchema.omit({ workMode: true }).partial().strict()
 
+function requestedFrequency(patch: z.infer<typeof patchSchema>) {
+  if (patch.frequency) return patch.frequency
+  if (patch.weekdays) return 'weekly'
+  if (patch.date) return 'once'
+  if (patch.minutes !== undefined) return 'minutely'
+  if (patch.hours !== undefined) return 'hourly'
+}
+
 export function editChatTask(data: ScheduleData, task: Task, value: unknown, now: number) {
   const parsed = patchSchema.safeParse(value)
   if (!parsed.success || !Object.keys(parsed.data).length) return
   if (data.runs.some((run) => run.taskId === task.id && isActive(run))) return
   const patch = parsed.data
   const existing = describeSchedule(task.schedule)
-  const frequency =
-    patch.frequency ??
-    (patch.weekdays ? 'weekly' : patch.date ? 'once' : patch.hours !== undefined ? 'hourly' : existing.frequency)
-  if ((patch.time && frequency === 'hourly') || (patch.hours !== undefined && frequency !== 'hourly')) return
+  const requested = requestedFrequency(patch)
+  const frequency = requested ?? existing.frequency
+  const interval = frequency === 'minutely' || frequency === 'hourly'
+  if (patch.time && interval) return
   const edited = parseTaskInput({
     name: task.name,
     prompt: task.prompt,
     workMode: task.mode === 'work',
     webSearch: task.web,
-    time: frequency === 'hourly' ? undefined : existing.time,
+    time: interval ? undefined : existing.time,
     ...(frequency === existing.frequency ? existing : {}),
     ...patch,
     frequency,
   })
   if (!edited) return
-  if (!patch.frequency && !patch.time && !patch.date && !patch.weekdays && patch.hours === undefined)
-    edited.schedule = task.schedule
+  if (!requested && !patch.time) edited.schedule = task.schedule
   if (
     edited.schedule.kind === 'once' &&
     edited.schedule.at <= now &&

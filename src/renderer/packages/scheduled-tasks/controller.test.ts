@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { remove, runNow, stop, useSchedules } from './controller'
-import { type Run, type Task, taskDefaults } from './schedule'
+import { dataSchema, type Run, type Task, taskDefaults } from './schedule'
 
 const mocks = vi.hoisted(() => ({
   executeTask: vi.fn(),
@@ -85,10 +85,10 @@ describe('scheduled task controller', () => {
   })
 
   it('deletes the temporary session when a run settles as unchanged', async () => {
-    const task = makeTask({ notify: 'changes' })
+    const task = makeTask({ notify: 'changes', previousSession: 'old', previousReply: 'old-reply' })
     useSchedules.setState({ tasks: [task], runs: [], blocked: new Set(), ready: true, failed: false })
     mocks.executeTask.mockImplementationOnce(async (_task, _run, attach) => {
-      await attach('temp-session')
+      await attach('temp-session', true)
       return { status: 'unchanged', tokens: 20 }
     })
     runNow(task.id)
@@ -102,6 +102,36 @@ describe('scheduled task controller', () => {
       expect.anything(),
       expect.anything()
     )
+  })
+
+  it('keeps and notifies the first report when only changes should trigger notifications', async () => {
+    const task = makeTask()
+    useSchedules.setState({ tasks: [task], runs: [], blocked: new Set(), ready: true, failed: false })
+    mocks.executeTask.mockImplementationOnce(async (_task, _run, attach) => {
+      await attach('first-session', false)
+      return { status: 'completed', replyId: 'r1', preview: 'First report' }
+    })
+    runNow(task.id)
+    await vi.waitFor(() =>
+      expect(mocks.invoke).toHaveBeenCalledWith('schedule:notify', 'Monitor', 'First report', 'first-session')
+    )
+    expect(mocks.cleanupSession).not.toHaveBeenCalled()
+    expect(useSchedules.getState().tasks[0]).toMatchObject({ previousSession: 'first-session', previousReply: 'r1' })
+  })
+
+  it.each([true, false])('restores comparison eligibility after waiting for approval (%s)', async (canCompare) => {
+    const task = makeTask({ previousSession: 'old', previousReply: 'old-reply' })
+    useSchedules.setState({ tasks: [task], runs: [], blocked: new Set(), ready: true, failed: false })
+    mocks.executeTask.mockImplementationOnce(async (_task, _run, attach) => {
+      await attach('pending', canCompare)
+      return { status: 'waiting', replyId: 'r1' }
+    })
+    runNow(task.id)
+    await vi.waitFor(() => expect(useSchedules.getState().runs[0]?.status).toBe('waiting'))
+    useSchedules.setState(dataSchema.parse(useSchedules.getState()))
+    mocks.inspectRun.mockResolvedValueOnce({ status: 'waiting', replyId: 'r1' })
+    runNow(task.id)
+    await vi.waitFor(() => expect(mocks.inspectRun).toHaveBeenCalledWith('pending', 'r1', canCompare))
   })
 
   it('includes reply previews, failure details, and auto-pause notices in notifications', async () => {

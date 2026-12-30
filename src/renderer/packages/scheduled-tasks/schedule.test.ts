@@ -63,6 +63,22 @@ describe('desktop scheduled tasks', () => {
     expect(data.tasks).toHaveLength(1)
     expect(createChatTask(data, task, 'other', monday).status).toBe('created')
   })
+  it('schedules every minute, persists the cadence and catches up once after a delay', () => {
+    const { data, task } = setup()
+    saveTask(data, { ...task, schedule: { kind: 'minutely', minutes: 1 } }, monday)
+    expect(task.nextAt).toBe(monday + 60000)
+    expect(task.minutes).toBe(30)
+    expect(claim(data, monday + 59999, online)).toBeUndefined()
+    const restored = dataSchema.parse(JSON.parse(JSON.stringify(data)))
+    const job = claim(restored, monday + 185000, online)
+    expect(job?.run.due).toBe(monday + 180000)
+    expect(job?.task.nextAt).toBe(monday + 240000)
+    expect(claim(restored, monday + 240000, online)).toBeUndefined()
+  })
+  it.each([0, -1, 1.5, 1441])('rejects invalid minute intervals of %s', (minutes) => {
+    const { data } = setup({ schedule: { kind: 'minutely', minutes } })
+    expect(dataSchema.safeParse(data).success).toBe(false)
+  })
   it('catches up only the latest interval without moving the original cadence across restarts', () => {
     const { data, task } = setup({ schedule: { kind: 'hourly', hours: 3 } })
     const now = monday + 241 * hour

@@ -1,27 +1,29 @@
+import { Button, Checkbox, Group, Modal, MultiSelect, NumberInput, Stack, Text } from '@mantine/core'
 import {
-  Button,
-  Checkbox,
-  Group,
-  Modal,
-  MultiSelect,
-  NativeSelect,
-  NumberInput,
-  SegmentedControl,
-  Stack,
-  Text,
-  Textarea,
-  TextInput,
-} from '@mantine/core'
-import { IconChevronDown, IconFolder, IconX } from '@tabler/icons-react'
+  IconAdjustmentsHorizontal,
+  IconBell,
+  IconCalendarEvent,
+  IconChevronDown,
+  IconClock,
+  IconRepeat,
+  type TablerIcon,
+} from '@tabler/icons-react'
 import i18next from 'i18next'
-import { useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ModelSelectorV2 } from '@/components/ModelSelectorV2'
 import { useKnowledgeBases } from '@/hooks/knowledge-base'
 import { save, statusText } from '@/packages/scheduled-tasks/controller'
-import { nextOccurrence, type Run, type Task, taskDefaults } from '@/packages/scheduled-tasks/schedule'
-import platform from '@/platform'
+import {
+  MAX_INTERVAL_MINUTES,
+  nextOccurrence,
+  type Run,
+  type Schedule,
+  scheduleSchema,
+  type Task,
+  taskDefaults,
+} from '@/packages/scheduled-tasks/schedule'
 import { initEmptyChatSession } from '@/stores/sessionHelpers'
+import { TaskInstructions } from './TaskInstructions'
 
 const days = [1, 2, 3, 4, 5, 6, 0]
 export function weekday(day: number) {
@@ -45,6 +47,7 @@ export function ScheduleLabel({ task }: { task: Task }) {
   const { t } = useTranslation()
   const rule = task.schedule
   if (rule.kind === 'once') return t('Once')
+  if (rule.kind === 'minutely') return t('Every {{minutes}} min', { minutes: rule.minutes })
   if (rule.kind === 'hourly') return t('Every {{hours}} h', { hours: rule.hours })
   return `${rule.days.length === 7 ? t('Daily') : rule.days.map(weekday).join(' ')} · ${rule.time}`
 }
@@ -57,15 +60,194 @@ export function taskStatusText(task: Task, current: Run | undefined, blocked: bo
   return `${i18next.t('Next run')} · ${dateTime(task.nextAt)}`
 }
 
+function switchSchedule(value: string, rule: Schedule): Schedule {
+  if (value === 'once') return { kind: 'once', at: Math.ceil(Date.now() / 60000) * 60000 + 3600000 }
+  if (value === 'interval') return { kind: 'hourly', hours: 1 }
+  return {
+    kind: 'weekly',
+    days: value === 'daily' ? days : [1, 2, 3, 4, 5],
+    time: rule.kind === 'weekly' ? rule.time : '09:00',
+  }
+}
+
 function localInput(at: number) {
   const date = new Date(at)
   return new Date(at - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
+}
+
+function OptionPicker({
+  label,
+  value,
+  onChange,
+  children,
+}: {
+  label: string
+  value: string
+  onChange: (value: string) => void
+  children: ReactNode
+}) {
+  return (
+    <div className="relative min-w-0">
+      <select
+        aria-label={label}
+        className="block h-8 max-w-full cursor-pointer appearance-none truncate rounded-lg border-0 bg-transparent ps-2 pe-6 text-end text-sm text-chatbox-tint-secondary hover:bg-chatbox-background-secondary focus-visible:outline-chatbox-tint-brand [field-sizing:content]"
+        value={value}
+        onChange={(e) => onChange(e.currentTarget.value)}
+      >
+        {children}
+      </select>
+      <IconChevronDown
+        aria-hidden
+        size={15}
+        className="pointer-events-none absolute end-1 top-1/2 -translate-y-1/2 text-chatbox-tint-secondary"
+      />
+    </div>
+  )
+}
+
+function SettingRow({ icon: Icon, label, children }: { icon: TablerIcon; label: string; children: ReactNode }) {
+  return (
+    <div className="flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2">
+      <div className="flex shrink-0 items-center gap-2.5 text-sm font-medium">
+        <Icon aria-hidden size={17} stroke={1.7} className="text-chatbox-tint-secondary" />
+        {label}
+      </div>
+      {children}
+    </div>
+  )
+}
+
+function IntervalInput({
+  rule,
+  onChange,
+}: {
+  rule: Extract<Schedule, { kind: 'minutely' | 'hourly' }>
+  onChange: (schedule: Schedule) => void
+}) {
+  const { t } = useTranslation()
+  const minutes = rule.kind === 'minutely'
+  const amount = minutes ? rule.minutes : rule.hours
+  const max = minutes ? MAX_INTERVAL_MINUTES : 24
+  const change = (kind: string, value: number) =>
+    onChange(kind === 'minutely' ? { kind, minutes: value } : { kind: 'hourly', hours: value })
+  return (
+    <Group gap={6} wrap="nowrap">
+      <span className="text-sm text-chatbox-tint-secondary">{t('Every')}</span>
+      <NumberInput
+        aria-label={String(minutes ? t('Interval (minutes)') : t('Interval (hours)'))}
+        w={84}
+        min={1}
+        max={max}
+        clampBehavior="none"
+        error={amount > max ? `1–${max}` : undefined}
+        allowDecimal={false}
+        allowNegative={false}
+        value={amount || ''}
+        onChange={(value) => change(rule.kind, Number(value))}
+      />
+      <OptionPicker label={t('Interval unit')} value={rule.kind} onChange={(kind) => change(kind, amount)}>
+        <option value="minutely">{t('min')}</option>
+        <option value="hourly">{t('hr')}</option>
+      </OptionPicker>
+    </Group>
+  )
+}
+
+function TaskSchedule({ task, set, next }: { task: Task; set: (patch: Partial<Task>) => void; next: number | null }) {
+  const { t } = useTranslation()
+  const rule = task.schedule
+  const [weekly, setWeekly] = useState(rule.kind === 'weekly' && rule.days.length !== 7)
+  const interval = rule.kind === 'minutely' || rule.kind === 'hourly'
+  const repeat = interval ? 'interval' : rule.kind === 'once' ? 'once' : weekly ? 'weekly' : 'daily'
+  return (
+    <div className="rounded-2xl border border-solid border-chatbox-border-primary px-4">
+      <SettingRow icon={IconCalendarEvent} label={t('Schedule')}>
+        <OptionPicker
+          label={t('Schedule')}
+          value={repeat}
+          onChange={(value) => {
+            setWeekly(value === 'weekly')
+            set({ schedule: switchSchedule(value, rule) })
+          }}
+        >
+          <option value="once">{t('Once')}</option>
+          <option value="interval">{t('Fixed interval')}</option>
+          <option value="daily">{t('Every day')}</option>
+          <option value="weekly">{t('Every week')}</option>
+        </OptionPicker>
+      </SettingRow>
+      <div className="border-0 border-y border-solid border-chatbox-border-primary">
+        <SettingRow icon={interval ? IconRepeat : IconClock} label={interval ? t('Interval') : t('Time')}>
+          {interval ? (
+            <IntervalInput rule={rule} onChange={(schedule) => set({ schedule })} />
+          ) : (
+            <input
+              type={rule.kind === 'once' ? 'datetime-local' : 'time'}
+              aria-label={String(t('Time'))}
+              required
+              className="h-8 min-w-0 rounded-lg border-0 bg-transparent px-1.5 text-sm tabular-nums text-chatbox-tint-secondary hover:bg-chatbox-background-secondary focus-visible:outline-chatbox-tint-brand"
+              value={rule.kind === 'once' ? (rule.at ? localInput(rule.at) : '') : rule.time}
+              onChange={(e) => {
+                const value = e.currentTarget.value
+                set({
+                  schedule:
+                    rule.kind === 'once' ? { kind: 'once', at: new Date(value).getTime() } : { ...rule, time: value },
+                })
+              }}
+            />
+          )}
+        </SettingRow>
+        {rule.kind === 'weekly' && weekly && (
+          <div className="grid grid-cols-7 gap-1 pb-3">
+            {days.map((day) => {
+              const on = rule.days.includes(day)
+              return (
+                <Button
+                  key={day}
+                  aria-pressed={on}
+                  variant={on ? 'light' : 'default'}
+                  size="compact-sm"
+                  px={0}
+                  onClick={() =>
+                    set({ schedule: { ...rule, days: days.filter((d) => (d === day ? !on : rule.days.includes(d))) } })
+                  }
+                >
+                  {weekday(day)}
+                </Button>
+              )
+            })}
+          </div>
+        )}
+        {next !== null && (
+          <div className="pb-3 ps-[27px] text-xs text-chatbox-tint-secondary">
+            {t('Next run')} · {dateTime(next)} · {Intl.DateTimeFormat().resolvedOptions().timeZone}
+          </div>
+        )}
+      </div>
+      <SettingRow icon={IconBell} label={t('Notifications')}>
+        <OptionPicker
+          label={t('Notifications')}
+          value={task.notify}
+          onChange={(notify) => set({ notify: notify as Task['notify'] })}
+        >
+          <option value="always">{t('Every run')}</option>
+          <option value="changes">{t('Only when results change')}</option>
+          <option value="never">{t('Off')}</option>
+        </OptionPicker>
+      </SettingRow>
+    </div>
+  )
 }
 
 export function TaskEditor({ initial, editing, onClose }: { initial: Task; editing: boolean; onClose: () => void }) {
   const { t } = useTranslation()
   const [task, setTask] = useState(initial)
   const [busy, setBusy] = useState(false)
+  const [advanced, setAdvanced] = useState(false)
+  const advancedSection = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (advanced) advancedSection.current?.scrollIntoView({ block: 'nearest' })
+  }, [advanced])
   const [error, setError] = useState('')
   const { data: bases } = useKnowledgeBases()
   const set = (patch: Partial<Task>) => {
@@ -73,9 +255,7 @@ export function TaskEditor({ initial, editing, onClose }: { initial: Task; editi
     setError('')
   }
   const rule = task.schedule
-  const repeat = rule.kind === 'weekly' && rule.days.length === 7 ? 'daily' : rule.kind
-  const valid =
-    rule.kind === 'weekly' ? rule.days.length > 0 && Boolean(rule.time) : rule.kind === 'once' ? !!rule.at : true
+  const valid = scheduleSchema.safeParse(rule).success
   const next =
     editing && JSON.stringify(rule) === JSON.stringify(initial.schedule)
       ? initial.nextAt
@@ -93,195 +273,53 @@ export function TaskEditor({ initial, editing, onClose }: { initial: Task; editi
     }
   }
   return (
-    <Modal opened onClose={onClose} centered size={560} title={editing ? t('Edit task') : t('New Task')} radius="lg">
+    <Modal
+      opened
+      onClose={onClose}
+      centered
+      size={560}
+      padding="lg"
+      styles={{
+        content: { display: 'flex', flexDirection: 'column', overflow: 'hidden' },
+        title: { fontSize: '1.125rem' },
+        header: { paddingBottom: '1rem', flexShrink: 0 },
+        body: { display: 'flex', flexDirection: 'column', minHeight: 0, padding: 0 },
+      }}
+      title={editing ? t('Edit task') : t('New Task')}
+      radius="lg"
+    >
       <form
+        className="flex min-h-0 flex-col"
         onSubmit={(event) => {
           event.preventDefault()
           void submit()
         }}
       >
-        <Stack gap="sm">
-          <TextInput
-            label={t('Name')}
-            value={task.name}
-            onChange={(e) => set({ name: e.currentTarget.value })}
-            maxLength={120}
-            data-autofocus
-            required
-          />
-          <Textarea
-            label={t('Prompt')}
-            minRows={4}
-            maxRows={9}
-            autosize
-            value={task.prompt}
-            maxLength={32000}
-            onChange={(e) => set({ prompt: e.currentTarget.value })}
-            required
-          />
-          <Group wrap="nowrap" gap="xs">
-            <SegmentedControl
-              value={task.mode}
-              data={[
-                { label: t('Chat Mode'), value: 'chat' },
-                { label: t('Work Mode'), value: 'work' },
-              ]}
-              onChange={(v) => set({ mode: v === 'work' ? 'work' : 'chat' })}
-            />
-            <ModelSelectorV2
-              position="bottom-end"
-              searchPosition="top"
-              selectedProviderId={task.provider}
-              selectedModelId={task.modelId}
-              onSelect={(provider, modelId) => set({ provider, modelId })}
+        <Stack gap="md" px="lg" className="min-h-0 overflow-y-auto">
+          <TaskInstructions task={task} set={set} />
+          <TaskSchedule task={task} set={set} next={next} />
+          {advanced && (
+            <Stack
+              ref={advancedSection}
+              gap="sm"
+              className="rounded-2xl border border-solid border-chatbox-border-primary p-4"
             >
-              <Button
-                variant="default"
-                className="min-w-0 flex-1"
-                rightSection={<IconChevronDown size={14} />}
-                title={task.provider}
-                aria-label={t('Select Model')}
-              >
-                <span className="truncate">{task.modelId || t('Select Model')}</span>
-              </Button>
-            </ModelSelectorV2>
-          </Group>
-          {task.mode === 'work' && (
-            <>
-              <Group gap="xs" wrap="nowrap">
-                <Button
-                  variant="default"
-                  className="min-w-0 flex-1"
-                  leftSection={<IconFolder size={16} />}
-                  title={task.directory}
-                  onClick={async () => {
-                    const result = await platform.openDirectoryDialog?.()
-                    if (result?.path && !result.canceled) set({ directory: result.path })
-                  }}
-                >
-                  <span className="truncate">{task.directory || t('Choose a directory')}</span>
-                </Button>
-                {task.directory && (
-                  <Button variant="subtle" aria-label={t('Remove')} onClick={() => set({ directory: undefined })}>
-                    <IconX size={15} />
-                  </Button>
-                )}
-                <NativeSelect
-                  aria-label={String(t('Approval'))}
-                  value={task.approval}
-                  data={[
-                    { value: 'always_ask', label: t('Always Ask') },
-                    { value: 'smart', label: t('Smart Approval') },
-                  ]}
-                  onChange={(e) => set({ approval: e.currentTarget.value === 'smart' ? 'smart' : 'always_ask' })}
+              <Group justify="space-between" gap="xs">
+                <Checkbox
+                  label={t('Web Search')}
+                  checked={task.web}
+                  onChange={(e) => set({ web: e.currentTarget.checked })}
+                />
+                <NumberInput
+                  label={t('Run limit (minutes)')}
+                  styles={{ root: { display: 'flex', alignItems: 'center', gap: 12 }, wrapper: { width: 84 } }}
+                  value={task.minutes}
+                  min={1}
+                  max={180}
+                  allowDecimal={false}
+                  onChange={(v) => set({ minutes: Number(v) })}
                 />
               </Group>
-              <Text size="xs" c="dimmed">
-                {t(
-                  'Work mode can use enabled tools and skills. Files in the selected directory can be read and changed without asking.'
-                )}
-              </Text>
-            </>
-          )}
-          <Group grow align="end">
-            <NativeSelect
-              label={t('Schedule')}
-              value={repeat}
-              data={[
-                { value: 'once', label: t('Once') },
-                { value: 'hourly', label: t('Hourly') },
-                { value: 'daily', label: t('Daily') },
-                { value: 'weekly', label: t('Weekly') },
-              ]}
-              onChange={(e) => {
-                const value = e.currentTarget.value
-                set({
-                  schedule:
-                    value === 'once'
-                      ? { kind: 'once', at: Math.ceil(Date.now() / 60000) * 60000 + 3600000 }
-                      : value === 'hourly'
-                        ? { kind: 'hourly', hours: 1 }
-                        : {
-                            kind: 'weekly',
-                            days: value === 'daily' ? days : [1, 2, 3, 4, 5],
-                            time: rule.kind === 'weekly' ? rule.time : '09:00',
-                          },
-                })
-              }}
-            />
-            {rule.kind === 'once' ? (
-              <TextInput
-                label={t('Time')}
-                type="datetime-local"
-                required
-                value={rule.at ? localInput(rule.at) : ''}
-                onChange={(e) => set({ schedule: { ...rule, at: new Date(e.currentTarget.value).getTime() } })}
-              />
-            ) : rule.kind === 'hourly' ? (
-              <NumberInput
-                label={t('Interval (hours)')}
-                min={1}
-                max={24}
-                allowDecimal={false}
-                value={rule.hours}
-                onChange={(hours) => set({ schedule: { ...rule, hours: Number(hours) } })}
-              />
-            ) : (
-              <TextInput
-                label={t('Time')}
-                type="time"
-                required
-                value={rule.time}
-                onChange={(e) => set({ schedule: { ...rule, time: e.currentTarget.value } })}
-              />
-            )}
-          </Group>
-          {rule.kind === 'weekly' && repeat === 'weekly' && (
-            <Group gap={4} grow>
-              {days.map((day) => {
-                const on = rule.days.includes(day)
-                return (
-                  <Button
-                    key={day}
-                    aria-pressed={on}
-                    variant={on ? 'light' : 'default'}
-                    size="compact-sm"
-                    px={0}
-                    onClick={() =>
-                      set({
-                        schedule: { ...rule, days: days.filter((d) => (d === day ? !on : rule.days.includes(d))) },
-                      })
-                    }
-                  >
-                    {weekday(day)}
-                  </Button>
-                )
-              })}
-            </Group>
-          )}
-          {next !== null && (
-            <Text size="xs" c="dimmed">
-              {t('Next run')} · {dateTime(next)} · {Intl.DateTimeFormat().resolvedOptions().timeZone}
-            </Text>
-          )}
-          <NativeSelect
-            label={t('Notifications')}
-            value={task.notify}
-            data={[
-              { value: 'always', label: t('Every run') },
-              { value: 'changes', label: t('Only when results change') },
-              { value: 'never', label: t('Off') },
-            ]}
-            onChange={(e) => set({ notify: e.currentTarget.value as Task['notify'] })}
-          />
-          <details>
-            <summary className="cursor-pointer text-sm text-chatbox-tint-secondary">{t('Advanced')}</summary>
-            <Stack gap="sm" mt="sm">
-              <Checkbox
-                label={t('Web Search')}
-                checked={task.web}
-                onChange={(e) => set({ web: e.currentTarget.checked })}
-              />
               {!!bases?.length && (
                 <MultiSelect
                   label={t('Knowledge Base')}
@@ -296,27 +334,34 @@ export function TaskEditor({ initial, editing, onClose }: { initial: Task; editi
                   }
                 />
               )}
-              <NumberInput
-                label={t('Run limit (minutes)')}
-                value={task.minutes}
-                min={1}
-                max={180}
-                allowDecimal={false}
-                onChange={(v) => set({ minutes: Number(v) })}
-              />
             </Stack>
-          </details>
+          )}
           {error && (
             <Text size="sm" c="chatbox-error">
               {error}
             </Text>
           )}
-          <Group justify="end">
-            <Button variant="default" onClick={onClose}>
+        </Stack>
+        <Group justify="space-between" gap="xs" px="lg" pt="md" pb="lg" className="shrink-0">
+          <button
+            type="button"
+            aria-expanded={advanced}
+            className="inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-1 text-sm text-chatbox-tint-secondary hover:text-chatbox-tint-primary"
+            onClick={() => setAdvanced(!advanced)}
+          >
+            <IconAdjustmentsHorizontal size={17} stroke={1.7} />
+            {t('Advanced')}
+            <IconChevronDown size={14} className={advanced ? 'rotate-180' : undefined} />
+          </button>
+          <Group gap="xs">
+            <Button variant="default" radius="xl" h={36} px="lg" onClick={onClose}>
               {t('Cancel')}
             </Button>
             <Button
               type="submit"
+              radius="xl"
+              h={36}
+              px="lg"
               loading={busy}
               disabled={
                 !task.name.trim() ||
@@ -331,7 +376,7 @@ export function TaskEditor({ initial, editing, onClose }: { initial: Task; editi
               {editing ? t('Save') : t('Create')}
             </Button>
           </Group>
-        </Stack>
+        </Group>
       </form>
     </Modal>
   )

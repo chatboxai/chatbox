@@ -2,8 +2,10 @@ import { z } from 'zod'
 
 const timestamp = z.number().int().nonnegative().max(8640000000000000)
 const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)
-const schedule = z.discriminatedUnion('kind', [
+export const MAX_INTERVAL_MINUTES = 24 * 60
+export const scheduleSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('once'), at: timestamp }),
+  z.object({ kind: z.literal('minutely'), minutes: z.number().int().min(1).max(MAX_INTERVAL_MINUTES) }),
   z.object({ kind: z.literal('hourly'), hours: z.number().int().min(1).max(24) }),
   z.object({ kind: z.literal('weekly'), days: z.array(z.number().int().min(0).max(6)).min(1), time: clockTime }),
 ])
@@ -20,7 +22,7 @@ const taskSchema = z.object({
   knowledgeBases: z.array(z.object({ id: z.number(), name: z.string() })),
   notify: z.enum(['always', 'changes', 'never']),
   minutes: z.number().int().min(1).max(180),
-  schedule,
+  schedule: scheduleSchema,
   paused: z.boolean(),
   nextAt: timestamp.nullable(),
   source: z.object({ messageId: z.string().min(1), toolCallId: z.string().min(1) }).optional(),
@@ -32,6 +34,7 @@ const runSchema = z.object({
   taskId: z.string(),
   name: z.string(),
   sessionId: z.string().optional(),
+  canCompare: z.boolean().optional(),
   due: timestamp,
   started: timestamp,
   finished: timestamp.optional(),
@@ -75,10 +78,14 @@ export function taskDefaults(provider: string, modelId: string): Task {
   }
 }
 
+function intervalMs(rule: Extract<Schedule, { kind: 'minutely' | 'hourly' }>) {
+  return rule.kind === 'minutely' ? rule.minutes * 60000 : rule.hours * 3600000
+}
+
 export function nextOccurrence(rule: Schedule, after: number): number | null {
   if (rule.kind === 'once') return rule.at > after ? rule.at : null
-  if (rule.kind === 'hourly') return after + rule.hours * 3600000
-  return weeklyOccurrence(rule, after, 'next')
+  if (rule.kind === 'weekly') return weeklyOccurrence(rule, after, 'next')
+  return after + intervalMs(rule)
 }
 
 function weeklyOccurrence(rule: Extract<Schedule, { kind: 'weekly' }>, at: number, direction: 'next' | 'latest') {
@@ -96,7 +103,7 @@ function weeklyOccurrence(rule: Extract<Schedule, { kind: 'weekly' }>, at: numbe
 function latestDue(rule: Schedule, firstDue: number, now: number) {
   if (rule.kind === 'once') return firstDue
   if (rule.kind === 'weekly') return Math.max(firstDue, weeklyOccurrence(rule, now, 'latest'))
-  const interval = rule.hours * 3600000
+  const interval = intervalMs(rule)
   return firstDue + Math.floor((now - firstDue) / interval) * interval
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { editChatTask, parseTaskInput } from './chat-tool'
-import { claim, finish, type ScheduleData, taskDefaults, type Task } from './schedule'
+import { claim, finish, type ScheduleData, type Task, taskDefaults } from './schedule'
 
 const friday = { name: '融资', prompt: '检查 OpenAI 融资情况', frequency: 'weekly', weekdays: [5] }
 describe('scheduled task tool', () => {
@@ -65,6 +65,18 @@ describe('chat edits', () => {
     expect(data.tasks).toEqual([updated])
     expect(data.runs).toEqual([job.run])
     expect(updated?.previousSession).toBe('previous')
+  })
+  it('switches between minute and hour intervals without changing the run limit', () => {
+    const { task, data } = setup()
+    expect(editChatTask(data, task, { minutes: 90 }, now)).toMatchObject({
+      minutes: 45,
+      schedule: { kind: 'minutely', minutes: 90 },
+      nextAt: now + 90 * 60000,
+    })
+    expect(editChatTask(data, task, { name: 'Updated' }, now + 1)?.nextAt).toBe(now + 90 * 60000)
+    expect(editChatTask(data, task, { time: '12:00' }, now)).toBeUndefined()
+    expect(editChatTask(data, task, { hours: 1, minutes: 5 }, now)).toBeUndefined()
+    expect(editChatTask(data, task, { hours: 2 }, now)?.schedule).toEqual({ kind: 'hourly', hours: 2 })
   })
   it('retains the paused state and rejects invalid patches without side effects', () => {
     const { task, data } = setup()

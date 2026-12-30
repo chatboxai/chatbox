@@ -179,6 +179,8 @@ function Root() {
     ;(async () => {
       // Wait for stores to hydrate from persistent storage
       await Promise.all([initSettingsStore(), initOnboardingStore()])
+      if (platform.type === 'desktop')
+        void import('@/packages/scheduled-tasks/controller').then(({ startScheduler }) => startScheduler())
       void prefetchModelRegistry()
 
       const syncRemoteConfig = async () => {

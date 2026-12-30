@@ -53,6 +53,7 @@ const electronHandler: ElectronIPC = {
     ipcRenderer.on('window:focused', callback)
     return () => ipcRenderer.off('window:focused', callback)
   },
+  onScheduleTick: createListener('schedule:tick'),
   onTaskCloseRequest: createListener('task-operation:close-requested'),
   onWindowShow: (callback: () => void) => {
     ipcRenderer.on('window-show', callback)

@@ -3,6 +3,7 @@ import { Box, Button, Flex, Image, NavLink, Stack, Text } from '@mantine/core'
 import SwipeableDrawer from '@mui/material/SwipeableDrawer'
 import { TestId } from '@shared/automation/testids'
 import {
+  IconClockHour4,
   IconCode,
   IconDownload,
   IconHelpCircle,
@@ -87,6 +88,7 @@ export default function Sidebar() {
   const resizeStartWidth = useRef<number>(0)
 
   const titleBarHeight = useAppTitleBarHeight()
+  const isScheduledTasksRoute = useRouterState({ select: (state) => state.location.pathname === '/scheduled-tasks' })
   const isSessionRoute = useRouterState({ select: (state) => state.location.pathname.startsWith('/session/') })
   const footerButtonSize = isSmallScreen ? 'lg' : 'md'
   const footerIconSize = isSmallScreen ? ICON_SIZE.touch : ICON_SIZE.nav
@@ -269,6 +271,17 @@ export default function Sidebar() {
               closeOnSmallScreen()
             }}
           />
+          {platform.type === 'desktop' && (
+            <SidebarNavRow
+              label={t('Scheduled tasks')}
+              active={isScheduledTasksRoute}
+              icon={IconClockHour4}
+              onClick={() => {
+                navigate({ to: '/scheduled-tasks' })
+                closeOnSmallScreen()
+              }}
+            />
+          )}
           <Box
             data-testid={TestId.sidebar.scrollDivider}
             aria-hidden="true"
@@ -440,12 +453,14 @@ function SidebarNavRow(props: {
   icon: ElementType<IconProps>
   onClick: () => void
   testId?: string
+  active?: boolean
   shortcut?: string[]
 }) {
   const isSmallScreen = useIsSmallScreen()
   return (
     <NavLink
       data-testid={props.testId}
+      active={props.active}
       c="chatbox-secondary"
       className="rounded-md"
       h={isSmallScreen ? 44 : 36}

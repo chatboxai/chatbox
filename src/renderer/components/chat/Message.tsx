@@ -66,7 +66,19 @@ import {
 } from '@tabler/icons-react'
 import clsx from 'clsx'
 import type React from 'react'
-import { type FC, forwardRef, type MouseEventHandler, memo, useCallback, useId, useMemo, useRef, useState } from 'react'
+import {
+  type FC,
+  forwardRef,
+  lazy,
+  type MouseEventHandler,
+  memo,
+  Suspense,
+  useCallback,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 import { trackAgentModeSuggestionAction } from '@/analytics/agent-mode'
 import { trackJkClickEvent } from '@/analytics/jk'
@@ -92,6 +104,8 @@ import { DeepSeekInfo } from './DeepSeekInfo'
 import '../../static/Block.css'
 import { GLASS_FILL_CLASS, GLASS_SURFACE_CLASS } from '@/lib/glass-surface'
 import { generate, regenerateInNewFork, retryFromLastToolCallAfterApiError } from '@/stores/session/generation'
+import { taskActions } from '@/packages/scheduled-tasks/references'
+import platform from '@/platform'
 import { modifyMessage, removeMessage } from '@/stores/session/messages'
 import * as toastActions from '@/stores/toastActions'
 import { confirmPromptCacheBreakingAction, isPromptCacheBreakConfirmDismissed } from '@/utils/prompt-cache-confirm'
@@ -125,6 +139,8 @@ import { PictureGallery } from './PictureGallery'
 import { useProcessTimelineCollapse } from './useProcessTimelineCollapse'
 import { useReplyBelowAction } from './useReplyBelowAction'
 import { useSingleFlightAction } from './useSingleFlightAction'
+
+const ScheduledTaskCard = lazy(() => import('./ScheduledTaskCard'))
 
 const useIsGenerationRuntimeActive = (sessionId: string, messageId: string) =>
   rendererApplication.generationHooks.useIsActive(sessionId, messageId)
@@ -1215,6 +1231,15 @@ const _Message: FC<Props> = (props) => {
                 )}
               </div>
             ))}
+          {platform.type === 'desktop' &&
+            msg.role === 'assistant' &&
+            msg.contentParts.some(
+              (part) => part.type === 'tool-call' && taskActions.has(part.toolName) && part.state === 'result'
+            ) && (
+              <Suspense fallback={null}>
+                <ScheduledTaskCard message={msg} />
+              </Suspense>
+            )}
           <MessageArtifactsUI
             imageParts={imageArtifactParts}
             downloadParts={msg.generating ? [] : downloadArtifactParts}

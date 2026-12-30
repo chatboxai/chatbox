@@ -10,6 +10,7 @@ import { CHATBOX_QA_PREFLIGHT } from './qa-preflight'
 // solve electron breaking changes, see https://www.electronjs.org/docs/latest/breaking-changes#behavior-changed-directory-databases-in-userdata-will-be-deleted
 // since 1.21.0, and this NEEDS to be the first import that initializes Electron's app module.
 import './legacy-database-migration'
+import { registerScheduledTasks } from './scheduled-tasks'
 import { registerFileTransferIpc } from './file-transfer-ipc'
 
 /* eslint global-require: off, no-console: off, promise/always-return: off */
@@ -298,6 +299,7 @@ let mainWindow: BrowserWindow | null = null
 // it is held here and opened once startup has created the window.
 let startupWindowCreated = false
 let startupDeepLink: string | undefined
+let scheduledTasks: ReturnType<typeof registerScheduledTasks> | undefined
 let taskCloseProtected = false
 let taskQuitRequested = false
 let tray: Tray | null = null
@@ -532,6 +534,7 @@ async function createWindow() {
   }
 
   mainWindow.webContents.on('render-process-gone', (_event, details) => {
+    scheduledTasks?.reset()
     taskCloseProtected = false
     taskQuitRequested = false
     // The OS or the user ended the process; nothing in the renderer failed.
@@ -620,10 +623,16 @@ async function createWindow() {
     }
     if (mainWindow) {
       windowState.saveState(mainWindow)
+      if (scheduledTasks?.shouldHide() && (tray || process.platform === 'darwin' || QA_RUNTIME_PATHS)) {
+        event.preventDefault()
+        if (mainWindow.isFullScreen()) mainWindow.setFullScreen(false)
+        mainWindow.hide()
+      }
     }
   })
 
   mainWindow.on('closed', () => {
+    scheduledTasks?.reset()
     taskCloseProtected = false
     taskQuitRequested = false
     mainWindow = null
@@ -761,6 +770,11 @@ if (quitForInstallRequested) {
   app
     .whenReady()
     .then(async () => {
+      if (!IS_HARMONY_BUILD)
+        scheduledTasks = registerScheduledTasks(
+          () => mainWindow,
+          () => taskCloseProtected
+        )
       void mainModelRegistry.prefetchModelRegistry()
       // Main is a separate JS context from the renderer, so it selects its own Chatbox API origin.
       startChatboxAPIOriginProbing({ fetch: mainFetch })

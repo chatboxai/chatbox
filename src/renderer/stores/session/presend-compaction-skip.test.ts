@@ -94,6 +94,18 @@ describe('pre-send compaction skipped by busy work', () => {
     expect(mocks.notifySessionLockBlocked).toHaveBeenCalledWith('compaction', expect.anything())
   })
 
+  it('reports the inserted assistant ID before generation starts', async () => {
+    mocks.compaction.mockResolvedValue({ status: 'skipped', reason: 'not_needed' })
+    const onAssistantMessageReady = vi.fn()
+    await submitNewUserMessage('s', { newUserMsg: user(), needGenerating: true, onAssistantMessageReady })
+    const id = mocks.generate.mock.calls[0][1].id
+    expect(onAssistantMessageReady).toHaveBeenCalledExactlyOnceWith(id)
+    expect(onAssistantMessageReady.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mocks.insertMessage.mock.invocationCallOrder[1]
+    )
+    expect(onAssistantMessageReady.mock.invocationCallOrder[0]).toBeLessThan(mocks.generate.mock.invocationCallOrder[0])
+  })
+
   it('a measured not_needed skip still sends', async () => {
     mocks.compaction.mockResolvedValue({ status: 'skipped', reason: 'not_needed' })
     await submitNewUserMessageUnlocked('s', { newUserMsg: user(), needGenerating: true })

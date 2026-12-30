@@ -153,7 +153,17 @@ function IntervalInput({
   )
 }
 
-function TaskSchedule({ task, set, next }: { task: Task; set: (patch: Partial<Task>) => void; next: number | null }) {
+function TaskSchedule({
+  task,
+  set,
+  next,
+  showChangeOption,
+}: {
+  task: Task
+  set: (patch: Partial<Task>) => void
+  next: number | null
+  showChangeOption: boolean
+}) {
   const { t } = useTranslation()
   const rule = task.schedule
   const [weekly, setWeekly] = useState(rule.kind === 'weekly' && rule.days.length !== 7)
@@ -231,7 +241,7 @@ function TaskSchedule({ task, set, next }: { task: Task; set: (patch: Partial<Ta
           onChange={(notify) => set({ notify: notify as Task['notify'] })}
         >
           <option value="always">{t('Every run')}</option>
-          <option value="changes">{t('Only when results change')}</option>
+          {showChangeOption && <option value="changes">{t('Only when results change')}</option>}
           <option value="never">{t('Off')}</option>
         </OptionPicker>
       </SettingRow>
@@ -297,7 +307,7 @@ export function TaskEditor({ initial, editing, onClose }: { initial: Task; editi
       >
         <Stack gap="md" px="lg" className="min-h-0 overflow-y-auto">
           <TaskInstructions task={task} set={set} />
-          <TaskSchedule task={task} set={set} next={next} />
+          <TaskSchedule task={task} set={set} next={next} showChangeOption={editing && initial.notify === 'changes'} />
           {advanced && (
             <Stack
               ref={advancedSection}

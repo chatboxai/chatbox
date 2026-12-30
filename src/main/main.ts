@@ -6,6 +6,7 @@ import { isDebugBuild } from './build-flags'
 
 // Validate QA profile and task isolation before any Electron module can touch userData.
 import { CHATBOX_QA_PREFLIGHT } from './qa-preflight'
+import './freeai-profile'
 
 // solve electron breaking changes, see https://www.electronjs.org/docs/latest/breaking-changes#behavior-changed-directory-databases-in-userdata-will-be-deleted
 // since 1.21.0, and this NEEDS to be the first import that initializes Electron's app module.
@@ -263,7 +264,7 @@ if (process.platform === 'linux' && !IS_HARMONY_BUILD) {
 // 这行代码是解决 Windows 通知的标题和图标不正确的问题，标题会错误显示成 electron.app.Chatbox
 // 参考：https://stackoverflow.com/questions/65859634/notification-from-electron-shows-electron-app-electron
 if (process.platform === 'win32') {
-  app.setAppUserModelId(app.name)
+  app.setAppUserModelId('io.github.hrishis0218.freeaidesk')
 }
 
 const RESOURCES_PATH = app.isPackaged

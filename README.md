@@ -41,7 +41,11 @@ Remove-Item Env:ELECTRON_RENDERER_URL -ErrorAction SilentlyContinue
 pnpm.cmd exec electron .
 ```
 
-Installer packaging remains work in progress. Do not publish builds using the upstream updater or package identity. The development profile's existing on-disk identifiers are deliberately retained for now to avoid losing access to existing chats; plan a separate data-profile migration before release.
+### Windows profile and key handling
+
+The desktop preview creates a separate profile under `%APPDATA%\\FreeAI Desk\\Profile-v1`. Existing Chatbox data stays in its original folder. No automatic import is performed. Enter your own OpenRouter key in Settings. Use **Forget key** or fully quit from the tray to clear it. Closing the window alone may leave the process running.
+
+The Electron configuration replaces API key fields with temporary references. Do not paste credentials in chats or share personal backups. The packaging check rejects recognisable OpenRouter tokens in the output. Test the installer with a fresh Windows account before distributing it.
 
 ## Credits and licence
 

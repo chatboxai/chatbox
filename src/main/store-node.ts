@@ -5,6 +5,7 @@ import path from 'path'
 import sanitizeFilename from 'sanitize-filename'
 import * as defaults from '../shared/defaults'
 import type { Config, Settings } from '../shared/types'
+import { sessionCodec } from './freeai-session'
 import { getLogger } from './util'
 
 const logger = getLogger('store-node')
@@ -38,6 +39,7 @@ interface StoreType {
   lastShownAboutDialogVersion: string // 上次启动时自动弹出关于对话框的应用版本
 }
 export const store = new Store<StoreType>({
+  ...sessionCodec(),
   clearInvalidConfig: true, // 当配置JSON不合法时，清空配置
 })
 logger.info('init store, config path:', store.path)

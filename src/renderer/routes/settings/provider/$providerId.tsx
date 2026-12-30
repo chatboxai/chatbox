@@ -773,9 +773,14 @@ function ProviderSettings({ providerId }: { providerId: string }) {
                     aria-label={t('API Key') ?? undefined}
                     flex={1}
                     value={providerSettings?.apiKey || ''}
+                    autoComplete="off"
+                    description="FreeAI Desk keeps this key for this session only. Fully quit to clear it."
                     onChange={handleApiKeyChange}
                     disabled={isOAuthActive}
                   />
+                  {providerSettings?.apiKey && !isOAuthActive && (
+                    <Button variant="subtle" onClick={() => setProviderSettings({ apiKey: '' })}>Forget key</Button>
+                  )}
                   {(displayModels.length === 0 || checkableModels.length > 0) && (
                     <Tooltip
                       openOnTouch

@@ -15,4 +15,5 @@ exports.default = async function afterPack(context) {
   copyVcRuntime.default(context)
   runtimeDeps.ensureUnpackedRuntimeDeps(context)
   await runtimeDeps.default(context)
+  await require('./freeai-check.cjs')(context.appOutDir)
 }

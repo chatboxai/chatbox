@@ -212,6 +212,17 @@ describe('multiline display math rendering', () => {
     expect(html).toContain('<p>Done</p>')
   })
 
+  it.each(['a<b>c\n= d', 'C(x)\n= 10\\$', 'x\n= y\\\\'])(
+    'keeps the full expression and following paragraph for %s',
+    (tex) => {
+      const input = '$$' + tex + '$$\n\n后续文字'
+      const html = renderMarkdown(input)
+      expect(html).not.toContain('katex-error')
+      expect(html).toContain('<p>后续文字</p>')
+      expect(processLaTeX(input)).toBe('$$\n' + tex + '\n$$\n\n后续文字')
+    }
+  )
+
   it('normalizes separate formulas independently and is idempotent', () => {
     const input = '$$a=b\nc=d$$\n\nText\n\n$$e=f\ng=h$$'
     const normalized = '$$\na=b\nc=d\n$$\n\nText\n\n$$\ne=f\ng=h\n$$'
@@ -233,6 +244,7 @@ describe('multiline display math rendering', () => {
     '```latex\n$$a=b\nc=d$$',
     '~~~/latex\n$$a=b\nc=d$$',
     '<pre>\n$$a=b\nc=d$$\n</pre>',
+    'Text <span title="\n$$a=b\nc=d$$\n">test</span>',
     '``literal\n$$a=b\nc=d$$\nend``',
     '$$a=b\nc=d$$ trailing text',
     '$$$a=b\nc=d$$$',

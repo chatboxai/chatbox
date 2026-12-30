@@ -17,7 +17,6 @@ function normalizeDisplayMathMatch(match: string, offset: number, source: string
   const tex = match.slice(2, -2)
   const firstBreak = tex.indexOf('\n')
   if (firstBreak === -1 || tex.slice(tex.lastIndexOf('\n') + 1).trim() === '') return match
-  if (tex.endsWith('\\')) return match
 
   // Restrict the compatibility rewrite to column-zero openings and line-ending closers.
   if (offset !== 0 && source[offset - 1] !== '\n') return match
@@ -39,7 +38,8 @@ function normalizeDisplayMath(content: string): string {
   }
 
   const codeRanges: { start: number; end: number }[] = []
-  visit(markdownParser.parse(content), (node) => {
+  visit(markdownParser.parse(content), (node, _, parent) => {
+    if (node.type === 'html' && parent?.type === 'paragraph' && /^<[a-zA-Z][a-zA-Z0-9]*>$/.test(node.value)) return
     if (node.type === 'code' || node.type === 'inlineCode' || node.type === 'html') {
       const start = node.position?.start.offset
       const end = node.position?.end.offset
@@ -54,7 +54,9 @@ function normalizeDisplayMath(content: string): string {
   const normalizeSegment = (end: number) =>
     content
       .slice(cursor, end)
-      .replace(/^\$\$[\s\S]*?\$\$/gm, (match, offset) => normalizeDisplayMathMatch(match, cursor + offset, content))
+      .replace(/^\$\$(?:[^\\$]|\\[\s\S]|\$(?!\$))*\$\$/gm, (match, offset) =>
+        normalizeDisplayMathMatch(match, cursor + offset, content)
+      )
   for (const range of codeRanges) {
     normalized += normalizeSegment(range.start)
     normalized += content.slice(range.start, range.end)

@@ -44,6 +44,7 @@ export interface ConvertToModelMessagesOptions {
   /** Target protocol's replay namespaces. Text metadata requires an explicit opt-in. */
   replayNamespaces?: readonly string[]
   reasoningReplaySource?: string
+  preserveGoogleFunctionCallSignatures?: boolean
   ensureGoogleFunctionCallSignatures?: boolean
   /**
    * The model's wire protocol accepts images inside tool results (see
@@ -292,6 +293,7 @@ async function convertAssistantContentParts(
     preserveReasoning?: EffectiveReasoningReplay
     replayNamespaces?: readonly string[]
     reasoningReplaySource?: string
+    preserveGoogleFunctionCallSignatures?: boolean
   }
 ): Promise<Array<TextPart | FilePart | ToolCallPart | ReasoningPart>> {
   const replayTarget: ReplayTarget = {
@@ -303,13 +305,18 @@ async function convertAssistantContentParts(
     contentParts.map(async (c) => {
       if (c.type === 'tool-call') {
         if (c.state === 'call' || c.state === 'paused') return null
+        let providerOptions = c.providerMetadata
+        if (providerOptions?.google?.thoughtSignature && !options?.preserveGoogleFunctionCallSignatures) {
+          const { thoughtSignature: _signature, ...google } = providerOptions.google
+          providerOptions = { ...providerOptions, google }
+        }
         return {
           type: 'tool-call' as const,
           toolCallId: c.toolCallId,
           toolName: c.toolName,
           input: toToolCallInput(c.args),
           providerExecuted: c.providerExecuted,
-          providerOptions: c.providerMetadata,
+          providerOptions,
         } satisfies ToolCallPart
       }
       if (c.type === 'text') {
@@ -511,6 +518,7 @@ async function emitAssistantMessages(
     preserveReasoning?: EffectiveReasoningReplay
     replayNamespaces?: readonly string[]
     reasoningReplaySource?: string
+    preserveGoogleFunctionCallSignatures?: boolean
     ensureGoogleFunctionCallSignatures?: boolean
     modelSupportVision?: boolean
     supportToolResultImages?: boolean
@@ -628,6 +636,10 @@ export async function convertToModelMessages(
   options?: ConvertToModelMessagesOptions
 ): Promise<ModelMessage[]> {
   const output: ModelMessage[] = []
+  const preserveGoogleFunctionCallSignatures =
+    options?.preserveGoogleFunctionCallSignatures ||
+    options?.ensureGoogleFunctionCallSignatures ||
+    options?.replayNamespaces?.includes('google')
   const effectiveReasoningReplay: EffectiveReasoningReplay = !options?.preserveReasoning
     ? false
     : options?.signedReasoningOnly
@@ -665,6 +677,7 @@ export async function convertToModelMessages(
           preserveReasoning: effectiveReasoningReplay,
           replayNamespaces: options?.replayNamespaces,
           reasoningReplaySource: options?.reasoningReplaySource,
+          preserveGoogleFunctionCallSignatures,
           ensureGoogleFunctionCallSignatures: options?.ensureGoogleFunctionCallSignatures,
           modelSupportVision: options?.modelSupportVision,
           supportToolResultImages: options?.supportToolResultImages,

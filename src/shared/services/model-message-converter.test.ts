@@ -106,6 +106,34 @@ describe('convertToModelMessages — tool result sanitization', () => {
     expect(part.output).toEqual({ type: 'json', value: { content: [{ type: 'text', text: 'hello' }] } })
   })
 
+  it('drops only the Google thought signature when replaying tool calls on another protocol', async () => {
+    const message = assistantWithToolResult({ ok: true })
+    const call = message.contentParts[0]
+    if (call.type !== 'tool-call') throw new Error('Expected tool call')
+    call.providerMetadata = {
+      google: { thoughtSignature: 'gemini-only', serverToolCallId: 'server-1' },
+      ChatboxAI: { thoughtSignature: 'compatible-only' },
+    }
+
+    const output = await convertToModelMessages([message], noImage, { modelSupportVision: true, replayNamespaces: [] })
+    expect(output[0].content).toMatchObject([
+      {
+        type: 'tool-call',
+        toolCallId: call.toolCallId,
+        input: call.args,
+        providerOptions: {
+          google: { serverToolCallId: 'server-1' },
+          ChatboxAI: { thoughtSignature: 'compatible-only' },
+        },
+      },
+    ])
+    expect(JSON.stringify(output)).not.toContain('gemini-only')
+    expect(output[1].content).toMatchObject([
+      { type: 'tool-result', toolCallId: call.toolCallId, output: { value: { ok: true } } },
+    ])
+    expect(call.providerMetadata.google.thoughtSignature).toBe('gemini-only')
+  })
+
   it('preserves Gemini thought signatures on assistant tool-call parts', async () => {
     const providerMetadata = { google: { thoughtSignature: 'signature-1' } }
     const messages: Message[] = [
@@ -127,7 +155,10 @@ describe('convertToModelMessages — tool result sanitization', () => {
       },
     ]
 
-    const output = await convertToModelMessages(messages, noImage)
+    const output = await convertToModelMessages(messages, noImage, {
+      modelSupportVision: true,
+      replayNamespaces: ['google'],
+    })
     const assistantMsg = output.find((m) => m.role === 'assistant')
     const toolCallPart = (assistantMsg?.content as Array<{ type: string; providerOptions?: unknown }>)[0]
 
@@ -166,7 +197,10 @@ describe('convertToModelMessages — tool result sanitization', () => {
       },
     ]
 
-    const output = await convertToModelMessages(messages, noImage)
+    const output = await convertToModelMessages(messages, noImage, {
+      modelSupportVision: true,
+      ensureGoogleFunctionCallSignatures: true,
+    })
 
     expect(output).toHaveLength(2)
     expect(output[0].role).toBe('assistant')

@@ -25,4 +25,15 @@ describe('Markdown server rendering', () => {
     expect(html).toContain('src="https://example.com/exported.png"')
     expect(html).toContain('alt="Exported image"')
   })
+
+  it.each([
+    ['- سلام\n- Hello', 'ul', 'rtl', 'ltr'],
+    ['1. Hello\n\n2. **درود**', 'ol', 'ltr', 'rtl'],
+  ])('keeps list markers with their own text in %s', (source, tag, first, second) => {
+    const root = document.createElement('div')
+    root.innerHTML = ReactDOMServer.renderToStaticMarkup(<Markdown>{source}</Markdown>)
+    const list = root.querySelector(tag)
+    expect(list?.getAttribute('dir')).toBe(first)
+    expect(Array.from(list?.children ?? [], (item) => item.getAttribute('dir'))).toEqual([first, second])
+  })
 })

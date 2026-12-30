@@ -70,7 +70,7 @@ import {
   IconWorldUpload,
 } from '@tabler/icons-react'
 import clsx from 'clsx'
-import { visit } from 'unist-util-visit'
+import { SKIP, visit } from 'unist-util-visit'
 import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
 import { useCopied } from '@/hooks/useCopied'
 import { uiStore, useUIStore } from '@/stores/uiStore'
@@ -198,6 +198,22 @@ function remarkAddCodeIndex(options: { generating?: boolean } = {}) {
   }
 }
 
+const supportsMathMLStyles =
+  typeof document === 'undefined' ||
+  Boolean(document.createElementNS('http://www.w3.org/1998/Math/MathML', 'mpadded').style)
+
+function rehypeStripMathMLStyles() {
+  return (tree: import('hast').Root) => {
+    visit(tree, 'element', (node) => {
+      if (node.tagName !== 'math') return
+      visit(node, 'element', (element) => {
+        if (element.properties.style) element.properties.style = undefined
+      })
+      return SKIP
+    })
+  }
+}
+
 function rehypeWrapStreamingSegments(options: StreamingTextSegment[]) {
   return (tree: import('hast').Root) => {
     wrapStreamingSegmentsInHast(tree, options)
@@ -267,10 +283,14 @@ function Markdown(props: {
   )
   const streamingSegments = useStreamingTextSegments(processedChildren, generating, uniqueId)
   const rehypePlugins = useMemo<RehypePlugins>(() => {
-    const plugins: RehypePlugins = [rehypeKatex]
+    const plugins: RehypePlugins = []
+    if (enableLaTeXRendering) {
+      plugins.push(rehypeKatex)
+      if (!supportsMathMLStyles) plugins.push(rehypeStripMathMLStyles)
+    }
     if (streamingSegments.length > 0) plugins.push([rehypeWrapStreamingSegments, streamingSegments])
     return plugins
-  }, [streamingSegments])
+  }, [enableLaTeXRendering, streamingSegments])
 
   return (
     <ImageViewer>

@@ -485,6 +485,36 @@ describe('Markdown in-page links', () => {
   })
 })
 
+describe('Markdown math rendering', () => {
+  it.each([
+    ['\\fcolorbox{red}{white}{42}', '.fcolorbox', 'borderColor', 'red'],
+    ['\\pmb{x}', '[style*="text-shadow"]', 'textShadow', '0.02em'],
+  ] as const)('renders %s on engines with unstyled MathML elements', (formula, selector, property, value) => {
+    render(<Markdown>{`$${formula}$`}</Markdown>)
+    const visible = document.querySelector<HTMLElement>(`.katex-html ${selector}`)
+    expect(visible?.style[property]).toContain(value)
+    expect(document.querySelector('.katex-mathml annotation')?.textContent).toBe(formula)
+    expect(document.querySelector('math [style]')).toBeNull()
+  })
+
+  it('switches fenced math between a formula and source code with the LaTeX preference', () => {
+    const formula = 'x^2 + 1'
+    const source = ['```math', formula, '```'].join('\n')
+    const content = (enabled: boolean) => (
+      <MantineProvider>
+        <BlockCodeCollapsedStateProvider>
+          <Markdown enableLaTeXRendering={enabled}>{source}</Markdown>
+        </BlockCodeCollapsedStateProvider>
+      </MantineProvider>
+    )
+    const { rerender } = render(content(false))
+    expect(document.querySelector('.katex')).toBeNull()
+    expect(highlightSync).toHaveBeenCalledWith(expect.stringContaining(formula), 'math', expect.anything())
+    rerender(content(true))
+    expect(document.querySelector('.katex-display annotation')?.textContent?.trim()).toBe(formula)
+  })
+})
+
 describe('Markdown LaTeX equation tags', () => {
   it('renders \\tag as a display-math equation number', () => {
     render(

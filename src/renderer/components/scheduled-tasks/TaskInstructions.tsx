@@ -13,7 +13,7 @@ export function TaskInstructions({ task, set }: { task: Task; set: (patch: Parti
         <input
           aria-label={String(t('Name'))}
           placeholder={String(t('Task name'))}
-          className="block w-full border-0 bg-transparent p-0 text-base font-semibold text-chatbox-tint-primary placeholder:text-chatbox-tint-tertiary outline-none"
+          className="block w-full border-0 border-b border-solid border-chatbox-border-primary bg-transparent p-0 pb-2 text-base font-semibold text-chatbox-tint-primary placeholder:font-normal placeholder:text-chatbox-tint-tertiary outline-none"
           value={task.name}
           onChange={(e) => set({ name: e.currentTarget.value })}
           maxLength={120}

@@ -21,12 +21,14 @@
     margin: 0.3rem 0 0.2rem 0;
   }
 
-  .msg-content ol {
+  .msg-content :is(ol, ul) {
     padding-inline-start: 25px;
-  }
 
-  .msg-content ul {
-    padding-inline-start: 25px;
+    /* Outside markers follow each item's direction, which can differ from the list. */
+    &:dir(ltr):has(> li:dir(rtl)),
+    &:dir(rtl):has(> li:dir(ltr)) {
+      padding-inline-end: 25px;
+    }
   }
   .msg-content img {
     width: 100%;
@@ -45,6 +47,13 @@
     transform: scaleY(0.5);
     transform-origin: center;
     margin: 1em 0;
+  }
+}
+
+/* Reserve both marker gutters when the browser cannot detect mixed directions. */
+@supports not selector(:dir(ltr):has(> li:dir(rtl))) {
+  .msg-block .msg-content :is(ol, ul) {
+    padding-inline: 25px;
   }
 }
 
@@ -73,6 +82,7 @@
 /* A reply spanning the full-width column keeps prose to a readable line length while code blocks and tables fill the column. */
 .assistant-msg.msg-spans-column .msg-content :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) {
   max-width: 960px;
+  margin-inline-end: auto;
 }
 
 /* Assistant replies start right under their name row, which already sets the gap. */

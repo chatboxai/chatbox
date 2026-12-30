@@ -1,6 +1,7 @@
-import { supportsImageReferenceInput } from '@chatbox/core/application/image-generation'
+import { supportsImageModelPurpose, supportsImageReferenceInput } from '@chatbox/core/application/image-generation'
 import { throwAbortErrorIfAborted } from '@chatbox/core/utils/abort'
 import { getAcceptedImageBackgroundTaskResult } from '@shared/image-background-task-result'
+import { resolveCustomProviderRoute } from '@shared/providers/api-style'
 import { type ImageGeneration, ModelProviderEnum } from '@shared/types'
 import { requestAppActionApproval } from '@/packages/app-action-approval'
 import { type AvailableImageModel, getAvailableImageModels } from '@/packages/image-model-catalog'
@@ -75,7 +76,7 @@ function describeAvailableImageModels(models: AvailableImageModel[]): string {
 }
 
 function supportsPromptOnlyGeneration(model: AvailableImageModel): boolean {
-  return (model.capabilities?.inputReferences?.min ?? 0) === 0
+  return supportsImageModelPurpose(model, 'generation') && (model.capabilities?.inputReferences?.min ?? 0) === 0
 }
 
 function promptOnlyImageModels(models: AvailableImageModel[]): AvailableImageModel[] {
@@ -354,13 +355,28 @@ async function generateImage(context: ChatboxCliCommandContext): Promise<Record<
   const settings = settingsStore.getState()
   let availableModels: AvailableImageModel[] | undefined
   const ensureAvailableModels = async () => {
-    availableModels ??= (await getAvailableImageModels(settings)).filter((model) =>
-      referenceImages.length === 0
-        ? supportsPromptOnlyGeneration(model)
-        : supportsImageReferenceInput(model, model.capabilities) &&
-          referenceImages.length >= (model.capabilities?.inputReferences?.min ?? 0) &&
-          referenceImages.length <= (model.capabilities?.inputReferences?.max ?? 16)
-    )
+    availableModels ??= (await getAvailableImageModels(settings)).filter((model) => {
+      if (referenceImages.length === 0) return supportsPromptOnlyGeneration(model)
+      if (!supportsImageModelPurpose(model, 'editing')) return false
+      const custom = settings.customProviders?.find((provider) => provider.id === model.provider)
+      const providerSettings = settings.providers?.[model.provider]
+      const providerType = custom
+        ? resolveCustomProviderRoute({
+            primaryType: custom.type,
+            providerSetting: providerSettings,
+            apiHost: '',
+            apiPath: '',
+            model: providerSettings?.models?.find((configured) => configured.modelId === model.modelId) ?? {
+              modelId: model.modelId,
+            },
+          }).type
+        : undefined
+      return (
+        supportsImageReferenceInput(model, model.capabilities, providerType) &&
+        referenceImages.length >= (model.capabilities?.inputReferences?.min ?? 0) &&
+        referenceImages.length <= (model.capabilities?.inputReferences?.max ?? 16)
+      )
+    })
     return availableModels
   }
 

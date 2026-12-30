@@ -10,6 +10,8 @@ const modelInfoSchema = z.object({
   modelId: z.string(),
   nickname: z.string().optional(),
   type: z.enum(['chat', 'embedding', 'rerank', 'image', 'transcription']).optional().default('chat'),
+  imageGeneration: z.boolean().optional(),
+  imageEditing: z.boolean().optional(),
   capabilities: z.array(z.enum(MODEL_CAPABILITIES)).optional(),
   contextWindow: z.number().optional(),
   maxOutput: z.number().optional(),

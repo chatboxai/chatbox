@@ -1,3 +1,4 @@
+import { supportsImageModelPurpose } from '@chatbox/core/application/image-generation'
 import { Badge, Button, Flex, Stack, Text, TextInput } from '@mantine/core'
 import { AutomationAdjacentAttr, TestId } from '@shared/automation/testids'
 import type { ProviderModelInfo } from '@shared/types'
@@ -29,6 +30,7 @@ interface ModelListProps {
   displayedModelIds?: string[]
   showSearch?: boolean
   className?: string
+  showImageModeTags?: boolean
 }
 
 export function ModelList({
@@ -41,6 +43,7 @@ export function ModelList({
   displayedModelIds,
   showSearch = true,
   className,
+  showImageModeTags = true,
 }: ModelListProps) {
   const { t } = useTranslation()
   const [searchQuery, setSearchQuery] = useState('')
@@ -121,7 +124,24 @@ export function ModelList({
 
                 {(model.type !== 'chat' || model.capabilities?.length || model.contextWindow || model.maxOutput) && (
                   <Flex gap="xs" align="center" wrap="wrap">
-                    {model.type && model.type !== 'chat' && <Badge color="blue">{t(capitalize(model.type))}</Badge>}
+                    {model.type === 'image' && showImageModeTags ? (
+                      <>
+                        {supportsImageModelPurpose(model, 'generation') && (
+                          <Badge color="blue" styles={{ root: { textTransform: 'none' } }}>
+                            {t('Image Generation')}
+                          </Badge>
+                        )}
+                        {supportsImageModelPurpose(model, 'editing') && (
+                          <Badge color="blue" styles={{ root: { textTransform: 'none' } }}>
+                            {t('Image Editing')}
+                          </Badge>
+                        )}
+                        {!supportsImageModelPurpose(model, 'generation') &&
+                          !supportsImageModelPurpose(model, 'editing') && <Badge color="blue">{t('Image')}</Badge>}
+                      </>
+                    ) : (
+                      model.type && model.type !== 'chat' && <Badge color="blue">{t(capitalize(model.type))}</Badge>
+                    )}
 
                     {model.capabilities?.includes('reasoning') && (
                       <Tooltip label={t('Reasoning')}>

@@ -15,7 +15,10 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('@/utils/model-tester', () => ({ testModelCapabilities: mocks.testModel }))
-vi.mock('@/stores/settingsStore', () => ({ settingsStore: { getState: () => mocks.settings } }))
+vi.mock('@/stores/settingsStore', () => ({
+  settingsStore: { getState: () => mocks.settings },
+  useSettingsStore: (select: (settings: Settings) => unknown) => mocks.settings && select(mocks.settings),
+}))
 vi.mock('@/platform', () => ({ default: { getConfig: async () => ({ uuid: 'test' }) } }))
 vi.mock('@/adapters', () => ({ createModelDependencies: async () => ({}) }))
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }))

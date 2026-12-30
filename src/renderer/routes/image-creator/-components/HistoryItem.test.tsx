@@ -9,6 +9,7 @@ vi.mock('react-i18next', async (importOriginal) => ({
   ...(await importOriginal<typeof import('react-i18next')>()),
   useTranslation: () => ({ t: (key: string) => key }),
 }))
+vi.mock('@/hooks/useScreenChange', () => ({ useIsSmallScreen: () => true }))
 vi.mock('@/hooks/useBlob', () => ({ useBlob: () => ({ data: undefined, isError: false }) }))
 vi.mock('@/components/ui/tooltip', () => ({ AppTooltip: ({ children }: { children: ReactNode }) => children }))
 

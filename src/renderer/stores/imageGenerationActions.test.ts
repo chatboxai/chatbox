@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   },
   bridge: {},
   setCurrentRecordId: vi.fn(),
+  selectionRevision: 0,
   submit: vi.fn(),
   authorize: vi.fn(),
   refreshLicense: vi.fn(),
@@ -59,6 +60,7 @@ vi.mock('./imageGenerationStore', () => ({
   imageGenerationStore: {
     getState: () => ({
       currentRecordId: null,
+      selectionRevision: mocks.selectionRevision,
       setCurrentRecordId: mocks.setCurrentRecordId,
     }),
   },
@@ -91,6 +93,7 @@ describe('renderer image-generation facade', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.licenseKey = 'license'
+    mocks.selectionRevision = 0
     mocks.authorize.mockResolvedValue(undefined)
     mocks.refreshLicense.mockResolvedValue(undefined)
     mocks.service.getSnapshot.mockReturnValue({ currentGeneratingId: null, phase: 'idle' })
@@ -102,6 +105,21 @@ describe('renderer image-generation facade', () => {
     expect(getImageGenerationQueries()).toBe(mocks.bridge)
     expect(mocks.options?.storage).toBe(mocks.storage)
     expect(mocks.options?.blobStorage).toBe(mocks.blobs)
+  })
+
+  it('preserves New Creation or history navigation while a request is being prepared', async () => {
+    let complete!: (value: { recordId: string }) => void
+    mocks.service.start.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          complete = resolve
+        })
+    )
+    const request = startImageGeneration(params)
+    mocks.selectionRevision += 1
+    complete({ recordId: 'previous-chat' })
+    await request
+    expect(mocks.setCurrentRecordId).not.toHaveBeenCalled()
   })
 
   it('forwards source, the durable-record callback and completion without changing the CLI contract', async () => {

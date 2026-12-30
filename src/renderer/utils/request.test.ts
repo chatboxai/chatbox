@@ -13,6 +13,32 @@ vi.mock('./mobile-request', () => ({ handleMobileRequest: mocks.mobileRequest })
 import { apiRequest } from './request'
 
 describe('provider API request routing', () => {
+  it('lets fetch set the multipart boundary for image edits', async () => {
+    const rendererFetch = vi.fn().mockResolvedValue(new Response('ok'))
+    vi.stubGlobal('fetch', rendererFetch)
+    const body = new FormData()
+    body.append('image', new Blob(['image'], { type: 'image/png' }), 'image.png')
+    await apiRequest.post('https://provider.example/v1/images/edits', {}, body, { retry: 0 })
+    const init = rendererFetch.mock.calls[0][1]
+    expect(init.body).toBe(body)
+    expect(init.headers.get('Content-Type')).toBeNull()
+  })
+
+  it('encodes image edits with a matching multipart boundary for desktop IPC', async () => {
+    mocks.desktopDirectRequest.mockResolvedValue(new Response('ok'))
+    const body = new FormData()
+    body.append('prompt', 'make it blue')
+    body.append('image', new Blob(['image-bytes'], { type: 'image/png' }), 'image.png')
+    await apiRequest.post('https://provider.example/v1/images/edits', {}, body, { useProxy: true, retry: 0 })
+    const [, , headers, encoded] = mocks.desktopDirectRequest.mock.calls[0]
+    expect(encoded).toBeInstanceOf(ArrayBuffer)
+    const boundary = headers.get('Content-Type').split('boundary=')[1]
+    const multipart = new TextDecoder().decode(encoded)
+    expect(multipart).toContain(`--${boundary}`)
+    expect(multipart).toContain('make it blue')
+    expect(multipart).toContain('image-bytes')
+    expect(multipart).toContain('filename="image.png"')
+  })
   afterEach(() => {
     mocks.platform.type = 'desktop'
     mocks.platform.getVersion.mockClear()

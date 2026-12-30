@@ -3,6 +3,7 @@ import type { ModelMessage } from 'ai'
 import AbstractAISDKModel, { type CallSettings } from '../../../models/abstract-ai-sdk'
 import { type AnthropicPromptCacheTTL, applyAnthropicCacheBreakpoints } from '../../../models/anthropic-cache'
 import { ApiError } from '../../../models/errors'
+import { CLAUDE_IMAGE_OUTPUT_UNSUPPORTED } from '../../../models/image-api-error'
 import type { CallChatCompletionOptions } from '../../../models/types'
 import type { ProviderModelInfo } from '../../../types'
 import type { ModelDependencies } from '../../../types/adapters'
@@ -26,6 +27,10 @@ interface Options {
 
 export default class Claude extends AbstractAISDKModel {
   public name = 'Claude'
+
+  protected override getImageModel(): never {
+    throw new ApiError(CLAUDE_IMAGE_OUTPUT_UNSUPPORTED)
+  }
 
   constructor(
     public options: Options,

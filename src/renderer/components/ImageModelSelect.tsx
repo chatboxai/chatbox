@@ -1,6 +1,7 @@
+import { filterImageModelGroups, type ImageModelPurpose } from '@chatbox/core/application/image-generation'
 import { ActionIcon, Combobox, type ComboboxProps, Flex, HoverCard, Text, useCombobox } from '@mantine/core'
-import type { ModelProvider } from '@shared/types'
-import { IconInfoCircle, IconServer } from '@tabler/icons-react'
+import type { ImageGenerationModel, ModelProvider } from '@shared/types'
+import { IconCheck, IconInfoCircle, IconServer } from '@tabler/icons-react'
 import { forwardRef, type PropsWithChildren, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { ImageModelGroup } from '@/hooks/useImageModelGroups'
@@ -28,17 +29,41 @@ function ProviderGroupLabel({ providerId, name, isCustom }: { providerId: string
   )
 }
 
+export type { ImageModelPurpose } from '@chatbox/core/application/image-generation'
+
+export interface ImageModelSelectSection {
+  purpose: ImageModelPurpose
+  label: string
+  selectedModel?: ImageGenerationModel
+}
+
 export type ImageModelSelectProps = PropsWithChildren<
   {
     modelGroups: ImageModelGroup[]
     opened?: boolean
     onChange?: (opened: boolean) => void
-    onSelect?: (provider: ModelProvider, model: string) => void
+    onSelect?: (provider: ModelProvider, model: string, purpose?: ImageModelPurpose) => void
+    selectedModel?: ImageGenerationModel
+    sections?: ImageModelSelectSection[]
+    purpose?: ImageModelPurpose
   } & ComboboxProps
 >
 
 export const ImageModelSelect = forwardRef<HTMLButtonElement, ImageModelSelectProps>(
-  ({ modelGroups, opened, onChange, onSelect, children, ...comboboxProps }, ref) => {
+  (
+    {
+      modelGroups,
+      opened,
+      onChange,
+      onSelect,
+      selectedModel,
+      sections,
+      purpose = 'generation',
+      children,
+      ...comboboxProps
+    },
+    ref
+  ) => {
     const { t } = useTranslation()
     const selectorId = useId()
     const isMobile = useIsSmallScreen()
@@ -48,6 +73,12 @@ export const ImageModelSelect = forwardRef<HTMLButtonElement, ImageModelSelectPr
     const [detailResetKey, setDetailResetKey] = useState(0)
     const openingDetailRef = useRef(false)
     const modalContent = isMobile ? targetNode?.closest<HTMLElement>('.mantine-Modal-content') : null
+    const sectionsToDisplay: { purpose?: ImageModelPurpose; label?: string; selectedModel?: ImageGenerationModel }[] =
+      sections?.length ? sections : [{ selectedModel }]
+    const modelSections = sectionsToDisplay.map((section) => ({
+      ...section,
+      modelGroups: filterImageModelGroups(modelGroups, section.purpose ?? purpose),
+    }))
 
     const combobox = useCombobox({
       opened,
@@ -64,8 +95,13 @@ export const ImageModelSelect = forwardRef<HTMLButtonElement, ImageModelSelectPr
     }, [combobox.dropdownOpened])
 
     const handleOptionSubmit = (val: string) => {
-      const { provider, modelId } = JSON.parse(val) as { provider: string; modelId: string }
-      onSelect?.(provider as ModelProvider, modelId)
+      const { provider, modelId, purpose } = JSON.parse(val) as {
+        provider: string
+        modelId: string
+        purpose?: ImageModelPurpose
+      }
+      if (purpose) onSelect?.(provider as ModelProvider, modelId, purpose)
+      else onSelect?.(provider as ModelProvider, modelId)
       combobox.closeDropdown()
     }
 
@@ -94,75 +130,110 @@ export const ImageModelSelect = forwardRef<HTMLButtonElement, ImageModelSelectPr
           className="!rounded-lg !border-[var(--chatbox-border-primary)] !shadow-lg"
           style={{ overflow: 'visible' }}
         >
-          <Combobox.Options mah={400} style={{ overflowY: 'auto' }} className="p-1">
+          <Combobox.Options
+            mah={400}
+            style={{ overflowY: 'auto' }}
+            className="p-1"
+            aria-multiselectable={modelSections.length > 1 || undefined}
+          >
             {modelGroups.length === 0 ? (
               <Text size="sm" c="dimmed" px="sm" py="xs">
                 {t('No models available')}
               </Text>
             ) : (
-              modelGroups.map((group) => (
-                <div key={group.providerId}>
-                  <ProviderGroupLabel providerId={group.providerId} name={group.label} isCustom={group.isCustom} />
-                  {group.models.map((model) => {
-                    const detail = getImageModelDetail(group, model)
-                    const option = (
-                      <Combobox.Option
-                        key={`${group.providerId}:${model.modelId}`}
-                        value={JSON.stringify({ provider: group.providerId, modelId: model.modelId })}
-                        className="!rounded-lg flex items-center gap-2"
-                      >
-                        <ModelIcon
-                          providerId={group.providerId}
-                          modelId={model.modelId}
-                          size={16}
-                          className="shrink-0"
-                        />
-                        <Text size="sm" className="min-w-0 flex-1 break-words">
-                          {model.displayName}
-                        </Text>
-                        {isMobile && (detail.description || detail.pointsPerImage !== undefined) && (
-                          <ActionIcon
-                            aria-label={t('Model details') as string}
-                            data-mantine-stop-propagation
-                            variant="transparent"
-                            size="sm"
-                            className="shrink-0 text-chatbox-tint-tertiary hover:text-chatbox-tint-secondary"
-                            onKeyDown={(event) => event.stopPropagation()}
-                            onClick={(event) => {
-                              event.stopPropagation()
-                              openingDetailRef.current = true
-                              combobox.closeDropdown()
-                              setMobileDetail(detail)
-                            }}
+              modelSections.map((section) => (
+                <div key={section.purpose ?? 'models'}>
+                  {section.label && (
+                    <Text size="xs" fw={600} px="xs" pt="sm" pb={4}>
+                      {section.label}
+                    </Text>
+                  )}
+                  {section.modelGroups.length === 0 && (
+                    <Text size="sm" c="dimmed" px="sm" py="xs">
+                      {t('No models available')}
+                    </Text>
+                  )}
+                  {section.modelGroups.map((group) => (
+                    <div key={group.providerId}>
+                      <ProviderGroupLabel providerId={group.providerId} name={group.label} isCustom={group.isCustom} />
+                      {group.models.map((model) => {
+                        const isSelected =
+                          section.selectedModel?.provider === group.providerId &&
+                          section.selectedModel.modelId === model.modelId
+                        const detail = getImageModelDetail(group, model)
+                        const option = (
+                          <Combobox.Option
+                            key={`${group.providerId}:${model.modelId}`}
+                            value={JSON.stringify({
+                              provider: group.providerId,
+                              modelId: model.modelId,
+                              purpose: section.purpose,
+                            })}
+                            active={isSelected}
+                            aria-selected={isSelected}
+                            className="!rounded-lg flex items-center gap-2"
                           >
-                            <ScalableIcon icon={IconInfoCircle} size={15} />
-                          </ActionIcon>
-                        )}
-                      </Combobox.Option>
-                    )
-                    if (isMobile || (!detail.description && detail.pointsPerImage === undefined)) return option
-                    return (
-                      <HoverCard
-                        key={`${group.providerId}:${model.modelId}:${detailResetKey}`}
-                        id={`${selectorId}-${encodeURIComponent(JSON.stringify([group.providerId, model.modelId]))}`}
-                        width={DESKTOP_DETAIL_CARD_OUTER_WIDTH}
-                        position="right"
-                        offset={DESKTOP_DETAIL_CARD_GAP}
-                        openDelay={0}
-                        closeDelay={120}
-                        withinPortal
-                        portalProps={{ target: dropdownNode || undefined }}
-                      >
-                        <HoverCard.Target>{option}</HoverCard.Target>
-                        <HoverCard.Dropdown
-                          className="!border-0 !bg-transparent !p-0 !shadow-none"
-                          data-native-view-overlay
-                        >
-                          <DetailCard model={detail} />
-                        </HoverCard.Dropdown>
-                      </HoverCard>
-                    )
-                  })}
+                            <ModelIcon
+                              providerId={group.providerId}
+                              modelId={model.modelId}
+                              size={16}
+                              className="shrink-0"
+                            />
+                            <Text size="sm" className="min-w-0 flex-1 break-words">
+                              {model.displayName}
+                            </Text>
+                            {isMobile && (detail.description || detail.pointsPerImage !== undefined) && (
+                              <ActionIcon
+                                aria-label={t('Model details') as string}
+                                data-mantine-stop-propagation
+                                variant="transparent"
+                                size="sm"
+                                className="shrink-0 text-chatbox-tint-tertiary hover:text-chatbox-tint-secondary"
+                                onKeyDown={(event) => event.stopPropagation()}
+                                onClick={(event) => {
+                                  event.stopPropagation()
+                                  openingDetailRef.current = true
+                                  combobox.closeDropdown()
+                                  setMobileDetail(detail)
+                                }}
+                              >
+                                <ScalableIcon icon={IconInfoCircle} size={15} />
+                              </ActionIcon>
+                            )}
+                            {isSelected && (
+                              <IconCheck
+                                size={16}
+                                className="shrink-0 text-chatbox-tint-brand"
+                                aria-label={t<string>('Selected')}
+                              />
+                            )}
+                          </Combobox.Option>
+                        )
+                        if (isMobile || (!detail.description && detail.pointsPerImage === undefined)) return option
+                        return (
+                          <HoverCard
+                            key={`${group.providerId}:${model.modelId}:${detailResetKey}`}
+                            id={`${selectorId}-${encodeURIComponent(JSON.stringify([section.purpose, group.providerId, model.modelId]))}`}
+                            width={DESKTOP_DETAIL_CARD_OUTER_WIDTH}
+                            position="right"
+                            offset={DESKTOP_DETAIL_CARD_GAP}
+                            openDelay={0}
+                            closeDelay={120}
+                            withinPortal
+                            portalProps={{ target: dropdownNode || undefined }}
+                          >
+                            <HoverCard.Target>{option}</HoverCard.Target>
+                            <HoverCard.Dropdown
+                              className="!border-0 !bg-transparent !p-0 !shadow-none"
+                              data-native-view-overlay
+                            >
+                              <DetailCard model={detail} />
+                            </HoverCard.Dropdown>
+                          </HoverCard>
+                        )
+                      })}
+                    </div>
+                  ))}
                 </div>
               ))
             )}

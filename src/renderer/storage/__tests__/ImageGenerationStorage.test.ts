@@ -1,6 +1,6 @@
 import 'fake-indexeddb/auto'
-import { IDBFactory } from 'fake-indexeddb'
 import type { ImageGeneration } from '@shared/types'
+import { IDBFactory } from 'fake-indexeddb'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { IndexedDBImageGenerationStorage } from '../ImageGenerationStorage'
 
@@ -33,6 +33,16 @@ async function writeRaw(value: Record<string, unknown>): Promise<void> {
 }
 
 describe('IndexedDBImageGenerationStorage', () => {
+  it('preserves conversation identity when saving and updating iterations', async () => {
+    const storage = new IndexedDBImageGenerationStorage()
+    await storage.create({ ...record, conversationId: 'chat-1' })
+    await expect(storage.getById(record.id)).resolves.toMatchObject({ conversationId: 'chat-1' })
+    await storage.update(record.id, { status: 'done', generatedImages: ['edited-image'] })
+    await expect(storage.getById(record.id)).resolves.toMatchObject({
+      conversationId: 'chat-1',
+      generatedImages: ['edited-image'],
+    })
+  })
   beforeEach(() => {
     indexedDB = new IDBFactory()
   })

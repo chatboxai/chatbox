@@ -10,6 +10,7 @@ export interface GenerateImageParams {
   imageGenerateNum?: number
   aspectRatio?: string
   parentIds?: string[]
+  conversationId?: string
   source?: ImageGenerationSource
 }
 

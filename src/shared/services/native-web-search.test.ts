@@ -1,9 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   fetchNativeDeepSeekPage,
+  fetchNativeQueritPage,
   formatNativeWebSearchContext,
   getNativeWebSearchProviderLabel,
   hasNativeWebSearchConfiguration,
+  QUERIT_CONTENTS_URL,
+  QUERIT_SEARCH_URL,
   resolveNativeWebSearchApiKey,
   searchNativeWeb,
 } from './native-web-search'
@@ -287,5 +290,156 @@ describe('DeepSeek fetch', () => {
     await expect(
       fetchNativeDeepSeekPage('https://example.com', { apiKey: 'key', fetchFn: mockFetchResponse({ title: 't' }) })
     ).rejects.toThrow('DeepSeek returned an invalid fetch response')
+  })
+})
+
+describe('Querit search and contents', () => {
+  it('posts search query with bearer auth, count, and optional timeRange', async () => {
+    const fetchFn = mockFetchResponse({
+      error_code: 200,
+      error_msg: '',
+      results: {
+        result: [
+          { title: 'Docs', url: 'https://docs.example.com', snippet: 'Primary summary' },
+          { url: 'https://fallback.example.com', site_name: 'Fallback Site', sentence: ['First.', 'Second.'] },
+        ],
+      },
+    })
+    const signal = new AbortController().signal
+
+    await expect(
+      searchNativeWeb('Chatbox', {
+        provider: 'querit',
+        apiKey: ' querit-key ',
+        maxResults: 7,
+        queritTimeRange: 'w1',
+        fetchFn,
+        signal,
+      })
+    ).resolves.toEqual([
+      { title: 'Docs', link: 'https://docs.example.com', snippet: 'Primary summary' },
+      { title: 'Fallback Site', link: 'https://fallback.example.com', snippet: 'First. Second.' },
+    ])
+    expect(fetchFn).toHaveBeenCalledWith(
+      QUERIT_SEARCH_URL,
+      expect.objectContaining({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer querit-key' },
+        body: JSON.stringify({ query: 'Chatbox', count: 7, filters: { timeRange: { date: 'w1' } } }),
+        signal,
+      })
+    )
+  })
+
+  it('surfaces Querit search HTTP errors and non-200 error_code with error_msg', async () => {
+    await expect(
+      searchNativeWeb('Chatbox', {
+        provider: 'querit',
+        apiKey: 'bad-key',
+        fetchFn: mockFetchResponse({ error_code: 401, error_msg: 'Invalid API key' }, false, 401),
+      })
+    ).rejects.toThrow('Querit search failed with status 401: Invalid API key')
+
+    // Mobile CapacitorHttp seam returns HTTP 200 even on business errors.
+    await expect(
+      searchNativeWeb('Chatbox', {
+        provider: 'querit',
+        apiKey: 'bad-key',
+        fetchFn: mockFetchResponse({ error_code: 401, error_msg: 'Invalid API key' }),
+      })
+    ).rejects.toThrow('Querit search API error (code 401: Invalid API key)')
+  })
+
+  it('reads page markdown through Querit Contents API and handles metadata fallbacks', async () => {
+    const fetchFn = mockFetchResponse({
+      error_code: 200,
+      error_msg: '',
+      results: [
+        {
+          id: 'page-1',
+          url: 'https://example.com/article',
+          content: '# Article\n\nBody text',
+          extrasMeta: { title: 'Article Title' },
+        },
+      ],
+      statuses: [{ id: 'page-1', status: 'success' }],
+    })
+    const signal = new AbortController().signal
+
+    await expect(
+      fetchNativeQueritPage(' https://example.com/article ', { apiKey: ' querit-key ', fetchFn, signal })
+    ).resolves.toEqual({
+      url: 'https://example.com/article',
+      title: 'Article Title',
+      content: '# Article\n\nBody text',
+    })
+    expect(fetchFn).toHaveBeenCalledWith(QUERIT_CONTENTS_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        Authorization: 'Bearer querit-key',
+      },
+      body: JSON.stringify({
+        urls: ['https://example.com/article'],
+        format: 'markdown',
+        extrasMeta: true,
+      }),
+      signal,
+    })
+
+    const untitledFetch = mockFetchResponse({
+      error_code: 200,
+      error_msg: '',
+      results: [{ url: 'https://docs.example.com/page', content: 'Body only' }],
+      statuses: [{ status: 'success' }],
+    })
+    await expect(
+      fetchNativeQueritPage('https://docs.example.com/page', { apiKey: 'key', fetchFn: untitledFetch })
+    ).resolves.toEqual({
+      url: 'https://docs.example.com/page',
+      title: 'docs.example.com',
+      content: 'Body only',
+    })
+  })
+
+  it('validates URLs, credentials, partial page failures, and empty content for Querit Contents', async () => {
+    const fetchFn = mockFetchResponse({ error_code: 200, results: [] })
+    await expect(fetchNativeQueritPage('ftp://example.com/a', { apiKey: 'key', fetchFn })).rejects.toThrow(
+      'HTTP or HTTPS'
+    )
+    await expect(fetchNativeQueritPage('https://example.com', { apiKey: ' ', fetchFn })).rejects.toThrow('API key')
+    expect(fetchFn).not.toHaveBeenCalled()
+
+    await expect(
+      fetchNativeQueritPage('https://example.com/fail', {
+        apiKey: 'key',
+        fetchFn: mockFetchResponse({
+          error_code: 200,
+          error_msg: '',
+          results: [],
+          statuses: [{ id: 'page-1', status: 'failed' }],
+        }),
+      })
+    ).rejects.toThrow('could not fetch')
+
+    await expect(
+      fetchNativeQueritPage('https://example.com/empty', {
+        apiKey: 'key',
+        fetchFn: mockFetchResponse({
+          error_code: 200,
+          error_msg: '',
+          results: [{ id: 'page-1', url: 'https://example.com/empty', content: '   ' }],
+          statuses: [{ id: 'page-1', status: 'success' }],
+        }),
+      })
+    ).rejects.toThrow('empty content')
+
+    await expect(
+      fetchNativeQueritPage('https://example.com/forbidden', {
+        apiKey: 'key',
+        fetchFn: mockFetchResponse({ error_code: 403, error_msg: 'No contents subscription' }, false, 403),
+      })
+    ).rejects.toThrow('Querit contents failed with status 403: No contents subscription')
   })
 })

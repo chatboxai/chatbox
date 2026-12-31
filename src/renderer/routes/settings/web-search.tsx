@@ -14,7 +14,7 @@ import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
 import { PROVIDERS_WITH_PARSE_LINK } from '@/packages/web-search'
 import { BochaSearch } from '@/packages/web-search/bocha'
 import { WEB_SEARCH_PROVIDERS, type WebSearchProviderValue } from '@/packages/web-search/constants'
-import { QUERIT_SEARCH_URL } from '@/packages/web-search/querit'
+import { QueritSearch } from '@/packages/web-search/querit'
 import { SearxngSearch } from '@/packages/web-search/searxng'
 import platform from '@/platform'
 import { useSettingsStore } from '@/stores/settingsStore'
@@ -36,11 +36,7 @@ async function checkTavily(apiKey: string) {
 }
 
 async function checkQuerit(apiKey: string) {
-  await ofetch(QUERIT_SEARCH_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-    body: { query: 'Chatbox' },
-  })
+  await new QueritSearch(apiKey, 1).search('Chatbox')
 }
 
 function ProvidedTools({ provider }: { provider: WebSearchProviderValue }) {

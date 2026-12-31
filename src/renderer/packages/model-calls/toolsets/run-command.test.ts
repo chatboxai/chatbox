@@ -1,5 +1,7 @@
 import type { SandboxProvider } from '@shared/sandbox-provider'
+import { convertToModelMessages } from '@shared/services/model-message-converter'
 import type { CommandApprovalMode } from '@shared/types/command-execution'
+import { MessageSchema } from '@shared/types/session'
 import { asSchema } from 'ai'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 
@@ -71,6 +73,51 @@ beforeEach(() => {
 })
 
 describe('run_command', () => {
+  test.each(['first\nsecond\n', 'ok', ''])(
+    'replays the live text unchanged after a follow-up and reload (%j)',
+    async (stdout) => {
+      const { tool } = buildRunCommandTool({
+        sessionId: 'session-1',
+        platform: 'linux',
+        workingDirectories: ['/workspace'],
+        approvalMode: 'always_ask',
+        requestSmartApproval: vi.fn(),
+      })
+      const result = { success: true, exitCode: 0, stdout, stderr: '', cwd: '/workspace', sandboxed: true }
+      const live = await toModelOutput(tool, result)
+      expect(live).toEqual({
+        type: 'text',
+        value: `Exit code: 0\n\nWorking directory: /workspace\n\n${stdout ? `Stdout:\n${stdout}` : '(no output)'}`,
+      })
+      const message = MessageSchema.parse({
+        id: 'a1',
+        role: 'assistant',
+        contentParts: [
+          {
+            type: 'tool-call',
+            state: 'result',
+            toolName: 'run_command',
+            toolCallId: 'call-1',
+            args: { command: 'pwd' },
+            result,
+          },
+          { type: 'text', text: 'Done' },
+        ],
+      })
+      for (const turn of [message, MessageSchema.parse(JSON.parse(JSON.stringify(message)))]) {
+        const replay = await convertToModelMessages(
+          [turn, { id: 'u2', role: 'user', contentParts: [{ type: 'text', text: 'continue' }] }],
+          async () => null
+        )
+        expect(replay.find((entry) => entry.role === 'tool')?.content[0]).toMatchObject({
+          toolCallId: 'call-1',
+          output: live,
+        })
+      }
+      expect(userExecMock).not.toHaveBeenCalled()
+    }
+  )
+
   test('runs sandbox-first without asking and advertises only a recorded failure', async () => {
     const requestSmartApproval = vi.fn()
     const provider = createProvider(

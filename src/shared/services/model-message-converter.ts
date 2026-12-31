@@ -9,6 +9,7 @@ import {
   type ReplayTarget,
 } from '../models/provider-part-metadata'
 import { DEFAULT_TOOL_RESULT_IMAGE_INLINE_LIMIT, getToolResultImageReference } from '../tool-result-image'
+import { formatRunCommandOutput, isSuccessfulRunCommandResult } from '../tools/run-command'
 import {
   buildViewImageToolResultContent,
   buildViewImageUserMessage,
@@ -577,10 +578,13 @@ async function emitAssistantMessages(
             toolOutput = tc.resultStorageKey
               ? appendTruncatedResultNotice(toolResultImageOutput.output, tc)
               : toolResultImageOutput.output
+          } else if (tc.resultStorageKey) {
+            toolOutput = truncatedToolResultOutput(tc)
+          } else if (tc.toolName === 'run_command' && !tc.providerExecuted && isSuccessfulRunCommandResult(tc.result)) {
+            // Replay the same text the live tool sent so a follow-up keeps the prompt prefix intact.
+            toolOutput = { type: 'text', value: formatRunCommandOutput(tc.result) }
           } else {
-            toolOutput = tc.resultStorageKey
-              ? truncatedToolResultOutput(tc)
-              : ({ type: 'json' as const, value: toSafeJSONValue(tc.result) } as ToolResultModelOutput)
+            toolOutput = { type: 'json', value: toSafeJSONValue(tc.result) }
           }
         }
         return {

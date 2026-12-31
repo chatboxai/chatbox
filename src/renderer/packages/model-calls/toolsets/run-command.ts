@@ -6,6 +6,7 @@ import {
 import { validatedToolSchema } from '@chatbox/core/mcp/schema'
 import { throwAbortErrorIfAborted } from '@chatbox/core/utils/abort'
 import type { SandboxProvider } from '@shared/sandbox-provider'
+import { formatRunCommandOutput } from '@shared/tools/run-command'
 import type { CommandApprovalMode, RunCommandShell } from '@shared/types/command-execution'
 import type { UserExecApprovalSource } from '@shared/types/user-exec'
 import type { ToolSet } from 'ai'
@@ -13,7 +14,7 @@ import { trackAgentModeFullAccessBypass } from '@/analytics/agent-mode'
 import { skillsController } from '@/packages/skills/controller'
 import { CommandEscalationApprovalPausedError, UserExecApprovalPausedError } from '@/packages/user-exec-approval'
 import platform from '@/platform'
-import { asRecord, numberField, stringField, toTextModelOutput } from './model-output'
+import { toTextModelOutput } from './model-output'
 
 const DEFAULT_TIMEOUT_MS = 120_000
 const MAX_TIMEOUT_MS = 120_000
@@ -57,42 +58,6 @@ interface RunCommandResult {
   cancelled?: boolean
   outputFile?: string
   escalationIgnored?: 'full_access' | 'no_matching_failure'
-}
-
-function formatRunCommandOutput(output: unknown): string {
-  const record = asRecord(output)
-  const stdout = stringField(record, 'stdout') ?? ''
-  const stderr = stringField(record, 'stderr') ?? ''
-  const cwd = stringField(record, 'cwd')
-  const retryAvailable = record?.retryAvailable === true
-  const outputFile = stringField(record, 'outputFile')
-  const exitCode = numberField(record, 'exitCode')
-  const sandboxDenied = record?.sandboxDenied === true
-  const escalationIgnoredReason = stringField(record, 'escalationIgnored')
-  const sections = [`Exit code: ${exitCode ?? 'unknown'}`]
-  if (cwd) sections.push(`Working directory: ${cwd}`)
-  if (stdout) sections.push(`Stdout:\n${stdout}`)
-  if (stderr) sections.push(`Stderr:\n${stderr}`)
-  if (!stdout && !stderr) sections.push('(no output)')
-  if (outputFile) sections.push(`Output capture: ${outputFile}`)
-  if (sandboxDenied) {
-    sections.push('Sandbox signal: the command may have been blocked by the file sandbox.')
-  }
-  if (escalationIgnoredReason === 'full_access') {
-    sections.push(
-      'Host retry fields were ignored: this session has Full Access, so the command ran directly on the host and no sandbox failure was available to escalate.'
-    )
-  } else if (escalationIgnoredReason === 'no_matching_failure') {
-    sections.push(
-      'Host retry fields were ignored because no matching sandbox failure was available. This call followed the normal sandbox-first or approval path.'
-    )
-  }
-  if (retryAvailable) {
-    sections.push(
-      'The command failed in the sandbox. If host access is genuinely required, retry this exact command, workdir, and shell once with sandbox_permissions="danger-full-access" and a one-sentence justification. The harness binds the matching one-time failure internally; do not invent or pass a retry reference. Do not escalate ordinary command errors.'
-    )
-  }
-  return sections.join('\n\n')
 }
 
 function normalizedTimeout(timeout: number | undefined): number {

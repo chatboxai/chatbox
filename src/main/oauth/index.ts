@@ -6,8 +6,9 @@ import type {
   OAuthStartResult,
 } from '@shared/oauth'
 import { OAuthIpcChannels } from '@shared/oauth'
-import { ipcMain, shell } from 'electron'
+import { ipcMain } from 'electron'
 import log from 'electron-log/main'
+import { openExternalUrl } from '../external-link'
 import { createCallbackServer } from './callback-server'
 import { anthropicOAuthProvider } from './providers/anthropic'
 import { githubCopilotOAuthProvider } from './providers/github-copilot'
@@ -118,9 +119,7 @@ export function registerOAuthHandlers(): void {
     try {
       log.info(`[OAuth] Starting callback login for provider: ${providerId}`)
       const credentials = await provider.login({
-        openUrl: async (url) => {
-          await shell.openExternal(url)
-        },
+        openUrl: openExternalUrl,
         signal,
       })
       log.info(`[OAuth] Login successful for provider: ${providerId}`)

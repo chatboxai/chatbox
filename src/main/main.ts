@@ -10,8 +10,8 @@ import { CHATBOX_QA_PREFLIGHT } from './qa-preflight'
 // solve electron breaking changes, see https://www.electronjs.org/docs/latest/breaking-changes#behavior-changed-directory-databases-in-userdata-will-be-deleted
 // since 1.21.0, and this NEEDS to be the first import that initializes Electron's app module.
 import './legacy-database-migration'
-import { registerScheduledTasks } from './scheduled-tasks'
 import { registerFileTransferIpc } from './file-transfer-ipc'
+import { registerScheduledTasks } from './scheduled-tasks'
 
 /* eslint global-require: off, no-console: off, promise/always-return: off */
 
@@ -25,19 +25,7 @@ import { registerFileTransferIpc } from './file-transfer-ipc'
  */
 
 import fs from 'node:fs'
-import {
-  app,
-  BrowserWindow,
-  dialog,
-  globalShortcut,
-  ipcMain,
-  Menu,
-  nativeTheme,
-  screen,
-  session,
-  shell,
-  Tray,
-} from 'electron'
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeTheme, screen, session, Tray } from 'electron'
 import electronDebug from 'electron-debug'
 import log from 'electron-log/main'
 import os from 'os'
@@ -60,6 +48,7 @@ import { formatTooLargeFileRead, readRegularFileBytesBounded } from './bounded-f
 import { registerBuiltInBrowserHandlers } from './built-in-browser'
 import { handleDeepLink } from './deeplinks'
 import { registerDesktopDirectRequestHandlers } from './desktop-direct-request'
+import { openExternalUrl } from './external-link'
 import { editTextFile, writeTextFile } from './file-mutations'
 import { parseFile } from './file-parser'
 import { isQuitForInstallRequested } from './installer-command'
@@ -655,8 +644,8 @@ async function createWindow() {
   menuBuilder.buildMenu()
 
   // Open urls in the user's browser
-  mainWindow.webContents.setWindowOpenHandler((edata) => {
-    shell.openExternal(edata.url)
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    void openExternalUrl(url)
     return { action: 'deny' }
   })
 
@@ -962,8 +951,8 @@ ipcMain.handle('getLocale', () => {
     return ''
   }
 })
-ipcMain.handle('openLink', (event, link) => {
-  return shell.openExternal(link)
+ipcMain.handle('openLink', (_event, link: unknown) => {
+  return openExternalUrl(link)
 })
 ipcMain.handle('window:is-focused', () => {
   return Boolean(mainWindow?.isFocused())

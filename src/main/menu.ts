@@ -1,5 +1,6 @@
-import { app, type BrowserWindow, Menu, type MenuItemConstructorOptions, shell } from 'electron'
+import { app, type BrowserWindow, Menu, type MenuItemConstructorOptions } from 'electron'
 import { isDebugBuild } from './build-flags'
+import { openExternalUrl } from './external-link'
 import Locale from './locales'
 
 interface DarwinMenuItemConstructorOptions extends MenuItemConstructorOptions {
@@ -221,13 +222,13 @@ export default class MenuBuilder {
         {
           label: 'Learn More',
           click() {
-            shell.openExternal('https://chatboxai.app')
+            void openExternalUrl('https://chatboxai.app')
           },
         },
         {
           label: 'Github Repo',
           click() {
-            shell.openExternal('https://github.com/chatboxai/chatbox')
+            void openExternalUrl('https://github.com/chatboxai/chatbox')
           },
         },
         // {
@@ -239,7 +240,7 @@ export default class MenuBuilder {
         {
           label: 'Search Issues',
           click() {
-            shell.openExternal('https://github.com/chatboxai/chatbox/issues?q=is%3Aissue')
+            void openExternalUrl('https://github.com/chatboxai/chatbox/issues?q=is%3Aissue')
           },
         },
       ],
@@ -303,13 +304,13 @@ export default class MenuBuilder {
           {
             label: 'Learn More',
             click() {
-              shell.openExternal('https://chatboxai.app')
+              void openExternalUrl('https://chatboxai.app')
             },
           },
           {
             label: 'Github Repo',
             click() {
-              shell.openExternal('https://github.com/chatboxai/chatbox')
+              void openExternalUrl('https://github.com/chatboxai/chatbox')
             },
           },
           // {
@@ -321,7 +322,7 @@ export default class MenuBuilder {
           {
             label: 'Search Issues',
             click() {
-              shell.openExternal('https://github.com/chatboxai/chatbox/issues?q=is%3Aissue')
+              void openExternalUrl('https://github.com/chatboxai/chatbox/issues?q=is%3Aissue')
             },
           },
         ],

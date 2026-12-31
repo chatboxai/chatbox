@@ -2,7 +2,8 @@ import type { CallChatCompletionOptions, ModelInterface } from '@shared/models/t
 import { getModel } from '@shared/providers'
 import type { Config, Settings } from '@shared/types'
 import type { ModelDependencies } from '@shared/types/adapters'
-import { jsonSchema, type ToolSet } from 'ai'
+import type { ToolSet } from 'ai'
+import { z } from 'zod'
 
 export type TestResult = {
   status: 'success' | 'error' | 'pending'
@@ -28,17 +29,12 @@ export type TestModelOptions = {
 const TEST_IMAGE_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='
 
+const weatherInput = z.strictObject({ location: z.string().describe('City name') })
+
 const testWeatherTools: CallChatCompletionOptions['tools'] = {
   get_weather: {
     description: 'Get the weather',
-    inputSchema: jsonSchema({
-      type: 'object',
-      properties: {
-        location: { type: 'string', description: 'City name' },
-      },
-      required: ['location'],
-      additionalProperties: false,
-    }),
+    inputSchema: weatherInput,
     execute: async () => ({ temperature: 72, condition: 'sunny' }),
   },
 } satisfies ToolSet
@@ -180,7 +176,7 @@ async function testToolUseRequest(modelInstance: ModelInterface, state: ModelTes
     let toolTest: ModelTestState['toolTest'] = { status: 'not-called' }
     for (const part of contentParts) {
       if (part.type !== 'tool-call' || part.toolName !== 'get_weather') continue
-      if (part.state === 'call' || part.state === 'result') {
+      if ((part.state === 'call' || part.state === 'result') && weatherInput.safeParse(part.args).success) {
         toolTest = { status: 'success' }
         break
       }

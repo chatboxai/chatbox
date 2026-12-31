@@ -51,6 +51,14 @@ describe('model tool use test', () => {
     expect(await testTools()).toEqual({ status: 'success' })
   })
 
+  it.each([null, {}, { location: 23 }, { location: 'SF', extra: true }])(
+    'rejects invalid weather arguments even when the tool returned a result: %j',
+    async (args) => {
+      chat.mockResolvedValueOnce({ contentParts: [{ ...weather, state: 'result', args }] })
+      expect((await testTools())?.status).toBe('error')
+    }
+  )
+
   it('does not confirm a tool call reported as an error', async () => {
     chat.mockResolvedValueOnce({ contentParts: [{ ...weather, state: 'error' }] })
     expect((await testTools())?.status).toBe('error')

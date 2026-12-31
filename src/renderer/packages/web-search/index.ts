@@ -11,6 +11,7 @@ import { BingSearch } from './bing'
 import { BingNewsSearch } from './bing-news'
 import { BochaSearch } from './bocha'
 import { ChatboxSearch } from './chatbox-search'
+import { ContextDevSearch } from './context-dev'
 import { DeepSeekSearch } from './deepseek'
 import { QueritSearch } from './querit'
 import { normalizeSearxngBaseUrl, SearxngSearch } from './searxng'
@@ -83,6 +84,12 @@ function getSearchProviders() {
       selectedProviders.push(new SearxngSearch(searxngBaseUrl))
       break
     }
+    case 'context-dev':
+      if (!settings.webSearch.contextDevApiKey) {
+        throw ChatboxAIAPIError.fromCodeName('context_dev_api_key_required', 'context_dev_api_key_required')
+      }
+      selectedProviders.push(new ContextDevSearch(settings.webSearch.contextDevApiKey))
+      break
     default:
       throw new Error(`Unsupported search provider: ${provider}`)
   }

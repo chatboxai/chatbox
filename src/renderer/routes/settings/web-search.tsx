@@ -14,6 +14,7 @@ import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
 import { PROVIDERS_WITH_PARSE_LINK } from '@/packages/web-search'
 import { BochaSearch } from '@/packages/web-search/bocha'
 import { WEB_SEARCH_PROVIDERS, type WebSearchProviderValue } from '@/packages/web-search/constants'
+import { ContextDevSearch } from '@/packages/web-search/context-dev'
 import { QUERIT_SEARCH_URL } from '@/packages/web-search/querit'
 import { SearxngSearch } from '@/packages/web-search/searxng'
 import platform from '@/platform'
@@ -164,6 +165,21 @@ export function RouteComponent() {
             check={checkQuerit}
             failureMessage={t('API key invalid!')}
             getKeyUrl="https://www.querit.ai"
+          />
+        )}
+        {provider === 'context-dev' && (
+          <CheckedFieldRow
+            key="context-dev"
+            settingId="context-dev-api-key"
+            label={t('Context.dev API Key')}
+            secret
+            value={webSearch.contextDevApiKey}
+            onChange={(contextDevApiKey) => updateWebSearch({ contextDevApiKey })}
+            check={async (apiKey) => {
+              await new ContextDevSearch(apiKey).search('Chatbox')
+            }}
+            failureMessage={t('API key invalid!')}
+            getKeyUrl="https://context.dev"
           />
         )}
       </SettingsSection>

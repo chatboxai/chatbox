@@ -120,6 +120,7 @@ function restoreOmittedCredentials(imported: Settings, local: Settings): Setting
         ...webSearch,
         tavilyApiKey: fill(webSearch.tavilyApiKey, local.extension.webSearch.tavilyApiKey),
         bochaApiKey: fill(webSearch.bochaApiKey, local.extension.webSearch.bochaApiKey),
+        contextDevApiKey: fill(webSearch.contextDevApiKey, local.extension.webSearch.contextDevApiKey),
         queritApiKey: fill(webSearch.queritApiKey, local.extension.webSearch.queritApiKey),
       },
       documentParser: documentParser && {

@@ -816,6 +816,7 @@
   "Export Logs": "Günlükleri Dışa Aktar",
   "Export Selected Data": "Seçili Verileri Dışa Aktar",
   "Export all branches": "Tüm dalları dışa aktar",
+  "Only include final answers in assistant replies": "Yalnızca asistanın nihai yanıtlarını dahil et",
   "Export application logs for troubleshooting. These logs may be requested by support to help diagnose issues.": "Sorun giderme için uygulama günlüklerini dışa aktarın. Destek, sorunları teşhis etmeye yardımcı olmak için bu günlükleri isteyebilir.",
   "Export canceled": "Dışa aktarma iptal edildi",
   "Export failed": "Dışa aktarma başarısız",

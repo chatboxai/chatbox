@@ -816,6 +816,7 @@
   "Export Logs": "匯出紀錄",
   "Export Selected Data": "匯出選定數據",
   "Export all branches": "匯出所有分支",
+  "Only include final answers in assistant replies": "助理回覆只保留最終答案",
   "Export application logs for troubleshooting. These logs may be requested by support to help diagnose issues.": "匯出應用程式紀錄以進行故障排除。支援人員可能會要求提供這些紀錄以協助診斷問題。",
   "Export canceled": "已取消匯出",
   "Export failed": "匯出失敗",

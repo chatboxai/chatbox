@@ -1456,6 +1456,7 @@
   "No speech was recognized.": "Ingen tale ble gjenkjent.",
   "No supported memories were found in the selected files.": "Fant ingen støttede minner i de valgte filene.",
   "No threads yet": "Ingen tråder ennå",
+  "No tool call detected": "Ingen verktøykall oppdaget",
   "No updates for {{name}}": "Ingen oppdateringer for {{name}}",
   "No usage in this period": "Ingen bruk i denne perioden",
   "None": "Ingen",

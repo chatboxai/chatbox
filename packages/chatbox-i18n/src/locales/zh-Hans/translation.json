@@ -1456,6 +1456,7 @@
   "No speech was recognized.": "没有识别到语音。",
   "No supported memories were found in the selected files.": "所选文件中没有找到支持的记忆。",
   "No threads yet": "还没有话题",
+  "No tool call detected": "未检测到工具调用",
   "No updates for {{name}}": "{{name}} 没有更新",
   "No usage in this period": "这段时间没有用量",
   "None": "无",

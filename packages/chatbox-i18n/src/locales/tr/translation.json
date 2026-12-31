@@ -1456,6 +1456,7 @@
   "No speech was recognized.": "Konuşma algılanmadı.",
   "No supported memories were found in the selected files.": "Seçilen dosyalarda desteklenen bellek kaydı bulunamadı.",
   "No threads yet": "Henüz konu yok",
+  "No tool call detected": "Araç çağrısı algılanmadı",
   "No updates for {{name}}": "{{name}} için güncelleme yok",
   "No usage in this period": "Bu dönemde kullanım yok",
   "None": "Hiçbiri",

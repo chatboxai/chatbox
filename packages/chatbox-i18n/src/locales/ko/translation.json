@@ -1456,6 +1456,7 @@
   "No speech was recognized.": "인식된 음성이 없습니다.",
   "No supported memories were found in the selected files.": "선택한 파일에서 지원되는 메모리를 찾지 못했습니다.",
   "No threads yet": "아직 스레드가 없습니다",
+  "No tool call detected": "도구 호출이 감지되지 않았습니다",
   "No updates for {{name}}": "{{name}}에 대한 업데이트가 없습니다",
   "No usage in this period": "이 기간에는 사용량이 없습니다",
   "None": "없음",

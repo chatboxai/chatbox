@@ -1,0 +1,63 @@
+import { newConfigs, settings } from '@shared/defaults'
+import type { ModelInterface } from '@shared/models/types'
+import type { ModelDependencies } from '@shared/types/adapters'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { testModelCapabilities } from './model-tester'
+
+const chat = vi.hoisted(() => vi.fn<ModelInterface['chat']>())
+vi.mock('@shared/providers', () => ({ getModel: () => ({ chat }) }))
+
+async function testTools() {
+  const result = await testModelCapabilities({
+    providerId: 'local',
+    modelId: 'example',
+    settings: settings(),
+    configs: newConfigs(),
+    dependencies: {} as ModelDependencies,
+  })
+  return result.toolTest
+}
+
+describe('model tool use test', () => {
+  const weather = {
+    type: 'tool-call',
+    toolName: 'get_weather',
+    toolCallId: 'weather-1',
+    args: { location: 'San Francisco' },
+  } as const
+
+  beforeEach(() => {
+    // The text and vision requests both succeed before the tool probe runs.
+    chat.mockReset().mockResolvedValueOnce({ contentParts: [] }).mockResolvedValueOnce({ contentParts: [] })
+  })
+
+  it('does not confirm tool use from a text-only reply', async () => {
+    chat.mockResolvedValueOnce({ contentParts: [{ type: 'text', text: 'Sunny.' }] })
+    expect(await testTools()).toEqual({ status: 'not-called' })
+  })
+
+  it('ignores a call to a different tool', async () => {
+    chat.mockResolvedValueOnce({ contentParts: [{ ...weather, state: 'call', toolName: 'other' }] })
+    expect(await testTools()).toEqual({ status: 'not-called' })
+  })
+
+  it.each(['call', 'result'] as const)('recognizes a weather tool %s alongside text', async (state) => {
+    chat.mockResolvedValueOnce({
+      contentParts: [
+        { type: 'text', text: 'Checking' },
+        { ...weather, state },
+      ],
+    })
+    expect(await testTools()).toEqual({ status: 'success' })
+  })
+
+  it('does not confirm a tool call reported as an error', async () => {
+    chat.mockResolvedValueOnce({ contentParts: [{ ...weather, state: 'error' }] })
+    expect((await testTools())?.status).toBe('error')
+  })
+
+  it('preserves the provider error when the tool request fails', async () => {
+    chat.mockRejectedValueOnce({ responseBody: '429 Too Many Requests', message: 'Bad response' })
+    expect(await testTools()).toEqual({ status: 'error', error: '429 Too Many Requests' })
+  })
+})

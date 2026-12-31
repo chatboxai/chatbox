@@ -1456,6 +1456,7 @@
   "No speech was recognized.": "Речь не распознана.",
   "No supported memories were found in the selected files.": "В выбранных файлах не найдено поддерживаемых воспоминаний.",
   "No threads yet": "Тем пока нет",
+  "No tool call detected": "Вызов инструмента не обнаружен",
   "No updates for {{name}}": "Нет обновлений для {{name}}",
   "No usage in this period": "За этот период нет использования",
   "None": "Нет",

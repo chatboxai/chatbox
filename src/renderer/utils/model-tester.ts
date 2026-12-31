@@ -1,5 +1,5 @@
-import { getModel } from '@shared/providers'
 import type { CallChatCompletionOptions, ModelInterface } from '@shared/models/types'
+import { getModel } from '@shared/providers'
 import type { Config, Settings } from '@shared/types'
 import type { ModelDependencies } from '@shared/types/adapters'
 import { jsonSchema, type ToolSet } from 'ai'
@@ -13,7 +13,7 @@ export type ModelTestState = {
   testing: boolean
   basicTest?: TestResult
   visionTest?: TestResult
-  toolTest?: TestResult
+  toolTest?: TestResult | { status: 'not-called' }
 }
 
 export type TestModelOptions = {
@@ -168,12 +168,25 @@ async function testVisionRequest(modelInstance: ModelInterface, state: ModelTest
 
 async function testToolUseRequest(modelInstance: ModelInterface, state: ModelTestState): Promise<ModelTestState> {
   try {
-    await modelInstance.chat([{ role: 'user', content: 'What is the weather in San Francisco?' }], {
-      tools: testWeatherTools,
-      onResultChange: () => {},
-      maxSteps: 1,
-    })
-    return { ...state, toolTest: { status: 'success' } }
+    const { contentParts } = await modelInstance.chat(
+      [{ role: 'user', content: 'What is the weather in San Francisco?' }],
+      {
+        tools: testWeatherTools,
+        onResultChange: () => {},
+        maxSteps: 1,
+      }
+    )
+    // Some endpoints accept the tools parameter but answer with plain text.
+    let toolTest: ModelTestState['toolTest'] = { status: 'not-called' }
+    for (const part of contentParts) {
+      if (part.type !== 'tool-call' || part.toolName !== 'get_weather') continue
+      if (part.state === 'call' || part.state === 'result') {
+        toolTest = { status: 'success' }
+        break
+      }
+      toolTest = { status: 'error' }
+    }
+    return { ...state, toolTest }
   } catch (e: unknown) {
     const error = e as { responseBody?: string; message?: string }
     return {

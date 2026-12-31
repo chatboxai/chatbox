@@ -1456,6 +1456,7 @@
   "No speech was recognized.": "沒有辨識到語音。",
   "No supported memories were found in the selected files.": "所選檔案中找不到支援的記憶。",
   "No threads yet": "還沒有話題",
+  "No tool call detected": "未偵測到工具呼叫",
   "No updates for {{name}}": "{{name}} 沒有更新",
   "No usage in this period": "這段期間沒有用量",
   "None": "無",

@@ -141,6 +141,22 @@ describe('ModelEdit model test', () => {
     expect(testedModels()).toEqual([savedModel, { modelId: 'new-model', apiStyle: 'anthropic' }])
   })
 
+  test.each([true, false])('leaves tool use unchanged after a plain text reply (enabled: %s)', async (enabled) => {
+    mocks.testModel.mockImplementation((options) => {
+      const state: ModelTestState = {
+        testing: false,
+        basicTest: { status: 'success' },
+        toolTest: { status: 'not-called' },
+      }
+      options.onStateChange?.(state)
+      return Promise.resolve(state)
+    })
+    open({ ...savedModel, capabilities: enabled ? ['tool_use'] : [] })
+    fireEvent.click(await screen.findByText('Test Model'))
+    await screen.findByText('Connection successful!')
+    expect((screen.getByLabelText('Tool use') as HTMLInputElement).checked).toBe(enabled)
+  })
+
   test('drops test results and the capabilities they enabled when the API format changes', async () => {
     mocks.testModel.mockImplementation(async (options) => {
       const state: ModelTestState = {
@@ -154,12 +170,12 @@ describe('ModelEdit model test', () => {
     })
     open(savedModel)
     fireEvent.click(await screen.findByText('Test Model'))
-    expect(await screen.findByText('Test successful')).toBeTruthy()
+    expect(await screen.findByText('Connection successful!')).toBeTruthy()
     const vision = screen.getByLabelText('Vision') as HTMLInputElement
     expect(vision.checked).toBe(true)
 
     fireEvent.change(await apiModeSelect(), { target: { value: ModelProviderType.Claude } })
-    expect(screen.queryByText('Test successful')).toBeNull()
+    expect(screen.queryByText('Connection successful!')).toBeNull()
     expect((screen.getByLabelText('Vision') as HTMLInputElement).checked).toBe(false)
   })
 
@@ -185,7 +201,7 @@ describe('ModelEdit model test', () => {
     await waitFor(() => expect(finish).toBeDefined())
     fireEvent.change(await apiModeSelect(), { target: { value: ModelProviderType.Claude } })
     await act(async () => finish?.())
-    expect(screen.queryByText('Test successful')).toBeNull()
+    expect(screen.queryByText('Connection successful!')).toBeNull()
     expect((screen.getByLabelText('Vision') as HTMLInputElement).checked).toBe(false)
     expect((screen.getByLabelText('Tool use') as HTMLInputElement).checked).toBe(false)
   })

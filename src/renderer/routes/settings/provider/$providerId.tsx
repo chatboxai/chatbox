@@ -1359,12 +1359,18 @@ function ProviderSettings({ providerId }: { providerId: string }) {
                       <Text style={{ minWidth: '120px' }}>{t('Tool Use Request')}:</Text>
                       {modelTestResult.toolTest?.status === 'success' ? (
                         <ScalableIcon icon={IconCircleCheck} color="var(--chatbox-tint-success)" />
+                      ) : modelTestResult.toolTest?.status === 'not-called' ? (
+                        <Text>{t('No tool call detected')}</Text>
                       ) : modelTestResult.toolTest?.status === 'error' ? (
                         <Flex align="center" gap="xs" maw={400}>
-                          <Tooltip label={modelTestResult.toolTest.error} multiline openOnTouch>
+                          <Tooltip
+                            label={modelTestResult.toolTest.error || t('Tool call failed')}
+                            multiline
+                            openOnTouch
+                          >
                             <ScalableIcon icon={IconX} className="cursor-help" color="var(--chatbox-tint-error)" />
                           </Tooltip>
-                          <Text>{t('This model does not support tool use')}</Text>
+                          <Text>{t('Test failed')}</Text>
                         </Flex>
                       ) : (
                         <Flex align="center" gap="xs">

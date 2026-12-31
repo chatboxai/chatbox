@@ -1,14 +1,20 @@
-import type { ResizeImageDataUrl } from '@shared/image-dimensions'
+import { type ResizeImageDataUrl, readRasterImageBounds } from '@shared/image-dimensions'
 /**
  * 获取图片base64，在必要时缩小到主流模型支持的尺寸，同时支持将 svg、gif 等文件转成 png 格式
  * @param file 图片文件
  * @returns 图片base64
  */
 export const MODEL_IMAGE_MAX_DIMENSION = 1568
+const HIGH_RESOLUTION_UPLOAD_MAX_DIMENSION = 4096
+const HIGH_RESOLUTION_UPLOAD_MAX_SOURCE_BYTES = 20 * 1024 * 1024
+const HIGH_RESOLUTION_UPLOAD_MAX_SOURCE_DIMENSION = 16_384
+const HIGH_RESOLUTION_UPLOAD_MAX_SOURCE_PIXELS = 32 * 1024 * 1024
+const HIGH_RESOLUTION_UPLOAD_MAX_BYTES = 10 * 1024 * 1024
 
 export function calculateImageResizeSize(
   originalWidth: number,
-  originalHeight: number
+  originalHeight: number,
+  highResolution = false
 ): {
   width: number
   height: number
@@ -22,14 +28,15 @@ export function calculateImageResizeSize(
     throw new Error('Image has invalid dimensions')
   }
 
-  let scale = Math.min(1, MODEL_IMAGE_MAX_DIMENSION / originalWidth, MODEL_IMAGE_MAX_DIMENSION / originalHeight)
+  const maxDimension = highResolution ? HIGH_RESOLUTION_UPLOAD_MAX_DIMENSION : MODEL_IMAGE_MAX_DIMENSION
+  let scale = Math.min(1, maxDimension / originalWidth, maxDimension / originalHeight)
   let width = Math.max(1, Math.floor(originalWidth * scale))
   let height = Math.max(1, Math.floor(originalHeight * scale))
 
   // OpenAI high-resolution inputs should keep their short side at or below 768px.
   const maxShortDimension = 768
   const shortDimension = Math.min(width, height)
-  if (shortDimension > maxShortDimension) {
+  if (!highResolution && shortDimension > maxShortDimension) {
     scale = maxShortDimension / shortDimension
     width = Math.max(1, Math.floor(width * scale))
     height = Math.max(1, Math.floor(height * scale))
@@ -40,6 +47,8 @@ export function calculateImageResizeSize(
 export interface ImageResizeOptions {
   outputType?: 'image/jpeg' | 'image/png' | 'image/webp'
   quality?: number
+  /** Opt-in detail-preserving dimensions. Explicit size, when supplied, takes precedence. */
+  highResolution?: boolean
   /** Exact output size; defaults to the model upload size from `calculateImageResizeSize`. */
   size?: { width: number; height: number }
 }
@@ -62,23 +71,24 @@ export async function getImageBase64AndResize(file: File, options: ImageResizeOp
     img.onload = () => {
       // 释放 object URL
       URL.revokeObjectURL(objectUrl)
-      let resizeSize: { width: number; height: number }
       try {
-        resizeSize = options.size ?? calculateImageResizeSize(img.width, img.height)
+        const resizeSize = options.size ?? calculateImageResizeSize(img.width, img.height, options.highResolution)
+        // 设置canvas尺寸为缩放后的尺寸
+        canvas.width = resizeSize.width
+        canvas.height = resizeSize.height
+        // 绘制缩放后的图片
+        ctx.drawImage(img, 0, 0, resizeSize.width, resizeSize.height)
+        // Callers may request a bounded lossy format; user-upload behavior keeps the legacy default.
+        const outputType = options.outputType ?? (file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png')
+        const quality = options.quality ?? (outputType === 'image/jpeg' ? 0.9 : 1)
+        const base64 = canvas.toDataURL(outputType, quality)
+        if (!base64.startsWith('data:image/')) {
+          throw new Error('Image is too large to encode')
+        }
+        resolve(base64)
       } catch (error) {
         reject(error)
-        return
       }
-      // 设置canvas尺寸为缩放后的尺寸
-      canvas.width = resizeSize.width
-      canvas.height = resizeSize.height
-      // 绘制缩放后的图片
-      ctx.drawImage(img, 0, 0, resizeSize.width, resizeSize.height)
-      // Callers may request a bounded lossy format; user-upload behavior keeps the legacy default.
-      const outputType = options.outputType ?? (file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png')
-      const quality = options.quality ?? (outputType === 'image/jpeg' ? 0.9 : 1)
-      const base64 = canvas.toDataURL(outputType, quality)
-      resolve(base64)
     }
     img.onerror = (error) => {
       // 发生错误时也要释放 object URL
@@ -87,6 +97,40 @@ export async function getImageBase64AndResize(file: File, options: ImageResizeOp
     }
     img.src = objectUrl
   })
+}
+
+/** Only newly attached JPEG/PNG images opt in. Keep the usual canvas re-encode
+ * (including metadata removal), model compatibility default and tool paths unchanged.
+ */
+export async function getChatUploadImageDataUrl(file: File, highResolution = false): Promise<string> {
+  if (!highResolution || (file.type !== 'image/jpeg' && file.type !== 'image/png')) {
+    return getImageBase64AndResize(file)
+  }
+
+  // Bound the original decode before allocating a canvas; the output limit alone
+  // would not prevent a small compressed image from expanding into a huge bitmap.
+  if (file.size > HIGH_RESOLUTION_UPLOAD_MAX_SOURCE_BYTES) {
+    throw new Error('High-resolution image input must be 20 MB or smaller')
+  }
+  const bounds = readRasterImageBounds(new Uint8Array(await file.arrayBuffer()), file.type)
+  if (
+    !bounds ||
+    bounds.maxWidth > HIGH_RESOLUTION_UPLOAD_MAX_SOURCE_DIMENSION ||
+    bounds.maxHeight > HIGH_RESOLUTION_UPLOAD_MAX_SOURCE_DIMENSION ||
+    bounds.maxPixels > HIGH_RESOLUTION_UPLOAD_MAX_SOURCE_PIXELS
+  ) {
+    throw new Error('Invalid or oversized high-resolution image')
+  }
+  const dataUrl = await getImageBase64AndResize(file, {
+    highResolution: true,
+    quality: file.type === 'image/jpeg' ? 0.95 : 1,
+  })
+  const encoded = dataUrl.length - dataUrl.indexOf(',') - 1
+  const padding = dataUrl.endsWith('==') ? 2 : dataUrl.endsWith('=') ? 1 : 0
+  if ((encoded * 3) / 4 - padding > HIGH_RESOLUTION_UPLOAD_MAX_BYTES) {
+    throw new Error('Encoded high-resolution image exceeds 10 MB; resize it or turn off high-resolution uploads')
+  }
+  return dataUrl
 }
 
 export const resizeImageDataUrl: ResizeImageDataUrl = async (dataUrl, size) => {

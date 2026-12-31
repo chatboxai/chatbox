@@ -1558,6 +1558,8 @@
   "Paste code here": "在此粘贴代码",
   "Paste long text as a file": "粘贴长文本为文件",
   "Pasting long text will automatically insert it as a file, keeping chats clean and reducing token usage with prompt caching.": "粘贴长文本时将以文件形式插入，有助于保持聊天列表简洁，并减少在 prompt caching 可用时大幅减少 token 使用量。",
+  "High-resolution image uploads": "高清图片上传",
+  "Keep more detail in new JPEG and PNG attachments (up to 4096 px per side and 10 MB after encoding). Models may resize or reject larger images. Reattach images to apply this setting.": "保留新上传的 JPEG 和 PNG 图片的更多细节（每边最多 4096 像素，编码后最多 10 MB）。模型可能再次缩放或拒绝较大的图片。请重新添加图片以应用此设置。",
   "Pause": "暂停",
   "Pause after every {{count}} steps": "每 {{count}} 步暂停确认",
   "Paused": "已暂停",

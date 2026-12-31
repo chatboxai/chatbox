@@ -1558,6 +1558,8 @@
   "Paste code here": "Вставьте код сюда",
   "Paste long text as a file": "Вставлять длинный текст как файл",
   "Pasting long text will automatically insert it as a file, keeping chats clean and reducing token usage with prompt caching.": "При вставке длинного текста он будет автоматически добавлен как файл, что позволит сохранить чистоту чата и снизить использование Token благодаря кешированию промптов.",
+  "High-resolution image uploads": "Загрузка изображений высокого разрешения",
+  "Keep more detail in new JPEG and PNG attachments (up to 4096 px per side and 10 MB after encoding). Models may resize or reject larger images. Reattach images to apply this setting.": "Сохраняйте больше деталей в новых вложениях JPEG и PNG (до 4096 пикселей на сторону и 10 МБ после кодирования). Модели могут уменьшить или отклонить большие изображения. Прикрепите изображения заново, чтобы применить эту настройку.",
   "Pause": "Приостановить",
   "Pause after every {{count}} steps": "Пауза каждые {{count}} шагов",
   "Paused": "Приостановлено",

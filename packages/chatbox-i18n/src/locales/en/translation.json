@@ -1558,6 +1558,8 @@
   "Paste code here": "Paste code here",
   "Paste long text as a file": "Paste long text as a file",
   "Pasting long text will automatically insert it as a file, keeping chats clean and reducing token usage with prompt caching.": "Pasting long text will automatically insert it as a file, keeping chats clean and reducing token usage with prompt caching.",
+  "High-resolution image uploads": "High-resolution image uploads",
+  "Keep more detail in new JPEG and PNG attachments (up to 4096 px per side and 10 MB after encoding). Models may resize or reject larger images. Reattach images to apply this setting.": "Keep more detail in new JPEG and PNG attachments (up to 4096 px per side and 10 MB after encoding). Models may resize or reject larger images. Reattach images to apply this setting.",
   "Pause": "Pause",
   "Pause after every {{count}} steps": "Pause after every {{count}} steps",
   "Paused": "Paused",

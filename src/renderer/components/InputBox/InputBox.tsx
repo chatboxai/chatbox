@@ -1439,6 +1439,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
     const attachFilesDirectly = async (files: File[], options: InsertFilesOptions = {}) => {
       const MAX_IMAGES = MAX_CHAT_IMAGE_ATTACHMENTS
       const MAX_ATTACHMENTS = 20
+      const highResolution = settingsStore.getState().highResolutionImageUploads === true
       // 用本地累加器跟踪本次新增数量：同步循环内 state/ref 可能尚未刷新，靠它做无竞态的限额判断
       let imageCount = preConstructedMessageRef.current.pictureKeys?.length || 0
       let attachmentCount = preConstructedMessageRef.current.attachments?.length || 0
@@ -1454,7 +1455,7 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
             continue
           }
           try {
-            const base64 = await picUtils.getImageBase64AndResize(file)
+            const base64 = await picUtils.getChatUploadImageDataUrl(file, highResolution)
             const key = StorageKeyGenerator.picture('input-box')
             await saveBlob.mutateAsync({ key, value: base64 })
             setPreConstructedMessage((prev) => ({

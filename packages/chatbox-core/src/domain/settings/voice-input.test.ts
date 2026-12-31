@@ -15,8 +15,8 @@ import {
   resolveVoiceInputEngine,
   resolveVoiceInputLanguage,
   SYSTEM_VOICE_INPUT,
-  speechLanguageName,
   type SystemSpeechStatus,
+  speechLanguageName,
   systemSpeechStatusFromLocales,
   TranscriptionUnsupportedError,
   UNSUPPORTED_SYSTEM_SPEECH,
@@ -218,6 +218,7 @@ describe('resolveVoiceInputLanguage', () => {
   it('resolves the current interface language each time automatic recognition runs', () => {
     expect(resolveVoiceInputLanguage(undefined, 'zh-Hans')).toBe('zh-CN')
     expect(resolveVoiceInputLanguage(undefined, 'en')).toBe('en-US')
+    expect(resolveVoiceInputLanguage(undefined, 'id')).toBe('id-ID')
   })
 })
 

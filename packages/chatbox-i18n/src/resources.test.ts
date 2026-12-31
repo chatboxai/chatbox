@@ -22,6 +22,22 @@ describe('shared translation resources', () => {
     }
   })
 
+  it('preserves Indonesian interpolation, rich text and link targets', () => {
+    const english = translationResources.en.translation
+    const indonesian = translationResources.id.translation
+    const richText = /<\/?[\w-]+(?:\s+[^<>]*?)?\s*\/?>/g
+    const markdownLink = /\]\(([^)]*)\)/g
+    const url = /https?:\/\/[^\s<>"')]+/g
+
+    for (const key of Object.keys(english) as (keyof typeof english)[]) {
+      const translation = indonesian[key]
+      expect(placeholders(translation), key).toEqual(placeholders(english[key]))
+      for (const pattern of [richText, markdownLink, url]) {
+        expect(translation.match(pattern)?.sort(), key).toEqual(english[key].match(pattern)?.sort())
+      }
+    }
+  })
+
   it('keeps every mobile locale aligned with the mobile English source keys and placeholders', () => {
     const english = mobileTranslationResources.en.translation
     const englishKeys = Object.keys(english).sort()

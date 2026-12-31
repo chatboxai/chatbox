@@ -3,6 +3,7 @@ import de from './locales/de/translation.json'
 import en from './locales/en/translation.json'
 import es from './locales/es/translation.json'
 import fr from './locales/fr/translation.json'
+import id from './locales/id/translation.json'
 import itIT from './locales/it-IT/translation.json'
 import ja from './locales/ja/translation.json'
 import ko from './locales/ko/translation.json'
@@ -29,6 +30,7 @@ export const translationResources = {
   'pt-PT': { translation: ptPT },
   es: { translation: es },
   ar: { translation: ar },
+  id: { translation: id },
   'it-IT': { translation: itIT },
   sv: { translation: sv },
   'nb-NO': { translation: nbNO },

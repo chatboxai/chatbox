@@ -40,6 +40,7 @@ function Copilots() {
     // Switching tabs from the empty state while searching keeps search open, so one back still leaves it.
     navigate({
       to: '/copilots',
+      state: true,
       search: (prev: z.infer<typeof searchSchema>) => ({ ...prev, tab: value }),
       replace: true,
     })

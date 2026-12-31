@@ -1,6 +1,12 @@
 import { useRouterState } from '@tanstack/react-router'
 import type { AppRouter } from './router'
 
+declare module '@tanstack/react-router' {
+  interface HistoryState {
+    copilotReturnSessionId?: string
+  }
+}
+
 let boundRouter: AppRouter | undefined
 
 /** Called once by `router.tsx` when the application router is created. */
@@ -32,7 +38,10 @@ export function navigateToDynamicPath(options: {
   search?: Record<string, unknown>
   mask?: { to: string }
 }): void {
-  void getRouter().navigate(options as RouterNavigateOptions)
+  const router = getRouter()
+  // Opening or closing desktop settings changes the search on the underlying page.
+  const samePage = options.search && options.to === router.state.location.pathname
+  void router.navigate((samePage ? { ...options, state: true } : options) as RouterNavigateOptions)
 }
 
 /**
@@ -53,6 +62,14 @@ function sessionIdFromPathname(pathname: string): string | null {
 /** The session shown by the current route, or null outside a session page. */
 export function getRouteSessionId(): string | null {
   return boundRouter ? sessionIdFromPathname(boundRouter.state.location.pathname) : null
+}
+
+/** Keep the chat on this history entry, including when reopening the list from a search. */
+export function navigateToCopilots() {
+  const router = getRouter()
+  const { pathname, state } = router.state.location
+  const copilotReturnSessionId = sessionIdFromPathname(pathname) ?? state.copilotReturnSessionId
+  return router.navigate({ to: '/copilots', state: { copilotReturnSessionId } })
 }
 
 /** Reactive variant of `getRouteSessionId` for components rendered inside the router. */

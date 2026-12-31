@@ -1,9 +1,12 @@
 import { Button, Flex, Text } from '@mantine/core'
+import { useWindowEvent } from '@mantine/hooks'
 import { IconChevronLeft, IconChevronRight, IconPlus, IconSearch } from '@tabler/icons-react'
 import { createFileRoute, Outlet, useCanGoBack, useNavigate, useRouter, useRouterState } from '@tanstack/react-router'
+import { useAtomValue } from 'jotai'
 import { useTranslation } from 'react-i18next'
 import { ICON_SIZE, ICON_STROKE_WIDTH, IconButton } from '@/components/common/IconButton'
 import { ScalableIcon } from '@/components/common/ScalableIcon'
+import { overlayStackAtom } from '@/components/layout/Overlay'
 import Page from '@/components/layout/Page'
 import { useMyCopilots } from '@/hooks/useCopilots'
 import { useIsSmallScreen } from '@/hooks/useScreenChange'
@@ -22,6 +25,7 @@ export function RouteComponent() {
   const routerState = useRouterState()
   const isSmallScreen = useIsSmallScreen()
   const store = useMyCopilots()
+  const hasOverlay = useAtomValue(overlayStackAtom).length > 0
 
   const pathname = routerState.location.pathname
   const locationSearch = routerState.location.search as { q?: string; tab?: string; searching?: boolean }
@@ -31,8 +35,28 @@ export function RouteComponent() {
   const smallSearchOpen = isOnSearchPage || locationSearch.searching === true
   const subPageTitle = pathname.includes('/copilots/search') ? t('Search') : null
 
+  // Tabs and searches can add history entries between the list and the original chat.
+  const leaveCopilots = () => {
+    const sessionId = routerState.location.state.copilotReturnSessionId
+    if (sessionId) navigate({ to: '/session/$sessionId', params: { sessionId }, replace: true })
+    else navigate({ to: '/', replace: true })
+  }
+
+  useWindowEvent('keydown', (event) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || event.repeat) return
+    if (isSmallScreen || hasOverlay) return
+    if (
+      event.target instanceof Element &&
+      event.target.closest('input, textarea, select, [contenteditable], [role="dialog"], [role="menu"]')
+    ) {
+      return
+    }
+    event.preventDefault()
+    leaveCopilots()
+  })
+
   const handleRootClick = () => {
-    navigate({ to: '/copilots' })
+    navigate({ to: '/copilots', state: true })
   }
 
   const handleSearch = (term: string) => {
@@ -48,6 +72,7 @@ export function RouteComponent() {
 
     navigate({
       to: '/copilots/search',
+      state: true,
       search: {
         q: value,
       },
@@ -58,6 +83,7 @@ export function RouteComponent() {
   const openSmallSearch = () => {
     navigate({
       to: '/copilots',
+      state: true,
       search: { tab: locationSearch.tab === 'featured' ? 'featured' : undefined, searching: true },
     })
   }
@@ -92,6 +118,7 @@ export function RouteComponent() {
     else
       navigate({
         to: '/copilots',
+        state: true,
         search: { tab: locationSearch.tab === 'featured' ? 'featured' : undefined },
         replace: true,
       })
@@ -134,6 +161,16 @@ export function RouteComponent() {
   return (
     <Page
       title={title}
+      left={
+        !isSmallScreen && (
+          <IconButton
+            icon={IconChevronLeft}
+            aria-label={t('Back')}
+            title={t('Back') ?? undefined}
+            onClick={leaveCopilots}
+          />
+        )
+      }
       right={
         isSmallScreen ? (
           <Flex align="center" className="controls">

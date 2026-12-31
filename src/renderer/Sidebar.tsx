@@ -36,6 +36,7 @@ import { FORCE_ENABLE_DEV_PAGES } from './dev/devToolsConfig'
 import { useIsSmallScreen, useSidebarWidth } from './hooks/useScreenChange'
 import useVersion from './hooks/useVersion'
 import { navigateToSettings } from './modals/settings-navigation'
+import { navigateToCopilots } from './navigation'
 import { trackingEvent } from './packages/event'
 import { buildChatboxUrl } from './packages/remote'
 import platform from './platform'
@@ -267,7 +268,7 @@ export default function Sidebar() {
             label={t('My Copilots')}
             icon={IconMessageChatbot}
             onClick={() => {
-              navigate({ to: '/copilots' })
+              void navigateToCopilots()
               closeOnSmallScreen()
             }}
           />

@@ -30,6 +30,7 @@ function credentialSettings(): Settings {
       },
     ],
     extension: {
+      speechToText: { enabled: true, baseUrl: 'http://localhost:8000', model: 'sensevoice', apiKey: 'asr-key' },
       webSearch: {
         provider: 'tavily',
         tavilyApiKey: 'tavily-key',
@@ -81,6 +82,7 @@ describe('projectSettingsForExport', () => {
       },
     ])
     expect(cleaned.extension).toEqual({
+      speechToText: { enabled: true, baseUrl: 'http://localhost:8000', model: 'sensevoice' },
       webSearch: { provider: 'tavily', queritMaxResults: 5 },
       documentParser: { type: 'mineru' },
     })
@@ -114,6 +116,7 @@ describe('projectSettingsForExport', () => {
       providers: { provider: { apiKey: 'api-key', oauth: { accessToken: 'access-token' } } },
       customProviders: [{ defaultSettings: { apiKey: 'default-api-key' } }],
       extension: {
+        speechToText: { apiKey: 'asr-key' },
         webSearch: { tavilyApiKey: 'tavily-key' },
         documentParser: { mineru: { apiToken: 'extension-mineru-token' } },
       },

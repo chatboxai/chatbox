@@ -87,6 +87,12 @@ export function createDefaultSettings(): Settings {
         queritTimeRange: 'none',
         searxngBaseUrl: '',
       },
+      speechToText: {
+        enabled: false,
+        baseUrl: '',
+        model: 'sensevoice',
+        apiKey: '',
+      },
       knowledgeBase: {
         models: {
           embedding: undefined,

@@ -4,6 +4,13 @@ import { createDefaultSettings } from './settings-defaults'
 import { decodePersistedSettings, encodePersistedSettings } from './settings-migrations'
 import { ProviderSettingsSchema, SettingsSchema } from './settings-schema'
 
+it('keeps audio file transcription opt-in and accepts settings created before it was added', () => {
+  const defaults = createDefaultSettings()
+  expect(defaults.extension.speechToText).toEqual({ enabled: false, baseUrl: '', model: 'sensevoice', apiKey: '' })
+  delete defaults.extension.speechToText
+  expect(SettingsSchema.parse(defaults).extension.speechToText).toBeUndefined()
+})
+
 describe('mobile haptic preference', () => {
   it('accepts settings without a mobile preference and discards malformed preferences', () => {
     expect(SettingsSchema.parse(createDefaultSettings()).mobileHapticsEnabled).toBeUndefined()

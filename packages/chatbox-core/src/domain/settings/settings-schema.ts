@@ -380,6 +380,14 @@ const ExtensionSettingsSchema = z.object({
     queritTimeRange: z.string().nullable().optional(),
     searxngBaseUrl: z.string().optional(),
   }),
+  speechToText: z
+    .object({
+      enabled: z.boolean().catch(false),
+      baseUrl: z.string().catch(''),
+      model: z.string().catch('sensevoice'),
+      apiKey: z.string().optional(),
+    })
+    .optional(),
   knowledgeBase: z
     .object({
       models: z.object({

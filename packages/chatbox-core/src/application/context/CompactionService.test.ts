@@ -7,6 +7,7 @@ import { InMemorySessionRecordStore } from '../../persistence/memory-session-rec
 import { InMemorySessionRowStore } from '../../persistence/memory-session-row-store'
 import type { LoggerPort, SessionHeaderRead } from '../../ports'
 import type { SessionContextSource } from '../../ports/session-context-source'
+import { SessionRowConflictError } from '../../ports/session-row-store'
 import { decodeSessionTree } from '../../session/session-tree/decode'
 import { verifySessionTreeRoundTrip } from '../../session/session-tree/verify'
 import type { Message, MessageFile, Session, SessionSettings, Settings } from '../../types'
@@ -100,6 +101,8 @@ function createHarness(
     await seedFixture()
     return repository.getSessionHeader(session.id)
   })
+  const getSessionSettings = vi.fn(() => Promise.resolve(sessionSettings))
+  const getBudget = vi.fn(() => budget)
   let summarySequence = 0
   const service = new CompactionService({
     progress: options.progress,
@@ -109,7 +112,7 @@ function createHarness(
         if (request.expectedRevision === undefined) await getSession()
         return repository.getSessionContextSource(request)
       },
-      getSessionSettings: () => Promise.resolve(sessionSettings),
+      getSessionSettings,
       async commitSessionCompaction(_sessionId, operation) {
         if (options.beforeUpdate) {
           session = options.beforeUpdate(session)
@@ -128,7 +131,7 @@ function createHarness(
     settings: { getSettings: () => globalSettings },
     policy: {
       measure,
-      getBudget: () => budget,
+      getBudget,
       getCompactionContext,
     },
     summaries: { generate },
@@ -138,7 +141,11 @@ function createHarness(
   })
   return {
     service,
+    repository,
+    rows,
     getSession,
+    getSessionSettings,
+    getBudget,
     getCompactionContext,
     measure,
     generate,
@@ -147,6 +154,124 @@ function createHarness(
     },
   }
 }
+
+describe('mid-run compaction during a concurrent write', () => {
+  const request = { kind: 'generation' as const, targetMessageId: 'assistant', retainedToolCallId: 'retained' }
+
+  async function setup() {
+    const harness = createHarness()
+    Object.assign(harness.session.messages[2], {
+      generating: true,
+      contentParts: [{ type: 'tool-call', state: 'call', toolCallId: 'retained', toolName: 'search', args: {} }],
+    })
+    // Seed once. A header refresh must read the concurrent write, not replace it with the fixture.
+    await harness.getSession()
+    const { repository } = harness
+    harness.getSession.mockClear().mockImplementation(() => repository.getSessionHeader('session-1'))
+    const read = repository.getSessionContextSource.bind(repository)
+    const readContext = vi.spyOn(repository, 'getSessionContextSource')
+    return { ...harness, read, readContext }
+  }
+
+  test('reads the new revision without repeating the summary or losing an appended turn', async () => {
+    const { repository, read, readContext, service, generate, getSessionSettings, getBudget } = await setup()
+    getSessionSettings.mockResolvedValueOnce({ provider: 'openai', modelId: 'old', maxContextMessageCount: 5 })
+    getBudget.mockReturnValueOnce({ ...budget, summaryAllowanceTokens: 1 })
+    const execute = vi.spyOn(repository, 'executeSessionCommand')
+    readContext.mockImplementationOnce(async (input) => {
+      await repository.executeSessionCommand('session-1', { type: 'append', messages: [message('new', 'user')] })
+      return read(input)
+    })
+    const onStart = vi.fn()
+    expect(await service.run('session-1', request, { onStart })).toMatchObject({ status: 'compacted' })
+    expect(readContext.mock.calls.map(([input]) => input.expectedRevision)).toEqual([1, 2])
+    expect(readContext.mock.calls.map(([input]) => input.maxContextMessageCount)).toEqual([5, 10])
+    expect(onStart).toHaveBeenCalledOnce()
+    expect(generate).toHaveBeenCalledOnce()
+    expect(generate.mock.calls[0][0]).toMatchObject({
+      sessionSettings: { modelId: 'gpt-4.1' },
+      summaryAllowanceTokens: budget.summaryAllowanceTokens,
+    })
+    expect(execute.mock.calls.filter(([, command]) => command.type === 'structure')).toHaveLength(1)
+    const current = await read({ sessionId: 'session-1', includePathMessageIds: true })
+    expect(current?.pathMessageIds).toEqual(['system', 'user', 'summary-message', 'assistant', 'new'])
+  })
+
+  test('handles a write inside the header read after a stale context read', async () => {
+    const { rows, repository, read, readContext, getSession, service, generate } = await setup()
+    const readState = rows.readThreadState.bind(rows)
+    readContext.mockImplementationOnce(async (input) => {
+      await repository.executeSessionCommand('session-1', { type: 'append', messages: [message('first', 'user')] })
+      vi.spyOn(rows, 'readThreadState').mockImplementationOnce(async (state) => {
+        await repository.executeSessionCommand('session-1', { type: 'append', messages: [message('second', 'user')] })
+        return readState(state)
+      })
+      return read(input)
+    })
+    expect(await service.run('session-1', request)).toMatchObject({ status: 'compacted' })
+    expect(getSession).toHaveBeenCalledTimes(3)
+    expect(readContext.mock.calls.map(([input]) => input.expectedRevision)).toEqual([1, 3])
+    expect(generate).toHaveBeenCalledOnce()
+  })
+
+  test('revalidates the retained tool call before using a fresh context', async () => {
+    const { repository, read, readContext, service, generate } = await setup()
+    readContext.mockImplementationOnce(async (input) => {
+      await repository.executeSessionCommand('session-1', {
+        type: 'update',
+        messageId: 'assistant',
+        updater: { generating: false },
+      })
+      return read(input)
+    })
+    expect(await service.run('session-1', request)).toEqual({ status: 'skipped', reason: 'stale_path' })
+    expect(generate).not.toHaveBeenCalled()
+  })
+
+  test('stops after three conflicting reads', async () => {
+    const { readContext, service, generate } = await setup()
+    readContext.mockRejectedValue(new SessionRowConflictError('session-1', 1, 2))
+    expect(await service.run('session-1', request)).toMatchObject({
+      status: 'failed',
+      failure: { code: 'update_failed' },
+    })
+    expect(readContext).toHaveBeenCalledTimes(3)
+    expect(generate).not.toHaveBeenCalled()
+  })
+
+  test.each([
+    new SessionRowConflictError('session-1', 1, null),
+    new SessionRowConflictError('another-session', 1, 2),
+    new Error('read failed'),
+  ])('does not retry an unrelated read failure (%s)', async (error) => {
+    const { readContext, service, generate } = await setup()
+    readContext.mockRejectedValueOnce(error)
+    expect(await service.run('session-1', request)).toMatchObject({ status: 'failed', failure: { cause: error } })
+    expect(readContext).toHaveBeenCalledOnce()
+    expect(generate).not.toHaveBeenCalled()
+  })
+
+  test('never repeats the summary or commit after a write conflict', async () => {
+    const { repository, service, generate } = await setup()
+    const error = new SessionRowConflictError('session-1', 1, 2)
+    const execute = vi.spyOn(repository, 'executeSessionCommand').mockRejectedValueOnce(error)
+    expect(await service.run('session-1', request)).toMatchObject({ status: 'failed', failure: { cause: error } })
+    expect(generate).toHaveBeenCalledOnce()
+    expect(execute).toHaveBeenCalledOnce()
+  })
+
+  test.each([1, 3])('honors cancellation during conflicting read %i', async (attempt) => {
+    const { readContext, service, getSession, generate } = await setup()
+    const controller = new AbortController()
+    readContext.mockImplementation(() => {
+      if (readContext.mock.calls.length === attempt) controller.abort()
+      return Promise.reject(new SessionRowConflictError('session-1', 1, 2))
+    })
+    expect(await service.run('session-1', request, { abortSignal: controller.signal })).toEqual({ status: 'cancelled' })
+    expect(getSession).toHaveBeenCalledTimes(attempt)
+    expect(generate).not.toHaveBeenCalled()
+  })
+})
 
 describe('CompactionService', () => {
   test('rejects a retained round outside the target before generating or persisting a summary', async () => {

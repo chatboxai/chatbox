@@ -13,6 +13,7 @@ import { getTokenizerType } from '@shared/token-estimation/tokenizer'
 import type { LoggerPort, SettingsRepositoryPort } from '../../ports'
 import type { SessionContextRepositoryPort, SessionContextSource } from '../../ports/session-context-source'
 import type { SessionHeaderRead } from '../../ports/session-row-repository'
+import { SessionRowConflictError } from '../../ports/session-row-store'
 import type { SessionCompactionOperation } from '../../ports/session-structure-command'
 import type { Message, SessionHeader, SessionSettings, Settings } from '../../types'
 import { type CompactionBudget, estimateTokensBySampling, shouldCompactAtTokens } from '../token-estimation/math'
@@ -166,6 +167,12 @@ export function isAutoCompactionEnabled(sessionSettings?: SessionSettings, globa
 
 /** Per-session request facts are kept for recently active sessions only. */
 const SESSION_FACT_LIMIT = 256
+const MAX_GENERATION_CONTEXT_READS = 3
+
+interface CompactionModel {
+  sessionSettings: SessionSettings & { provider: string; modelId: string }
+  budget: CompactionBudget | null
+}
 
 const NO_REQUEST_OVERHEAD: RequestOverheadTokens = { toolTokens: 0, extraSystemTokens: 0 }
 
@@ -303,48 +310,26 @@ export class CompactionService {
     this.progress.set(sessionId, true)
     try {
       options.onStart?.()
-      const read = await this.options.sessions.getSessionHeader(sessionId)
-      if (!read) return this.failure('session_not_found', 'Session not found')
-      const session = read.header
       const globalSettings = this.options.settings.getSettings()
-      const sessionSettings = resolveCompactionSettings(
-        await this.options.sessions.getSessionSettings(sessionId, session),
-        globalSettings
-      )
-      if (!sessionSettings) {
-        return { status: 'skipped', reason: 'no_model' }
-      }
       const prompt = options.prompt?.trim() || globalSettings.compactionPrompt
-      const budget = this.options.policy.getBudget({ header: session, sessionSettings, globalSettings })
+      let model: CompactionModel | undefined
       let retryLimit = Number.POSITIVE_INFINITY
       const committedBoundaries = new Set<string>()
-      let revision = read.revision
       let createdAt = 0
       // A history longer than one summary request fits is compacted front segment by front segment:
       // each segment's summary is committed after its last message, and the next segment starts from it.
-      for (let attempt = 1; ; attempt += 1) {
-        if (attempt > 1) {
-          const current = await this.options.sessions.getSessionHeader(sessionId)
-          if (!current) return this.failure('session_not_found', 'Session not found')
-          revision = current.revision
-        }
-        const sourceRequest = {
+      for (;;) {
+        const snapshot = await this.readCompactionContext(
           sessionId,
-          expectedRevision: revision,
-          maxContextMessageCount: sessionSettings.maxContextMessageCount,
-          reserveCurrentInput: true,
-          // The commit is fenced on the whole causal path.
-          includePathMessageIds: true,
-          ...(request.kind === 'generation' ? { targetMessageId: request.targetMessageId } : {}),
-          ...(request.kind === 'targeted' ? { targetMessageId: request.targetMessageId, includeTarget: true } : {}),
-        }
-        const source =
-          request.kind === 'targeted'
-            ? // A target deleted or moved since the user picked it cannot be read on its path.
-              await this.options.sessions.getSessionContextSource(sourceRequest).catch(() => undefined)
-            : await this.options.sessions.getSessionContextSource(sourceRequest)
-        if (source === undefined) return { status: 'skipped', reason: 'stale_path' }
-        if (!source) return this.failure('session_not_found', 'Session not found')
+          request,
+          globalSettings,
+          model,
+          options.abortSignal
+        )
+        if (snapshot.status !== 'ready') return snapshot
+        model = snapshot.model
+        const { sessionSettings, budget } = model
+        const { source, sourceRequest } = snapshot
 
         const planned = await createCompactionPlan(source, request, (context, pendingMessage) =>
           this.options.policy.getCompactionContext(context, sessionSettings, pendingMessage)
@@ -421,6 +406,7 @@ export class CompactionService {
 
         // Context applies the compaction point created last, so segment points must be strictly ordered.
         createdAt = Math.max(this.now(), createdAt + 1)
+        let revision: number
         try {
           if (options.abortSignal?.aborted) {
             return { status: 'cancelled' }
@@ -470,6 +456,66 @@ export class CompactionService {
       return this.failure('update_failed', error instanceof Error ? error.message : String(error), error)
     } finally {
       this.progress.set(sessionId, false)
+    }
+  }
+
+  // A running turn can advance the session during either the header or the context read.
+  // Keep the retry boundary before planning, requesting a summary or writing it back.
+  private async readCompactionContext(
+    sessionId: string,
+    request: CompactionRequest,
+    globalSettings: Settings,
+    previousModel: CompactionModel | undefined,
+    signal?: AbortSignal
+  ) {
+    for (let attempt = 1; ; attempt++) {
+      if (signal?.aborted) return { status: 'cancelled' } as const
+      let read: SessionHeaderRead | null | undefined
+      try {
+        read = await this.options.sessions.getSessionHeader(sessionId)
+        if (!read) return this.failure('session_not_found', 'Session not found')
+        let model = previousModel
+        if (!model || attempt > 1) {
+          const sessionSettings = resolveCompactionSettings(
+            await this.options.sessions.getSessionSettings(sessionId, read.header),
+            globalSettings
+          )
+          if (!sessionSettings) return { status: 'skipped', reason: 'no_model' } as const
+          const budget = this.options.policy.getBudget({ header: read.header, sessionSettings, globalSettings })
+          model = { sessionSettings, budget }
+        }
+
+        const sourceRequest = {
+          sessionId,
+          expectedRevision: read.revision,
+          maxContextMessageCount: model.sessionSettings.maxContextMessageCount,
+          reserveCurrentInput: true,
+          // The commit is fenced on the whole causal path.
+          includePathMessageIds: true,
+          ...(request.kind === 'generation' ? { targetMessageId: request.targetMessageId } : {}),
+          ...(request.kind === 'targeted' ? { targetMessageId: request.targetMessageId, includeTarget: true } : {}),
+        }
+        const source =
+          request.kind === 'targeted'
+            ? // A target deleted or moved since the user picked it cannot be read on its path.
+              await this.options.sessions.getSessionContextSource(sourceRequest).catch(() => undefined)
+            : await this.options.sessions.getSessionContextSource(sourceRequest)
+        if (source === undefined) return { status: 'skipped', reason: 'stale_path' } as const
+        if (!source) return this.failure('session_not_found', 'Session not found')
+        return { status: 'ready', model, source, sourceRequest } as const
+      } catch (error) {
+        if (request.kind !== 'generation' || !(error instanceof SessionRowConflictError)) throw error
+        if (signal?.aborted) return { status: 'cancelled' } as const
+        if (
+          attempt >= MAX_GENERATION_CONTEXT_READS ||
+          error.sessionId !== sessionId ||
+          error.expectedRevision === null ||
+          (read && error.expectedRevision !== read.revision) ||
+          error.actualRevision === null ||
+          error.actualRevision <= error.expectedRevision
+        )
+          throw error
+      }
     }
   }
 

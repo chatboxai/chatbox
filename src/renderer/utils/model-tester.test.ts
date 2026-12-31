@@ -64,6 +64,14 @@ describe('model tool use test', () => {
     expect((await testTools())?.status).toBe('error')
   })
 
+  it.each(['Request timed out', { message: 'Request timed out', code: 503 }])(
+    'keeps the error details returned by the tool: %j',
+    async (error) => {
+      chat.mockResolvedValueOnce({ contentParts: [{ ...weather, state: 'error', result: { error } }] })
+      expect(await testTools()).toEqual({ status: 'error', error: 'Request timed out' })
+    }
+  )
+
   it('preserves the provider error when the tool request fails', async () => {
     chat.mockRejectedValueOnce({ responseBody: '429 Too Many Requests', message: 'Bad response' })
     expect(await testTools()).toEqual({ status: 'error', error: '429 Too Many Requests' })

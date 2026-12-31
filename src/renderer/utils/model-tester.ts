@@ -30,6 +30,7 @@ const TEST_IMAGE_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='
 
 const weatherInput = z.strictObject({ location: z.string().describe('City name') })
+const toolFailure = z.object({ error: z.union([z.string(), z.object({ message: z.string() })]) })
 
 const testWeatherTools: CallChatCompletionOptions['tools'] = {
   get_weather: {
@@ -180,7 +181,9 @@ async function testToolUseRequest(modelInstance: ModelInterface, state: ModelTes
         toolTest = { status: 'success' }
         break
       }
-      toolTest = { status: 'error' }
+      const failure = toolFailure.safeParse(part.result).data?.error
+      const error = typeof failure === 'string' ? failure : failure?.message
+      if (error || toolTest.status !== 'error') toolTest = { status: 'error', error }
     }
     return { ...state, toolTest }
   } catch (e: unknown) {

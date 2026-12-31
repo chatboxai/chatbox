@@ -288,4 +288,50 @@ describe('DeepSeek fetch', () => {
       fetchNativeDeepSeekPage('https://example.com', { apiKey: 'key', fetchFn: mockFetchResponse({ title: 't' }) })
     ).rejects.toThrow('DeepSeek returned an invalid fetch response')
   })
+
+  it('uses Context.dev bearer authentication and maps results', async () => {
+    const fetchFn = mockFetchResponse({
+      results: [
+        { title: 'Context Docs', url: 'https://docs.context.dev', description: 'Search API docs' },
+        { url: 'https://context.dev', description: '' },
+      ],
+    })
+    const signal = new AbortController().signal
+    expect(
+      await searchNativeWeb('  Chatbox  ', {
+        provider: 'context-dev',
+        apiKey: ' ctx-key ',
+        maxResults: 5,
+        fetchFn,
+        signal,
+      })
+    ).toEqual([
+      { title: 'Context Docs', link: 'https://docs.context.dev', snippet: 'Search API docs' },
+      { title: 'https://context.dev', link: 'https://context.dev', snippet: '' },
+    ])
+    expect(fetchFn).toHaveBeenCalledWith(
+      'https://api.context.dev/v1/search',
+      expect.objectContaining({
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ctx-key' },
+        body: JSON.stringify({ query: 'Chatbox', limit: 5, index: { id: 'web' } }),
+        signal,
+      })
+    )
+  })
+
+  it('validates Context.dev API keys, empty queries, and HTTP errors', async () => {
+    const fetchFn = mockFetchResponse({ results: [] })
+    await expect(searchNativeWeb('  ', { provider: 'context-dev', apiKey: 'key', fetchFn })).rejects.toThrow('empty')
+    await expect(searchNativeWeb('query', { provider: 'context-dev', fetchFn })).rejects.toThrow('API key')
+    expect(fetchFn).not.toHaveBeenCalled()
+    expect(hasNativeWebSearchConfiguration({ provider: 'context-dev', apiKey: ' ' })).toBe(false)
+    expect(hasNativeWebSearchConfiguration({ provider: 'context-dev', apiKey: 'key' })).toBe(true)
+    expect(
+      resolveNativeWebSearchApiKey({ extension: { webSearch: { contextDevApiKey: 'ctx-123' } } }, 'context-dev')
+    ).toBe('ctx-123')
+    await expect(
+      searchNativeWeb('query', { provider: 'context-dev', apiKey: 'key', fetchFn: mockFetchResponse({}, false, 401) })
+    ).rejects.toThrow('Context.dev search failed with status 401')
+  })
 })

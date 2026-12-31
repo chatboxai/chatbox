@@ -20,7 +20,15 @@ export interface NativeWebSearchResultItem {
 }
 
 /** Same provider set the renderer's Web Search settings expose. */
-export type NativeWebSearchProvider = 'build-in' | 'bing' | 'deepseek' | 'tavily' | 'bocha' | 'querit' | 'searxng'
+export type NativeWebSearchProvider =
+  | 'build-in'
+  | 'bing'
+  | 'deepseek'
+  | 'tavily'
+  | 'bocha'
+  | 'querit'
+  | 'searxng'
+  | 'context-dev'
 
 export const nativeWebSearchProviderOptions: Array<{ id: NativeWebSearchProvider; label: string }> = [
   { id: 'build-in', label: 'Chatbox AI' },
@@ -30,6 +38,7 @@ export const nativeWebSearchProviderOptions: Array<{ id: NativeWebSearchProvider
   { id: 'bocha', label: 'BoCha' },
   { id: 'querit', label: 'Querit' },
   { id: 'searxng', label: 'SearXNG' },
+  { id: 'context-dev', label: 'Context.dev' },
 ]
 
 export interface NativeWebSearchSettings {
@@ -98,7 +107,9 @@ interface TavilyResponseItem {
 
 /** The parts of the settings that hold the API keys of key-authenticated search providers. */
 export interface NativeWebSearchCredentialSources {
-  extension: { webSearch: { tavilyApiKey?: string; bochaApiKey?: string; queritApiKey?: string } }
+  extension: {
+    webSearch: { tavilyApiKey?: string; bochaApiKey?: string; queritApiKey?: string; contextDevApiKey?: string }
+  }
   providers?: Readonly<Record<string, { apiKey?: string } | undefined>>
 }
 
@@ -120,6 +131,8 @@ export function resolveNativeWebSearchApiKey(
       return sources.extension.webSearch.bochaApiKey ?? ''
     case 'querit':
       return sources.extension.webSearch.queritApiKey ?? ''
+    case 'context-dev':
+      return sources.extension.webSearch.contextDevApiKey ?? ''
     default:
       return ''
   }
@@ -137,7 +150,8 @@ export function hasNativeWebSearchConfiguration(
     settings.provider === 'deepseek' ||
     settings.provider === 'tavily' ||
     settings.provider === 'bocha' ||
-    settings.provider === 'querit'
+    settings.provider === 'querit' ||
+    settings.provider === 'context-dev'
   ) {
     return Boolean(settings.apiKey.trim())
   }
@@ -157,7 +171,60 @@ export async function searchNativeWeb(
   if (provider === 'bocha') return searchNativeBocha(query, options)
   if (provider === 'querit') return searchNativeQuerit(query, options)
   if (provider === 'searxng') return searchNativeSearxng(query, options)
+  if (provider === 'context-dev') return searchNativeContextDev(query, options)
   return searchNativeTavily(query, options)
+}
+
+interface ContextDevResponseItem {
+  title?: unknown
+  url?: unknown
+  description?: unknown
+}
+
+async function searchNativeContextDev(
+  query: string,
+  options: NativeWebSearchOptions
+): Promise<NativeWebSearchResultItem[]> {
+  const apiKey = options.apiKey?.trim()
+  if (!apiKey) throw new Error('Context.dev API key is required')
+  const trimmedQuery = query.trim()
+  if (!trimmedQuery) throw new Error('Search query cannot be empty')
+
+  const fetchFn = options.fetchFn ?? fetch
+  const host = (options.apiHost?.trim() || 'https://api.context.dev').replace(/\/+$/, '')
+  const limit = Math.min(Math.max(options.maxResults ?? DEFAULT_MAX_RESULTS, 1), 100)
+
+  const response = await fetchFn(`${host}/v1/search`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      query: trimmedQuery,
+      limit,
+      index: { id: 'web' },
+    }),
+    signal: options.signal as NativeFetchInit['signal'],
+  } as NativeFetchInit)
+
+  if (!response.ok) throw new Error(`Context.dev search failed with status ${response.status}`)
+
+  const payload = (await response.json()) as { results?: unknown }
+  if (!Array.isArray(payload.results)) throw new Error('Context.dev returned an invalid JSON search response')
+
+  return payload.results
+    .filter((item): item is ContextDevResponseItem => typeof item === 'object' && item !== null)
+    .map((item) => {
+      const link = nonEmptyString(item.url)
+      if (!link) return null
+      return {
+        title: nonEmptyString(item.title) ?? link,
+        link,
+        snippet: nonEmptyString(item.description) ?? '',
+      }
+    })
+    .filter((item): item is NativeWebSearchResultItem => item !== null)
 }
 
 interface SearxngResponseItem {

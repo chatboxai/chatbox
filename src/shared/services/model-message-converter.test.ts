@@ -27,6 +27,52 @@ function assistantWithToolResult(result: unknown): Message {
 }
 
 describe('convertToModelMessages — tool result sanitization', () => {
+  const command = { success: true, exitCode: 0, cwd: '/work', stdout: 'ok', stderr: '', sandboxed: false }
+
+  it.each([
+    { toolName: 'other_tool', result: command },
+    { toolName: 'run_command', result: command, providerExecuted: true },
+    { toolName: 'run_command', result: { ...command, success: false, exitCode: 1 } },
+    { toolName: 'run_command', result: { success: true, stdout: 'legacy' } },
+    { toolName: 'run_command', result: { ...command, outputFile: { path: 'stored-key' } } },
+    { toolName: 'run_command', result: { ...command, escalationIgnored: 'unknown' } },
+    { toolName: 'run_command', result: { ...command, cancelled: 'no' } },
+    { toolName: 'run_command', result: { ...command, retryAvailable: 1 } },
+    { toolName: 'run_command', result: { ...command, sandboxDenied: null } },
+    { toolName: 'run_command', result: { ...command, cancelled: true } },
+    { toolName: 'run_command', result: { ...command, sandboxed: true, retryAvailable: true } },
+    { toolName: 'run_command', result: { ...command, sandboxed: true, sandboxDenied: true } },
+    { toolName: 'run_command', result: { ...command, extra: 'retained' } },
+  ])('preserves JSON for non-matching command results %j', async (fields) => {
+    const message = assistantWithToolResult(fields.result)
+    Object.assign(message.contentParts[0], fields)
+    const output = await convertToModelMessages([message], noImage)
+    expect(output.find((entry) => entry.role === 'tool')?.content[0]).toMatchObject({
+      output: { type: 'json', value: fields.result },
+    })
+  })
+
+  it('replays command output captures and host retry notes as text', async () => {
+    const message = assistantWithToolResult({ ...command, outputFile: '/work/log', escalationIgnored: 'full_access' })
+    Object.assign(message.contentParts[0], { toolName: 'run_command' })
+    const output = await convertToModelMessages([message], noImage)
+    expect(output.find((entry) => entry.role === 'tool')?.content[0]).toMatchObject({
+      output: {
+        type: 'text',
+        value: expect.stringContaining('Output capture: /work/log\n\nHost retry fields were ignored'),
+      },
+    })
+  })
+
+  it('keeps offloaded command previews and their storage keys', async () => {
+    const message = assistantWithToolResult('preview')
+    Object.assign(message.contentParts[0], { toolName: 'run_command', resultStorageKey: 'blob:command' })
+    const output = await convertToModelMessages([message], noImage)
+    expect(output.find((entry) => entry.role === 'tool')?.content[0]).toMatchObject({
+      output: { type: 'json', value: { _truncated: true, preview: 'preview', fullResultFileKey: 'blob:command' } },
+    })
+  })
+
   it.each([
     { message: 'Memory m1 deleted.', content: 'Display-only memory fact' },
     { message: 'Memory m1 deleted.' },

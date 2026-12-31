@@ -7,7 +7,7 @@ import { getDefaultStore } from 'jotai'
 import type { ReactNode } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { overlayStackAtom } from '@/components/layout/Overlay'
-import { bindRouter, navigateToCopilots, navigateToDynamicPath } from '@/navigation'
+import { bindRouter, getRouter, getSettingsSearchParam, navigateToCopilots, navigateToDynamicPath } from '@/navigation'
 import type { AppRouter } from '@/router'
 import { RouteComponent } from './route'
 
@@ -92,12 +92,15 @@ describe('leaving My Copilots', () => {
       getDefaultStore().set(overlayStackAtom, [])
     })
     expect(fireEvent.keyDown(window, { key: 'Escape', isComposing: true })).toBe(true)
-    await act(async () => {
+    const settingsPath = () => getSettingsSearchParam(getRouter().state.location.search)
+    act(() => {
       navigateToDynamicPath({ to: path(), search: { settings: '/settings/chat' }, mask: { to: '/settings' } })
     })
-    await act(async () => {
+    await waitFor(() => expect(settingsPath()).toBe('/settings/chat'))
+    act(() => {
       navigateToDynamicPath({ to: path(), search: {} })
     })
+    await waitFor(() => expect(settingsPath()).toBeUndefined())
     expect(path()).toBe('/copilots')
     fireEvent.keyDown(window, { key: 'Escape' })
     await waitFor(() => expect(path()).toBe('/session/second'))

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 
-import type { Message, Session, SessionThread } from '@shared/types'
-import { createMessage } from '@shared/types'
 import { InMemorySessionRepository } from '@chatbox/core/testing'
 import { openSessionChatExport } from '@chatbox/core/utils/chat-export'
+import type { Message, Session, SessionThread } from '@shared/types'
+import { createMessage } from '@shared/types'
 import { JSDOM } from 'jsdom'
 import { expect, test, vi } from 'vitest'
 
@@ -30,13 +30,127 @@ vi.mock('@/platform', () => ({
   },
 }))
 
-import { formatChatAsHtml, formatChatAsInteractiveHtml } from './format-chat'
+import {
+  finalAnswerThreads,
+  formatChatAsHtml,
+  formatChatAsInteractiveHtml,
+  formatChatAsMarkdown,
+  formatChatAsTxt,
+} from './format-chat'
 
 function message(id: string, role: 'user' | 'assistant', text: string): Message {
   const value = createMessage(role, text)
   value.id = id
   return value
 }
+
+function withSteps(answer: Message): Message {
+  return {
+    ...answer,
+    contentParts: [
+      { type: 'reasoning', text: 'hidden-thought' },
+      { type: 'text', text: 'intermediate-narration' },
+      {
+        type: 'tool-call',
+        toolName: 'lookup',
+        toolCallId: `call-${answer.id}`,
+        state: 'result',
+        args: { query: 'hidden-query' },
+        result: 'hidden-result',
+      },
+      ...answer.contentParts,
+    ],
+  }
+}
+
+function backgroundNotification(): Message {
+  return {
+    ...message('notification', 'user', 'automated-task-details'),
+    backgroundTask: {
+      id: 'task',
+      type: 'image_generation',
+      status: 'completed',
+      recordId: 'record',
+      startedAt: 1,
+      finishedAt: 2,
+      elapsedMs: 1,
+      summary: 'done',
+    },
+  }
+}
+
+const processDetails = /hidden-thought|hidden-query|hidden-result|intermediate-narration|lookup|automated-task-details/
+
+test.each([
+  ['Markdown', formatChatAsMarkdown],
+  ['TXT', formatChatAsTxt],
+  ['HTML', formatChatAsHtml],
+] as const)('%s keeps the conversation and multipart answers without intermediate steps', async (_name, format) => {
+  const reply = withSteps(message('reply', 'assistant', 'First paragraph'))
+  reply.contentParts.push(
+    { type: 'text', text: 'Second paragraph' },
+    { type: 'text', text: 'replay-only', protocolOnly: true }
+  )
+  const legacy = message('legacy', 'assistant', 'Non-streaming answer')
+  legacy.isStreamingMode = false
+  legacy.contentParts.push({ type: 'reasoning', text: 'hidden-thought' })
+  const unfinished = withSteps(message('unfinished', 'assistant', ''))
+  const summary = { ...message('summary', 'assistant', 'internal-summary'), isSummary: true }
+  const messages = [
+    message('user', 'user', 'Question'),
+    backgroundNotification(),
+    reply,
+    legacy,
+    unfinished,
+    summary,
+    createMessage('tool', 'tool-output'),
+  ]
+  const threads = [{ name: 'Thread', messages }]
+  const exported = await format('Session', finalAnswerThreads(threads))
+  expect(exported).toContain('Question')
+  expect(exported).toContain('First paragraph')
+  expect(exported).toContain('Second paragraph')
+  expect(exported).toContain('Non-streaming answer')
+  expect(exported).not.toMatch(processDetails)
+  expect(exported).not.toMatch(/replay-only|internal-summary|tool-output/)
+  const unfiltered = await format('Session', threads)
+  expect(unfiltered).toContain('hidden-result')
+  expect(unfiltered).toContain('automated-task-details')
+})
+
+test('interactive final answers keep branch navigation without embedding the tool calls', async () => {
+  const repository = new InMemorySessionRepository()
+  await repository.seedSession({
+    id: 'session',
+    name: 'Session',
+    messages: [message('question', 'user', 'Question'), withSteps(message('active', 'assistant', 'First answer'))],
+    messageForksHash: {
+      question: {
+        position: 0,
+        createdAt: 1,
+        lists: [
+          { id: 'selected', messages: [] },
+          {
+            id: 'saved',
+            messages: [backgroundNotification(), withSteps(message('other', 'assistant', 'Second answer'))],
+          },
+        ],
+      },
+    },
+  })
+  const source = await openSessionChatExport(repository.rowStore, repository, 'session')
+  if (!source) throw new Error('Missing session')
+  expect(await formatChatAsInteractiveHtml(source, false)).toContain('hidden-result')
+  const html = await formatChatAsInteractiveHtml(source, false, true)
+  expect(html).not.toMatch(processDetails)
+  const dom = new JSDOM(html, { runScripts: 'dangerously' })
+  const root = dom.window.document.getElementById('chatbox-export-root')
+  expect(root?.textContent).toContain('First answer')
+  root?.querySelector<HTMLButtonElement>('[data-fork-action="next"]')?.click()
+  expect(root?.textContent).toContain('Second answer')
+  expect(root?.textContent).toContain('Question')
+  dom.window.close()
+})
 
 test('exports previewable HTML code blocks without interactive controls', async () => {
   const threads: SessionThread[] = [

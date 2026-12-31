@@ -816,6 +816,7 @@
   "Export Logs": "Export Logs",
   "Export Selected Data": "Export Selected Data",
   "Export all branches": "Export all branches",
+  "Only include final answers in assistant replies": "Only include final answers in assistant replies",
   "Export application logs for troubleshooting. These logs may be requested by support to help diagnose issues.": "Export application logs for troubleshooting. These logs may be requested by support to help diagnose issues.",
   "Export canceled": "Export canceled",
   "Export failed": "Export failed",

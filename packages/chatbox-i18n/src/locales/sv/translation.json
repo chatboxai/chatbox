@@ -816,6 +816,7 @@
   "Export Logs": "Exportera loggar",
   "Export Selected Data": "Exportera vald data",
   "Export all branches": "Exportera alla grenar",
+  "Only include final answers in assistant replies": "Ta bara med assistentens slutliga svar",
   "Export application logs for troubleshooting. These logs may be requested by support to help diagnose issues.": "Exportera applikationsloggar för felsökning. Dessa loggar kan efterfrågas av supporten för att hjälpa till att diagnostisera problem.",
   "Export canceled": "Exporten avbröts",
   "Export failed": "Export misslyckades",

@@ -816,6 +816,7 @@
   "Export Logs": "로그 내보내기",
   "Export Selected Data": "선택한 데이터 내보내기",
   "Export all branches": "모든 분기 내보내기",
+  "Only include final answers in assistant replies": "어시스턴트의 최종 답변만 포함",
   "Export application logs for troubleshooting. These logs may be requested by support to help diagnose issues.": "문제 해결을 위해 애플리케이션 로그를 내보냅니다. 이 로그는 문제 진단을 위해 고객 지원팀에서 요청할 수 있습니다.",
   "Export canceled": "내보내기가 취소되었습니다",
   "Export failed": "내보내기 실패",

@@ -87,6 +87,22 @@ describe('ExportChat', () => {
     expect(mockExportSessionChat).toHaveBeenCalledWith('session-1', 'all_threads', 'HTML', false, expect.any(Object))
   })
 
+  test('allows exporting final answers independently of the branch selection', async () => {
+    showExportModal()
+    const answers = await screen.findByRole('checkbox', { name: 'Only include final answers in assistant replies' })
+    expect((answers as HTMLInputElement).checked).toBe(false)
+    fireEvent.click(answers)
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Export all branches' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Export' }))
+    expect(mockExportSessionChat).toHaveBeenCalledWith(
+      'session-1',
+      'all_threads',
+      'HTML',
+      true,
+      expect.objectContaining({ finalAnswersOnly: true })
+    )
+  })
+
   test('allows exporting all branches explicitly', async () => {
     showExportModal()
 

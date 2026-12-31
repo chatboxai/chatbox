@@ -3,13 +3,20 @@ import { formatSessionAsJson, openSessionChatExport } from '@chatbox/core/utils/
 import type { ExportChatFormat, ExportChatScope } from '@shared/types'
 import { t } from 'i18next'
 import { rendererApplication } from '@/app/renderer-application'
-import { formatChatAsHtml, formatChatAsInteractiveHtml, formatChatAsMarkdown, formatChatAsTxt } from '@/lib/format-chat'
+import {
+  finalAnswerThreads,
+  formatChatAsHtml,
+  formatChatAsInteractiveHtml,
+  formatChatAsMarkdown,
+  formatChatAsTxt,
+} from '@/lib/format-chat'
 import { getLogger } from '@/lib/utils'
 import platform from '@/platform'
 
 const log = getLogger('chat-export')
 
 interface ChatExportOptions {
+  finalAnswersOnly?: boolean
   signal?: AbortSignal
   onProgress?: (messages: number) => void
   onSaving?: () => void
@@ -63,14 +70,15 @@ export async function exportSessionChat(
     if (!read) throw new Error(String(t('Conversation not found')))
     stage = 'format'
     const selection = typeof content === 'string' ? content === 'all_threads' : content
-    const threads = read.formattedThreads(selection, includeAllBranches && format !== 'HTML')
+    const selected = read.formattedThreads(selection, includeAllBranches && format !== 'HTML')
+    const threads = options.finalAnswersOnly ? finalAnswerThreads(selected) : selected
     const exported =
       format === 'Markdown'
         ? await formatChatAsMarkdown(read.header.name, threads)
         : format === 'TXT'
           ? await formatChatAsTxt(read.header.name, threads)
           : includeAllBranches
-            ? await formatChatAsInteractiveHtml(read, selection)
+            ? await formatChatAsInteractiveHtml(read, selection, options.finalAnswersOnly)
             : await formatChatAsHtml(read.header.name, threads)
     stage = 'verify'
     await read.assertCurrent()

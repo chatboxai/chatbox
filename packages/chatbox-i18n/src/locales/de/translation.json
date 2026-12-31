@@ -816,6 +816,7 @@
   "Export Logs": "Protokolle exportieren",
   "Export Selected Data": "Ausgewählte Daten exportieren",
   "Export all branches": "Alle Zweige exportieren",
+  "Only include final answers in assistant replies": "Nur die endgültigen Antworten des Assistenten einschließen",
   "Export application logs for troubleshooting. These logs may be requested by support to help diagnose issues.": "Anwendungsprotokolle für die Fehlerbehebung exportieren. Diese Protokolle können vom Support angefordert werden, um bei der Diagnose von Problemen zu helfen.",
   "Export canceled": "Export abgebrochen",
   "Export failed": "Export fehlgeschlagen",

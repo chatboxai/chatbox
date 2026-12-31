@@ -816,6 +816,7 @@
   "Export Logs": "تصدير السجلات",
   "Export Selected Data": "تصدير البيانات المحددة",
   "Export all branches": "تصدير جميع الفروع",
+  "Only include final answers in assistant replies": "تضمين الإجابات النهائية فقط في ردود المساعد",
   "Export application logs for troubleshooting. These logs may be requested by support to help diagnose issues.": "تصدير سجلات التطبيق لاستكشاف الأخطاء وإصلاحها. قد يطلب فريق الدعم هذه السجلات للمساعدة في تشخيص المشكلات.",
   "Export canceled": "تم إلغاء التصدير",
   "Export failed": "فشل التصدير",

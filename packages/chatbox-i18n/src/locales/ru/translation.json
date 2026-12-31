@@ -816,6 +816,7 @@
   "Export Logs": "Экспорт журналов",
   "Export Selected Data": "Экспорт выбранных данных",
   "Export all branches": "Экспортировать все ветки",
+  "Only include final answers in assistant replies": "Включать только итоговые ответы ассистента",
   "Export application logs for troubleshooting. These logs may be requested by support to help diagnose issues.": "Экспорт журналов приложения для устранения неполадок. Эти журналы могут быть запрошены службой поддержки для диагностики проблем.",
   "Export canceled": "Экспорт отменён",
   "Export failed": "Ошибка экспорта",

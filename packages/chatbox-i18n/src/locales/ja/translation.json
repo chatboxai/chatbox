@@ -816,6 +816,7 @@
   "Export Logs": "ログをエクスポート",
   "Export Selected Data": "選択したデータをエクスポート",
   "Export all branches": "すべての分岐をエクスポート",
+  "Only include final answers in assistant replies": "アシスタントの最終回答のみを含める",
   "Export application logs for troubleshooting. These logs may be requested by support to help diagnose issues.": "トラブルシューティングのためにアプリケーションログをエクスポートします。これらのログは、問題の診断を支援するためにサポートから要求される場合があります。",
   "Export canceled": "エクスポートをキャンセルしました",
   "Export failed": "エクスポートに失敗しました",

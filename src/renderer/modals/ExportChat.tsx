@@ -16,6 +16,7 @@ const ExportChat = NiceModal.create(({ thread }: { thread?: { sessionId: string;
   const [scope, setScope] = useState<ExportChatScope>('all_threads')
   const [format, setFormat] = useState<ExportChatFormat>('HTML')
   const [includeAllBranches, setIncludeAllBranches] = useState(false)
+  const [finalAnswersOnly, setFinalAnswersOnly] = useState(false)
   const [controller, setController] = useState<AbortController | null>(null)
   const [processed, setProcessed] = useState(0)
   const [saving, setSaving] = useState(false)
@@ -26,6 +27,7 @@ const ExportChat = NiceModal.create(({ thread }: { thread?: { sessionId: string;
   const closeModal = () => {
     setExportError(null)
     setIncludeAllBranches(false)
+    setFinalAnswersOnly(false)
     modal.resolve()
     modal.hide()
   }
@@ -41,6 +43,7 @@ const ExportChat = NiceModal.create(({ thread }: { thread?: { sessionId: string;
     setExportError(null)
     try {
       await exportSessionChat(sessionId, thread ? { threadId: thread.threadId } : scope, format, includeAllBranches, {
+        finalAnswersOnly,
         signal: operation.signal,
         onProgress: setProcessed,
         onSaving: () => setSaving(true),
@@ -96,6 +99,12 @@ const ExportChat = NiceModal.create(({ thread }: { thread?: { sessionId: string;
           label={t('Export all branches')}
           checked={includeAllBranches}
           onChange={(event) => setIncludeAllBranches(event.currentTarget.checked)}
+        />
+        <Checkbox
+          disabled={isExporting}
+          label={t('Only include final answers in assistant replies')}
+          checked={finalAnswersOnly}
+          onChange={(event) => setFinalAnswersOnly(event.currentTarget.checked)}
         />
         {isExporting && (
           <Text role="status" size="sm">

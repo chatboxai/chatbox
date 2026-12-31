@@ -71,7 +71,7 @@ const { default: Message } = await import('./Message')
 
 const TIMESTAMP = new Date(2001, 2, 4, 7, 8).getTime()
 
-function renderReply(fields: Partial<MessageType> = {}) {
+function renderReply(fields: Partial<MessageType> = {}, highlighted = false) {
   const msg = {
     id: 'assistant-message',
     role: 'assistant',
@@ -85,7 +85,7 @@ function renderReply(fields: Partial<MessageType> = {}) {
   render(
     <MantineProvider>
       <TooltipProvider>
-        <Message sessionId="session" sessionType="chat" msg={msg} />
+        <Message sessionId="session" sessionType="chat" msg={msg} highlighted={highlighted} />
       </TooltipProvider>
     </MantineProvider>
   )
@@ -148,6 +148,10 @@ describe.each([true, false])('assistant reply layout, small screen: %s', (smallS
   describe.each(['bubble', 'classic'] as const)('%s layout', (layout) => {
     beforeEach(() => {
       h.settings.messageLayout = layout
+    })
+
+    test.each(['user', 'assistant', 'system'] as const)('highlights the target %s message row', (role) => {
+      expect(renderReply({ role }, true).item.classList.contains('bg-chatbox-background-brand-secondary')).toBe(true)
     })
 
     test.each([true, false])('shows the provider, model and time below the reply, avatars shown: %s', (showAvatar) => {

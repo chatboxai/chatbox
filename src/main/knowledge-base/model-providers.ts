@@ -1,19 +1,19 @@
-import type { EmbeddingModel } from 'ai'
+import { type EmbeddingModel, embedMany } from 'ai'
 import { CohereClient } from 'cohere-ai'
-import { getProviderSettings } from '../../shared/providers'
-import { DashScopeRerankClient, isDashScopeHost } from './dashscope-rerank-client'
 import type { CallChatCompletionOptions, ModelInterface } from '../../shared/models/types'
 import { ON_DEVICE_PROVIDER_ID } from '../../shared/on-device-embedding'
+import { getProviderSettings } from '../../shared/providers'
 import { getChatboxAPIOrigin } from '../../shared/request/chatboxai_pool'
 import { SessionSettingsSchema } from '../../shared/types'
 import { parseKnowledgeBaseModelString } from '../../shared/utils/knowledge-base-model-parser'
 import { createModel } from '../adapters'
 import { sentry } from '../adapters/sentry'
-import { cache } from '../cache'
+import { cache, deleteCache } from '../cache'
 import { createOnDeviceEmbeddingModel } from '../on-device-embedding/embedding-model'
 import { getDefaultEmbeddingModelString, getDefaultRerankModelString } from '../rag-default-models'
 import { getSettings, store } from '../store-node'
 import { getLogger } from '../util'
+import { DashScopeRerankClient, isDashScopeHost } from './dashscope-rerank-client'
 import { getDatabase } from './db'
 
 const log = getLogger('knowledge-base:model-providers')
@@ -42,6 +42,75 @@ export async function createEmbeddingProviderFromModelString(modelString: string
   const modelSettings = getMergedSettings(providerId, modelId)
   const model = await createModel(modelSettings)
   return getTextEmbeddingModel(model)
+}
+
+export function resolveEffectiveEmbeddingModelString(storedModel?: string | null): string | undefined {
+  return storedModel || undefined || getDefaultEmbeddingModelString(getSettings())
+}
+
+export function resolveEffectiveRerankModelString(
+  storedModel?: string | null,
+  embeddingModel?: string | null
+): string | undefined {
+  if (storedModel) {
+    return storedModel
+  }
+  const effectiveEmbedding = resolveEffectiveEmbeddingModelString(embeddingModel)
+  if (effectiveEmbedding?.startsWith(`${ON_DEVICE_PROVIDER_ID}:`)) {
+    return undefined
+  }
+  return getDefaultRerankModelString(getSettings())
+}
+
+export function clearKnowledgeBaseModelCache(kbId: number): void {
+  deleteCache(`kb:embedding:${kbId}`)
+  deleteCache(`kb:rerank:${kbId}`)
+  deleteCache(`kb:vision:${kbId}`)
+}
+
+export async function createRerankProviderFromModelString(rerankModel: string) {
+  const parsed = parseKnowledgeBaseModelString(rerankModel)
+  if (!parsed) {
+    throw new Error(`Invalid rerank model format: ${rerankModel}`)
+  }
+
+  const { providerId, modelId } = parsed
+  const sessionSettings = getMergedSettings(providerId, modelId)
+  const { providerSetting, formattedApiHost } = getProviderSettings(sessionSettings, getSettings())
+
+  let apiHost = formattedApiHost
+  let token = providerSetting.apiKey
+  if (providerId === 'chatbox-ai') {
+    apiHost = getChatboxAPIOrigin()
+    token = store.get('settings.licenseKey')
+  }
+
+  const client = isDashScopeHost(apiHost)
+    ? new DashScopeRerankClient({ apiHost, token })
+    : new CohereClient({
+        environment: apiHost,
+        token,
+      })
+  return { client, modelId }
+}
+
+export async function validateEmbeddingModel(modelString: string, abortSignal?: AbortSignal): Promise<void> {
+  if (abortSignal?.aborted) {
+    throw new Error('Embedding model validation cancelled')
+  }
+  const embeddingModel = await createEmbeddingProviderFromModelString(modelString)
+  const timeoutSignal = AbortSignal.timeout(20_000)
+  const combinedSignal = abortSignal ? AbortSignal.any([timeoutSignal, abortSignal]) : timeoutSignal
+  const result = await embedMany({
+    model: embeddingModel,
+    values: ['chatbox embedding validation'],
+    maxRetries: 0,
+    abortSignal: combinedSignal,
+  })
+  const firstVector = result.embeddings?.[0]
+  if (!Array.isArray(firstVector) || firstVector.length === 0) {
+    throw new Error('Embedding model returned an empty vector')
+  }
 }
 
 function getMergedSettings(providerId: string, modelId: string) {
@@ -250,44 +319,15 @@ export async function getRerankProvider(kbId: number) {
           throw error
         }
 
-        const rerankModel =
-          (rs.rows[0].rerank_model as string | undefined) || getDefaultRerankModelString(getSettings())
+        const rerankModel = resolveEffectiveRerankModelString(
+          rs.rows[0].rerank_model as string | null | undefined,
+          rs.rows[0].embedding_model as string | null | undefined
+        )
         if (!rerankModel) {
           return null
         }
 
-        const parsed = parseKnowledgeBaseModelString(rerankModel)
-        if (!parsed) {
-          const error = new Error(`Invalid rerank model format: ${rerankModel}`)
-          log.error(`[MODEL] Invalid rerank model format: ${rerankModel}`)
-          sentry.withScope((scope) => {
-            scope.setTag('component', 'knowledge-base-model')
-            scope.setTag('operation', 'get_rerank_provider')
-            scope.setExtra('kbId', kbId)
-            scope.setExtra('rerankModel', rerankModel)
-            sentry.captureException(error)
-          })
-          throw error
-        }
-
-        const { providerId, modelId } = parsed
-        const sessionSettings = getMergedSettings(providerId, modelId)
-        const { providerSetting, formattedApiHost } = getProviderSettings(sessionSettings, getSettings())
-
-        let apiHost = formattedApiHost
-        let token = providerSetting.apiKey
-        if (providerId === 'chatbox-ai') {
-          apiHost = getChatboxAPIOrigin()
-          token = store.get('settings.licenseKey')
-        }
-
-        const client = isDashScopeHost(apiHost)
-          ? new DashScopeRerankClient({ apiHost, token })
-          : new CohereClient({
-              environment: apiHost,
-              token,
-            })
-        return { client, modelId }
+        return await createRerankProviderFromModelString(rerankModel)
       } catch (error: unknown) {
         const errMsg =
           error instanceof Error

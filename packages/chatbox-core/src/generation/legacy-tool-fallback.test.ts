@@ -49,7 +49,7 @@ function createOptions(model: ModelInterface, promptMsgs: Message[]) {
     sessionId: 'session-1',
     model,
     promptMsgs,
-    knowledgeBase: { id: 7 },
+    knowledgeBases: [{ id: 7 }],
     webBrowsing: true,
     signal: new AbortController().signal,
   }
@@ -104,7 +104,7 @@ describe('applyLegacyToolFallback', () => {
     expect(dependencies.combinedSearchByPromptEngineering).toHaveBeenCalledWith(
       expect.anything(),
       promptMsgs,
-      7,
+      [7],
       'session-1',
       expect.any(AbortSignal)
     )
@@ -144,7 +144,7 @@ describe('applyLegacyToolFallback', () => {
     expect(dependencies.knowledgeBaseSearchByPromptEngineering).toHaveBeenCalledWith(
       expect.anything(),
       promptMsgs,
-      7,
+      [7],
       'session-1'
     )
   })
@@ -167,7 +167,7 @@ describe('applyLegacyToolFallback', () => {
     const result = await applyLegacyToolFallback(
       {
         ...createOptions(createModel(['knowledge-base']), promptMsgs),
-        knowledgeBase: undefined,
+        knowledgeBases: undefined,
       },
       dependencies
     )
@@ -195,7 +195,7 @@ describe('applyLegacyToolFallback', () => {
     )
 
     const result = await applyLegacyToolFallback(
-      { ...createOptions(createModel(['knowledge-base']), promptMsgs), knowledgeBase: undefined },
+      { ...createOptions(createModel(['knowledge-base']), promptMsgs), knowledgeBases: undefined },
       dependencies
     )
 

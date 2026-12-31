@@ -510,10 +510,11 @@ export class SessionQueryBridge {
         const folderIds = await this.getFolderIds()
         if (this.metaRevisions.get(event.record.id) !== event.revision) break
         this.updateSessionListData((items) => sortSessionRecords([...items, event.record], folderIds))
-        const data = this.queryClient.getQueryData<InfiniteSessionData>(QueryKeys.ChatSessionsList)
-        const lastPage = data?.pages[data.pages.length - 1]
+        const listState = this.queryClient.getQueryState<InfiniteSessionData>(QueryKeys.ChatSessionsList)
+        const lastPage = listState?.data?.pages.at(-1)
         if (
           refreshPending ||
+          (listState?.status === 'error' && !lastPage) ||
           (lastPage && lastPage.nextCursor !== null && lastPage.items.at(-1)?.id === event.record.id)
         )
           await this.refreshVisibleSessionList()

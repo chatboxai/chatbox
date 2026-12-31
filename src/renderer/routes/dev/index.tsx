@@ -6,8 +6,10 @@ import { ScalableIcon } from '@/components/common/ScalableIcon'
 import {
   getForceShowNewUserScenarioCardsFlag,
   getShowGuideDevButtonsFlag,
+  getShowKbSearchPlaygroundFlag,
   setForceShowNewUserScenarioCardsFlag,
   setShowGuideDevButtonsFlag,
+  setShowKbSearchPlaygroundFlag,
 } from '@/dev/devToolsFlags'
 
 export const Route = createFileRoute('/dev/')({
@@ -60,6 +62,7 @@ function DevIndexPage() {
   const [forceShowNewUserScenarioCards, setForceShowNewUserScenarioCards] = useState(
     getForceShowNewUserScenarioCardsFlag
   )
+  const [showKbSearchPlayground, setShowKbSearchPlayground] = useState(getShowKbSearchPlaygroundFlag)
   const devControls: DevControl[] = [
     {
       id: 'guide-dev-buttons',
@@ -79,6 +82,17 @@ function DevIndexPage() {
       onChange: (checked) => {
         setForceShowNewUserScenarioCardsFlag(checked)
         setForceShowNewUserScenarioCards(checked)
+      },
+    },
+    {
+      id: 'kb-search-playground',
+      label: 'Knowledge Base Search Playground',
+      description:
+        'Show the Test Search (Hybrid / Semantic / Keyword) playground in Knowledge Base settings (dev only).',
+      checked: showKbSearchPlayground,
+      onChange: (checked) => {
+        setShowKbSearchPlaygroundFlag(checked)
+        setShowKbSearchPlayground(checked)
       },
     },
   ]

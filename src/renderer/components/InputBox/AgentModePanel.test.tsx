@@ -204,7 +204,7 @@ const defaultProps: ComponentProps<typeof AgentModePanel> = {
   modelSupportsAgentMode: true,
   webBrowsingMode: false,
   onWebBrowsingChange: vi.fn(),
-  onKnowledgeBaseSelect: vi.fn(),
+  onKnowledgeBaseToggle: vi.fn(),
   onSkillSelect: vi.fn(),
   onClose: vi.fn(),
 }
@@ -535,18 +535,18 @@ describe('AgentModePanel capability availability', () => {
     expect(mocks.navigateToSettingsMock).toHaveBeenCalledWith(undefined)
   })
 
-  test('allows selecting a Knowledge Base from Chat Mode', () => {
+  test('allows toggling multiple Knowledge Bases from Chat Mode without closing panel', () => {
     mocks.agentModeEntry.value = 'off'
-    mocks.knowledgeBases.push({ id: 1, name: 'Product Docs' })
-    const onKnowledgeBaseSelect = vi.fn()
+    mocks.knowledgeBases.push({ id: 1, name: 'Product Docs' }, { id: 2, name: 'Runbooks' })
+    const onKnowledgeBaseToggle = vi.fn()
     const onClose = vi.fn()
-    renderPanel({ onKnowledgeBaseSelect, onClose })
+    renderPanel({ selectedKnowledgeBaseIds: [1], onKnowledgeBaseToggle, onClose })
 
-    fireEvent.mouseEnter(screen.getByRole('button', { name: 'Knowledge Base' }))
-    fireEvent.click(screen.getByText('Product Docs'))
+    fireEvent.mouseEnter(screen.getByRole('button', { name: /Knowledge Base/ }))
+    fireEvent.click(screen.getByText('Runbooks'))
 
-    expect(onKnowledgeBaseSelect).toHaveBeenCalledWith({ id: 1, name: 'Product Docs' })
-    expect(onClose).toHaveBeenCalled()
+    expect(onKnowledgeBaseToggle).toHaveBeenCalledWith({ id: 2, name: 'Runbooks' })
+    expect(onClose).not.toHaveBeenCalled()
   })
 
   test('keeps all capability rows enabled in Work Mode', () => {

@@ -112,7 +112,50 @@ describe('row session export', () => {
   it('does not publish a file for a missing session', async () => {
     mocks.getHeader.mockResolvedValue(null)
     expect(await exportSessionJson('missing')).toBeNull()
-    await exportSessionChat('missing', 'all_threads', 'TXT')
+    await expect(exportSessionChat('missing', 'all_threads', 'TXT')).rejects.toThrow()
     expect(mocks.exportFile).not.toHaveBeenCalled()
+  })
+
+  it('reports completed rows and stops before saving after a cancellation', async () => {
+    const controller = new AbortController()
+    const onProgress = vi.fn(() => controller.abort())
+    await expect(
+      exportSessionChat('session-1', 'current_thread', 'TXT', false, { signal: controller.signal, onProgress })
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    expect(onProgress).toHaveBeenCalledWith(2)
+    expect(mocks.exportFile).not.toHaveBeenCalled()
+  })
+
+  it('keeps a canceled export canceled when an in-flight read fails later', async () => {
+    const controller = new AbortController()
+    mocks.getHeader.mockImplementationOnce(async () => {
+      controller.abort()
+      throw new Error('Late read error')
+    })
+    await expect(
+      exportSessionChat('session-1', 'current_thread', 'TXT', false, { signal: controller.signal })
+    ).rejects.toMatchObject({ name: 'AbortError' })
+    expect(mocks.exportFile).not.toHaveBeenCalled()
+  })
+
+  it('preserves save errors once the export can no longer be canceled', async () => {
+    const controller = new AbortController()
+    mocks.exportFile.mockImplementationOnce(async () => {
+      controller.abort()
+      throw new Error('Save failed')
+    })
+    await expect(
+      exportSessionChat('session-1', 'current_thread', 'TXT', false, { signal: controller.signal })
+    ).rejects.toThrow('Save failed')
+  })
+
+  it('signals the final save only after a consistent export', async () => {
+    const order: string[] = []
+    mocks.exportFile.mockImplementationOnce(() => order.push('save'))
+    await exportSessionChat('session-1', 'current_thread', 'TXT', false, {
+      onProgress: (n) => order.push(String(n)),
+      onSaving: () => order.push('saving'),
+    })
+    expect(order).toEqual(['2', 'saving', 'save'])
   })
 })

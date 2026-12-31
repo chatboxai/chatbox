@@ -222,7 +222,7 @@ export interface GenerationPreparationRequest<TContext> {
   model: ModelInterface
   modelContext: TContext
   attachments: AttachmentContentPort
-  knowledgeBase?: Pick<KnowledgeBase, 'id' | 'name'>
+  knowledgeBases?: Pick<KnowledgeBase, 'id' | 'name'>[]
   webBrowsing: boolean
   agentModeValue: AgentModeValue
   agentModeLocked: boolean
@@ -308,7 +308,7 @@ export interface GenerationCompactionPort {
 
 export interface GenerationHostPort {
   getConfig(): Promise<Config>
-  getKnowledgeBase(sessionId: string): Pick<KnowledgeBase, 'id' | 'name'> | undefined
+  getKnowledgeBases(sessionId: string): Pick<KnowledgeBase, 'id' | 'name'>[]
   getWebBrowsing(sessionId: string, provider: ModelProvider | undefined, settings?: SessionSettings): boolean
   getAgentModeEntry(sessionId: string, session: SessionHeader): { value: AgentModeValue; locked?: boolean }
   setAgentMode(sessionId: string, value: AgentModeValue): Promise<void> | void
@@ -677,7 +677,7 @@ export class GenerationService<TContext> {
       // Reasoning options are scoped to the provider+model they were configured for;
       // resolving here guarantees a switched model never inherits another model's parameters.
       const reasoningProviderOptions = resolveReasoningProviderOptions(settings, settings.provider, settings.modelId)
-      const knowledgeBase = host.getKnowledgeBase(sessionId)
+      const knowledgeBases = host.getKnowledgeBases(sessionId)
       const webBrowsing = host.getWebBrowsing(sessionId, settings.provider, settings)
       const agentModeSupported =
         this.dependencies.capabilities.supports('agent-mode') && model.isSupportToolUse('agent')
@@ -757,7 +757,7 @@ export class GenerationService<TContext> {
         model,
         modelContext: modelContext.context,
         attachments: this.dependencies.attachments,
-        knowledgeBase,
+        knowledgeBases,
         webBrowsing,
         agentModeValue,
         agentModeLocked: Boolean(agentModeEntry.locked),

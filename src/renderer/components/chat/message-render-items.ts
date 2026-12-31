@@ -1,4 +1,3 @@
-import type { Message } from '@shared/types'
 import type { MessageRow } from '@chatbox/core/session/session-tree'
 import type { SessionTranscriptThread } from '@chatbox/core/ports'
 
@@ -7,17 +6,19 @@ import type { SessionTranscriptThread } from '@chatbox/core/ports'
 // index for a message (e.g. scrollToMessage) must locate it through the items built
 // here, or scrolling to anything at/after the latest user message lands wrong.
 
+export type MessageRenderRow = Pick<MessageRow, 'messageId' | 'threadId' | 'message' | 'fork'>
+
 export type MessageRenderItem =
-  | { type: 'thread'; key: string; messages: []; thread: SessionTranscriptThread }
+  | { type: 'thread'; key: string; rows: []; thread: SessionTranscriptThread }
   | {
       type: 'message'
       key: string
-      messages: [Message]
+      rows: [MessageRenderRow]
     }
   | {
       type: 'group'
       key: string
-      messages: [Message] | [Message, Message]
+      rows: [MessageRenderRow] | [MessageRenderRow, MessageRenderRow]
     }
 
 /**
@@ -25,50 +26,47 @@ export type MessageRenderItem =
  * Grouping applies when the latest user message is the last message, or is directly
  * followed by an assistant reply that is not a fork marker.
  */
-function findGroupedLastTurnStart(messages: Pick<Message, 'role' | 'isForkMarker'>[]): number {
+function findGroupedLastTurnStart(rows: readonly MessageRenderRow[]): number {
   let latestUserIndex = -1
-  for (let i = messages.length - 1; i >= 0; i--) {
-    if (messages[i].role === 'user') {
+  for (let i = rows.length - 1; i >= 0; i--) {
+    if (rows[i].message.role === 'user') {
       latestUserIndex = i
       break
     }
   }
   if (latestUserIndex < 0) return -1
 
+  const reply = rows[latestUserIndex + 1]?.message
   const shouldGroupLastTurn =
-    latestUserIndex === messages.length - 1 ||
-    (latestUserIndex + 1 < messages.length &&
-      messages[latestUserIndex + 1].role === 'assistant' &&
-      !messages[latestUserIndex + 1].isForkMarker)
+    latestUserIndex === rows.length - 1 || (reply?.role === 'assistant' && !reply.isForkMarker)
 
   return shouldGroupLastTurn ? latestUserIndex : -1
 }
 
-/** Whether the grouped last turn starting at `groupStart` includes an assistant reply. */
-function groupedTurnHasReply(messages: Pick<Message, 'role'>[], groupStart: number): boolean {
-  return groupStart + 1 < messages.length && messages[groupStart + 1].role === 'assistant'
-}
-
-export function buildMessageRenderItems(messages: Message[], lastUserMessageId?: string | null): MessageRenderItem[] {
-  const candidate = findGroupedLastTurnStart(messages)
-  const groupStart = lastUserMessageId === undefined || messages[candidate]?.id === lastUserMessageId ? candidate : -1
+export function buildMessageRenderItems(
+  rows: readonly MessageRenderRow[],
+  lastUserMessageId?: string | null
+): MessageRenderItem[] {
+  const candidate = findGroupedLastTurnStart(rows)
+  const groupStart =
+    lastUserMessageId === undefined || rows[candidate]?.messageId === lastUserMessageId ? candidate : -1
   const items: MessageRenderItem[] = []
 
-  for (let i = 0; i < messages.length; i++) {
+  for (let i = 0; i < rows.length; i++) {
     if (i === groupStart) {
-      const groupedMessages: [Message] | [Message, Message] = groupedTurnHasReply(messages, groupStart)
-        ? [messages[i], messages[i + 1]]
-        : [messages[i]]
+      const reply = rows[i + 1]
+      const groupedRows: [MessageRenderRow] | [MessageRenderRow, MessageRenderRow] =
+        reply?.message.role === 'assistant' ? [rows[i], reply] : [rows[i]]
 
       items.push({
         type: 'group',
         // Key the last-turn group by the user message only. Including the
         // assistant id would change the Virtuoso item identity when the reply
         // arrives (group-u1 → group-u1-a1) and remount the user bubble.
-        key: `group-${groupedMessages[0].id}`,
-        messages: groupedMessages,
+        key: `group-${groupedRows[0].messageId}`,
+        rows: groupedRows,
       })
-      if (groupedMessages.length === 2) {
+      if (groupedRows.length === 2) {
         i++
       }
       continue
@@ -76,8 +74,8 @@ export function buildMessageRenderItems(messages: Message[], lastUserMessageId?:
 
     items.push({
       type: 'message',
-      key: messages[i].id,
-      messages: [messages[i]],
+      key: rows[i].messageId,
+      rows: [rows[i]],
     })
   }
 
@@ -93,10 +91,10 @@ export function buildTranscriptRenderItems(
     (a, b) => (a.threadOrder < 0 ? Infinity : a.threadOrder) - (b.threadOrder < 0 ? Infinity : b.threadOrder)
   )
   for (const thread of ordered) {
-    const messages = rows.filter((row) => row.threadId === thread.threadId).map((row) => row.message)
-    if (!messages.length && thread.rootMessageId === null) {
-      result.push({ type: 'thread', key: `thread-${thread.threadId}`, messages: [], thread })
-    } else result.push(...buildMessageRenderItems(messages, thread.summary?.lastUserMessageId ?? null))
+    const threadRows = rows.filter((row) => row.threadId === thread.threadId)
+    if (!threadRows.length && thread.rootMessageId === null) {
+      result.push({ type: 'thread', key: `thread-${thread.threadId}`, rows: [], thread })
+    } else result.push(...buildMessageRenderItems(threadRows, thread.summary?.lastUserMessageId ?? null))
   }
   return result
 }

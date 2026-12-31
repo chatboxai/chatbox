@@ -11,6 +11,7 @@ import {
   IconHistory,
   IconId,
   IconLayoutSidebarRight,
+  IconSearch,
   IconSettings,
   IconTrash,
 } from '@tabler/icons-react'
@@ -18,7 +19,7 @@ import { useCallback, useSyncExternalStore } from 'react'
 import { useTranslation } from 'react-i18next'
 import { rendererApplication } from '@/app/renderer-application'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { useIsLargeScreen } from '@/hooks/useScreenChange'
+import { useIsLargeScreen, useIsSmallScreen } from '@/hooks/useScreenChange'
 import { getRouter } from '@/navigation'
 import { copyToClipboard } from '@/packages/navigator'
 import { confirmSessionDeletion } from '@/presentation/session/session-deletion-confirmation'
@@ -57,8 +58,10 @@ export function SessionMenu({
   const { t } = useTranslation()
   const sessionId = session.id
   const isLargeScreen = useIsLargeScreen()
+  const isSmallScreen = useIsSmallScreen()
 
   const openSessionPanel = useUIStore((s) => s.openSessionPanel)
+  const setSearchDialogScope = useUIStore((s) => s.setSearchDialogScope)
   const widthFull = useUIStore((s) => s.widthFull)
   const setWidthFull = useUIStore((s) => s.setWidthFull)
   const agentModeEntry = useSessionAgentMode(sessionId)
@@ -130,6 +133,15 @@ export function SessionMenu({
           },
         ]
       : []),
+    ...(!isSmallScreen
+      ? [
+          {
+            text: t('Search in Conversation'),
+            icon: IconSearch,
+            onClick: () => setSearchDialogScope('current-session'),
+          },
+        ]
+      : []),
     ...(showThreadHistory
       ? [
           {
@@ -140,7 +152,7 @@ export function SessionMenu({
           },
         ]
       : []),
-    ...(onEditSettings || isLargeScreen || showThreadHistory ? [{ divider: true as const }] : []),
+    { divider: true },
     {
       text: t('Duplicate Conversation'),
       icon: IconCopy,

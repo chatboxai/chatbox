@@ -12,12 +12,18 @@ export interface SessionSearchPort extends SessionSearchRepositoryPort {
   listSessionsMetaPage(cursor: number, limit?: number): Promise<SessionMetaPage>
 }
 
-export interface SessionSearchHit {
+interface SearchPreview {
   sessionId: string
   sessionName: string
-  messageId?: string
   preview: string
 }
+
+interface MessageSearchHit extends SearchPreview {
+  messageId: string
+  role: Message['role']
+}
+
+export type SessionSearchHit = MessageSearchHit | (SearchPreview & { messageId?: never; role?: never })
 
 export interface SessionSearchResult {
   hits: SessionSearchHit[]
@@ -102,7 +108,7 @@ export class SessionSearchService {
               !(options.conversationOnly && (hasBackgroundTask || (role !== 'user' && role !== 'assistant')))
             )
           }
-          const matchMessage = (message: Message, header: SessionHeader): SessionSearchHit | undefined => {
+          const matchMessage = (message: Message, header: SessionHeader): MessageSearchHit | undefined => {
             checkAborted(options.signal)
             if (message.id === options.excludeMessageId) return
             if (!visible(message.role, Boolean(message.backgroundTask), header)) return
@@ -113,6 +119,7 @@ export class SessionSearchService {
                 sessionId,
                 sessionName: header.name,
                 messageId: message.id,
+                role: message.role,
                 preview: previewAt(text, match),
               }
           }
@@ -152,8 +159,7 @@ export class SessionSearchService {
           // Recheck bodies one at a time so even a page of oversized matches cannot
           // retain an unbounded body batch or hold the command queue for the scan.
           const checked: Array<{
-            hit: SessionSearchHit
-            role: Message['role']
+            hit: MessageSearchHit
             hasBackgroundTask: boolean
           }> = []
           for (const candidate of pending) {
@@ -168,13 +174,13 @@ export class SessionSearchService {
             const message = batch?.page?.messages.find((row) => row.messageId === candidate.messageId)?.message
             if (message && batch) {
               const hit = matchMessage(message, batch.current.header)
-              if (hit) checked.push({ hit, role: message.role, hasBackgroundTask: Boolean(message.backgroundTask) })
+              if (hit) checked.push({ hit, hasBackgroundTask: Boolean(message.backgroundTask) })
             }
             await this.yieldControl()
           }
           const final = await this.sessions.readSessionSearchCandidates({
             sessionId,
-            messageIds: checked.map(({ hit }) => hit.messageId!),
+            messageIds: checked.map(({ hit }) => hit.messageId),
             signal: options.signal,
           })
           checkAborted(options.signal)
@@ -191,8 +197,8 @@ export class SessionSearchService {
           const selected = new Set(final.selectedMessageIds)
           for (const candidate of checked) {
             if (
-              selected.has(candidate.hit.messageId!) &&
-              visible(candidate.role, candidate.hasBackgroundTask, final.current.header)
+              selected.has(candidate.hit.messageId) &&
+              visible(candidate.hit.role, candidate.hasBackgroundTask, final.current.header)
             )
               pending.push({ ...candidate.hit, sessionName: final.current.header.name })
           }

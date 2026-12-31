@@ -3,6 +3,7 @@ import type { CopilotDetail } from '@shared/types'
 import { t } from 'i18next'
 import type { useMyCopilots } from '@/hooks/useCopilots'
 import { listCopilotMemories } from '@/stores/agentPersonaStore'
+import { MODAL_Z_INDEX } from '@/theme/mantine-theme'
 
 type MyCopilotsStore = ReturnType<typeof useMyCopilots>
 
@@ -55,6 +56,7 @@ export async function confirmRemoveFeaturedCopilot(
     .join(' ')
   const confirmed = await NiceModal.show('confirm', {
     title: t('Remove {{name}} from My Copilots?', { name: copilot.name }),
+    zIndex: MODAL_Z_INDEX + 1,
     message,
     confirmText: t('Remove'),
     cancelText: t('Cancel'),

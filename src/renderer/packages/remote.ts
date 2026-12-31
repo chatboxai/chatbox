@@ -1113,6 +1113,76 @@ export async function listLicensesByUser(): Promise<UserLicense[]> {
   return json.data
 }
 
+export interface AccountDeletionBlockingLicense {
+  key_masked: string
+  product_name: string
+  platform: string
+  status: string
+  expires_at: string | null
+}
+
+export interface AccountDeletionEligibility {
+  eligible: boolean
+  email: string
+  blocking_licenses: AccountDeletionBlockingLicense[]
+}
+
+export async function getAccountDeletionEligibility(): Promise<AccountDeletionEligibility> {
+  type Response = {
+    data: AccountDeletionEligibility
+  }
+  const afetch = await getAuthenticatedAfetch()
+  const res = await afetch(
+    `${getAPIOrigin()}/api/user/account_deletion_eligibility`,
+    {
+      method: 'GET',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(await getChatboxHeaders()),
+      },
+    },
+    {
+      parseChatboxRemoteError: true,
+      retry: 2,
+    }
+  )
+  const json: Response = await res.json()
+  return json.data
+}
+
+export interface AccountDeletionRequestResult {
+  id: number
+  email: string
+  status: 'pending_deletion' | 'cancelled' | 'completed'
+  source: 'app' | 'feedback'
+  requested_at: string
+  scheduled_delete_at: string
+}
+
+export async function submitAccountDeletionRequest(): Promise<AccountDeletionRequestResult> {
+  type Response = {
+    data: AccountDeletionRequestResult
+  }
+  const afetch = await getAuthenticatedAfetch()
+  const res = await afetch(
+    `${getAPIOrigin()}/api/user/account_deletion_requests`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(await getChatboxHeaders()),
+      },
+      body: JSON.stringify({ source: 'app' }),
+    },
+    {
+      parseChatboxRemoteError: true,
+      retry: 0,
+    }
+  )
+  const json: Response = await res.json()
+  return json.data
+}
+
 export async function claimProTrial(licenseKey: string) {
   const afetch = await getAuthenticatedAfetch()
   await afetch(

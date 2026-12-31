@@ -44,6 +44,7 @@ import {
   trackDeepSeekImportResult,
 } from '@/analytics/deepseek-import'
 import platform from '@/platform'
+import type { StreamingExportResult } from '@/platform/interfaces'
 import { IndexedDBBackupWorkspace } from '@/storage/BackupWorkspace'
 import { reloadCopilotDefinitions, rendererMemoryService } from '@/stores/memoryRuntime'
 import { rendererApplication } from './renderer-application'
@@ -202,7 +203,10 @@ class RendererBackupService {
       await probe.dispose()
     }
   }
-  async export(selection: RendererBackupSelection, format: BackupExportFormat = 'v3'): Promise<BackupExportResult> {
+  export(
+    selection: RendererBackupSelection,
+    format: BackupExportFormat = 'v3'
+  ): Promise<BackupExportResult & Pick<StreamingExportResult, 'pendingDownload'>> {
     const { excludedSessionIds, onConversationError, ...included } = selection
     const excluded = new Set(excludedSessionIds)
     const sessionIds = included.sessionIds?.filter((id) => !excluded.has(id))
@@ -257,16 +261,8 @@ class RendererBackupService {
         signal,
         { requiresStreaming: platform.type !== 'web' }
       )
-      if (delivery.pendingDownload) {
-        const link = document.createElement('a'),
-          url = URL.createObjectURL(delivery.pendingDownload.blob)
-        link.href = url
-        link.download = delivery.pendingDownload.filename
-        link.click()
-        setTimeout(() => URL.revokeObjectURL(url), 60_000)
-      }
       if (!result) throw new DOMException('Export was cancelled', 'AbortError')
-      return result
+      return { ...result, pendingDownload: delivery.pendingDownload }
     })
   }
   import(source: ByteSource): Promise<BackupResult> {

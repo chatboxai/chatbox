@@ -74,6 +74,53 @@ function renderGuide() {
   return renderHook(() => useGuideSession())
 }
 
+describe('login while the guide is open', () => {
+  it.each(['streaming', 'visible'])(
+    'replaces the %s greeting after external login without a license',
+    async (phase) => {
+      const { result, rerender } = renderGuide()
+      if (phase === 'visible') {
+        await settle()
+        expect(toolNames(result)).toContain('show_user_type_cards')
+      }
+      fixture.auth.accessToken = 'access'
+      rerender()
+      expect(result.current.onboardingStep).toBe('selection')
+      fixture.auth.refreshToken = 'refresh'
+      rerender()
+      expect(result.current.onboardingStep).toBe('completed')
+      await settle()
+      expect(fixture.onboarding.markCompleted).toHaveBeenCalledTimes(1)
+      expect(toolNames(result)).toEqual(['show_new_chat_button', 'show_suggested_questions'])
+      expect(fixture.trackClick).not.toHaveBeenCalled()
+    }
+  )
+
+  it('ignores a pending choice if login already succeeded before the next render', async () => {
+    const { result } = renderGuide()
+    await settle()
+    fixture.auth.accessToken = 'access'
+    fixture.auth.refreshToken = 'refresh'
+    await settle(() => result.current.selectUserType('novice'))
+    expect(fixture.trackClick).not.toHaveBeenCalled()
+    expect(toolNames(result)).not.toContain('show_login_button')
+  })
+
+  it('waits for license selection when the user logs in from the guide', async () => {
+    const { result, rerender } = renderGuide()
+    await settle()
+    await settle(() => result.current.selectUserType('novice'))
+    fixture.auth.accessToken = 'access'
+    fixture.auth.refreshToken = 'refresh'
+    rerender()
+    expect(result.current.onboardingStep).toBe('login_flow')
+    expect(fixture.onboarding.completed).toBe(false)
+    fixture.settings.licenseKey = 'test-license'
+    await settle(() => result.current.markGuideCompleted())
+    expect(toolNames(result)).toContain('show_import_conversations')
+  })
+})
+
 describe('guide import choice', () => {
   it('offers import after existing-plan setup and starts redirect only after declining once', async () => {
     const { result } = renderGuide()

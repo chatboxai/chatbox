@@ -42,6 +42,12 @@ function getChatboxCliToolName(input: unknown): string {
 }
 
 export function getToolName(toolName: string, input?: unknown): string {
+  if (toolName === 'create_scheduled_task') return t('New Task')
+  if (toolName === 'update_scheduled_task') return t('Edit task')
+  if (toolName === 'list_scheduled_tasks') return t('Scheduled tasks')
+  if (toolName === 'delete_scheduled_task') return t('Delete')
+  if (toolName === 'pause_scheduled_task')
+    return input && typeof input === 'object' && 'paused' in input && input.paused === false ? t('Resume') : t('Pause')
   if (toolName === 'chatbox_cli') return getChatboxCliToolName(input)
   if (toolName === BUILT_IN_BROWSER_TOOL_NAME) {
     switch (builtInBrowserCommandOf(input)) {
@@ -59,7 +65,13 @@ export function getToolName(toolName: string, input?: unknown): string {
   }
   if (toolName === KNOWLEDGE_BASE_TOOL_NAME) {
     const command = knowledgeBaseCommandOf(input)
-    return command === 'read' ? t('Read File Chunks') : command === 'list' ? t('List Files') : t('Query Knowledge Base')
+    return command === 'read'
+      ? t('Read File Chunks')
+      : command === 'list'
+        ? t('List Files')
+        : command === 'outline'
+          ? t('File Outline')
+          : t('Query Knowledge Base')
   }
   // Use translation keys that i18next cli can detect
   const toolNames: Record<string, string> = {

@@ -7,17 +7,32 @@ import { useIsSmallScreen } from '@/hooks/useScreenChange'
 import { Modal, useOverlayManager } from '../layout/Overlay'
 
 export interface AdaptiveModalProps extends Omit<MantineModalProps, 'opened' | 'onClose'> {
+  dismissible?: boolean
   opened: boolean
   onClose: () => void
 }
 
-export function AdaptiveModal({ opened, onClose, onExitTransitionEnd, children, title, ...props }: AdaptiveModalProps) {
+export function AdaptiveModal({
+  dismissible = true,
+  opened,
+  onClose,
+  onExitTransitionEnd,
+  children,
+  title,
+  ...props
+}: AdaptiveModalProps) {
   const isSmallScreen = useIsSmallScreen()
   useOverlayManager(isSmallScreen && opened)
 
   if (isSmallScreen) {
     return (
-      <Drawer.Root open={opened} onOpenChange={(open) => !open && onClose()} noBodyStyles repositionInputs={false}>
+      <Drawer.Root
+        dismissible={dismissible}
+        open={opened}
+        onOpenChange={(open) => !open && onClose()}
+        noBodyStyles
+        repositionInputs={false}
+      >
         <Drawer.Portal>
           <Drawer.Overlay className="fixed inset-0 bg-chatbox-background-mask-overlay" />
           <Drawer.Content
@@ -27,8 +42,8 @@ export function AdaptiveModal({ opened, onClose, onExitTransitionEnd, children, 
               if (event.target === event.currentTarget && !opened) onExitTransitionEnd?.()
             }}
           >
-            <Drawer.Handle />
-            <Stack gap="md" p="sm" className="max-h-[85vh] overflow-y-auto">
+            {dismissible && <Drawer.Handle />}
+            <Stack gap="md" p="sm" className="min-h-0 max-h-[85vh] overflow-y-auto">
               {title && typeof title === 'string' && (
                 <Drawer.Title asChild>
                   <Text size="md" fw={600} className="text-center">
@@ -51,7 +66,14 @@ export function AdaptiveModal({ opened, onClose, onExitTransitionEnd, children, 
   }
 
   return (
-    <Modal opened={opened} onClose={onClose} onExitTransitionEnd={onExitTransitionEnd} title={title} {...props}>
+    <Modal
+      {...(!dismissible && { closeOnEscape: false, closeOnClickOutside: false, withCloseButton: false })}
+      opened={opened}
+      onClose={onClose}
+      onExitTransitionEnd={onExitTransitionEnd}
+      title={title}
+      {...props}
+    >
       {children}
     </Modal>
   )

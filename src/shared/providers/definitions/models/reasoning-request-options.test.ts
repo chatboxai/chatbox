@@ -8,6 +8,7 @@ import type { SentryScope } from '@shared/utils/sentry_adapter'
 import { generateText } from 'ai'
 import { describe, expect, it, vi } from 'vitest'
 import '../ollama'
+import Bedrock from './bedrock'
 import Claude from './claude'
 import CustomOpenAI from './custom-openai'
 import DeepSeek from './deepseek'
@@ -902,5 +903,68 @@ describe('reasoning request options', () => {
 
     expect(settings.temperature).toBe(0.2)
     expect(settings.topP).toBe(0.8)
+  })
+
+  function bedrockSettings(modelId: string, temperature?: number, topP?: number) {
+    const bedrock = new Bedrock(
+      {
+        accessKey: 'AKIDEXAMPLE',
+        secretKey: 'test-secret',
+        region: 'us-east-1',
+        model: { modelId, type: 'chat', providerId: ModelProviderEnum.Bedrock },
+        temperature,
+        topP,
+        maxOutputTokens: 4096,
+      },
+      createDependencies()
+    )
+    return (bedrock as unknown as ResolveCallSettingsHarness).resolveCallSettings({})
+  }
+
+  it.each([
+    'us.anthropic.claude-opus-5',
+    'us.anthropic.claude-sonnet-5',
+    'global.anthropic.claude-sonnet-5-5',
+    'anthropic.claude-opus-4-8-v1:0',
+  ])('omits pinned Claude sampling parameters for Bedrock %s', (modelId) => {
+    const settings = bedrockSettings(modelId, 0.7, 0.9)
+
+    expect(settings.temperature).toBeUndefined()
+    expect(settings.topP).toBeUndefined()
+    expect(settings.maxOutputTokens).toBe(4096)
+  })
+
+  it('sends only one of temperature and top P to older Claude models on Bedrock', () => {
+    const both = bedrockSettings('us.anthropic.claude-sonnet-4-5-20250929-v1:0', 0.7, 0.9)
+    expect(both.temperature).toBe(0.7)
+    expect(both.topP).toBeUndefined()
+
+    const topPOnly = bedrockSettings('us.anthropic.claude-sonnet-4-5-20250929-v1:0', undefined, 0.9)
+    expect(topPOnly.temperature).toBeUndefined()
+    expect(topPOnly.topP).toBe(0.9)
+  })
+
+  it('keeps both sampling parameters for non-Claude Bedrock models', () => {
+    const settings = bedrockSettings('us.amazon.nova-pro-v1:0', 0.7, 0.9)
+
+    expect(settings.temperature).toBe(0.7)
+    expect(settings.topP).toBe(0.9)
+  })
+
+  it('omits pinned Claude sampling parameters for aggregator model ids', () => {
+    const openrouter = new TestOpenRouter(
+      {
+        apiKey: 'test-key',
+        model: { modelId: 'anthropic/claude-sonnet-5.5', type: 'chat', providerId: 'openrouter' },
+        temperature: 0.7,
+        topP: 0.9,
+      },
+      createDependencies()
+    )
+
+    const settings = (openrouter as unknown as ResolveCallSettingsHarness).resolveCallSettings({})
+
+    expect(settings.temperature).toBeUndefined()
+    expect(settings.topP).toBeUndefined()
   })
 })

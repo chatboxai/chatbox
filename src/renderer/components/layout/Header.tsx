@@ -1,8 +1,7 @@
 import type { SessionHeader } from '@chatbox/core/ports'
 import { Flex, Text, UnstyledButton } from '@mantine/core'
 import { TestId } from '@shared/automation/testids'
-import { IconChevronDown, IconPencil, IconPlus } from '@tabler/icons-react'
-import { useNavigate } from '@tanstack/react-router'
+import { IconChevronDown, IconPencil, IconSearch } from '@tabler/icons-react'
 import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -16,7 +15,6 @@ import Toolbar, { SessionMenu } from './Toolbar'
 
 export default function Header(props: { session: SessionHeader }) {
   const { t } = useTranslation()
-  const navigate = useNavigate()
   const isSmallScreen = useIsSmallScreen()
 
   const { session: currentSession } = props
@@ -61,11 +59,11 @@ export default function Header(props: { session: SessionHeader }) {
         }
         right={
           <IconButton
-            icon={IconPlus}
+            icon={IconSearch}
             size="lg"
             iconSize={ICON_SIZE.touch}
-            aria-label={t('New Chat')}
-            onClick={() => navigate({ to: '/' })}
+            aria-label={t('Search in Conversation')}
+            onClick={() => uiStore.getState().setSearchDialogScope('current-session')}
           />
         }
       />

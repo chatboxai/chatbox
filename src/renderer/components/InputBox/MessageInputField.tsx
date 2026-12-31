@@ -1,4 +1,5 @@
 import { Textarea } from '@mantine/core'
+import { useForceUpdate } from '@mantine/hooks'
 import { TestId } from '@shared/automation/testids'
 import type React from 'react'
 import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react'
@@ -61,6 +62,43 @@ export const MessageInputField = memo(
       const isComposingRef = useRef(false)
       const compositionRangeRef = useRef<{ start: number; end: number } | null>(null)
       const skipCompositionEndCommitRef = useRef(false)
+
+      const remeasureTextarea = useForceUpdate()
+
+      useEffect(() => {
+        const input = inputRef.current
+        if (!input || typeof ResizeObserver === 'undefined') return
+
+        let lastWidth: number | undefined
+        let frame: number | undefined
+        const cancelMeasurement = () => {
+          if (frame !== undefined) cancelAnimationFrame(frame)
+          frame = undefined
+        }
+
+        const observer = new ResizeObserver(([entry]) => {
+          if (!entry) return
+          const width = entry.contentRect.width
+          if (width === lastWidth) return
+
+          const initial = lastWidth === undefined
+          lastWidth = width
+          cancelMeasurement()
+          if (initial || width <= 0) return
+
+          frame = requestAnimationFrame(() => {
+            frame = requestAnimationFrame(() => {
+              frame = undefined
+              remeasureTextarea()
+            })
+          })
+        })
+        observer.observe(input)
+        return () => {
+          observer.disconnect()
+          cancelMeasurement()
+        }
+      }, [remeasureTextarea])
 
       useEffect(() => {
         setEditValue(messageInput)

@@ -3,6 +3,7 @@
  * Handles message state, API communication, and UI interactions
  */
 
+import { selectIsSignedIn } from '@chatbox/react/stores'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { trackJkClickEvent } from '@/analytics/jk'
@@ -84,9 +85,7 @@ export function useGuideSession(): UseGuideSessionReturn {
   const onboardingCompleted = useOnboardingStore((s) => s.completed)
   const language = useSettingsStore((s) => s.language)
   const languageInited = useSettingsStore((s) => s.languageInited)
-  const accessToken = useAuthInfoStore((s) => s.accessToken)
-  const refreshToken = useAuthInfoStore((s) => s.refreshToken)
-  const isLoggedIn = Boolean(accessToken && refreshToken)
+  const isLoggedIn = useAuthInfoStore(selectIsSignedIn)
 
   const isLanguageReady = useMemo(
     () => isGuideLanguageReady(languageInited, language, i18n.language),
@@ -152,8 +151,14 @@ export function useGuideSession(): UseGuideSessionReturn {
   // Initialize with greeting message when entering the guide
   // biome-ignore lint/correctness/useExhaustiveDependencies: greetingInitializedRef prevents re-execution
   useEffect(() => {
-    if (!isLanguageReady || greetingInitializedRef.current) {
+    const signedInDuringSelection = isLoggedIn && onboardingStep === 'selection'
+    if (!isLanguageReady || (greetingInitializedRef.current && !signedInDuringSelection)) {
       return
+    }
+    if (signedInDuringSelection) {
+      greetingCancelRef.current?.()
+      greetingCancelRef.current = null
+      completionTriggeredRef.current = true
     }
     greetingInitializedRef.current = true
 
@@ -320,7 +325,7 @@ Chatbox is an **all-in-one AI chat client** that supports 30+ mainstream models 
         cancelled = true
       }
     }
-  }, [isLanguageReady, t, resetKey, onboardingCompleted, isLoggedIn, forceSelectionOnce])
+  }, [isLanguageReady, t, resetKey, onboardingCompleted, isLoggedIn, forceSelectionOnce, onboardingStep])
 
   /**
    * Append a fixed message to the conversation (instant, no streaming)
@@ -420,6 +425,7 @@ Chatbox is an **all-in-one AI chat client** that supports 30+ mainstream models 
    */
   const selectUserType = useCallback(
     async (type: UserType) => {
+      if (selectIsSignedIn(authInfoStore.getState())) return
       setUserTypeSelected(type)
 
       trackJkClickEvent(JK_EVENTS.ONBOARDING_CHOICE_CLICK, {
@@ -775,7 +781,7 @@ Chatbox is an **all-in-one AI chat client** that supports 30+ mainstream models 
         abortControllerRef.current = null
       }
     },
-    [userMessageCount, hasValidConfig, messages, onboardingStep, streamFixedMessage, markGuideCompleted, t]
+    [userMessageCount, hasValidConfig, messages, onboardingStep, isLoggedIn, streamFixedMessage, markGuideCompleted, t]
   )
 
   /**

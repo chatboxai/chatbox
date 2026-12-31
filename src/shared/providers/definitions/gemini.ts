@@ -8,9 +8,9 @@ export const geminiProvider = defineProvider({
   type: ModelProviderType.Gemini,
   modelsDevProviderId: 'google',
   curatedModelIds: [
+    'gemini-helium',
     'gemini-4-neon',
     'gemini-4-carbon',
-    'gemini-4-argon',
     'gemini-4-hydrogen',
     'gemini-3.8-flash',
     'gemini-3.7-flash',
@@ -34,6 +34,12 @@ export const geminiProvider = defineProvider({
     // https://ai.google.dev/models/gemini
     models: [
       {
+        modelId: 'gemini-helium',
+        capabilities: ['vision', 'reasoning', 'tool_use'],
+        contextWindow: 1_048_576,
+        maxOutput: 65_536,
+      },
+      {
         modelId: 'gemini-4-neon',
         capabilities: ['vision', 'reasoning', 'tool_use'],
         contextWindow: 1_048_576,
@@ -41,12 +47,6 @@ export const geminiProvider = defineProvider({
       },
       {
         modelId: 'gemini-4-carbon',
-        capabilities: ['vision', 'reasoning', 'tool_use'],
-        contextWindow: 1_048_576,
-        maxOutput: 65_536,
-      },
-      {
-        modelId: 'gemini-4-argon',
         capabilities: ['vision', 'reasoning', 'tool_use'],
         contextWindow: 1_048_576,
         maxOutput: 65_536,

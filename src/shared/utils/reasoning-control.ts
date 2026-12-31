@@ -444,6 +444,7 @@ export interface ReasoningReplayPolicy {
    * text only.
    */
   replayNamespaces: readonly string[]
+  preserveGoogleFunctionCallSignatures?: boolean
   /** Replay source of the target model; Responses ciphertext replays only to its own source. */
   reasoningReplaySource?: string
 }
@@ -500,6 +501,14 @@ function resolveReasoningReplayRoute(
   }
   if (model?.apiStyle === 'google') {
     return { preserveReasoning: 'all-turns', signedReasoningOnly: true, replayNamespaces: ['google'] }
+  }
+  if (provider === ModelProviderEnum.VercelAIGateway && model?.modelId.startsWith('google/gemini-')) {
+    return {
+      preserveReasoning: false,
+      signedReasoningOnly: false,
+      replayNamespaces: [],
+      preserveGoogleFunctionCallSignatures: true,
+    }
   }
   if (
     shouldPreserveDeepSeekReasoning(provider, model) ||

@@ -107,6 +107,7 @@ const WorkModeStatusRow: FC<WorkModeStatusRowProps> = ({ sessionId, providerId, 
     availableRecentDirectories,
     addWorkingDirectory,
     selectRecentDirectory,
+    removeRecentDirectory,
     removeWorkingDirectory,
   } = useWorkingDirectoriesState(sessionId)
 
@@ -241,6 +242,7 @@ const WorkModeStatusRow: FC<WorkModeStatusRowProps> = ({ sessionId, providerId, 
                   availableRecentDirectories={availableRecentDirectories}
                   onRemove={(dir) => void removeWorkingDirectory(dir)}
                   onSelectRecent={(dir) => void selectRecentDirectory(dir)}
+                  onRemoveRecent={removeRecentDirectory}
                   onAdd={() => void addWorkingDirectory()}
                 />
               </Stack>

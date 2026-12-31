@@ -159,6 +159,67 @@ describe('SQLiteSessionRowStore', () => {
     mockDatabase.query.mockResolvedValue({ values: [] })
   })
 
+  it('retries a busy open without logging untrusted SQLite text', async () => {
+    mockDatabase.open.mockRejectedValueOnce(
+      new Error(
+        'Open: Cannot open the DB stage=checkDB rc=5 extended=5 dbBytes=8192 journal=true wal=false shm=false /private/SECRET'
+      )
+    )
+    const store = new SQLiteSessionRowStore()
+    await Promise.all([store.initialize(), store.initialize()])
+    expect(mockDatabase.open).toHaveBeenCalledTimes(2)
+    expect(mockDatabase.execute).toHaveBeenCalledOnce()
+    expect(mockLogger.warn).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({
+        stage: 'open',
+        sqliteCode: 5,
+        extendedCode: 5,
+        nativeStage: 'checkDB',
+        journal: true,
+        wal: false,
+        shm: false,
+        dbBytes: 8192,
+      })
+    )
+    expect(JSON.stringify(mockLogger.warn.mock.calls)).not.toContain('SECRET')
+  })
+
+  it.each([261, 517, 773])(
+    'retries Android extended SQLITE_BUSY code %i and preserves it in diagnostics',
+    async (code) => {
+      mockDatabase.open.mockRejectedValueOnce(new Error(`Open: database is locked (code ${code} SQLITE_BUSY)`))
+      const store = new SQLiteSessionRowStore()
+      await store.initialize()
+      expect(mockDatabase.open).toHaveBeenCalledTimes(2)
+      expect(mockLogger.warn).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ sqliteCode: code }))
+    }
+  )
+
+  it('bounds automatic retries on Android transaction contention', async () => {
+    const busy = new Error('Execute: Failed in beginTransactiondatabase is locked (code 5)')
+    mockDatabase.execute.mockRejectedValue(busy)
+    const store = new SQLiteSessionRowStore()
+    await expect(store.initialize()).rejects.toMatchObject({ cause: busy })
+    expect(mockDatabase.execute).toHaveBeenCalledTimes(3)
+    mockDatabase.execute.mockResolvedValue({ changes: { changes: 0 } })
+    await expect(store.initialize()).resolves.toBeUndefined()
+  })
+
+  it.each(['rc=11', 'rc=26', 'rc=8 extended=776', '(code 776 SQLITE_READONLY_ROLLBACK)', 'code 50', 'unknown'])(
+    'does not automatically retry or rebuild on open failure %s',
+    async (detail) => {
+      const error = new Error('Open: ' + detail + ' /private/SECRET')
+      mockDatabase.open.mockRejectedValueOnce(error)
+      const store = new SQLiteSessionRowStore()
+      await expect(store.initialize()).rejects.toMatchObject({ cause: error })
+      expect(mockDatabase.open).toHaveBeenCalledOnce()
+      expect(mockDatabase.execute).not.toHaveBeenCalled()
+      expect(mockLogger.error).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ stage: 'open' }))
+      expect(JSON.stringify(mockLogger.error.mock.calls)).not.toContain('SECRET')
+    }
+  )
+
   it('creates the row tables once on repeated initialization', async () => {
     const store = new SQLiteSessionRowStore()
 

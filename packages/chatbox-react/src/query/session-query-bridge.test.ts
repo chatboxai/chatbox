@@ -829,6 +829,46 @@ describe('row query event bridge', () => {
     }
   })
 
+  it('recovers a failed first page when a session is created with the sidebar still open', async () => {
+    const h = harness()
+    try {
+      const record = { id: 's', name: 'Chat', sortOrder: 2, createdAt: 2 }
+      const previous = { id: 'old', name: 'Previous', sortOrder: 1, createdAt: 1 }
+      h.source.listSessionsMetaPage
+        .mockRejectedValueOnce(new Error('database is locked'))
+        .mockResolvedValueOnce({ items: [record, previous], total: 2, nextCursor: null })
+      await expect(h.client.fetchInfiniteQuery(h.bridge.definitions.sessions)).rejects.toThrow('database is locked')
+      await h.events.publish({ type: 'session-created', session: header().header, revision: 1, record })
+      expect(h.source.listSessionsMetaPage).toHaveBeenCalledTimes(2)
+      expect(h.source.listSessionsMetaPage).toHaveBeenLastCalledWith(0)
+      expect(h.client.getQueryState(QueryKeys.ChatSessionsList)?.status).toBe('success')
+      expect(h.bridge.getCachedSessionsMeta()).toEqual([record, previous])
+    } finally {
+      h.dispose()
+    }
+  })
+
+  it('keeps unrequested lists lazy and projects new sessions into loaded pages without refetching', async () => {
+    const h = harness()
+    try {
+      const record = { id: 's', name: 'Chat', sortOrder: 1, createdAt: 1 }
+      await h.events.publish({ type: 'session-created', session: header().header, revision: 1, record })
+      expect(h.client.getQueryState(QueryKeys.ChatSessionsList)).toBeUndefined()
+      h.bridge.resetSessionList(emptyPage)
+      const next = { ...record, id: 'next' }
+      await h.events.publish({
+        type: 'session-created',
+        session: { ...header().header, id: 'next' },
+        revision: 1,
+        record: next,
+      })
+      expect(h.bridge.getCachedSessionsMeta()).toEqual([next])
+      expect(h.source.listSessionsMetaPage).not.toHaveBeenCalled()
+    } finally {
+      h.dispose()
+    }
+  })
+
   it('cancels a list continuation when a new ordered prefix is installed', async () => {
     const h = harness()
     try {

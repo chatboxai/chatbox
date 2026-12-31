@@ -359,6 +359,38 @@ describe('BasicGenerationPreparation', () => {
     expect(wireReasoning(prepared.coreMessages)).toEqual(expected)
   })
 
+  it.each([
+    [ModelProviderEnum.VercelAIGateway, 'google/gemini-3.1-pro-preview', 'gateway-signature'],
+    [ModelProviderEnum.VercelAIGateway, 'openai/gpt-5.4', undefined],
+    ['custom-openai', 'google/gemini-3.1-pro-preview', undefined],
+  ] as const)('scopes Vercel Gemini tool signatures on resume via %s %s', async (provider, modelId, expected) => {
+    const request = createRequest(createModel({ modelId, apiStyle: 'openai' }))
+    request.settings = { ...request.settings, provider, modelId }
+    request.preserveLastPromptMessageToolCalls = true
+    request.targetMessageIndex = request.messages.length
+    const providerMetadata = { google: { thoughtSignature: 'gateway-signature' } }
+    request.messages[2].contentParts = [
+      { type: 'reasoning', text: 'Plan', providerMetadata: { google: { thoughtSignature: 'reasoning-signature' } } },
+      { type: 'text', text: 'Reading files', providerMetadata: { google: { thoughtSignature: 'text-signature' } } },
+      {
+        type: 'tool-call',
+        state: 'result',
+        toolCallId: 'a',
+        toolName: 'read_file',
+        args: {},
+        result: 'A',
+        providerMetadata,
+      },
+      { type: 'tool-call', state: 'result', toolCallId: 'b', toolName: 'read_file', args: {}, result: 'B' },
+    ]
+
+    const prepared = await new BasicGenerationPreparation<TestContext>({ prepareTools: readFileTools }).prepare(request)
+    const parts = prepared.coreMessages.filter((message) => message.role === 'assistant').flatMap(partOptions)
+
+    expect(parts.map((options) => options?.google?.thoughtSignature)).toEqual([undefined, expected, undefined])
+    expect(providerMetadata.google.thoughtSignature).toBe('gateway-signature')
+  })
+
   it('replays Gemini thought signatures on parallel calls and text, and bypasses validation for unsigned calls', async () => {
     const request = createRequest(createModel({ modelId: 'gemini-3-pro-preview', apiStyle: 'google' }))
     request.settings = { ...request.settings, provider: ModelProviderEnum.Gemini }

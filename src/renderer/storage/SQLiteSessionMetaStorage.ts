@@ -11,6 +11,7 @@ import {
 } from '@chatbox/core'
 import type { SessionMetaPage, SessionMetaRecord } from '@shared/types'
 import { type SessionMetaStorage, sortSessionRecords } from './SessionMetaStorage'
+import { ensureMobileColumns, openMobileDatabase } from './sqlite-initialization'
 
 const DB_NAME = 'chatbox-session-meta'
 
@@ -43,6 +44,7 @@ function parseBackgroundImage(value: string | null | undefined): SessionMetaReco
 export class SQLiteSessionMetaStorage implements SessionMetaStorage {
   private sqlite: SQLiteConnection
   private database!: SQLiteDBConnection
+  private hasMixedCaseColumns = false
   private initPromise: Promise<void> | null = null
 
   constructor() {
@@ -53,39 +55,27 @@ export class SQLiteSessionMetaStorage implements SessionMetaStorage {
     if (this.initPromise) {
       return this.initPromise
     }
-    this.initPromise = this.openDatabase()
+    this.initPromise = this.openDatabase().catch((error: unknown) => {
+      this.initPromise = null
+      throw error
+    })
     return this.initPromise
   }
 
   private async openDatabase(): Promise<void> {
-    try {
-      await this.sqlite.closeConnection(DB_NAME, false)
-    } catch {
-      // ignore - connection may not exist
-    }
-
-    this.database = await this.sqlite.createConnection(DB_NAME, false, 'no-encryption', 1, false)
-    await this.database.open()
+    this.database = await openMobileDatabase(this.sqlite, DB_NAME, () =>
+      this.sqlite.createConnection(DB_NAME, false, 'no-encryption', 1, false)
+    )
 
     await this.database.execute(CAPACITOR_SESSION_META_SCHEMA_SQL)
 
-    const columns = await this.database.query('PRAGMA table_info(session_meta)')
-    const hasArchivedAt = columns.values?.some((column) => column.name === 'archived_at')
-    if (!hasArchivedAt) {
-      await this.database.execute('ALTER TABLE session_meta ADD COLUMN archived_at INTEGER')
-    }
-    const hasPausedToolCall = columns.values?.some((column) => column.name === 'has_paused_tool_call')
-    if (!hasPausedToolCall) {
-      await this.database.execute('ALTER TABLE session_meta ADD COLUMN has_paused_tool_call INTEGER NOT NULL DEFAULT 0')
-    }
-    const hasFolderId = columns.values?.some((column) => column.name === 'folder_id')
-    if (!hasFolderId) {
-      await this.database.execute('ALTER TABLE session_meta ADD COLUMN folder_id TEXT')
-    }
-    const hasRecoveryArchived = columns.values?.some((column) => column.name === 'recovery_archived')
-    if (!hasRecoveryArchived) {
-      await this.database.execute('ALTER TABLE session_meta ADD COLUMN recovery_archived INTEGER NOT NULL DEFAULT 0')
-    }
+    const columns = await ensureMobileColumns(this.database, 'session_meta', {
+      archived_at: 'INTEGER',
+      has_paused_tool_call: 'INTEGER NOT NULL DEFAULT 0',
+      folder_id: 'TEXT',
+      recovery_archived: 'INTEGER NOT NULL DEFAULT 0',
+    })
+    this.hasMixedCaseColumns = columns.some((name) => name !== name.toLowerCase())
     await this.database.execute(CAPACITOR_SESSION_META_LIST_INDEX_SQL)
   }
 
@@ -108,7 +98,10 @@ export class SQLiteSessionMetaStorage implements SessionMetaStorage {
     }
   }
 
-  private rowToRecord(row: Record<string, unknown>): SessionMetaRecord {
+  private rowToRecord(raw: Record<string, unknown>): SessionMetaRecord {
+    const row = this.hasMixedCaseColumns
+      ? Object.fromEntries(Object.entries(raw).map(([name, value]) => [name.toLowerCase(), value]))
+      : raw
     return {
       id: row.id as string,
       name: row.name as string,

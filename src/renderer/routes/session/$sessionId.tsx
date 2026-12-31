@@ -9,7 +9,16 @@ import {
 import type { ComposerEnterAction } from '@shared/composer-enter-action'
 import type { ModelProvider, SessionHeader } from '@shared/types'
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
-import { type PointerEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  type CSSProperties,
+  type PointerEvent,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { useStore } from 'zustand'
 import { JK_PAGE_NAMES } from '@/analytics/jk-events'
@@ -288,6 +297,7 @@ function RouteComponent() {
   const sessionLoadSettled = currentSession?.id === currentSessionId || (!isFetching && !isError)
   useSessionStartupGuard(currentSessionId, sessionLoadSettled, recovering)
   const messageListRef = useRef<MessageListRef>(null)
+  const [transcriptScrollbarWidth, setTranscriptScrollbarWidth] = useState(0)
   const [pendingSendScroll, setPendingSendScroll] = useState<{
     messageId: string
     stillFollowing: () => boolean
@@ -809,6 +819,16 @@ function RouteComponent() {
     )
   }
 
+  const chatSurfaceStyle: CSSProperties & { '--chatbox-composer-scrollbar-width': string } = {
+    ...(activeFloatingRect ??
+      (isCompactFloatingPanel
+        ? {
+            width: `min(calc(100% - ${FLOATING_PANEL_MARGIN * 2}px), clamp(450px, ${defaultPanelWidthPercent}%, 684px))`,
+          }
+        : undefined)),
+    '--chatbox-composer-scrollbar-width': `${transcriptScrollbarWidth}px`,
+  }
+
   return currentSession ? (
     <div
       ref={sessionContainerRef}
@@ -835,16 +855,10 @@ function RouteComponent() {
             : isBrowserFullscreen
               ? 'hidden'
               : 'relative flex-1 h-full',
-          contentColumnContainerClassName(widthFull)
+          contentColumnContainerClassName(widthFull),
+          !isSmallScreen && '[--chatbox-transcript-inline-inset:28px]'
         )}
-        style={
-          activeFloatingRect ??
-          (isCompactFloatingPanel
-            ? {
-                width: `min(calc(100% - ${FLOATING_PANEL_MARGIN * 2}px), clamp(450px, ${defaultPanelWidthPercent}%, 684px))`,
-              }
-            : undefined)
-        }
+        style={chatSurfaceStyle}
       >
         {isFloatingPanelOpen && activeFloatingRect && (
           <FloatingChatHeightHandle
@@ -908,11 +922,19 @@ function RouteComponent() {
             key={`message-list${currentSessionId}`}
             headerRead={headerRead!}
             transcript={transcript}
+            onScrollbarWidthChange={setTranscriptScrollbarWidth}
             className={cn(!isSmallScreen && 'pt-[2px]', isFloatingPanelOpen && 'min-h-0 flex-1')}
           />
         )}
 
-        <Box className={cn('relative', isFloatingPanelOpen && 'max-h-[75%] w-full shrink-0 overflow-y-auto')}>
+        <Box
+          className={cn(
+            'relative',
+            !isSmallScreen &&
+              'mx-auto w-full max-w-[calc(100%_-_2_*_(var(--chatbox-transcript-inline-inset)_+_var(--chatbox-composer-scrollbar-width,0px)))]',
+            isFloatingPanelOpen && 'max-h-[75%] w-full shrink-0 overflow-y-auto'
+          )}
+        >
           {!isBrowserFullscreen && shouldShowTemplateWelcomeCard && (
             // absolute — taken out of flow, doesn't affect layout of siblings
             // bottom: '100%' — positioned right above the parent box's top edge (like a tooltip anchoring upward)

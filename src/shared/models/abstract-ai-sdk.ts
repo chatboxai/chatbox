@@ -65,8 +65,13 @@ import type {
   ModelStatus,
   ModelStreamPart,
 } from './types'
+import { isClaudeFixedSamplingModel } from './utils/claude-sampling'
 import { isKimiFixedSamplingModel } from './utils/kimi'
-import { extractStreamErrorMessage, extractStreamErrorStatusCode } from './utils/stream-error-message'
+import {
+  extractStreamErrorCode,
+  extractStreamErrorMessage,
+  extractStreamErrorStatusCode,
+} from './utils/stream-error-message'
 
 export type { CallSettings } from './types'
 
@@ -299,7 +304,8 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
   // Kimi K2/K3 families pin temperature and top_p. Moonshot rejects any other
   // value, so those fields are dropped here after subclass getCallSettings so
   // every transport (Moonshot, aggregators, custom OpenAI hosts) sees the same
-  // request shape.
+  // request shape. Claude Opus 4.7+ and the Claude 5 families do the same
+  // (a 400 for any non-default value), on Bedrock and proxies as well.
   private resolveCallSettings(options: CallChatCompletionOptions): CallSettings {
     const providerId = this.options.model.providerId
     const shouldStrip =
@@ -311,7 +317,10 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
       ? { ...options, providerOptions: stripReasoningProviderOptions(options.providerOptions) }
       : options
     const settings = this.getCallSettings(sanitizedOptions)
-    if (!isKimiFixedSamplingModel(this.options.model.modelId, providerId)) {
+    if (
+      !isKimiFixedSamplingModel(this.options.model.modelId, providerId) &&
+      !isClaudeFixedSamplingModel(this.options.model.modelId, providerId)
+    ) {
       return sanitizeCallSettings(settings)
     }
     return sanitizeCallSettings({
@@ -789,11 +798,13 @@ export default abstract class AbstractAISDKModel implements ModelInterface {
     }
     // Mid-stream provider errors are often plain objects ({ message, type, code });
     // interpolating them yields "[object Object]".
-    throw new ApiError(
+    const apiError = new ApiError(
       `Error from ${this.name}${context}: ${extractStreamErrorMessage(error)}`,
       undefined,
       extractStreamErrorStatusCode(error)
     )
+    apiError.providerCode = extractStreamErrorCode(error)
+    throw apiError
   }
 
   /**

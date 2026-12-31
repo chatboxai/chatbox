@@ -2,7 +2,7 @@
 
 import { MantineProvider } from '@mantine/core'
 import { act, fireEvent, waitFor } from '@testing-library/react'
-import { type ComponentProps, createRef, type Ref } from 'react'
+import { type ComponentProps, createRef, Profiler, type Ref } from 'react'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { settingsStore } from '@/stores/settingsStore'
 import { render, screen } from '@/test-utils'
@@ -62,6 +62,104 @@ function textareaValue(input: HTMLElement): string {
 }
 
 const initialFontSize = settingsStore.getState().fontSize
+
+describe('MessageInputField autosizing', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  function renderObservedField() {
+    vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] })
+    const onRender = vi.fn()
+    const disconnect = vi.fn()
+    let resize: (width: number, height: number) => void = () => {
+      throw new Error('Textarea was not observed')
+    }
+
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        constructor(private callback: ResizeObserverCallback) {}
+        observe(target: Element) {
+          if (!(target instanceof HTMLTextAreaElement)) return
+          resize = (width, height) => {
+            const contentRect = new DOMRectReadOnly(0, 0, width, height)
+            this.callback(
+              [{ target, contentRect, borderBoxSize: [], contentBoxSize: [], devicePixelContentBoxSize: [] }],
+              this
+            )
+          }
+        }
+        unobserve() {}
+        disconnect = disconnect
+      }
+    )
+    const { unmount } = render(
+      <MantineProvider>
+        <Profiler id="composer" onRender={onRender}>
+          <MessageInputField {...defaultProps} />
+        </Profiler>
+      </MantineProvider>
+    )
+    onRender.mockClear()
+    return {
+      notify: (width: number, height = 28) => act(() => resize(width, height)),
+      frame: () =>
+        act(() => {
+          vi.advanceTimersToNextFrame()
+        }),
+      onRender,
+      disconnect,
+      unmount,
+    }
+  }
+
+  test('remeasures once when width settles and ignores height-only notifications', () => {
+    const { notify, frame, onRender } = renderObservedField()
+    notify(300)
+    notify(300, 68)
+    frame()
+    frame()
+    expect(onRender).not.toHaveBeenCalled()
+
+    notify(100)
+    frame()
+    notify(200)
+    frame()
+    notify(280)
+    frame()
+    expect(onRender).not.toHaveBeenCalled()
+    frame()
+    expect(onRender).toHaveBeenCalledTimes(1)
+  })
+
+  test('cancels pending work while hidden and remeasures on return to the same width', () => {
+    const { notify, frame, onRender } = renderObservedField()
+    notify(300)
+    notify(180)
+    frame()
+    notify(0, 0)
+    frame()
+    frame()
+    expect(onRender).not.toHaveBeenCalled()
+    notify(300)
+    frame()
+    frame()
+    expect(onRender).toHaveBeenCalledTimes(1)
+  })
+
+  test('disconnects and cancels scheduled measurements on unmount', () => {
+    const { notify, frame, disconnect, unmount } = renderObservedField()
+    notify(300)
+    notify(180)
+    frame()
+    expect(vi.getTimerCount()).toBeGreaterThan(0)
+    unmount()
+    expect(disconnect).toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
 
 describe('MessageInputField', () => {
   afterEach(() => {

@@ -1,24 +1,18 @@
-import {
-  type CompactionSummaryGenerationInfo,
-  createSummaryModel,
-  summaryRequestFits,
-} from '@chatbox/core/application/context'
+import { type CompactionSummaryGenerationInfo, createSummaryModel } from '@chatbox/core/application/context'
 import { isExpectedGenerationError } from '@shared/models/error-classification'
 import * as promptFormat from '@shared/prompts'
-import type { Language, Message, ModelProvider, SessionSettings, Settings } from '@shared/types'
+import type { Language, Message, SessionSettings } from '@shared/types'
 import { createModel } from '@/adapters'
 import { languageNameMap } from '@/i18n/locales'
 import { convertToModelMessages } from '@/packages/model-calls/message-utils'
 import { getMessageProviderName, getModelDisplayName } from '@/packages/model-setting-utils'
-import * as settingActions from '@/stores/settingActions'
 import { settingsStore } from '@/stores/settingsStore'
 import { reportError } from '@/utils/sentry'
-import { getEffectiveContextWindow } from './context-pressure'
 
 export interface SummaryGeneratorOptions {
   messages: Message[]
   language?: Language
-  sessionSettings?: SessionSettings
+  sessionSettings: SessionSettings & { provider: string; modelId: string }
   prompt?: string
 }
 
@@ -27,41 +21,6 @@ export interface SummaryResult {
   summary?: string
   error?: Error
   generationInfo?: CompactionSummaryGenerationInfo
-}
-
-function buildModelSettings(globalSettings: Settings, sessionSettings?: SessionSettings): SessionSettings & Settings {
-  const remoteConfig = settingActions.getRemoteConfig()
-
-  const fastModel = (remoteConfig as { fastModel?: { provider: string; model: string } })?.fastModel
-  if (fastModel?.provider && fastModel?.model) {
-    return {
-      ...globalSettings,
-      ...sessionSettings,
-      provider: fastModel.provider as ModelProvider,
-      modelId: fastModel.model,
-    }
-  }
-
-  if (globalSettings.threadNamingModel?.provider && globalSettings.threadNamingModel?.model) {
-    return {
-      ...globalSettings,
-      ...sessionSettings,
-      provider: globalSettings.threadNamingModel.provider as ModelProvider,
-      modelId: globalSettings.threadNamingModel.model,
-    }
-  }
-
-  if (sessionSettings?.provider && sessionSettings?.modelId) {
-    return {
-      ...globalSettings,
-      ...sessionSettings,
-    }
-  }
-
-  return {
-    ...globalSettings,
-    ...sessionSettings,
-  }
 }
 
 export interface StreamingSummaryOptions extends SummaryGeneratorOptions {
@@ -82,18 +41,7 @@ export async function generateSummaryWithStream(options: StreamingSummaryOptions
   const language = options.language ?? globalSettings.language
   const languageName = languageNameMap[language]
 
-  let settings = buildModelSettings(globalSettings, sessionSettings)
-  // Use the session model when the request does not fit the chosen summary model.
-  const fits = summaryRequestFits({
-    messages,
-    languageName,
-    prompt: options.prompt,
-    contextWindow: getEffectiveContextWindow(globalSettings, settings.provider, settings.modelId),
-    allowanceTokens: options.summaryAllowanceTokens,
-  })
-  if (!fits && sessionSettings?.provider && sessionSettings.modelId) {
-    settings = { ...globalSettings, ...sessionSettings }
-  }
+  const settings = { ...globalSettings, ...sessionSettings }
 
   try {
     const { model, providerOptions, maxOutputTokens } = await createSummaryModel(

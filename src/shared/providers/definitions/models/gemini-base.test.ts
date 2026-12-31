@@ -39,6 +39,34 @@ const factories = {
 afterEach(() => vi.restoreAllMocks())
 
 describe('Gemini model listing', () => {
+  it.each(['official', 'custom'] as const)(
+    'includes embeddings on later %s pages and stops on repeated tokens',
+    async (kind) => {
+      const page = (name: string, method: string) =>
+        new Response(
+          JSON.stringify({
+            models: [{ name, supportedGenerationMethods: [method] }],
+            nextPageToken: 'a+/=',
+          })
+        )
+      const apiRequest = vi
+        .fn<ModelDependencies['request']['apiRequest']>()
+        .mockResolvedValueOnce(page('models/gemini-chat', 'generateContent'))
+        .mockResolvedValueOnce(page('models/gemini-embedding', 'embedContent'))
+
+      const models = await factories[kind](dependencies(apiRequest)).listModels()
+      expect(models.map(({ modelId, type }) => [modelId, type])).toEqual([
+        ['gemini-chat', 'chat'],
+        ['gemini-embedding', 'embedding'],
+      ])
+      expect(apiRequest).toHaveBeenCalledTimes(2)
+      expect(apiRequest).toHaveBeenLastCalledWith({
+        ...apiRequest.mock.calls[0][0],
+        url: 'https://example.com/v1beta/models?key=test-key&pageToken=a%2B%2F%3D',
+      })
+    }
+  )
+
   it.each(['official', 'custom'] as const)('preserves the %s request and model metadata', async (kind) => {
     const model = (name: string, methods: string[]) => ({
       name: `models/${name}`,
@@ -53,17 +81,25 @@ describe('Gemini model listing', () => {
           models: [
             model('gemini-z', ['generateContent']),
             model('other', ['generateContent']),
-            model('gemini-embedding', ['embedContent']),
+            model('gemini-embedding', ['embedContent', 'countTokens', 'asyncBatchEmbedContent']),
+            { name: 'models/gemini-live-1' },
+            model('gemini-tokens', ['countTokens']),
             model('gemini-a', ['generateContent']),
           ],
         })
       )
     )
     expect(await factories[kind](dependencies(apiRequest)).listModels()).toEqual(
-      ['gemini-a', 'gemini-z'].map((id) => ({
+      (
+        [
+          ['gemini-a', 'chat'],
+          ['gemini-embedding', 'embedding'],
+          ['gemini-z', 'chat'],
+        ] as const
+      ).map(([id, type]) => ({
         modelId: id,
         nickname: id,
-        type: 'chat',
+        type,
         contextWindow: 123_456,
         maxOutput: 8_192,
       }))

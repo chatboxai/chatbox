@@ -90,6 +90,20 @@ describe('model step execution', () => {
     }
   )
 
+  it('keeps the context error code when the stream message is generic', async () => {
+    const model = new MockLanguageModelV4({
+      doStream: async () => ({
+        stream: convertArrayToReadableStream<LanguageModelV4StreamPart>([
+          { type: 'stream-start', warnings: [] },
+          { type: 'error', error: { message: 'Bad request', code: 'context_length_exceeded' } },
+        ]),
+      }),
+    })
+    await expect(new TestModel(model).chat(messages, {})).rejects.toMatchObject({
+      providerCode: 'context_length_exceeded',
+    })
+  })
+
   it.each([undefined, 'mobile', 'desktop', 'web'] as const)(
     'does not retry a billable %s stream after output has started',
     async (platformType) => {

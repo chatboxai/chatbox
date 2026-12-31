@@ -38,6 +38,28 @@ describe('countWord', () => {
     expect(countWord('こんにちは')).toBe(1)
   })
 
+  it('counts full-width katakana as single word block', () => {
+    expect(countWord('カタカナ')).toBe(1)
+    expect(countWord('テスト')).toBe(1)
+  })
+
+  it.each([
+    ['テスト結果', 3],
+    ['日本語テスト', 4],
+    ['テスト日本語', 4],
+    ['データ分析', 3],
+    ['東京・大阪', 4],
+    ['・', 0],
+    ['カタカナﾃｽﾄ', 4],
+    ['ﾃｽﾄカタカナ', 4],
+  ])('counts mixed scripts independently in %s', (text, expected) => {
+    expect(countWord(text)).toBe(expected)
+  })
+
+  it('counts half-width katakana', () => {
+    expect(countWord('ｶﾀｶﾅ')).toBe(4)
+  })
+
   it('counts CJK ideographs per character', () => {
     // Kanji (U+4E00+) chars: charCodeAt(0) >= 0x4E00, so count += length
     expect(countWord('漢字')).toBe(2)

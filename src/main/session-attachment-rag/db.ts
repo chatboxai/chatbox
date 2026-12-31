@@ -8,6 +8,7 @@ import { planOrphanCleanup } from '../../shared/session-attachment-rag/ownership
 import type { SessionAttachmentOwnershipClaim } from '../../shared/types'
 import { sentry } from '../adapters/sentry'
 import { getLogger } from '../util'
+import { dropUnusedVectorIndexes, getLibSqlVectorClient } from '../vector-table'
 
 const log = getLogger('session-attachment-rag:db')
 
@@ -299,6 +300,7 @@ export async function initializeDatabase() {
     await initDB(db)
     await cleanupInterruptedIndexingAttachments()
     vectorStore = await initializeVectorStore()
+    await dropUnusedVectorIndexes(getLibSqlVectorClient(vectorStore), log)
     await cleanupReadyAttachmentsMissingVectorIndexes()
   } catch (error) {
     log.error(

@@ -26,6 +26,18 @@ function createHarness() {
 }
 
 describe('SessionService', () => {
+  test('shares an initialization attempt and retries on the next read after a transient failure', async () => {
+    const { repository, service } = createHarness()
+    const error = new Error('open failed')
+    const init = vi.spyOn(repository, 'initialize').mockRejectedValueOnce(error)
+    const first = service.initialize()
+    expect(service.initialize()).toBe(first)
+    await expect(first).rejects.toBe(error)
+    await expect(service.listSessionsMetaPage(0)).resolves.toMatchObject({ items: [] })
+    await service.initialize()
+    expect(init).toHaveBeenCalledTimes(2)
+  })
+
   test('refreshes cached folders and both session lists after imported data changes', async () => {
     const { repository, events, published, writes } = createHarness()
     let persisted: SessionFolder[] = [{ id: 'old', name: 'Old' }]

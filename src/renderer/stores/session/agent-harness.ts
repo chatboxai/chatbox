@@ -85,7 +85,7 @@ export interface PrepareAgentGenerationHarnessOptions {
   resources?: SessionResourceLibraryView
   model: ModelInterface
   dependencies: ModelDependencies
-  knowledgeBase?: Pick<KnowledgeBase, 'id' | 'name'>
+  knowledgeBases?: Pick<KnowledgeBase, 'id' | 'name'>[]
   webBrowsing: boolean
   agentModeValue: AgentModeValue
   agentModeLocked: boolean
@@ -205,7 +205,7 @@ export async function prepareAgentGenerationHarness(
     history,
     model,
     dependencies,
-    knowledgeBase,
+    knowledgeBases,
     webBrowsing,
     agentModeValue,
     agentModeLocked,
@@ -313,7 +313,7 @@ export async function prepareAgentGenerationHarness(
     sessionId: session.id,
     model,
     promptMsgs,
-    knowledgeBase,
+    knowledgeBases,
     webBrowsing,
     signal,
   })
@@ -337,7 +337,7 @@ export async function prepareAgentGenerationHarness(
   } = await buildToolsForSession(model, {
     sessionId: session.id,
     webBrowsing,
-    knowledgeBase,
+    knowledgeBases,
     messages: promptMsgs,
     fileMessages: messagesForPrompt,
     fileResourceKeys: fileResources.keys,

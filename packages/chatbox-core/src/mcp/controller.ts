@@ -178,6 +178,19 @@ function createNegotiatingClientAdapter(
   }
 }
 
+// Same walk as the AI SDK's own tools(), plus a stop on a repeated cursor.
+async function listAllTools(client: LegacyMCPClient) {
+  let page = await client.listTools()
+  const tools = [...page.tools]
+  const seen = new Set<string>()
+  while (page.nextCursor != null && !seen.has(page.nextCursor)) {
+    seen.add(page.nextCursor)
+    page = await client.listTools({ params: { cursor: page.nextCursor } })
+    tools.push(...page.tools)
+  }
+  return { ...page, tools }
+}
+
 function createLegacyClientAdapter(
   client: LegacyMCPClient,
   closeOnAbort = false,
@@ -185,7 +198,7 @@ function createLegacyClientAdapter(
 ): MCPClient {
   return {
     async tools() {
-      const definitions = await client.listTools()
+      const definitions = await listAllTools(client)
       const tools = client.toolsFromDefinitions(definitions) as unknown as ToolSet
       for (const definition of definitions.tools) {
         const execute = tools[definition.name].execute

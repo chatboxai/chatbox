@@ -79,6 +79,7 @@
 
 .footer {
   display: flex;
+  flex-wrap: wrap;
   flex-shrink: 0;
   align-items: center;
   justify-content: flex-end;
@@ -123,5 +124,11 @@
 
   .footer > button {
     flex: 1;
+  }
+
+  .footer > .shareBackup,
+  .footer > .shareBackup ~ * {
+    flex: 1 0 auto;
+    padding-inline: 10px;
   }
 }

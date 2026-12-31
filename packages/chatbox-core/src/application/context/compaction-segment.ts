@@ -1,52 +1,24 @@
-import { summarizeConversation } from '@shared/prompts'
 import type { Message } from '../../types'
-import type { CompactionBudget } from '../token-estimation/math'
 import { isCompactionBoundaryMessage } from './compaction-boundary'
 import { estimateSummaryInputTokens } from './compaction-summary'
 
-/** Share of the window a segment fills, leaving room for estimate error and the summary framing. */
-const SEGMENT_FILL_RATIO = 0.9
 /** Below this a segment cannot carry meaningful history. */
 export const MIN_SEGMENT_TOKENS = 512
 /** Room kept for the omission marker a shortened message gains. */
 const OMISSION_MARKER_TOKENS = 32
 
-/** History tokens one summary request can carry by the window estimate; unlimited when the window is unknown. */
-export function getSummaryInputLimit(budget: CompactionBudget | null, language: string, prompt?: string): number {
-  if (!budget) return Number.POSITIVE_INFINITY
-  const instruction = summarizeConversation([], language, prompt)[0]
-  return Math.floor(
-    (budget.contextWindow - budget.summaryAllowanceTokens) * SEGMENT_FILL_RATIO -
-      estimateSummaryInputTokens(instruction)
-  )
-}
-
-/**
- * The segment size limit. It starts from the window estimate; once the provider rejects a segment the
- * estimate let through, the limit bisects between the largest accepted and the smallest rejected segment.
- */
-export class SummaryInputLimit {
-  private accepted = 0
-  private rejected = Number.POSITIVE_INFINITY
-
-  constructor(private readonly estimated: number) {}
-
-  get tokens(): number {
-    if (this.rejected === Number.POSITIVE_INFINITY) return this.estimated
-    return Math.floor((this.accepted + this.rejected) / 2)
+export function halvedSummaryLimit(messages: Message[]): number | undefined {
+  const first = messages.findIndex(isCompactionBoundaryMessage)
+  if (first < 0) return undefined
+  let prefix = 0
+  let history = 0
+  for (const [index, message] of messages.entries()) {
+    if (index < first) prefix += estimateSummaryInputTokens(message)
+    else history += estimateSummaryInputTokens(message)
   }
-
-  accept(segmentTokens: number): void {
-    this.accepted = Math.max(this.accepted, segmentTokens)
-  }
-
-  /** Whether a smaller segment is still worth trying. */
-  reject(segmentTokens: number): boolean {
-    this.rejected = Math.min(this.rejected, segmentTokens)
-    // A rejection at or below an accepted size means that size proves nothing for other content.
-    if (this.accepted >= this.rejected) this.accepted = 0
-    return this.tokens >= MIN_SEGMENT_TOKENS
-  }
+  const half = Math.floor(history / 2)
+  const nextHistory = first < messages.length - 1 ? Math.max(half, estimateSummaryInputTokens(messages[first])) : half
+  return nextHistory >= MIN_SEGMENT_TOKENS ? prefix + nextHistory : undefined
 }
 
 export interface SummarySegment {
@@ -63,26 +35,32 @@ export interface SummarySegment {
  */
 export function selectSummarySegment(messages: Message[], limit: number): SummarySegment | undefined {
   const sizes = messages.map(estimateSummaryInputTokens)
-  let tokens = 0
-  let fitting: SummarySegment | undefined
-  for (let index = 0; index < messages.length; index += 1) {
-    tokens += sizes[index]
-    if (tokens > limit) break
-    if (isCompactionBoundaryMessage(messages[index]))
-      fitting = { boundaryIndex: index, messages: messages.slice(0, index + 1), tokens }
-  }
-  if (fitting) return fitting
-
   const boundaryIndex = messages.findIndex(isCompactionBoundaryMessage)
   if (boundaryIndex === -1) return undefined
   const before = sizes.slice(0, boundaryIndex).reduce((sum, size) => sum + size, 0)
+  let tokens = 0
+  let fitting: { boundaryIndex: number; tokens: number } | undefined
+  for (let index = 0; index < messages.length; index += 1) {
+    tokens += sizes[index]
+    if (tokens > limit) break
+    if (isCompactionBoundaryMessage(messages[index])) fitting = { boundaryIndex: index, tokens }
+  }
+  if (fitting) {
+    return {
+      ...fitting,
+      messages: messages.slice(0, fitting.boundaryIndex + 1),
+    }
+  }
+
   const room = limit - before
   if (room < MIN_SEGMENT_TOKENS) return undefined
   const shortened = keepHeadAndTail(messages[boundaryIndex], (room - OMISSION_MARKER_TOKENS) / sizes[boundaryIndex])
+  const shortenedTokens = before + estimateSummaryInputTokens(shortened)
+  if (shortenedTokens > limit) return undefined
   return {
     boundaryIndex,
     messages: [...messages.slice(0, boundaryIndex), shortened],
-    tokens: before + estimateSummaryInputTokens(shortened),
+    tokens: shortenedTokens,
   }
 }
 

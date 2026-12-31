@@ -51,6 +51,8 @@
     "./application/memory": "./src/application/memory/index.ts",
     "./mcp": "./src/mcp/index.ts",
     "./mcp/schema": "./src/mcp/schema.ts",
+    "./search/search-terms": "./src/search/search-terms.ts",
+    "./knowledge-base/citations": "./src/knowledge-base/citations.ts",
     "./headless": "./src/headless/index.ts",
     "./io": "./src/io/index.ts",
     "./utils/task-yield": "./src/utils/task-yield.ts",

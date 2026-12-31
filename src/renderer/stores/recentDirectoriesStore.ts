@@ -16,6 +16,9 @@ export const recentDirectoriesStore = createStore(
         const filtered = current.filter((d) => d !== dir)
         set({ directories: [dir, ...filtered].slice(0, MAX_RECENT) })
       },
+      removeDirectory: (dir: string) => {
+        set({ directories: get().directories.filter((d) => d !== dir) })
+      },
     })),
     {
       name: 'recent-directories',

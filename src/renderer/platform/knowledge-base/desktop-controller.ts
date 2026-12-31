@@ -1,5 +1,10 @@
 import type { ElectronIPC } from '@shared/electron-types'
-import type { FileMeta, KnowledgeBaseProviderMode } from '@shared/types'
+import type {
+  FileMeta,
+  KnowledgeBaseProviderMode,
+  KnowledgeBaseRebuildMode,
+  KnowledgeBaseSearchMode,
+} from '@shared/types'
 import type { DocumentParserConfig } from '@shared/types/settings'
 import type { KnowledgeBaseController } from './interface'
 
@@ -59,9 +64,61 @@ class DesktopKnowledgeBaseController implements KnowledgeBaseController {
     return await this.ipc.invoke('kb:file:resume', fileId)
   }
 
-  async search(kbId: number, query: string) {
-    const results = await this.ipc.invoke('kb:search', kbId, query)
+  async search(
+    kbId: number,
+    query: string,
+    options?: {
+      mode?: KnowledgeBaseSearchMode
+      fileIds?: number[]
+      limit?: number
+    }
+  ) {
+    const results = await this.ipc.invoke('kb:search', kbId, query, options)
     return results
+  }
+
+  async searchMultiple(
+    kbIds: number[],
+    query: string,
+    options?: {
+      mode?: KnowledgeBaseSearchMode
+      fileIds?: number[]
+      limit?: number
+    }
+  ) {
+    return await this.ipc.invoke('kb:search-multi', kbIds, query, options)
+  }
+
+  async getFileOutline(kbId: number, fileId: number) {
+    return await this.ipc.invoke('kb:file:outline', kbId, fileId)
+  }
+
+  async openFileSource(kbId: number, fileId: number) {
+    return await this.ipc.invoke('kb:file:open-source', kbId, fileId)
+  }
+
+  async getRebuildEstimate(kbId: number, mode?: KnowledgeBaseRebuildMode) {
+    return await this.ipc.invoke('kb:rebuild-estimate', kbId, mode)
+  }
+
+  async changeEmbeddingModel(kbId: number, embeddingModel: string) {
+    return await this.ipc.invoke('kb:change-embedding-model', kbId, embeddingModel)
+  }
+
+  async upgradeLegacyIndex(kbId: number) {
+    return await this.ipc.invoke('kb:upgrade-legacy', kbId)
+  }
+
+  async getRebuildStatus(kbId: number) {
+    return await this.ipc.invoke('kb:rebuild-status', kbId)
+  }
+
+  async cancelRebuild(kbId: number) {
+    return await this.ipc.invoke('kb:rebuild-cancel', kbId)
+  }
+
+  async reindexFile(fileId: number) {
+    return await this.ipc.invoke('kb:file:reindex', fileId)
   }
 
   async update(updateParams: { id: number; name?: string; rerankModel?: string; visionModel?: string }) {

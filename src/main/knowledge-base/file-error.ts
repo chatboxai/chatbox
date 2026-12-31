@@ -1,32 +1,56 @@
 import { ChatboxAIAPIError } from '../../shared/models/errors'
 
+interface FileErrorResponse {
+  code?: unknown
+  detail?: unknown
+  title?: unknown
+  request_id?: unknown
+}
+
+function getErrorResponse(error: string): FileErrorResponse | undefined {
+  const json = error.match(/\{[\s\S]*\}/)?.[0]
+  if (!json) return
+
+  try {
+    const payload = JSON.parse(json) as { error?: FileErrorResponse } | null
+    return payload?.error
+  } catch {
+    return undefined
+  }
+}
+
+function getErrorMessage(error: string, response?: FileErrorResponse): string {
+  if (typeof response?.code === 'string' && Object.hasOwn(ChatboxAIAPIError.codeNameMap, response.code)) {
+    return response.code
+  }
+  if (typeof response?.detail === 'string' && response.detail) return response.detail
+  if (typeof response?.title === 'string' && response.title) return response.title
+  return error
+}
+
 /**
  * Normalize a knowledge-base processing failure before storing it.
  * Stable error codes stay intact so the renderer can attach localized actions.
  */
 export function normalizeKnowledgeBaseFileError(errorMessage: string): string {
-  if (ChatboxAIAPIError.codeNameMap[errorMessage]) {
-    return errorMessage
-  }
+  return getErrorMessage(errorMessage, getErrorResponse(errorMessage))
+}
 
-  try {
-    const jsonMatch = errorMessage.match(/\{[\s\S]*\}/)
-    if (jsonMatch) {
-      const parsed = JSON.parse(jsonMatch[0])
-      const errorCode = parsed.error?.code
+export function serializeKnowledgeBaseFileError(errorMessage: string, requestId?: string): string {
+  const error = normalizeKnowledgeBaseFileError(errorMessage)
+  if (!requestId) return error
 
-      if (errorCode && ChatboxAIAPIError.codeNameMap[errorCode]) {
-        return errorCode
-      }
-      if (parsed.error?.detail) {
-        return parsed.error.detail
-      }
-      if (parsed.error?.title) {
-        return parsed.error.title
-      }
-    }
-  } catch {
-    // Keep the original message when the response is not valid JSON.
+  const response = Object.hasOwn(ChatboxAIAPIError.codeNameMap, error) ? { code: error } : { detail: error }
+  return JSON.stringify({ error: { ...response, request_id: requestId } })
+}
+
+export function getKnowledgeBaseFileErrorFields(error: string | null): {
+  error: string | null
+  errorRequestId?: string
+} {
+  const response = error ? getErrorResponse(error) : undefined
+  if (error && typeof response?.request_id === 'string' && response.request_id) {
+    return { error: getErrorMessage(error, response), errorRequestId: response.request_id }
   }
-  return errorMessage
+  return { error }
 }

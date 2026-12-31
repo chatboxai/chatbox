@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   windowShowHandler: undefined as (() => void) | undefined,
   pathname: '/session/session-1',
   toggleSessionWebBrowsing: vi.fn(),
-  setOpenSearchDialog: vi.fn(),
+  setSearchDialogScope: vi.fn(),
 }))
 
 vi.mock('@/modals/settings-navigation', () => ({
@@ -30,9 +30,9 @@ vi.mock('@/navigation', () => ({
 vi.mock('@/stores/uiStore', () => ({
   uiStore: {
     getState: () => ({
-      openSearchDialog: false,
+      searchDialogScope: null,
       toggleSessionWebBrowsing: mocks.toggleSessionWebBrowsing,
-      setOpenSearchDialog: mocks.setOpenSearchDialog,
+      setSearchDialogScope: mocks.setSearchDialogScope,
     }),
     setState: vi.fn(),
   },
@@ -95,9 +95,9 @@ describe('useShortcut', () => {
   })
 
   test.each([
-    ['/session/session-1', false],
-    ['/', true],
-  ])('opens search from %s limited to global results: %s', (pathname, globalOnly) => {
+    ['/session/session-1', 'all'],
+    ['/', 'global'],
+  ])('opens search from %s with scope %s', (pathname, scope) => {
     mocks.pathname = pathname
     const { unmount } = renderHook(() => useShortcut())
 
@@ -105,7 +105,7 @@ describe('useShortcut', () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true }))
     })
 
-    expect(mocks.setOpenSearchDialog).toHaveBeenCalledWith(true, globalOnly)
+    expect(mocks.setSearchDialogScope).toHaveBeenCalledWith(scope)
     unmount()
   })
 

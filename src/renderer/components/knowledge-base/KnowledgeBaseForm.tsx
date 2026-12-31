@@ -143,6 +143,7 @@ interface KnowledgeBaseFormActionsProps {
   onConfirm: () => void
   confirmText: string
   isConfirmDisabled?: boolean
+  isConfirmLoading?: boolean
   showDelete?: boolean
   onDelete?: () => void
 }
@@ -152,6 +153,7 @@ export const KnowledgeBaseFormActions: React.FC<KnowledgeBaseFormActionsProps> =
   onConfirm,
   confirmText,
   isConfirmDisabled = false,
+  isConfirmLoading = false,
   showDelete = false,
   onDelete,
 }) => {
@@ -164,10 +166,10 @@ export const KnowledgeBaseFormActions: React.FC<KnowledgeBaseFormActionsProps> =
           {t('Delete')}
         </Button>
         <Group>
-          <Button variant="default" onClick={onCancel}>
+          <Button variant="default" onClick={onCancel} disabled={isConfirmLoading}>
             {t('Cancel')}
           </Button>
-          <Button onClick={onConfirm} disabled={isConfirmDisabled}>
+          <Button onClick={onConfirm} disabled={isConfirmDisabled} loading={isConfirmLoading}>
             {confirmText}
           </Button>
         </Group>
@@ -177,10 +179,10 @@ export const KnowledgeBaseFormActions: React.FC<KnowledgeBaseFormActionsProps> =
 
   return (
     <Group justify="flex-end">
-      <Button variant="default" onClick={onCancel}>
+      <Button variant="default" onClick={onCancel} disabled={isConfirmLoading}>
         {t('Cancel')}
       </Button>
-      <Button onClick={onConfirm} disabled={isConfirmDisabled}>
+      <Button onClick={onConfirm} disabled={isConfirmDisabled} loading={isConfirmLoading}>
         {confirmText}
       </Button>
     </Group>

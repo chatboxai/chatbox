@@ -145,8 +145,8 @@ export default function useShortcut() {
     }
 
     if (e.key === 'k' && ctrlKey) {
-      const { openSearchDialog, setOpenSearchDialog } = uiStore.getState()
-      setOpenSearchDialog(!openSearchDialog, getRouteSessionId() === null)
+      const { searchDialogScope, setSearchDialogScope } = uiStore.getState()
+      setSearchDialogScope(searchDialogScope ? null : getRouteSessionId() === null ? 'global' : 'all')
     }
     if (e.key === ',' && ctrlKey) {
       e.preventDefault()

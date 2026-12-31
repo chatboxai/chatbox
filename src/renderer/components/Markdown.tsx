@@ -1,4 +1,10 @@
 import { sanitizeUrl } from '@braintree/sanitize-url'
+import {
+  isKbCitationHref,
+  type KbCitationSnapshot,
+  lookupKbCitation,
+  parseKbCitationHref,
+} from '@chatbox/core/knowledge-base/citations'
 import katex from 'katex'
 import type { Code, Root } from 'mdast'
 import type { Math as MathNode } from 'mdast-util-math'
@@ -64,7 +70,7 @@ import {
   IconWorldUpload,
 } from '@tabler/icons-react'
 import clsx from 'clsx'
-import { visit } from 'unist-util-visit'
+import { SKIP, visit } from 'unist-util-visit'
 import { AppTooltip as Tooltip } from '@/components/ui/tooltip'
 import { useCopied } from '@/hooks/useCopied'
 import { uiStore, useUIStore } from '@/stores/uiStore'
@@ -82,6 +88,7 @@ import { ImageViewer, ImageViewerItem } from './ImageViewer'
 import IconDart from './icons/Dart'
 import IconJava from './icons/Java'
 import { MessageMermaid, SVGPreview } from './Mermaid'
+import { KnowledgeBaseCitationLink } from './message-parts/KnowledgeBaseCitationLink'
 import { SandboxFileLink } from './message-parts/SandboxFileLink'
 import { parseSandboxLinkHref } from './message-parts/sandbox-link'
 import { type StreamingTextSegment, useStreamingTextSegments, wrapStreamingSegmentsInHast } from './streaming-text-fade'
@@ -191,10 +198,38 @@ function remarkAddCodeIndex(options: { generating?: boolean } = {}) {
   }
 }
 
+const supportsMathMLStyles =
+  typeof document === 'undefined' ||
+  Boolean(document.createElementNS('http://www.w3.org/1998/Math/MathML', 'mpadded').style)
+
+function rehypeStripMathMLStyles() {
+  return (tree: import('hast').Root) => {
+    visit(tree, 'element', (node) => {
+      if (node.tagName !== 'math') return
+      visit(node, 'element', (element) => {
+        if (element.properties.style) element.properties.style = undefined
+      })
+      return SKIP
+    })
+  }
+}
+
 function rehypeWrapStreamingSegments(options: StreamingTextSegment[]) {
   return (tree: import('hast').Root) => {
     wrapStreamingSegmentsInHast(tree, options)
   }
+}
+
+const KbCitationsContext = createContext<ReadonlyMap<string, KbCitationSnapshot> | undefined>(undefined)
+
+function MarkdownKbCitation({ href, children }: { href?: string; children: ReactNode }) {
+  const kbCitations = useContext(KbCitationsContext)
+  const kbTarget = parseKbCitationHref(href)
+  const snapshot = kbTarget ? lookupKbCitation(kbCitations, kbTarget) : undefined
+  if (!snapshot) {
+    return <span>{children}</span>
+  }
+  return <KnowledgeBaseCitationLink snapshot={snapshot}>{children}</KnowledgeBaseCitationLink>
 }
 
 function Markdown(props: {
@@ -248,10 +283,14 @@ function Markdown(props: {
   )
   const streamingSegments = useStreamingTextSegments(processedChildren, generating, uniqueId)
   const rehypePlugins = useMemo<RehypePlugins>(() => {
-    const plugins: RehypePlugins = [rehypeKatex]
+    const plugins: RehypePlugins = []
+    if (enableLaTeXRendering) {
+      plugins.push(rehypeKatex)
+      if (!supportsMathMLStyles) plugins.push(rehypeStripMathMLStyles)
+    }
     if (streamingSegments.length > 0) plugins.push([rehypeWrapStreamingSegments, streamingSegments])
     return plugins
-  }, [streamingSegments])
+  }, [enableLaTeXRendering, streamingSegments])
 
   return (
     <ImageViewer>
@@ -296,6 +335,9 @@ function Markdown(props: {
                     {linkChildren}
                   </SandboxFileLink>
                 )
+              }
+              if (isKbCitationHref(href)) {
+                return <MarkdownKbCitation href={href}>{linkChildren}</MarkdownKbCitation>
               }
               return (
                 <a
@@ -342,7 +384,20 @@ function Markdown(props: {
   )
 }
 
-export default memo(Markdown)
+const MemoizedMarkdown = memo(Markdown)
+
+function MarkdownWithKbCitations({
+  kbCitations,
+  ...props
+}: ComponentProps<typeof Markdown> & { kbCitations?: ReadonlyMap<string, KbCitationSnapshot> }) {
+  return (
+    <KbCitationsContext.Provider value={kbCitations}>
+      <MemoizedMarkdown {...props} />
+    </KbCitationsContext.Provider>
+  )
+}
+
+export default memo(MarkdownWithKbCitations)
 
 function scrollToNearestFragmentTarget(link: HTMLElement, fragment: string) {
   const id = decodeFragment(fragment)

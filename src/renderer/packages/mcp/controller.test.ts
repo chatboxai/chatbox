@@ -294,6 +294,60 @@ describe('MCPServer HTTP transport', () => {
     await server.stop()
   })
 
+  it('lists every tools/list page on the legacy flow', async () => {
+    const requests: RecordedRequest[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+        const request = recordRequest(input, init)
+        requests.push(request)
+        if (request.method === 'GET') return new Response(null, { status: 405 })
+        const body = request.body
+        if (body?.method === 'initialize') {
+          return Response.json({
+            jsonrpc: '2.0',
+            id: body.id,
+            result: {
+              protocolVersion: '2025-11-25',
+              capabilities: { tools: {} },
+              serverInfo: { name: 'paged', version: '1.0.0' },
+            },
+          })
+        }
+        if (body?.method === 'notifications/initialized') return new Response(null, { status: 202 })
+        if (body?.method === 'tools/list') {
+          const cursor = (body.params as { cursor?: string } | undefined)?.cursor
+          const name = cursor === undefined ? 'first' : 'second'
+          return Response.json({
+            jsonrpc: '2.0',
+            id: body.id,
+            result: {
+              tools: [{ name, inputSchema: { type: 'object' } }],
+              ...(cursor === undefined && { nextCursor: 'page-2' }),
+            },
+          })
+        }
+        return new Response(null, { status: 500 })
+      })
+    )
+
+    const server = new MCPServer({
+      id: 'legacy-paged',
+      name: 'Legacy Paged',
+      enabled: true,
+      transport: { type: 'http', url: 'https://paged.example.com/mcp' },
+    })
+
+    await server.start()
+
+    expect(Object.keys(server.getAvailableTools())).toEqual(['first', 'second'])
+    expect(
+      requests.filter((request) => request.body?.method === 'tools/list').map((request) => request.body?.params)
+    ).toEqual([undefined, { cursor: 'page-2' }])
+
+    await server.stop()
+  })
+
   it('uses the 2026-07-28 stateless wire for an auto HTTP server', async () => {
     const requests: RecordedRequest[] = []
     vi.stubGlobal(

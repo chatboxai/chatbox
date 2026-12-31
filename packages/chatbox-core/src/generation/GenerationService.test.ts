@@ -411,7 +411,7 @@ function createHarness(options: { coordination?: Partial<GenerationCoordinationP
     },
     host: {
       getConfig: () => Promise.resolve({} as Config),
-      getKnowledgeBase: () => undefined,
+      getKnowledgeBases: () => [],
       getWebBrowsing: (sessionId, provider, settings) => webBrowsingResolver(sessionId, provider, settings),
       getAgentModeEntry: () => ({ value: agentModeSuggestionEnabled ? 'auto' : 'off' }),
       setAgentMode: () => undefined,

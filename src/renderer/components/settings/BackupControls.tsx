@@ -14,6 +14,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { usePendingBackupImport } from '@/app/pending-backup-import'
 import { rendererBackupService } from '@/app/renderer-backup'
+import type { StreamingExportResult } from '@/platform/interfaces'
 import * as toastActions from '@/stores/toastActions'
 import { type BackupConversationOption, BackupConversationSelector } from './BackupConversationSelector'
 import { BackupDialog } from './BackupDialog'
@@ -21,8 +22,19 @@ import classes from './BackupDialog.module.css'
 import { BackupImportReport } from './BackupImportReport'
 import { SettingRow, SettingsSection } from './SettingsLayout'
 
+type ShareStatus = 'sharing' | 'failed' | 'finished'
 type Conversation = Omit<BackupConversationOption, 'selected'>
 const MAX_SKIPPED_CONVERSATION_NAMES = 10
+
+function getShareableBackup(download: StreamingExportResult['pendingDownload']): File | undefined {
+  if (!download || typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function') return
+  try {
+    const file = new File([download.blob], download.filename, { type: download.blob.type })
+    return navigator.canShare({ files: [file] }) ? file : undefined
+  } catch {
+    return
+  }
+}
 
 export function BackupControls() {
   const { t } = useTranslation()
@@ -59,7 +71,39 @@ export function BackupControls() {
     skippedSessions?: BackupExportSkippedSession[]
     importReport?: BackupResult['importReport']
     error?: boolean
+    pendingDownload?: StreamingExportResult['pendingDownload']
+    shareFile?: File
+    shareStatus?: ShareStatus
+    includesCredentials?: boolean
   } | null>(null)
+  const [downloadUrl, setDownloadUrl] = useState<string>()
+  const pendingDownload = result?.pendingDownload
+  useEffect(() => {
+    if (!pendingDownload) {
+      setDownloadUrl(undefined)
+      return
+    }
+    try {
+      const url = URL.createObjectURL(pendingDownload.blob)
+      setDownloadUrl(url)
+      return () => URL.revokeObjectURL(url)
+    } catch (error) {
+      setDownloadUrl(undefined)
+      setResult((current) => {
+        if (current?.pendingDownload !== pendingDownload) return current
+        if (current.shareFile) {
+          return { ...current, pendingDownload: undefined, title: t('Backup archive created') }
+        }
+        return {
+          ...current,
+          pendingDownload: undefined,
+          error: true,
+          title: t('Export failed'),
+          message: error instanceof Error ? error.message : String(error),
+        }
+      })
+    }
+  }, [pendingDownload, t])
   const [blocked, setBlocked] = useState<{ operation: 'export' | 'import'; names: string[] } | null>(null)
   const requestEpoch = useRef(0)
   const resetInput = useRef<() => void>(null)
@@ -110,6 +154,20 @@ export function BackupControls() {
     )
   }
 
+  const shareBackup = async () => {
+    const file = result?.shareFile
+    if (!file || result.shareStatus === 'sharing') return
+    const update = (shareStatus?: ShareStatus) =>
+      setResult((current) => (current?.shareFile === file ? { ...current, shareStatus } : current))
+    update('sharing')
+    try {
+      await navigator.share({ files: [file], title: file.name })
+      update('finished')
+    } catch (error) {
+      update(isAbortError(error) ? undefined : 'failed')
+    }
+  }
+
   const exportBackup = async () => {
     const chosen = {
       ...exportSelection,
@@ -126,15 +184,21 @@ export function BackupControls() {
     setResult(null)
     try {
       const exported = await rendererBackupService.export(chosen, exportFormat)
+      const shareFile = getShareableBackup(exported.pendingDownload)
       setResult({
         operation: 'export',
-        title: t('Backup archive created'),
+        title: exported.pendingDownload ? t('Backup ready to download') : t('Backup archive created'),
         warningCount: exported.complete.counts.warning,
         missingResources: exported.missingResources,
         skippedSessions: exported.skippedSessions,
+        pendingDownload: exported.pendingDownload,
+        shareFile,
+        includesCredentials: chosen.credentials && !!exported.pendingDownload,
         message: exported.cleanupPending
           ? t('The backup is complete. Temporary files will be cleaned up on the next start.')
-          : t('The backup file is ready.'),
+          : exported.pendingDownload
+            ? ''
+            : t('The backup file is ready.'),
       })
     } catch (error) {
       if (!isAbortError(error))
@@ -567,7 +631,28 @@ export function BackupControls() {
         onClose={() => setResult(null)}
         title={result?.operation === 'export' ? t('Export Data') : t('Import Backup')}
         status
-        footer={<Button onClick={() => setResult(null)}>{t('Done')}</Button>}
+        footer={
+          <>
+            {result?.shareFile ? (
+              <Button
+                className={classes.shareBackup}
+                variant="light"
+                loading={result.shareStatus === 'sharing'}
+                onClick={shareBackup}
+              >
+                {t('Save / Share')}
+              </Button>
+            ) : null}
+            {pendingDownload && downloadUrl ? (
+              <Button component="a" href={downloadUrl} download={pendingDownload.filename}>
+                {t('Download')}
+              </Button>
+            ) : null}
+            <Button variant={result?.shareFile ? 'default' : 'filled'} onClick={() => setResult(null)}>
+              {t('Done')}
+            </Button>
+          </>
+        }
       >
         {result ? (
           <Stack gap="md" align="center" w="100%" role={result.error ? 'alert' : 'status'}>
@@ -596,9 +681,35 @@ export function BackupControls() {
             <Text fw={600} size="lg">
               {result.title}
             </Text>
-            <Text size="sm" c="dimmed" style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-line' }}>
-              {result.message}
-            </Text>
+            {pendingDownload && result.shareStatus !== 'finished' ? (
+              <Text size="sm" c="dimmed">
+                {t(
+                  "Your backup was created in memory. Select Download, then confirm it appears in your browser's downloads."
+                )}
+              </Text>
+            ) : null}
+            {result.message ? (
+              <Text size="sm" c="dimmed" style={{ overflowWrap: 'anywhere', whiteSpace: 'pre-line' }}>
+                {result.message}
+              </Text>
+            ) : null}
+            {result.shareFile && result.shareStatus !== 'finished' ? (
+              <Text size="sm" c="dimmed">
+                {t('Use the share sheet to save or send the backup file.')}
+              </Text>
+            ) : null}
+            {result.includesCredentials ? (
+              <Text size="sm" c="chatbox-warning">
+                {t('This backup includes saved API keys and account credentials. Keep the file private.')}
+              </Text>
+            ) : null}
+            {result.shareStatus === 'failed' ? (
+              <Text role="alert" size="sm" c="chatbox-error">
+                {t('Share failed')}
+              </Text>
+            ) : result.shareStatus === 'finished' ? (
+              <Text size="sm">{t('The share sheet has closed. Check that you saved a copy of your backup.')}</Text>
+            ) : null}
             {result.skippedSessions?.length ? (
               <Stack gap={4} w="100%">
                 <Text size="sm">

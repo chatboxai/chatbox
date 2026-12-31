@@ -20,9 +20,9 @@ export const openRouterProvider = defineProvider({
     'anthropic/claude-opus-5.5',
     'anthropic/claude-sonnet-5.5',
     'anthropic/claude-haiku-5.5',
+    'google/gemini-helium',
     'google/gemini-4-neon',
     'google/gemini-4-carbon',
-    'google/gemini-4-argon',
     'google/gemini-4-hydrogen',
     'google/gemini-3.8-flash',
     'x-ai/grok-4.7',
@@ -152,6 +152,13 @@ export const openRouterProvider = defineProvider({
         maxOutput: 128_000,
       },
       {
+        modelId: 'google/gemini-helium',
+        nickname: 'Gemini Helium',
+        capabilities: ['tool_use', 'reasoning', 'vision'],
+        contextWindow: 1_048_576,
+        maxOutput: 65_536,
+      },
+      {
         modelId: 'google/gemini-4-neon',
         nickname: 'Gemini 4 Neon',
         capabilities: ['tool_use', 'reasoning', 'vision'],
@@ -161,12 +168,6 @@ export const openRouterProvider = defineProvider({
       {
         modelId: 'google/gemini-4-carbon',
         nickname: 'Gemini 4 Carbon',
-        capabilities: ['tool_use', 'reasoning', 'vision'],
-        contextWindow: 1_048_576,
-      },
-      {
-        modelId: 'google/gemini-4-argon',
-        nickname: 'Gemini 4 Argon',
         capabilities: ['tool_use', 'reasoning', 'vision'],
         contextWindow: 1_048_576,
       },

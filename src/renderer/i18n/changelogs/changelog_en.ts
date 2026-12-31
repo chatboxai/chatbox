@@ -1,4 +1,30 @@
 const changelog = `
+## v1.25.3 - 2026.12.30
+1. Schedule desktop tasks to run every few minutes, every few hours, daily, or weekly
+2. Improved automatic context compression
+3. Fixed an issue on mobile that could prevent chat history from loading or messages from being sent or received
+4. Fixed the keyboard covering the message input on some Android devices
+5. Fixed the message input staying at the wrong height after rotating back to portrait on mobile
+6. Fixed missing text after multiline math formulas
+7. Fixed requests failing with some newer Claude models
+8. Fixed a chat error when switching to another model after Gemini used a tool
+9. Fixed missing embedding models when fetching model lists from Gemini and OpenRouter
+10. Fixed incomplete tool lists for some MCP servers
+
+## v1.25.2 - 2026.12.25
+1. Use multiple knowledge bases in the same chat on desktop
+2. Click a knowledge base citation in a reply to read the passage in context
+3. Knowledge base search now combines keyword and semantic matching to help find specific terms
+4. Change the embedding model for a knowledge base without importing your documents again
+5. Use Search in Conversation to jump to matching messages and see search terms highlighted
+6. Swipe right in a chat to open the sidebar on mobile
+7. Track chat export progress and get notified if an export fails
+8. Fixed an issue where chats could scroll back to the bottom after opening a search result
+9. Fixed an issue where deleting a branch in a long chat could open an error page
+10. Fixed an issue where browsers could block backup downloads in the web app
+11. Fixed an issue where the chat wallpaper moved as the keyboard opened or closed on iOS
+12. Restored thinking level controls for some Gemini 4 models when using Google
+
 ## v1.25.1 - 2026.12.18
 1. Turn on Conversation History Search to let the model find earlier messages in the current chat
 2. View token usage by model or provider under Token Usage in Settings

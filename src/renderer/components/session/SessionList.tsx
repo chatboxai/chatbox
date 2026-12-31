@@ -247,8 +247,18 @@ export default function SessionList(props: Props) {
     isFetchingNextPage,
     isFetchNextPageError,
     isLoading,
+    isLoadingError: listFailed,
+    refetch: refetchList,
   } = useSessionList()
-  const { folders } = useSessionFolders()
+  const { folders, isLoadingError: foldersFailed, refetch: refetchFolders } = useSessionFolders()
+  useEffect(() => {
+    if (!listFailed && !foldersFailed) return
+    return uiStore.subscribe((state, previous) => {
+      if (!state.showSidebar || previous.showSidebar) return
+      if (listFailed) void refetchList()
+      if (foldersFailed) void refetchFolders()
+    })
+  }, [listFailed, foldersFailed, refetchList, refetchFolders])
   const collapsedFolderIds = useUIStore((state) => state.collapsedSessionFolderIds)
   const setSessionFolderCollapsed = useUIStore((state) => state.setSessionFolderCollapsed)
   // Digits appear only while the switch modifier is held (see the hook); the

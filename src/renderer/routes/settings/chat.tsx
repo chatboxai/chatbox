@@ -256,6 +256,15 @@ export function RouteComponent() {
           onChange={toggle('pasteLongTextAsAFile')}
         />
         <SettingSwitchRow
+          settingId="high-resolution-image-uploads"
+          label={t('High-resolution image uploads')}
+          description={t(
+            'Keep more detail in new JPEG and PNG attachments (up to 4096 px per side and 10 MB after encoding). Models may resize or reject larger images. Reattach images to apply this setting.'
+          )}
+          checked={settings.highResolutionImageUploads === true}
+          onChange={toggle('highResolutionImageUploads')}
+        />
+        <SettingSwitchRow
           settingId="inject-metadata"
           label={t('Inject default metadata')}
           description={t('e.g., Model Name, Current Date')}

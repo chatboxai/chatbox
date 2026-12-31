@@ -1558,6 +1558,8 @@
   "Paste code here": "Kodu buraya yapıştırın",
   "Paste long text as a file": "Uzun metni dosya olarak yapıştır",
   "Pasting long text will automatically insert it as a file, keeping chats clean and reducing token usage with prompt caching.": "Yapıştırılan uzun metin otomatik olarak dosya şeklinde eklenir. Böylece sohbet düzenli kalır ve istem önbelleği sayesinde Token kullanımı azalır.",
+  "High-resolution image uploads": "Yüksek çözünürlüklü görsel yükleme",
+  "Keep more detail in new JPEG and PNG attachments (up to 4096 px per side and 10 MB after encoding). Models may resize or reject larger images. Reattach images to apply this setting.": "Yeni JPEG ve PNG eklerinde daha fazla ayrıntıyı korur (kenar başına en fazla 4096 piksel ve kodlamadan sonra 10 MB). Modeller büyük görselleri yeniden boyutlandırabilir veya reddedebilir. Ayarı uygulamak için görselleri yeniden ekleyin.",
   "Pause": "Duraklat",
   "Pause after every {{count}} steps": "Her {{count}} adımda duraklat",
   "Paused": "Duraklatıldı",

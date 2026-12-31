@@ -1558,6 +1558,8 @@
   "Paste code here": "ここにコードを貼り付けてください",
   "Paste long text as a file": "長いテキストをファイルとして貼り付ける",
   "Pasting long text will automatically insert it as a file, keeping chats clean and reducing token usage with prompt caching.": "長いテキストを貼り付けると自動的にファイルとして挿入され、チャットを整理し、プロンプトキャッシングによりTokenの使用量を削減します。",
+  "High-resolution image uploads": "高解像度画像のアップロード",
+  "Keep more detail in new JPEG and PNG attachments (up to 4096 px per side and 10 MB after encoding). Models may resize or reject larger images. Reattach images to apply this setting.": "新しい JPEG および PNG 添付画像の細部をより多く保持します（各辺最大 4096 px、エンコード後最大 10 MB）。モデルによっては大きな画像を縮小または拒否します。この設定を適用するには画像を添付し直してください。",
   "Pause": "一時停止",
   "Pause after every {{count}} steps": "{{count}} ステップごとに一時停止",
   "Paused": "一時停止中",

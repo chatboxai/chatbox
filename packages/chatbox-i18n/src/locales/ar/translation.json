@@ -1558,6 +1558,8 @@
   "Paste code here": "الصق الرمز هنا",
   "Paste long text as a file": "لصق النصوص الطويلة كملف",
   "Pasting long text will automatically insert it as a file, keeping chats clean and reducing token usage with prompt caching.": "سيؤدي لصق النصوص الطويلة إلى إدراجها تلقائياً كملف، مما يحافظ على نظافة المحادثات ويقلل من استهلاك Tokens باستخدام التخزين المؤقت للمطالبات.",
+  "High-resolution image uploads": "رفع صور عالية الدقة",
+  "Keep more detail in new JPEG and PNG attachments (up to 4096 px per side and 10 MB after encoding). Models may resize or reject larger images. Reattach images to apply this setting.": "احتفظ بمزيد من التفاصيل في مرفقات JPEG وPNG الجديدة (حتى 4096 بكسل لكل ضلع و10 ميغابايت بعد الترميز). قد تغير النماذج حجم الصور الكبيرة أو ترفضها. أعد إرفاق الصور لتطبيق هذا الإعداد.",
   "Pause": "إيقاف مؤقت",
   "Pause after every {{count}} steps": "الإيقاف المؤقت كل {{count}} خطوة",
   "Paused": "متوقف مؤقتاً",

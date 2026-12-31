@@ -1558,6 +1558,8 @@
   "Paste code here": "Lim inn koden her",
   "Paste long text as a file": "Lim inn lang tekst som en fil",
   "Pasting long text will automatically insert it as a file, keeping chats clean and reducing token usage with prompt caching.": "Å lime inn lang tekst vil automatisk sette den inn som en fil, noe som holder chatter ryddige og reduserer Token-forbruket med hurtigbufring av ledetekster.",
+  "High-resolution image uploads": "Opplasting av høyoppløselige bilder",
+  "Keep more detail in new JPEG and PNG attachments (up to 4096 px per side and 10 MB after encoding). Models may resize or reject larger images. Reattach images to apply this setting.": "Beholder flere detaljer i nye JPEG- og PNG-vedlegg (opptil 4096 px per side og 10 MB etter koding). Modeller kan endre størrelsen på eller avvise større bilder. Legg ved bildene på nytt for å bruke innstillingen.",
   "Pause": "Pause",
   "Pause after every {{count}} steps": "Pause hvert {{count}}. trinn",
   "Paused": "Pauset",

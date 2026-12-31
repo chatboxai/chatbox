@@ -7,6 +7,7 @@ const { resizeImageDataUrl } = vi.hoisted(() => ({
 vi.mock('@/packages/pic_utils', () => ({ resizeImageDataUrl }))
 
 // PNG header declaring 610 × 10468 pixels.
+const HIGH_RESOLUTION_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAEAAAAAwA' // 4096 × 3072
 const OVERSIZED_PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAmIAACjk'
 
 describe('RendererModelStorageAdapter', () => {
@@ -28,6 +29,14 @@ describe('RendererModelStorageAdapter', () => {
 
     await expect(adapter.getImage('https://example.com/image.png')).resolves.toBe('https://example.com/image.png')
     expect(getBlob).not.toHaveBeenCalled()
+  })
+
+  it('passes a supported high-resolution upload through without resizing', async () => {
+    resizeImageDataUrl.mockClear()
+    const getBlob = vi.fn(() => Promise.resolve(HIGH_RESOLUTION_PNG))
+    const adapter = new RendererModelStorageAdapter({ setBlob: () => Promise.resolve(), getBlob }, (folder) => folder)
+    await expect(adapter.getImage('picture:input-box')).resolves.toBe(HIGH_RESOLUTION_PNG)
+    expect(resizeImageDataUrl).not.toHaveBeenCalled()
   })
 
   it('downscales stored images that exceed vision API dimension limits', async () => {

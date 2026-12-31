@@ -1558,6 +1558,8 @@
   "Paste code here": "Cole o código aqui",
   "Paste long text as a file": "Colar texto longo como ficheiro",
   "Pasting long text will automatically insert it as a file, keeping chats clean and reducing token usage with prompt caching.": "Colar texto longo irá inseri-lo automaticamente como um ficheiro, mantendo as conversas organizadas e reduzindo a utilização de Token com cache de prompt.",
+  "High-resolution image uploads": "Carregamento de imagens de alta resolução",
+  "Keep more detail in new JPEG and PNG attachments (up to 4096 px per side and 10 MB after encoding). Models may resize or reject larger images. Reattach images to apply this setting.": "Preserva mais detalhes nos novos anexos JPEG e PNG (até 4096 px por lado e 10 MB após a codificação). Os modelos podem redimensionar ou rejeitar imagens maiores. Volte a anexar as imagens para aplicar esta definição.",
   "Pause": "Pausa",
   "Pause after every {{count}} steps": "Pausar a cada {{count}} passos",
   "Paused": "Em pausa",

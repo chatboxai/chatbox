@@ -1558,6 +1558,8 @@
   "Paste code here": "여기에 코드를 붙여넣으세요",
   "Paste long text as a file": "긴 텍스트를 파일로 붙여넣기",
   "Pasting long text will automatically insert it as a file, keeping chats clean and reducing token usage with prompt caching.": "긴 텍스트를 붙여넣으면 자동으로 파일로 삽입되어 채팅을 깔끔하게 유지하고 프롬프트 캐싱을 통해 Token 사용량을 줄입니다.",
+  "High-resolution image uploads": "고해상도 이미지 업로드",
+  "Keep more detail in new JPEG and PNG attachments (up to 4096 px per side and 10 MB after encoding). Models may resize or reject larger images. Reattach images to apply this setting.": "새 JPEG 및 PNG 첨부 이미지의 세부 정보를 더 많이 유지합니다(한 변 최대 4096px, 인코딩 후 최대 10MB). 모델에서 큰 이미지를 축소하거나 거부할 수 있습니다. 설정을 적용하려면 이미지를 다시 첨부하세요.",
   "Pause": "일시 중지",
   "Pause after every {{count}} steps": "{{count}}단계마다 일시 중지",
   "Paused": "일시 중지됨",

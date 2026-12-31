@@ -50,6 +50,7 @@ export function createDefaultSettings(): Settings {
     autoCollapseCodeBlock: true,
     enableImageGenerationGame: true,
     pasteLongTextAsAFile: true,
+    highResolutionImageUploads: false,
     autoGenerateTitle: true,
     autoCompaction: true,
     compactionThreshold: 0.75,

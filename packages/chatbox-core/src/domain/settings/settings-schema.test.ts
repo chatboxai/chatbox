@@ -59,3 +59,18 @@ describe('provider model capabilities', () => {
     ])
   })
 })
+
+describe('high-resolution image uploads', () => {
+  it('keeps legacy and malformed settings in compatibility mode', () => {
+    expect(createDefaultSettings().highResolutionImageUploads).toBe(false)
+    expect(mergeSettingsWithDefaults({}).highResolutionImageUploads).toBe(false)
+    expect(mergeSettingsWithDefaults({ highResolutionImageUploads: 'true' }).highResolutionImageUploads).toBe(false)
+  })
+
+  it.each([true, false])('preserves the %s preference through persistence', (enabled) => {
+    const settings = mergeSettingsWithDefaults({ highResolutionImageUploads: enabled })
+    const restored = decodePersistedSettings(JSON.parse(JSON.stringify(encodePersistedSettings(settings))))
+    expect(restored).not.toBeNull()
+    expect(mergeSettingsWithDefaults(restored?.settings).highResolutionImageUploads).toBe(enabled)
+  })
+})

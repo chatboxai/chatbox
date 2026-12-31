@@ -636,6 +636,7 @@ export const SettingsSchema = GlobalSessionSettingsSchema.extend({
   autoCollapseCodeBlock: z.boolean().default(true), // 是否自动折叠代码块
   enableImageGenerationGame: z.boolean().default(true), // 生图等待时是否显示小游戏
   pasteLongTextAsAFile: z.boolean().default(true), // 是否将长文本粘贴为文件
+  highResolutionImageUploads: z.boolean().optional().catch(false),
 
   autoGenerateTitle: z.boolean().default(true),
 

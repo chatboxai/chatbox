@@ -1558,6 +1558,8 @@
   "Paste code here": "Code hier einfügen",
   "Paste long text as a file": "Langen Text als Datei einfügen",
   "Pasting long text will automatically insert it as a file, keeping chats clean and reducing token usage with prompt caching.": "Das Einfügen von langem Text fügt diesen automatisch als Datei ein, was Chats übersichtlich hält und den Token-Verbrauch durch Prompt-Caching reduziert.",
+  "High-resolution image uploads": "Hochauflösende Bilder hochladen",
+  "Keep more detail in new JPEG and PNG attachments (up to 4096 px per side and 10 MB after encoding). Models may resize or reject larger images. Reattach images to apply this setting.": "Erhält mehr Details in neuen JPEG- und PNG-Anhängen (bis zu 4096 px pro Seite und 10 MB nach der Kodierung). Modelle können größere Bilder verkleinern oder ablehnen. Füge Bilder erneut an, um diese Einstellung anzuwenden.",
   "Pause": "Pause",
   "Pause after every {{count}} steps": "Alle {{count}} Schritte pausieren",
   "Paused": "Pausiert",

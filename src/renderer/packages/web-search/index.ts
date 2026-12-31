@@ -14,6 +14,7 @@ import { ChatboxSearch } from './chatbox-search'
 import { DeepSeekSearch } from './deepseek'
 import { QueritSearch } from './querit'
 import { normalizeSearxngBaseUrl, SearxngSearch } from './searxng'
+import { normalizeSerpApiEngine, SerpApiSearch } from './serpapi'
 import { TavilySearch } from './tavily'
 
 const MAX_CONTEXT_ITEMS = 10
@@ -83,6 +84,14 @@ function getSearchProviders() {
       selectedProviders.push(new SearxngSearch(searxngBaseUrl))
       break
     }
+    case 'serpapi': {
+      const { serpapiApiKey, serpapiEngine } = settings.webSearch
+      if (!serpapiApiKey?.trim()) {
+        throw ChatboxAIAPIError.fromCodeName('serpapi_api_key_required', 'serpapi_api_key_required')
+      }
+      selectedProviders.push(new SerpApiSearch(serpapiApiKey, serpapiEngine))
+      break
+    }
     default:
       throw new Error(`Unsupported search provider: ${provider}`)
   }
@@ -95,9 +104,7 @@ async function _searchRelatedResults(query: string, signal?: AbortSignal) {
   const results = await Promise.all(
     providers.map(async (provider) => {
       try {
-        const result = await provider.search(query, signal)
-        console.debug(`web search result for "${query}":`, result.items)
-        return { result }
+        return { result: await provider.search(query, signal) }
       } catch (err) {
         console.error(err)
         return { error: err }
@@ -128,8 +135,6 @@ async function _searchRelatedResults(query: string, signal?: AbortSignal) {
     i++
   } while (hasMore && items.length < MAX_CONTEXT_ITEMS)
 
-  console.debug('web search items', items)
-
   return items.map((item) => ({
     title: item.title,
     snippet: truncate(item.snippet, { length: 150 }),
@@ -149,8 +154,11 @@ export const webSearchExecutor = async (
 ) => {
   const webSearch = getExtensionSettings().webSearch
   const provider = webSearch.provider
-  const cacheIdentity =
-    provider === 'searxng' ? `${provider}:${normalizeSearxngBaseUrl(webSearch.searxngBaseUrl ?? '')}` : provider
+  let cacheIdentity: string = provider
+  if (provider === 'searxng') cacheIdentity = `${provider}:${normalizeSearxngBaseUrl(webSearch.searxngBaseUrl ?? '')}`
+  if (provider === 'serpapi') {
+    cacheIdentity = `${provider}:${JSON.stringify(normalizeSerpApiEngine(webSearch.serpapiEngine))}`
+  }
   const searchResults = await cachified({
     cache,
     key: `search-context:${cacheIdentity}:${query}`,

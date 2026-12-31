@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
+vi.mock('@/platform', () => ({ default: { type: 'desktop' } }))
+
 // Mock the settings actions before importing the module under test
 vi.mock('@/stores/settingActions', () => ({
   getExtensionSettings: vi.fn(),
@@ -198,6 +200,29 @@ describe('webSearchExecutor', () => {
     await expect(webSearchExecutor({ query: 'missing deepseek key' }, {})).rejects.toMatchObject({
       code: 20048,
     })
+  })
+
+  it('does not reuse results when the configured SerpApi engine changes', async () => {
+    const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
+      const url = new URL(String(input))
+      return Promise.resolve(
+        Response.json({ organic_results: [{ title: url.searchParams.get('engine'), link: 'https://example.com' }] })
+      )
+    })
+    try {
+      mockGetExtensionSettings.mockReturnValue({ webSearch: { provider: 'serpapi', serpapiApiKey: 'test-key' } })
+      const google = await webSearchExecutor({ query: 'SerpApi cache query' }, {})
+      expect(google.searchResults[0]?.title).toBe('google')
+
+      mockGetExtensionSettings.mockReturnValue({
+        webSearch: { provider: 'serpapi', serpapiApiKey: 'test-key', serpapiEngine: 'google_scholar' },
+      })
+      const scholar = await webSearchExecutor({ query: 'SerpApi cache query' }, {})
+      expect(scholar.searchResults[0]?.title).toBe('google_scholar')
+      expect(fetch).toHaveBeenCalledTimes(2)
+    } finally {
+      fetch.mockRestore()
+    }
   })
 
   it('propagates the provider error when every configured provider fails', async () => {

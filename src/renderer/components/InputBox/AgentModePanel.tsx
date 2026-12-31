@@ -767,7 +767,11 @@ const AgentModePanel = forwardRef<AgentModePanelHandle, AgentModePanelProps>(fun
             return (
               <Tooltip
                 key={provider.value}
-                label={t('Configure in Settings')}
+                label={
+                  provider.value === 'serpapi' && platform.type !== 'desktop'
+                    ? t('SerpApi is available in the desktop app.')
+                    : t('Configure in Settings')
+                }
                 disabled={available}
                 withArrow
                 position="right"

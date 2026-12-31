@@ -190,7 +190,12 @@ describe('backup settings commit', () => {
       ...local,
       extension: {
         ...extension,
-        webSearch: { ...extension.webSearch, tavilyApiKey: 'local-tavily', bochaApiKey: 'local-bocha' },
+        webSearch: {
+          ...extension.webSearch,
+          tavilyApiKey: 'local-tavily',
+          bochaApiKey: 'local-bocha',
+          serpapiApiKey: 'local-serpapi',
+        },
         documentParser: { type: 'mineru', mineru: { apiToken: 'local-mineru' } },
       },
     })
@@ -199,7 +204,7 @@ describe('backup settings commit', () => {
       {
         ...imported,
         extension: {
-          webSearch: { provider: 'tavily', bochaApiKey: 'backup-bocha' },
+          webSearch: { provider: 'serpapi', bochaApiKey: 'backup-bocha', serpapiEngine: 'google_scholar' },
           documentParser: { type: 'mineru' },
         },
       },
@@ -209,9 +214,11 @@ describe('backup settings commit', () => {
     const settings = host.settings.getSettings()
     expect(settings).toMatchObject(local)
     expect(settings.extension.webSearch).toMatchObject({
-      provider: 'tavily',
+      provider: 'serpapi',
       tavilyApiKey: 'local-tavily',
       bochaApiKey: 'backup-bocha',
+      serpapiApiKey: 'local-serpapi',
+      serpapiEngine: 'google_scholar',
     })
     expect(settings.extension.documentParser).toEqual({ type: 'mineru', mineru: { apiToken: 'local-mineru' } })
   })

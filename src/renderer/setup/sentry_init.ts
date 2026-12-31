@@ -1,4 +1,5 @@
 import * as Sentry from '@sentry/react'
+import { containsSerpApiSearchUrl } from '@shared/services/serpapi-endpoint'
 import { createSentryEventProcessor } from '@shared/utils/sentry_policy'
 import { initSettingsStore, settingsStore } from '@/stores/settingsStore'
 import { CHATBOX_BUILD_PLATFORM, CHATBOX_BUILD_TARGET, NODE_ENV } from '@/variables'
@@ -43,7 +44,9 @@ async function initializeSentry(): Promise<boolean> {
       },
       beforeBreadcrumb(breadcrumb) {
         // Console output is already persisted in local app logs and can contain user data.
-        return breadcrumb.category === 'console' ? null : breadcrumb
+        if (breadcrumb.category === 'console') return null
+        const url = breadcrumb.data?.url
+        return typeof url === 'string' && containsSerpApiSearchUrl(url) ? null : breadcrumb
       },
       beforeSend(event, hint) {
         if (!settingsStore.getState().allowReportingAndTracking) {

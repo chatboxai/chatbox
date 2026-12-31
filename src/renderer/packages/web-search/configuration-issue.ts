@@ -1,8 +1,9 @@
 import { type NativeWebSearchCredentialSources, resolveNativeWebSearchApiKey } from '@shared/services/native-web-search'
+import platform from '@/platform'
 import type { WebSearchProviderValue } from './constants'
 
 export type WebSearchReadinessSettings = NativeWebSearchCredentialSources & {
-  extension: { webSearch: { provider: WebSearchProviderValue; searxngBaseUrl?: string } }
+  extension: { webSearch: { provider: WebSearchProviderValue; searxngBaseUrl?: string; serpapiApiKey?: string } }
   licenseKey?: string
 }
 
@@ -13,6 +14,8 @@ export type WebSearchConfigurationIssue =
   | 'bocha-api-key'
   | 'querit-api-key'
   | 'searxng-instance'
+  | 'serpapi-api-key'
+  | 'serpapi-platform'
 
 export function getWebSearchConfigurationIssue(
   settings: WebSearchReadinessSettings,
@@ -23,6 +26,9 @@ export function getWebSearchConfigurationIssue(
       return settings.licenseKey ? null : 'chatbox-ai-sign-in'
     case 'searxng':
       return settings.extension.webSearch.searxngBaseUrl?.trim() ? null : 'searxng-instance'
+    case 'serpapi':
+      if (platform.type !== 'desktop') return 'serpapi-platform'
+      return settings.extension.webSearch.serpapiApiKey?.trim() ? null : 'serpapi-api-key'
     case 'bing':
       return null
     default:

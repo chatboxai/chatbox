@@ -31,7 +31,9 @@ function credentialSettings(): Settings {
     ],
     extension: {
       webSearch: {
-        provider: 'tavily',
+        provider: 'serpapi',
+        serpapiApiKey: 'serpapi-key',
+        serpapiEngine: 'google_scholar',
         tavilyApiKey: 'tavily-key',
         bochaApiKey: 'bocha-key',
         queritApiKey: 'querit-key',
@@ -81,7 +83,7 @@ describe('projectSettingsForExport', () => {
       },
     ])
     expect(cleaned.extension).toEqual({
-      webSearch: { provider: 'tavily', queritMaxResults: 5 },
+      webSearch: { provider: 'serpapi', serpapiEngine: 'google_scholar', queritMaxResults: 5 },
       documentParser: { type: 'mineru' },
     })
     expect(cleaned.mcp).toEqual({
@@ -114,7 +116,7 @@ describe('projectSettingsForExport', () => {
       providers: { provider: { apiKey: 'api-key', oauth: { accessToken: 'access-token' } } },
       customProviders: [{ defaultSettings: { apiKey: 'default-api-key' } }],
       extension: {
-        webSearch: { tavilyApiKey: 'tavily-key' },
+        webSearch: { tavilyApiKey: 'tavily-key', serpapiApiKey: 'serpapi-key' },
         documentParser: { mineru: { apiToken: 'extension-mineru-token' } },
       },
       mcp: {

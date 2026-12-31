@@ -304,7 +304,7 @@ const ModelEdit = NiceModal.create((props: ModelEditProps) => {
         <AdaptiveModal.Actions>
           {testState.basicTest?.status === 'success' ? (
             <Text c="chatbox-success" className="text-center">
-              {t('Test successful')}
+              {t('Connection successful!')}
             </Text>
           ) : testState.basicTest?.status === 'error' ? (
             <Tooltip label={testState.basicTest.error} multiline maw={300} zIndex={3000} openOnTouch>

@@ -1456,6 +1456,7 @@
   "No speech was recognized.": "لم يتم التعرف على أي كلام.",
   "No supported memories were found in the selected files.": "لم يتم العثور على ذكريات مدعومة في الملفات المحددة.",
   "No threads yet": "لا توجد مواضيع بعد",
+  "No tool call detected": "لم يُكتشف أي استدعاء لأداة",
   "No updates for {{name}}": "لا توجد تحديثات لـ {{name}}",
   "No usage in this period": "لا يوجد استخدام في هذه الفترة",
   "None": "لا شيء",

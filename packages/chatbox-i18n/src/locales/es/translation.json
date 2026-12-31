@@ -1456,6 +1456,7 @@
   "No speech was recognized.": "No se reconoció ninguna voz.",
   "No supported memories were found in the selected files.": "No se encontraron recuerdos compatibles en los archivos seleccionados.",
   "No threads yet": "Aún no hay hilos",
+  "No tool call detected": "No se detectó ninguna llamada a herramientas",
   "No updates for {{name}}": "No hay actualizaciones para {{name}}",
   "No usage in this period": "Sin uso en este periodo",
   "None": "Ninguno",

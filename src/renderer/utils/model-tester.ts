@@ -1,8 +1,9 @@
-import { getModel } from '@shared/providers'
 import type { CallChatCompletionOptions, ModelInterface } from '@shared/models/types'
+import { getModel } from '@shared/providers'
 import type { Config, Settings } from '@shared/types'
 import type { ModelDependencies } from '@shared/types/adapters'
-import { jsonSchema, type ToolSet } from 'ai'
+import type { ToolSet } from 'ai'
+import { z } from 'zod'
 
 export type TestResult = {
   status: 'success' | 'error' | 'pending'
@@ -13,7 +14,7 @@ export type ModelTestState = {
   testing: boolean
   basicTest?: TestResult
   visionTest?: TestResult
-  toolTest?: TestResult
+  toolTest?: TestResult | { status: 'not-called' }
 }
 
 export type TestModelOptions = {
@@ -28,17 +29,13 @@ export type TestModelOptions = {
 const TEST_IMAGE_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=='
 
+const weatherInput = z.strictObject({ location: z.string().describe('City name') })
+const toolFailure = z.object({ error: z.union([z.string(), z.object({ message: z.string() })]) })
+
 const testWeatherTools: CallChatCompletionOptions['tools'] = {
   get_weather: {
     description: 'Get the weather',
-    inputSchema: jsonSchema({
-      type: 'object',
-      properties: {
-        location: { type: 'string', description: 'City name' },
-      },
-      required: ['location'],
-      additionalProperties: false,
-    }),
+    inputSchema: weatherInput,
     execute: async () => ({ temperature: 72, condition: 'sunny' }),
   },
 } satisfies ToolSet
@@ -168,12 +165,27 @@ async function testVisionRequest(modelInstance: ModelInterface, state: ModelTest
 
 async function testToolUseRequest(modelInstance: ModelInterface, state: ModelTestState): Promise<ModelTestState> {
   try {
-    await modelInstance.chat([{ role: 'user', content: 'What is the weather in San Francisco?' }], {
-      tools: testWeatherTools,
-      onResultChange: () => {},
-      maxSteps: 1,
-    })
-    return { ...state, toolTest: { status: 'success' } }
+    const { contentParts } = await modelInstance.chat(
+      [{ role: 'user', content: 'What is the weather in San Francisco?' }],
+      {
+        tools: testWeatherTools,
+        onResultChange: () => {},
+        maxSteps: 1,
+      }
+    )
+    // Some endpoints accept the tools parameter but answer with plain text.
+    let toolTest: ModelTestState['toolTest'] = { status: 'not-called' }
+    for (const part of contentParts) {
+      if (part.type !== 'tool-call' || part.toolName !== 'get_weather') continue
+      if ((part.state === 'call' || part.state === 'result') && weatherInput.safeParse(part.args).success) {
+        toolTest = { status: 'success' }
+        break
+      }
+      const failure = toolFailure.safeParse(part.result).data?.error
+      const error = typeof failure === 'string' ? failure : failure?.message
+      if (error || toolTest.status !== 'error') toolTest = { status: 'error', error }
+    }
+    return { ...state, toolTest }
   } catch (e: unknown) {
     const error = e as { responseBody?: string; message?: string }
     return {

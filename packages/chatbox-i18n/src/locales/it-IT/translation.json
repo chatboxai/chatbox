@@ -1456,6 +1456,7 @@
   "No speech was recognized.": "Nessun parlato riconosciuto.",
   "No supported memories were found in the selected files.": "Nei file selezionati non sono stati trovati ricordi supportati.",
   "No threads yet": "Nessun thread ancora",
+  "No tool call detected": "Nessuna chiamata a strumenti rilevata",
   "No updates for {{name}}": "Nessun aggiornamento per {{name}}",
   "No usage in this period": "Nessun utilizzo in questo periodo",
   "None": "Nessuna",

@@ -1456,6 +1456,7 @@
   "No speech was recognized.": "音声が認識されませんでした。",
   "No supported memories were found in the selected files.": "選択したファイルに対応するメモリーが見つかりませんでした。",
   "No threads yet": "スレッドはまだありません",
+  "No tool call detected": "ツールの呼び出しは検出されませんでした",
   "No updates for {{name}}": "{{name}}のアップデートはありません",
   "No usage in this period": "この期間の使用量はありません",
   "None": "なし",

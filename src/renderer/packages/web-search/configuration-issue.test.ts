@@ -20,6 +20,7 @@ describe('getWebSearchConfigurationIssue', () => {
   it('reports missing third-party provider configuration', () => {
     expect(getWebSearchConfigurationIssue(readiness({ provider: 'tavily' }))).toBe('tavily-api-key')
     expect(getWebSearchConfigurationIssue(readiness({ provider: 'bocha' }))).toBe('bocha-api-key')
+    expect(getWebSearchConfigurationIssue(readiness({ provider: 'ateve' }))).toBeNull()
     expect(getWebSearchConfigurationIssue(readiness({ provider: 'querit' }))).toBe('querit-api-key')
     expect(getWebSearchConfigurationIssue(readiness({ provider: 'searxng', searxngBaseUrl: '  ' }))).toBe(
       'searxng-instance'

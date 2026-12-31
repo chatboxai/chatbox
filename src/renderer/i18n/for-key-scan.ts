@@ -122,6 +122,9 @@ function _errorI18nKeys(t: (key: string) => string) {
     'You have selected BoCha as the search provider, but an API key has not been entered yet. Please <OpenExtensionSettingButton>click here to open Settings</OpenExtensionSettingButton> and enter your API key, or choose a different search provider.'
   )
   t(
+    'You have selected Ateve as the search provider, but an API key has not been entered yet. Please <OpenExtensionSettingButton>click here to open Settings</OpenExtensionSettingButton> and enter your API key, or choose a different search provider.'
+  )
+  t(
     'You have selected SearXNG as the search provider, but an instance URL has not been entered yet. Please <OpenExtensionSettingButton>click here to open Settings</OpenExtensionSettingButton> and enter your SearXNG instance URL, or choose a different search provider.'
   )
   t(
@@ -322,6 +325,8 @@ function _otherI18nKeys(t: (key: string) => string) {
   t('Add a Tavily API key in Web Search settings.')
   t('DeepSeek API key is missing')
   t('Add a DeepSeek API key in DeepSeek model provider settings.')
+  t('Ateve API key is missing')
+  t('Add an Ateve API key in Web Search settings.')
   t('BoCha API key is missing')
   t('Add a BoCha API key in Web Search settings.')
   t('Querit API key is missing')

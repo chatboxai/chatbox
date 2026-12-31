@@ -53,6 +53,17 @@ vi.mock('./deepseek', () => {
   }
 })
 
+vi.mock('./ateve', () => {
+  return {
+    AteveSearch: class {
+      constructor(private readonly apiKey: string) {}
+      search = vi.fn().mockImplementation(async () => ({
+        items: [{ title: `Ateve Result ${this.apiKey || 'keyless'}`, snippet: 'test', link: 'https://example.com' }],
+      }))
+    },
+  }
+})
+
 vi.mock('./searxng', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./searxng')>()
   return {
@@ -170,6 +181,15 @@ describe('webSearchExecutor', () => {
     await expect(webSearchExecutor({ query: 'missing url' }, {})).rejects.toMatchObject({
       code: 20036,
     })
+  })
+
+  it('allows a whitespace-only Ateve key to run via keyless MCP', async () => {
+    mockGetExtensionSettings.mockReturnValue({
+      webSearch: { provider: 'ateve', ateveApiKey: '   ' },
+    } as ReturnType<typeof getExtensionSettings>)
+
+    const result = await webSearchExecutor({ query: 'keyless ateve query' }, {})
+    expect(result.searchResults[0].title).toBe('Ateve Result keyless')
   })
 
   it('searches DeepSeek with the DeepSeek model provider key', async () => {

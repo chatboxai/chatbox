@@ -38,6 +38,7 @@ export function projectSettingsForExport(settings: Settings, includeCredentials:
         const webSearch = { ...settings.extension.webSearch }
         delete webSearch.tavilyApiKey
         delete webSearch.bochaApiKey
+        delete webSearch.ateveApiKey
         delete webSearch.queritApiKey
         extension.webSearch = webSearch
       }

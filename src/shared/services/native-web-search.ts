@@ -20,7 +20,15 @@ export interface NativeWebSearchResultItem {
 }
 
 /** Same provider set the renderer's Web Search settings expose. */
-export type NativeWebSearchProvider = 'build-in' | 'bing' | 'deepseek' | 'tavily' | 'bocha' | 'querit' | 'searxng'
+export type NativeWebSearchProvider =
+  | 'build-in'
+  | 'bing'
+  | 'deepseek'
+  | 'tavily'
+  | 'bocha'
+  | 'ateve'
+  | 'querit'
+  | 'searxng'
 
 export const nativeWebSearchProviderOptions: Array<{ id: NativeWebSearchProvider; label: string }> = [
   { id: 'build-in', label: 'Chatbox AI' },
@@ -28,6 +36,7 @@ export const nativeWebSearchProviderOptions: Array<{ id: NativeWebSearchProvider
   { id: 'deepseek', label: 'DeepSeek' },
   { id: 'tavily', label: 'Tavily' },
   { id: 'bocha', label: 'BoCha' },
+  { id: 'ateve', label: 'Ateve' },
   { id: 'querit', label: 'Querit' },
   { id: 'searxng', label: 'SearXNG' },
 ]
@@ -98,7 +107,7 @@ interface TavilyResponseItem {
 
 /** The parts of the settings that hold the API keys of key-authenticated search providers. */
 export interface NativeWebSearchCredentialSources {
-  extension: { webSearch: { tavilyApiKey?: string; bochaApiKey?: string; queritApiKey?: string } }
+  extension: { webSearch: { tavilyApiKey?: string; bochaApiKey?: string; ateveApiKey?: string; queritApiKey?: string } }
   providers?: Readonly<Record<string, { apiKey?: string } | undefined>>
 }
 
@@ -118,6 +127,8 @@ export function resolveNativeWebSearchApiKey(
       return sources.extension.webSearch.tavilyApiKey ?? ''
     case 'bocha':
       return sources.extension.webSearch.bochaApiKey ?? ''
+    case 'ateve':
+      return sources.extension.webSearch.ateveApiKey ?? ''
     case 'querit':
       return sources.extension.webSearch.queritApiKey ?? ''
     default:
@@ -137,6 +148,7 @@ export function hasNativeWebSearchConfiguration(
     settings.provider === 'deepseek' ||
     settings.provider === 'tavily' ||
     settings.provider === 'bocha' ||
+    settings.provider === 'ateve' ||
     settings.provider === 'querit'
   ) {
     return Boolean(settings.apiKey.trim())
@@ -155,6 +167,7 @@ export async function searchNativeWeb(
   if (provider === 'bing') return searchNativeBing(query, options)
   if (provider === 'build-in') return searchNativeChatbox(query, options)
   if (provider === 'bocha') return searchNativeBocha(query, options)
+  if (provider === 'ateve') return searchNativeAteve(query, options)
   if (provider === 'querit') return searchNativeQuerit(query, options)
   if (provider === 'searxng') return searchNativeSearxng(query, options)
   return searchNativeTavily(query, options)
@@ -574,4 +587,161 @@ export async function fetchNativeDeepSeekPage(
   if (payload?.error) throw new Error(`DeepSeek fetch failed${detail ? `: ${detail}` : ''}`)
   if (typeof payload?.content !== 'string') throw new Error('DeepSeek returned an invalid fetch response')
   return { url: target, title: nonEmptyString(payload.title) ?? parsed.hostname, content: payload.content }
+}
+
+export class AteveHttpError extends Error {
+  constructor(readonly status: number) {
+    super(`Ateve search failed with status ${status}`)
+  }
+}
+
+export const ATEVE_MCP_URL = 'https://mcp.ateve.ai/mcp?client=chatbox'
+
+function isSafeAteveUrl(rawUrl: unknown, apiKey?: string): rawUrl is string {
+  if (
+    typeof rawUrl !== 'string' ||
+    !/^https?:\/\/[^/\s]/i.test(rawUrl) ||
+    /[\s\\]/.test(rawUrl) ||
+    (apiKey && rawUrl.includes(apiKey))
+  ) {
+    return false
+  }
+  try {
+    const url = new URL(rawUrl)
+    return !url.username && !url.password
+  } catch {
+    return false
+  }
+}
+
+function parseAteveMcpSearchText(text: string, limit: number): NativeWebSearchResultItem[] {
+  const trimmed = text.trim()
+  if (!trimmed || trimmed.startsWith('No search results found')) return []
+  const items: NativeWebSearchResultItem[] = []
+  for (const block of trimmed.split('\n\n---\n\n')) {
+    if (items.length >= limit) break
+    let title = ''
+    let url = ''
+    const snippetLines: string[] = []
+    let inSnippet = false
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith('Title: ')) {
+        inSnippet = false
+        title = line.slice(7).trim()
+      } else if (line.startsWith('URL: ')) {
+        inSnippet = false
+        url = line.slice(5).trim()
+      } else if (line.startsWith('Published: ') || line.startsWith('Author: ') || line.startsWith('Highlights:')) {
+        inSnippet = false
+      } else if (line.startsWith('Snippet: ')) {
+        inSnippet = true
+        snippetLines.push(line.slice(9))
+      } else if (inSnippet) {
+        snippetLines.push(line)
+      }
+    }
+    if (!isSafeAteveUrl(url)) continue
+    items.push({
+      title: title || url,
+      link: url,
+      snippet: snippetLines.join('\n').trim(),
+    })
+  }
+  return items
+}
+
+async function searchNativeAteveKeylessMcp(
+  normalizedQuery: string,
+  limit: number,
+  options: NativeWebSearchOptions
+): Promise<NativeWebSearchResultItem[]> {
+  const fetchFn = options.fetchFn ?? fetch
+  let payload: {
+    result?: { content?: Array<{ type?: string; text?: string }>; isError?: boolean }
+    error?: unknown
+  }
+  try {
+    const response = await fetchFn(ATEVE_MCP_URL, {
+      method: 'POST',
+      redirect: 'error',
+      headers: {
+        Accept: 'application/json, text/event-stream',
+        'Content-Type': 'application/json',
+        'User-Agent': 'ateve-chatbox/0.2.0',
+        'X-Ateve-Client': 'ateve-chatbox/0.2.0',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: {
+          name: 'ateve_web_search',
+          arguments: { query: normalizedQuery, max_results: limit },
+        },
+      }),
+      signal: options.signal as NativeFetchInit['signal'],
+    } as NativeFetchInit)
+    if (!response.ok) throw new AteveHttpError(response.status)
+    payload = await response.json()
+  } catch (error) {
+    if (error instanceof AteveHttpError) throw error
+    if (options.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
+      throw new DOMException('Aborted', 'AbortError')
+    }
+    throw new Error('Ateve search request failed')
+  }
+  if (payload?.error || !Array.isArray(payload?.result?.content)) {
+    throw new Error('Invalid Ateve search response')
+  }
+  const textEntry = payload.result.content.find((entry) => entry?.type === 'text' && typeof entry.text === 'string')
+  if (payload.result.isError) {
+    throw new Error(textEntry?.text?.trim() || 'Ateve search request failed')
+  }
+  return parseAteveMcpSearchText(textEntry?.text ?? '', limit)
+}
+
+async function searchNativeAteve(query: string, options: NativeWebSearchOptions): Promise<NativeWebSearchResultItem[]> {
+  const normalizedQuery = query.trim().slice(0, 2000)
+  if (!normalizedQuery) return []
+  const limit = Math.max(1, Math.min(20, Math.trunc(options.maxResults || DEFAULT_MAX_RESULTS)))
+  const apiKey = options.apiKey?.trim()
+  if (!apiKey) {
+    return searchNativeAteveKeylessMcp(normalizedQuery, limit, options)
+  }
+  const fetchFn = options.fetchFn ?? fetch
+  let payload: { results?: { title?: string; url?: string; snippet?: string }[]; error?: unknown }
+  try {
+    const response = await fetchFn('https://api.ateve.ai/v1/search', {
+      method: 'POST',
+      redirect: 'error',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey}`,
+        'User-Agent': 'ateve-chatbox/0.1.0',
+        'X-Ateve-Client': 'ateve-chatbox/0.1.0',
+      },
+      body: JSON.stringify({ query: normalizedQuery, max_results: limit }),
+      signal: options.signal as NativeFetchInit['signal'],
+    } as NativeFetchInit)
+    if (!response.ok) throw new AteveHttpError(response.status)
+    payload = await response.json()
+  } catch (error) {
+    if (error instanceof AteveHttpError) throw error
+    if (options.signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
+      throw new DOMException('Aborted', 'AbortError')
+    }
+    throw new Error('Ateve search request failed')
+  }
+  if (payload?.error || !Array.isArray(payload?.results)) throw new Error('Invalid Ateve search response')
+  const items: NativeWebSearchResultItem[] = []
+  for (const hit of payload.results) {
+    if (!isSafeAteveUrl(hit?.url, apiKey)) continue
+    items.push({
+      title: typeof hit.title === 'string' ? hit.title.replaceAll(apiKey, '[redacted]') : hit.url,
+      link: hit.url,
+      snippet: typeof hit.snippet === 'string' ? hit.snippet.replaceAll(apiKey, '[redacted]') : '',
+    })
+    if (items.length >= limit) break
+  }
+  return items
 }

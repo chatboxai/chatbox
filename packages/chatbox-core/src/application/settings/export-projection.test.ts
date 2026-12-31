@@ -34,6 +34,7 @@ function credentialSettings(): Settings {
         provider: 'tavily',
         tavilyApiKey: 'tavily-key',
         bochaApiKey: 'bocha-key',
+        ateveApiKey: 'ateve-key',
         queritApiKey: 'querit-key',
         queritMaxResults: 5,
       },

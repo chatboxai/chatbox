@@ -21,6 +21,7 @@ export function CheckedFieldRow({
   failureMessage,
   getKeyUrl,
   getKeyLabel,
+  allowEmptyCheck = false,
 }: {
   settingId: string
   label: string
@@ -31,13 +32,15 @@ export function CheckedFieldRow({
   placeholder?: string
   /** Resolves when the service accepts the value. */
   check: (value: string) => Promise<unknown>
-  failureMessage: string
+  failureMessage: string | ((error: unknown) => string)
   getKeyUrl?: string
   getKeyLabel?: string
+  allowEmptyCheck?: boolean
 }) {
   const { t } = useTranslation()
   const [checking, setChecking] = useState(false)
   const [available, setAvailable] = useState<boolean>()
+  const [failure, setFailure] = useState('')
   const run = useRef(0)
   const Input = secret ? PasswordInput : TextInput
 
@@ -87,17 +90,21 @@ export function CheckedFieldRow({
               variant="default"
               size="sm"
               loading={checking}
-              disabled={!value?.trim()}
+              disabled={!allowEmptyCheck && !value?.trim()}
               onClick={async () => {
                 const current = ++run.current
                 setChecking(true)
                 setAvailable(undefined)
-                const ok = await check(value ?? '').then(
-                  () => true,
-                  () => false
+                const result = await check(value ?? '').then(
+                  () => ({ ok: true, message: '' }),
+                  (error: unknown) => ({
+                    ok: false,
+                    message: typeof failureMessage === 'function' ? failureMessage(error) : failureMessage,
+                  })
                 )
                 if (current !== run.current) return
-                setAvailable(ok)
+                setFailure(result.message)
+                setAvailable(result.ok)
                 setChecking(false)
               }}
             >
@@ -112,7 +119,7 @@ export function CheckedFieldRow({
                 <IconCircleX size={14} className="text-chatbox-tint-error" />
               )}
               <Text fz={12} c={available ? 'chatbox-success' : 'chatbox-error'}>
-                {available ? t('Connection successful!') : failureMessage}
+                {available ? t('Connection successful!') : failure}
               </Text>
             </Flex>
           )}

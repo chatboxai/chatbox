@@ -82,6 +82,7 @@ export function createDefaultSettings(): Settings {
         provider: 'build-in',
         tavilyApiKey: '',
         bochaApiKey: '',
+        ateveApiKey: '',
         queritApiKey: '',
         queritMaxResults: 5,
         queritTimeRange: 'none',

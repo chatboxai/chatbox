@@ -1,4 +1,4 @@
-import { CapacitorHttp } from '@capacitor/core'
+import { CapacitorHttp, type HttpOptions, type HttpResponse } from '@capacitor/core'
 import type { SearchResult } from '@shared/types'
 import { type FetchOptions, ofetch } from 'ofetch'
 import platform from '@/platform'
@@ -38,6 +38,34 @@ function getMobileUserAgent() {
   }
 }
 
+async function requestMobile(url: string, options: FetchOptions): Promise<HttpResponse> {
+  const headers = formatHeaders(options.headers)
+  headers['user-agent'] ??= getMobileUserAgent()
+  const request: HttpOptions = {
+    url,
+    method: options.method ?? 'GET',
+    headers,
+    params: options.query,
+    data: options.body,
+    responseType: options.responseType === 'text' || options.responseType === 'json' ? options.responseType : undefined,
+  }
+  const signal = options.signal
+  if (!signal) return CapacitorHttp.request(request)
+  if (signal.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError')
+
+  // Capacitor cannot stop an in-flight request. Reject immediately and discard its late result.
+  let onAbort: (() => void) | undefined
+  const aborted = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'))
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+  try {
+    return await Promise.race([aborted, CapacitorHttp.request(request)])
+  } finally {
+    if (onAbort) signal.removeEventListener('abort', onAbort)
+  }
+}
+
 abstract class WebSearch {
   abstract search(query: string, signal?: AbortSignal): Promise<SearchResult>
 
@@ -52,7 +80,7 @@ abstract class WebSearch {
   }
 
   /**
-   * fetch-compatible wrapper over `this.fetch`, for shared implementations
+   * Fetch-compatible wrapper for shared implementations
    * (native-web-search.ts) that take a `fetchFn: typeof fetch`. Keeps the
    * mobile CapacitorHttp path (CORS bypass) working for shared providers.
    */
@@ -66,39 +94,25 @@ abstract class WebSearch {
         body = JSON.parse(body)
       } catch {}
     }
-    const data = await this.fetch(url, {
+    const options: FetchOptions = {
       method: (init?.method ?? 'GET') as FetchOptions['method'],
       headers,
       body: body as FetchOptions['body'],
       signal: init?.signal ?? undefined,
       responseType: 'json',
-    })
+    }
+    const { data, status } =
+      platform.type === 'mobile'
+        ? await requestMobile(url, options)
+        : { data: await this.fetch(url, options), status: 200 }
     const text = typeof data === 'string' ? data : JSON.stringify(data)
-    return new Response(text, { status: 200, headers: { 'content-type': 'application/json' } })
+    const empty = status === 204 || status === 205 || status === 304
+    return new Response(empty ? null : text, { status, headers: { 'content-type': 'application/json' } })
   }
 
   async fetch(url: string, options: FetchOptions) {
-    if (platform.type === 'mobile') {
-      const method = options.method ?? 'GET'
-      const responseType =
-        options.responseType === 'text' ? 'text' : options.responseType === 'json' ? 'json' : undefined
-      const userAgent = getMobileUserAgent()
-      const headers = {
-        ...formatHeaders(options.headers),
-        'User-Agent': userAgent,
-      }
-      const response = await CapacitorHttp.request({
-        url,
-        method,
-        headers,
-        params: options.query,
-        data: options.body,
-        ...(responseType ? { responseType } : {}),
-      })
-      return response.data
-    } else {
-      return ofetch(url, options)
-    }
+    if (platform.type === 'mobile') return (await requestMobile(url, options)).data
+    return ofetch(url, options)
   }
 }
 

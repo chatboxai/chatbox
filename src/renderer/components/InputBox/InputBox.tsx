@@ -1687,16 +1687,14 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
           // 保持默认的粘贴行为，这时候会粘贴从文档中复制的文本和图片。我认为应该保留图片，因为文档中的表格、图表等图片信息也很重要，很难通过文本格式来表述。
           // 仅在只粘贴图片或文件时阻止默认行为，防止插入文件或图片的名字
           let hasText = false
+          const files: File[] = []
           // Capture pre-paste text before async getAsString callback runs (browser will have inserted pasted text by then)
           const prePasteText = latestInputRef.current
           for (let i = 0; i < event.clipboardData.items.length; i++) {
             const item = event.clipboardData.items[i]
             if (item.kind === 'file') {
-              // Insert files and images
               const file = item.getAsFile()
-              if (file) {
-                insertFilesRef.current([file])
-              }
+              if (file) files.push(file)
               continue
             }
             hasText = true
@@ -1713,6 +1711,8 @@ const InputBox = forwardRef<InputBoxRef, InputBoxProps>(
               })
             }
           }
+          // A single batch preserves clipboard order and shares the remaining attachment slots.
+          if (files.length > 0) insertFilesRef.current(files)
           // 如果没有任何文本，则说明只是复制了图片或文件。这里阻止默认行为，防止插入文件或图片的名字
           if (!hasText) {
             event.preventDefault()

@@ -1,7 +1,7 @@
 import { createBearerOAuthFetch, createOAuthCredentialManager, isUsingOAuth } from '../../oauth'
 import { ModelProviderEnum, ModelProviderType } from '../../types'
 import { defineProvider } from '../registry'
-import OpenAI from './models/openai'
+import MiniMax from './models/minimax'
 
 export const MINIMAX_GLOBAL_API_HOST = 'https://api.minimax.io/v1'
 export const MINIMAX_CN_API_HOST = 'https://api.minimaxi.com/v1'
@@ -75,16 +75,15 @@ function createMiniMaxProvider(config: {
         createConfig.dependencies
       )
 
-      return new OpenAI(
+      return new MiniMax(
         {
+          name: config.name,
           apiKey: isOAuth ? 'oauth-placeholder' : createConfig.effectiveApiKey,
           apiHost: createConfig.formattedApiHost || config.apiHost,
           model: createConfig.model,
-          dalleStyle: 'vivid',
           temperature: createConfig.settings.temperature,
           topP: createConfig.settings.topP,
           maxOutputTokens: createConfig.settings.maxTokens,
-          injectDefaultMetadata: createConfig.globalSettings.injectDefaultMetadata,
           useProxy: createConfig.providerSetting.useProxy || false,
           stream: createConfig.settings.stream,
           customFetch:

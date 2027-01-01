@@ -35,6 +35,16 @@ export default function ProviderIcon(props: { className?: string; size?: number;
     return <XiaomiMiMoMono className={className} size={size} style={{ color: 'currentColor' }} />
   }
 
+  if (provider === ModelProviderEnum.Hostlinku) {
+    return (
+      <svg className={className} width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <path d="M8.1 1.8h7.1L7.8 14.3H.7Z" />
+        <path d="M11.6 10.4h4l-2.3 3.9h-4Z" />
+        <path d="M15.8 6.8h7.4L15.4 20.8H8.9l3.1-5.3h1.8l3.5-6h-4Z" />
+      </svg>
+    )
+  }
+
   if (provider === ModelProviderEnum.LongCat) {
     return <LongCatColor className={className} size={size} />
   }

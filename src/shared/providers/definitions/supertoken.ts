@@ -16,7 +16,7 @@ export const superTokenProvider = defineProvider({
   },
   defaultSettings: {
     apiHost: SUPERTOKEN_API_HOST,
-    models: [{ modelId: 'st/GLM-5.3-Flash', nickname: 'GLM-5.3 Flash' }],
+    models: [{ modelId: 'supertoken/glm-5.3-flash', nickname: 'GLM-5.3 Flash' }],
   },
   createModel: (config) => {
     return new SuperToken(

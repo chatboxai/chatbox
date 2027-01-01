@@ -34,7 +34,8 @@ export enum ModelProviderEnum {
   XiaomiMiMo = 'xiaomi-mimo',
   LongCat = 'longcat',
   ZhipuGLMCodingPlan = 'zhipu-glm-coding-plan',
-  FishAudio = 'fish-audio',
+  FishAudio = 'fish-audio', 
+  SuperToken = 'supertoken',
   Custom = 'custom',
 }
 

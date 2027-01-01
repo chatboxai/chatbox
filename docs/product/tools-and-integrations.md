@@ -57,6 +57,27 @@ Chatbox 预置了一组云端 MCP 服务（付费功能），无需配置即可�
 
 新添加、从推荐列表安装或通过 JSON 导入的服务器默认使用 **Auto（推荐）** 协议模式，可自动连接新版 MCP，并在服务端支持时兼容旧版协议。升级前已有的服务器继续使用 **Legacy**，避免改变现有连接行为；如自动协商失败，可在编辑服务器时切换到 Legacy。
 
+#### 示例：在搜索服务暂时不可用时查找来源
+
+如果希望在一次工具调用中尝试多个搜索服务，桌面端可以选用 [WebRouter](https://github.com/Nimbleway/webrouter) 的 `search` 工具。它按顺序尝试可用的后端，返回结果的标题和 URL。这个工具需要在对话中启用，和内置网页搜索分开使用。
+
+在 macOS 或 Linux 上，用 Python 3.11 或更高版本在独立虚拟环境中安装 `webrouter[mcp]==0.17.0`，激活环境后运行以下命令。先将自己生成的本地连接令牌放入 `CHATBOX_SEARCH_TOKEN`。这个令牌只用于 Chatbox 连接本机服务。
+
+```sh
+(
+  set -eu
+  server_bin=$(command -v web-router-mcp)
+  search_home=$(mktemp -d)
+  trap 'rmdir "$search_home" 2>/dev/null || true' EXIT
+  cd "$search_home"
+  env -i HOME="$search_home" PATH="$PATH" WEB_ROUTER_MCP_TOOLS=search \
+    WEB_ROUTER_MCP_LOAD_ENV=off WEB_ROUTER_MCP_CWD_ENV=off WEB_ROUTER_MCP_REMEMBERED_ENV=off \
+    WEB_ROUTER_MCP_TOKEN="${CHATBOX_SEARCH_TOKEN:?}" "$server_bin" --transport http --host 127.0.0.1 --port 8765
+)
+```
+
+在「设置 → MCP」中添加 HTTP 服务器，地址为 `http://127.0.0.1:8765/mcp`，请求头为 `Authorization: Bearer <本地连接令牌>`。保持终端运行，启用该服务器的 `search` 工具，再请支持工具调用的模型查找来源。查询会发送给第三方搜索服务。如果各后端都未返回结果，应保留未找到来源的状态。[WebRouter MCP 文档](https://docs.webrouter.net/mcp-server)
+
 ## Agent Skills
 
 Agent Skills 是基于 agentskills.io 规范的指令技能系统，适合把高频任务沉淀成可复用能力包（例如翻译、代码审查、写作、数据分析）。

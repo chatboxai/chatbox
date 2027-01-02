@@ -33,5 +33,6 @@ export const aiProviderNameHash: Record<ModelProviderEnum, string> = {
   [ModelProviderEnum.LongCat]: 'LongCat API',
   [ModelProviderEnum.ZhipuGLMCodingPlan]: 'GLM Coding Plan',
   [ModelProviderEnum.FishAudio]: 'Fish Audio',
+  [ModelProviderEnum.ChaseLux]: 'ChaseLux API',
   [ModelProviderEnum.Custom]: 'Custom Provider',
 }

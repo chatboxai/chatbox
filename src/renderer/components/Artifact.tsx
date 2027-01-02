@@ -259,6 +259,7 @@ export function ArtifactWithButtons(props: {
 
 export function Artifact(props: { htmlCode: string; previewUrl?: string; reloadSign?: number; className?: string }) {
   const { htmlCode, previewUrl, reloadSign, className } = props
+  const { t } = useTranslation()
   const ref = useRef<HTMLIFrameElement>(null)
   const iframeOrigin = 'https://artifact-preview.chatboxai.app/preview'
 
@@ -299,6 +300,7 @@ export function Artifact(props: { htmlCode: string; previewUrl?: string; reloadS
       className={cn('w-full', 'border-none', 'h-[400px]', className)}
       sandbox={previewUrl ? 'allow-scripts allow-forms allow-same-origin' : 'allow-scripts allow-forms'}
       src={previewUrl || iframeOrigin}
+      title={String(t('Preview'))}
       ref={ref}
     />
   )

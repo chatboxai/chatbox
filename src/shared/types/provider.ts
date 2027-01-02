@@ -33,6 +33,7 @@ export enum ModelProviderEnum {
   TencentHunyuan = 'tencent-hunyuan',
   XiaomiMiMo = 'xiaomi-mimo',
   LongCat = 'longcat',
+  SinoGate = 'sinogate',
   ZhipuGLMCodingPlan = 'zhipu-glm-coding-plan',
   FishAudio = 'fish-audio',
   Custom = 'custom',

@@ -2,7 +2,11 @@ import type { LanguageModelV4CallOptions } from '@ai-sdk/provider'
 import type { CallChatCompletionOptions } from '@shared/models/types'
 import type { ProviderModelInfo } from '@shared/types'
 import type { ModelDependencies } from '@shared/types/adapters'
-import { getReasoningProviderOptions } from '@shared/utils/reasoning-control'
+import {
+  getReasoningControlLevel,
+  getReasoningControlOptions,
+  getReasoningProviderOptions,
+} from '@shared/utils/reasoning-control'
 import { describe, expect, it, vi } from 'vitest'
 import CustomOpenAI from './custom-openai'
 
@@ -98,5 +102,55 @@ describe('custom OpenAI Gemini reasoning requests', () => {
     for (const key of ['google', 'thinkingConfig', 'forceReasoning', 'reasoningSummary', 'include']) {
       expect(requests[0]).not.toHaveProperty(key)
     }
+  })
+})
+
+describe('custom OpenAI model-specific effort controls', () => {
+  it.each([
+    ['Qwen4-Max', ['off', 'low', 'high', 'xhigh']],
+    ['vendor/glm-5.4', ['low', 'high', 'max']],
+    ['GLM-5.3-FlashX', ['low', 'high', 'max']],
+    ['Kimi-K3.1-Pro-HighSpeed', ['low', 'high', 'max']],
+    ['MiniMax-M4', ['low', 'medium', 'high', 'xhigh', 'max']],
+  ] as const)('round trips %s menu choices through the SDK', async (id, expected) => {
+    const { model, instance, requests } = recordingModel(id)
+    const levels = getReasoningControlOptions('custom-test', model).map((option) => option.level)
+    expect(levels).toEqual(['default', ...expected])
+    for (const level of levels) {
+      const providerOptions = getReasoningProviderOptions('custom-test', model, level)
+      expect(getReasoningControlLevel('custom-test', model, providerOptions)).toBe(level)
+      await instance.send({ providerOptions })
+      const body = requests.at(-1)
+      if (level === 'off' || level === 'default') expect(body).not.toHaveProperty('reasoning_effort')
+      else expect(body?.reasoning_effort).toBe(level)
+      if (level === 'off') expect(body?.enable_thinking).toBe(false)
+      else expect(body).not.toHaveProperty('enable_thinking')
+      expect(getReasoningProviderOptions('custom-test', model, 'default', providerOptions)).toBeUndefined()
+    }
+  })
+
+  it('honors narrower gateway declarations and rejects stale effort values', async () => {
+    const { model, instance, requests } = recordingModel('MiniMax-M4')
+    model.reasoningParameters = ['reasoning_effort']
+    model.reasoningEfforts = ['high', 'unknown']
+    expect(getReasoningControlOptions('custom-test', model).map((item) => item.level)).toEqual(['default', 'high'])
+    await instance.send({ providerOptions: { openaiCompatible: { reasoningEffort: 'max' } } })
+    expect(requests[0]).not.toHaveProperty('reasoning_effort')
+    model.reasoningParameters = []
+    expect(getReasoningControlOptions('custom-test', model)).toEqual([])
+  })
+
+  it('requires explicit effort metadata for unknown models and respects API style', () => {
+    const { model } = recordingModel('GLM-5.3-EV')
+    expect(getReasoningControlOptions('custom-test', model)).toEqual([])
+    model.reasoningParameters = ['reasoning_effort']
+    model.reasoningEfforts = ['low', 'max']
+    expect(getReasoningControlOptions('custom-test', model).map((item) => item.level)).toEqual([
+      'default',
+      'low',
+      'max',
+    ])
+    model.apiStyle = 'anthropic'
+    expect(getReasoningControlOptions('custom-test', model)).toEqual([])
   })
 })

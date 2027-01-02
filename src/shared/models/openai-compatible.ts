@@ -134,6 +134,7 @@ interface ListModelsResponse {
     hugging_face_id?: string
     per_request_limits?: Record<string, unknown>
     supported_parameters?: string[]
+    supported_reasoning_efforts?: string[]
   }[]
 }
 
@@ -186,6 +187,14 @@ export async function fetchRemoteModels(
     // an explicit empty list then means the model advertises none of them.
     const inputModalities = item.architecture?.input_modalities
     const supportedParameters = item.supported_parameters
+    if (Array.isArray(supportedParameters)) {
+      modelInfo.reasoningParameters = supportedParameters.filter(
+        (key) => key === 'reasoning_effort' || key === 'enable_thinking'
+      )
+    }
+    if (Array.isArray(item.supported_reasoning_efforts)) {
+      modelInfo.reasoningEfforts = item.supported_reasoning_efforts.filter((value) => typeof value === 'string')
+    }
     if (Array.isArray(inputModalities) && Array.isArray(supportedParameters)) {
       const capabilities: NonNullable<ProviderModelInfo['capabilities']> = []
       if (inputModalities.includes('image')) {

@@ -9,7 +9,7 @@ import { createOpenAIChatCompletionSseFetch } from '../../../models/utils/openai
 import type { ProviderModelInfo } from '../../../types'
 import type { ModelDependencies } from '../../../types/adapters'
 import { normalizeOpenAIApiHostAndPath } from '../../../utils/llm_utils'
-import { pickOpenAICompatibleReasoningOptions } from '../../../utils/reasoning-control'
+import { pickCustomReasoningOptions } from '../../../utils/reasoning-control'
 import {
   compatibleImageApiHeaders,
   createOpenAICompatibleImageModel,
@@ -54,7 +54,7 @@ export default class CustomOpenAI extends AbstractAISDKModel {
             ...(thinking ? { thinking } : {}),
             ...(thinking?.type !== 'disabled' && effort ? { reasoningEffort: effort } : {}),
           }
-        : pickOpenAICompatibleReasoningOptions(this.options.model.modelId, options.providerOptions)
+        : pickCustomReasoningOptions(this.options.model, options.providerOptions)
     return {
       temperature: this.options.temperature,
       topP: this.options.topP,

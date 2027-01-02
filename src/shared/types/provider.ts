@@ -18,6 +18,7 @@ export enum ModelProviderEnum {
   MoonshotCN = 'moonshot-cn',
   Ollama = 'ollama',
   Groq = 'groq',
+  SebAI = 'seb-ai',
   DeepSeek = 'deepseek',
   SiliconFlow = 'siliconflow',
   VolcEngine = 'volcengine',

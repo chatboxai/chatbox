@@ -58,6 +58,8 @@ export interface StreamProcessorState {
   usage: Message['usage']
   /** Usage reported by finished steps; the run total until the final `finish` chunk arrives. */
   completedStepsUsage: Message['usage']
+  /** Exact USD cost reported per finished step (OpenRouter usage accounting); summed across steps. */
+  providerCostUsd: number | undefined
   finishReason: string | undefined
   /**
    * Current generation step index. Tool calls emitted in the same step are a
@@ -104,6 +106,7 @@ export function createInitialState(initialParts?: MessageContentParts): StreamPr
     preparingToolInput: undefined,
     usage: undefined,
     completedStepsUsage: undefined,
+    providerCostUsd: undefined,
     finishReason: undefined,
     stepIndex,
     pendingReasoningText: '',
@@ -135,6 +138,7 @@ export async function processStreamChunk(
     preparingToolInput,
     usage,
     completedStepsUsage,
+    providerCostUsd,
     finishReason,
     stepIndex,
   } = state
@@ -147,6 +151,7 @@ export async function processStreamChunk(
     preparingToolInput,
     usage,
     completedStepsUsage,
+    providerCostUsd,
     finishReason,
     stepIndex,
     pendingReasoningText,
@@ -441,6 +446,12 @@ export async function processStreamChunk(
       if (chunk.usage) {
         completedStepsUsage = addMessageUsage(completedStepsUsage, toMessageUsage(chunk.usage))
       }
+      // OpenRouter usage accounting: exact USD cost arrives in the step's
+      // providerMetadata (the outer `finish` chunk carries none).
+      const stepCost = extractProviderCostUsd(chunk.providerMetadata)
+      if (stepCost !== undefined) {
+        providerCostUsd = (providerCostUsd ?? 0) + stepCost
+      }
       return {
         state: nextState(),
         skipUpdate: true,
@@ -451,6 +462,9 @@ export async function processStreamChunk(
       preparingToolInput = undefined
       if ('totalUsage' in chunk && chunk.totalUsage) {
         usage = toMessageUsage(chunk.totalUsage)
+        if (providerCostUsd !== undefined) {
+          usage = { ...usage, costUsd: providerCostUsd }
+        }
       }
       break
     }
@@ -549,4 +563,18 @@ function isSamePreparingProgress(
   b: PreparingToolCallProgress | undefined
 ): boolean {
   return a?.kind === b?.kind && a?.value === b?.value
+}
+
+/**
+ * Reads the exact USD cost from OpenRouter usage accounting
+ * (`providerMetadata.openrouter.usage.cost`). Returns undefined for every
+ * other provider or when the provider did not report a cost.
+ */
+function extractProviderCostUsd(providerMetadata: ProviderMetadata | undefined): number | undefined {
+  const openrouter = providerMetadata?.openrouter
+  if (!openrouter || typeof openrouter !== 'object') return undefined
+  const usage = (openrouter as Record<string, unknown>).usage
+  if (!usage || typeof usage !== 'object') return undefined
+  const cost = (usage as Record<string, unknown>).cost
+  return typeof cost === 'number' && Number.isFinite(cost) && cost >= 0 ? cost : undefined
 }

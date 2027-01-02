@@ -30,15 +30,18 @@ export default class OpenRouter extends AbstractAISDKModel {
   }
 
   protected getCallSettings(options: CallChatCompletionOptions) {
+    // Usage accounting returns exact USD cost (incl. discounted cached tokens)
+    // in providerMetadata.openrouter.usage. Per-call options win over this default.
+    const usageAccounting = { usage: { include: true } }
     return {
       temperature: this.options.temperature,
       topP: this.options.topP,
       maxOutputTokens: this.options.maxOutputTokens,
-      providerOptions: options.providerOptions?.openrouter
-        ? {
-            openrouter: options.providerOptions.openrouter,
-          }
-        : undefined,
+      providerOptions: {
+        openrouter: options.providerOptions?.openrouter
+          ? { ...usageAccounting, ...options.providerOptions.openrouter }
+          : usageAccounting,
+      },
     }
   }
 

@@ -912,6 +912,50 @@ describe('processStreamChunk', () => {
     expect(finished.state.usage).toEqual({ inputTokens: 25, outputTokens: 5, totalTokens: 30 })
   })
 
+  it('accumulates the OpenRouter usage-accounting cost across steps onto the final usage', async () => {
+    const first = await processStreamChunk(
+      chunk('finish-step', {
+        usage: { inputTokens: 10, outputTokens: 2, totalTokens: 12 },
+        providerMetadata: { openrouter: { usage: { cost: 0.0012 } } },
+      }),
+      createInitialState(),
+      callbacks
+    )
+    const second = await processStreamChunk(
+      chunk('finish-step', {
+        usage: { inputTokens: 15, outputTokens: 3, totalTokens: 18 },
+        providerMetadata: { openrouter: { usage: { cost: 0.0004 } } },
+      }),
+      first.state,
+      callbacks
+    )
+
+    const finished = await processStreamChunk(
+      chunk('finish', { finishReason: 'stop', totalUsage: { inputTokens: 25, outputTokens: 5, totalTokens: 30 } }),
+      second.state,
+      callbacks
+    )
+    expect(finished.state.usage?.costUsd).toBeCloseTo(0.0016, 12)
+  })
+
+  it('ignores missing or malformed OpenRouter cost metadata', async () => {
+    const withBadMetadata = await processStreamChunk(
+      chunk('finish-step', {
+        usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+        providerMetadata: { openrouter: { usage: { cost: 'not-a-number' } } },
+      }),
+      createInitialState(),
+      callbacks
+    )
+
+    const finished = await processStreamChunk(
+      chunk('finish', { finishReason: 'stop', totalUsage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } }),
+      withBadMetadata.state,
+      callbacks
+    )
+    expect(finished.state.usage?.costUsd).toBeUndefined()
+  })
+
   it('increments step index after finish-step and resumes after persisted step indices', async () => {
     const first = await processStreamChunk(
       chunk('tool-call', { toolCallId: 'tc1', toolName: 'search', args: { q: 'one' } }),

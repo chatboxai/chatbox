@@ -574,6 +574,8 @@ export const SettingsSchema = GlobalSessionSettingsSchema.extend({
   showWordCount: z.boolean().optional().catch(undefined),
   showTokenCount: z.boolean().optional().catch(undefined),
   showTokenUsed: z.boolean().optional().catch(undefined),
+  /** Cost chip under assistant messages and the session total next to the chat name. On by default. */
+  showCost: z.boolean().optional().catch(undefined),
   /** Shown unless turned off; an invalid stored value reads as the default. */
   showModelName: z.boolean().optional().catch(true),
   showMessageTimestamp: z.boolean().optional().catch(undefined),

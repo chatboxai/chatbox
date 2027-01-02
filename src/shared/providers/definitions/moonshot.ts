@@ -1,6 +1,6 @@
 import { ModelProviderEnum, ModelProviderType } from '../../types'
 import { defineProvider } from '../registry'
-import OpenAI from './models/openai'
+import Moonshot from './models/moonshot'
 
 export const MOONSHOT_AI_API_HOST = 'https://api.moonshot.ai/v1'
 export const MOONSHOT_CN_API_HOST = 'https://api.moonshot.cn/v1'
@@ -63,16 +63,15 @@ function createMoonshotProvider(config: {
       ],
     },
     createModel: (createConfig) => {
-      return new OpenAI(
+      return new Moonshot(
         {
+          name: config.name,
           apiKey: createConfig.effectiveApiKey,
           apiHost: createConfig.formattedApiHost || config.apiHost,
           model: createConfig.model,
-          dalleStyle: 'vivid',
           temperature: createConfig.settings.temperature,
           topP: createConfig.settings.topP,
           maxOutputTokens: createConfig.settings.maxTokens,
-          injectDefaultMetadata: createConfig.globalSettings.injectDefaultMetadata,
           useProxy: createConfig.providerSetting.useProxy || false,
           stream: createConfig.settings.stream,
           listModelsFallback: createConfig.providerSetting.models || provider.defaultSettings?.models,

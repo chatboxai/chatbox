@@ -21,6 +21,7 @@ export interface OpenAICompatibleSettings {
   customFetch?: typeof globalThis.fetch
   headers?: Record<string, string>
   listModelsFallback?: ProviderModelInfo[]
+  includeUsage?: boolean
 }
 
 export default abstract class OpenAICompatible extends AbstractAISDKModel implements ModelInterface {
@@ -61,6 +62,7 @@ export default abstract class OpenAICompatible extends AbstractAISDKModel implem
       apiKey: this.options.apiKey,
       baseURL: this.options.apiHost,
       fetch: createOpenAIChatCompletionSseFetch(fetch),
+      includeUsage: this.options.includeUsage,
     })
   }
 

@@ -1,6 +1,8 @@
 import { settings as getDefaultSettings, newConfigs } from 'src/shared/defaults'
 import { getModel } from 'src/shared/providers'
 import LongCat from 'src/shared/providers/definitions/models/longcat'
+import MiniMax from 'src/shared/providers/definitions/models/minimax'
+import Moonshot from 'src/shared/providers/definitions/models/moonshot'
 import OpenAI from 'src/shared/providers/definitions/models/openai'
 import OpenAIResponses from 'src/shared/providers/definitions/models/openai-responses'
 import Qwen from 'src/shared/providers/definitions/models/qwen'
@@ -186,10 +188,10 @@ describe('getModel', () => {
   it.each([
     [ModelProviderEnum.Qwen, 'qwen3.5-plus', 'https://dashscope.aliyuncs.com/compatible-mode/v1', Qwen],
     [ModelProviderEnum.QwenPortal, 'coder-model', 'https://portal.qwen.ai/v1', Qwen],
-    [ModelProviderEnum.MiniMax, 'MiniMax-M2.5', 'https://api.minimax.io/v1', OpenAI],
-    [ModelProviderEnum.MiniMaxCN, 'MiniMax-M2.5', 'https://api.minimaxi.com/v1', OpenAI],
-    [ModelProviderEnum.Moonshot, 'kimi-k2.5', 'https://api.moonshot.ai/v1', OpenAI],
-    [ModelProviderEnum.MoonshotCN, 'kimi-k2.5', 'https://api.moonshot.cn/v1', OpenAI],
+    [ModelProviderEnum.MiniMax, 'MiniMax-M2.5', 'https://api.minimax.io/v1', MiniMax],
+    [ModelProviderEnum.MiniMaxCN, 'MiniMax-M2.5', 'https://api.minimaxi.com/v1', MiniMax],
+    [ModelProviderEnum.Moonshot, 'kimi-k2.5', 'https://api.moonshot.ai/v1', Moonshot],
+    [ModelProviderEnum.MoonshotCN, 'kimi-k2.5', 'https://api.moonshot.cn/v1', Moonshot],
     [ModelProviderEnum.OpenCodeGo, 'glm-5.3', 'https://opencode.ai/zen/go/v1', OpenAI],
     [ModelProviderEnum.OpenCodeZen, 'glm-5.2', 'https://opencode.ai/zen/v1', OpenAI],
     [
